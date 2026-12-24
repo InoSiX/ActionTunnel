@@ -13,6 +13,8 @@ namespace ActionTunnel.Desktop
     internal sealed class WindowCapture : IDisposable
     {
         [StructLayout(LayoutKind.Sequential)] struct SizeInt32 { public int W, H; }
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+        [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int D_ForWindow(IntPtr self, IntPtr hwnd, ref Guid iid, out IntPtr item);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int D_Size(IntPtr self, out SizeInt32 size);
@@ -60,6 +62,9 @@ namespace ActionTunnel.Desktop
                 var itemId = new Guid("79c3f95b-31f7-4ec2-a464-632ef5d30760");
                 Check(Fn<D_ForWindow>(interop, 3)(interop, new IntPtr(hwnd), ref itemId, out item), "this window cannot be captured");
                 Check(Fn<D_Size>(item, 7)(item, out var size), "window size");
+                // a maximized window's item counts its invisible border, which the frames leave out:
+                // sized to the visible frame, or every frame looks like a change of size
+                if (DwmGetWindowAttribute(new IntPtr(hwnd), 9, out var vis, 16) == 0 && vis.R - vis.L >= 16 && vis.B - vis.T >= 16) { size.W = vis.R - vis.L; size.H = vis.B - vis.T; }
                 Width = size.W; Height = size.H;
                 if (Width < 16 || Height < 16) throw new InvalidOperationException("the window is too small");
                 dxgi = As(d3dDevice, "54ec77fa-1377-44e6-8c32-88fd5f44c84c"); // IDXGIDevice

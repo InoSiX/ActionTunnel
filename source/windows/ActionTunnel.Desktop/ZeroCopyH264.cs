@@ -315,7 +315,6 @@ namespace ActionTunnel.Desktop
         public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false, Rectangle crop = default(Rectangle), long window = 0)
         {
             why = "";
-            if (monitor < 0) { why = "all screens mode uses software capture"; return null; }
             dstW = Math.Max(2, dstW & ~1);
             dstH = Math.Max(2, dstH & ~1);
             fps = Math.Max(1, Math.Min(60, fps));

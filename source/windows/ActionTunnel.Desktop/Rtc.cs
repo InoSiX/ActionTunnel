@@ -62,7 +62,23 @@ namespace ActionTunnel.Desktop
         string ffWhy = ""; bool ffOff, ffWorked; DateTime ffRetry = DateTime.MinValue; bool videoTold;
         // native zero-copy D3D11 DXGI -> ID3D11VideoProcessor -> Hardware H.264 MFT (null when not in use)
         volatile ZeroCopyH264 zc;
-        string zcWhy = ""; bool zcOff, zcWorked, hevcAll; DateTime zcRetry = DateTime.MinValue;
+        string zcWhy = ""; bool zcOff, zcWorked, hevcAll, allOff, allWorked;
+        // All screens: the viewer asks for each screen at the Quality width, up to what it can show
+        int allMax; string allTold = "";
+
+        /// <summary>The width of all screens together with each one at the Quality width.</summary>
+        int AllWant(Rectangle b) => (int)(b.Width * Math.Min(1.0, (double)width / Math.Max(1, Screen.AllScreens.Max(s => s.Bounds.Width)))) & ~1;
+
+        /// <summary>Tells the viewer, once, that All is sent smaller than that and with what.</summary>
+        async Task AllNote(Rectangle b, int got, string codec, string why)
+        {
+            if (monitor >= 0) { allTold = ""; return; }
+            int want = AllWant(b);
+            string key = want + "/" + got + "/" + codec;
+            if (allMax == 0 || got >= want - 8 || key == allTold) return;
+            allTold = key;
+            await Note(new Dictionary<string, object> { { "allCap", new Dictionary<string, object> { { "want", want }, { "got", got }, { "codec", codec }, { "max", allMax }, { "why", why } } } });
+        } DateTime zcRetry = DateTime.MinValue;
         double zcNextMs;
         // after 1.0.3: a duplication that gives no first picture (a still sign-in screen): repaint, then GDI
         DateTime zcOpenedAt; bool zcNudged; int zcNoPic; string zcNoPicDesk = "";
@@ -76,6 +92,8 @@ namespace ActionTunnel.Desktop
         long snd; // Play Together, the host's choice: 0 automatic, -1 the whole PC, -2 none, else a window's program
         bool padsOnly; // Play Together: the room's controller helper (no viewer)
         long noOwnPicture; // a window Windows would not capture by itself
+        int winAway; // turns of the loop with the shared window not on screen
+        int winResizes; // "changed size" in a row with no picture in between
         bool padTold;
         string padNote;
         // 1.0.2: the PC's sound (Opus on the WebRTC audio track), when the viewer asks for it
@@ -159,7 +177,7 @@ namespace ActionTunnel.Desktop
             {
                 // 0.7.9: say why it ended, on the PC and to the viewer (it used to end in silence)
                 if (why != null) try { if (ws.State == WebSocketState.Open) await Note(new Dictionary<string, object> { { "error", "The PC stopped sharing: " + why } }); } catch { }
-                try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
+                try { if (ws.State == WebSocketState.Open) await Task.WhenAny(ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None), Task.Delay(2000)); } catch { }
                 Stop();
                 if (recv != null) try { await Task.WhenAny(recv, Task.Delay(1000)); } catch { }
                 try { ws.Dispose(); } catch { }
@@ -272,7 +290,13 @@ namespace ActionTunnel.Desktop
                         continue;
                     }
                     bounds = PickScreen();
-                    if (bounds.IsEmpty) { try { await Task.Delay(200, stop.Token); } catch { } force = true; continue; }
+                    if (bounds.IsEmpty)
+                    {
+                        // a window that is minimised or closed: say so, once
+                        if (window != 0 && ++winAway == 10) await Note(new Dictionary<string, object> { { "winGone", true } });
+                        try { await Task.Delay(200, stop.Token); } catch { } force = true; continue;
+                    }
+                    winAway = 0;
                     if (bounds != noted)
                     {
                         noted = bounds;
@@ -289,10 +313,10 @@ namespace ActionTunnel.Desktop
                         hevcAll = false; h264 = true; force = true;
                         await Note(new Dictionary<string, object> { { "video", "h265" }, { "encoder", zc?.EncoderName ?? "" } });
                     }
-                    else if (h264 && vcodec == "h265" && monitor < 0)
+                    else if (h264 && vcodec == "h265" && monitor < 0 && allOff)
                     {
                         hevcAll = true; h264 = false; force = true;
-                        await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", "H.265 cannot show all screens at once; sending pictures instead." } });
+                        await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", "H.265 cannot show all screens at once here (" + zcWhy + "); sending pictures instead." } });
                     }
                     if (await OwnStep(perfAt, encq, clock)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs = clock.Elapsed.TotalMilliseconds; continue; }
                     if (await FfStep(perfAt, encq)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs = clock.Elapsed.TotalMilliseconds; continue; }
@@ -311,6 +335,7 @@ namespace ActionTunnel.Desktop
                     var t0 = clock.Elapsed.TotalMilliseconds;
                     var bmp = await desk.Run(() => Grab(ref lastSum, ref lastSent));
                     capMs = capMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
+                    if (bmp != null) await AllNote(bounds, bmp.Width, h264 ? vcodec : "jpeg", vcodec == "h264" || vcodec == "h265" ? zcWhy : "");
                     // send what is encoded, oldest first; wait only when the queue is full
                     while (encq.Count > 0 && (encq.Peek().IsCompleted || encq.Count >= maxq))
                     {
@@ -578,6 +603,13 @@ namespace ActionTunnel.Desktop
             double k = Math.Min(1.0, (double)width / Math.Max(1, b.Width));
             int w = Math.Max(2, (int)(b.Width * k) & ~1), h = Math.Max(2, (int)(b.Height * k) & ~1);
             int effFps = zcEco ? Math.Min(fps, 30) : fps;
+            if (monitor < 0 && allMax > 0)
+            {
+                // H.264 stops at 4096 wide or high, H.265 at 8192
+                int cap = Math.Min(allMax, vcodec == "h265" ? 8192 : 4096);
+                double ka = Math.Min(Math.Min(1.0, (double)AllWant(b) / Math.Max(1, b.Width)), Math.Min((double)cap / Math.Max(1, b.Width), (double)cap / Math.Max(1, b.Height)));
+                w = Math.Max(2, (int)Math.Round(b.Width * ka) & ~1); h = Math.Max(2, (int)Math.Round(b.Height * ka) & ~1);
+            }
             // a window that only moved keeps its encoder; only the part taken from the screen changes
             var screenRect = window != 0 && monitor < Screen.AllScreens.Length ? Screen.AllScreens[monitor].Bounds : b;
             if (window != 0 && window != noOwnPicture)
@@ -594,7 +626,7 @@ namespace ActionTunnel.Desktop
                 var zm = z; await desk.Run(() => { zm.SetCrop(b); return 0; });
                 force = true;
             }
-            if (z != null && (reinit || z.Window != (window == noOwnPicture ? 0 : window) || z.Monitor != monitor || z.Bounds != screenRect || z.Crop.Size != b.Size || z.W != w || z.H != h || z.DrawCursor != drawCursor || z.Quality != quality || z.Fps != effFps || z.Failed))
+            if (z != null && (reinit || z.Window != (window == noOwnPicture ? 0 : window) || z.Monitor != monitor || z.Bounds != screenRect || z.Crop.Size != b.Size || z.W != w || z.H != h || z.DrawCursor != (drawCursor && z.Window == 0) || z.Quality != quality || z.Fps != effFps || z.Failed))
             {
                 if (z.Failed && z.Error != "the window changed size") { zcWhy = z.Error == "" ? "hardware encoder stopped" : z.Error; zcRetry = DateTime.UtcNow.AddSeconds(2); }
                 zc = null; reinit = false; var z0 = z; z = null;
@@ -603,13 +635,13 @@ namespace ActionTunnel.Desktop
             }
             if (z == null)
             {
-                if (monitor < 0 || DateTime.UtcNow < zcRetry) return false;
+                if ((monitor < 0 && allOff) || DateTime.UtcNow < zcRetry) return false;
                 while (encq.Count > 0) { var prev = await encq.Dequeue(); if (prev != null) await SendFrame(prev); }
                 // Release any software capture/encoder first so we don't hold duplicate DXGI handles
                 { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => { try { e0.Dispose(); } catch { } }); }
                 await desk.Run(() => { dx.Dispose(); return 0; });
                 double bpp = 0.02 + quality / 100.0 * 0.08;
-                int rate = (int)Math.Max(300_000, Math.Min(w > 2560 ? 18_000_000 : 12_000_000, w * h * (double)effFps * bpp));
+                int rate = (int)Math.Max(300_000, Math.Min(monitor < 0 && allMax > 0 ? 40_000_000 : w > 2560 ? 18_000_000 : 12_000_000, w * h * (double)effFps * bpp));
                 int fp = effFps, mon = monitor, qual = quality; bool dm = drawCursor;
                 string why = "";
                 ZeroCopyH264 nz = null;
@@ -623,15 +655,19 @@ namespace ActionTunnel.Desktop
                 if (nz == null)
                 {
                     zcWhy = why;
+                    // all screens at once failing (rotated, two graphics cards) leaves single screens alone
+                    if (monitor < 0) { if (allWorked) zcRetry = DateTime.UtcNow.AddSeconds(3); else allOff = true; return false; }
                     if (!zcWorked) zcOff = true; else zcRetry = DateTime.UtcNow.AddSeconds(3);
                     return false;
                 }
-                zcWorked = true; zcWhy = ""; reinit = false;
+                if (monitor < 0) allWorked = true; else zcWorked = true;
+                zcWhy = ""; reinit = false;
                 zc = z = nz;
                 capVia = "d3d11-mft";
                 videoTold = true;
                 zcOpenedAt = DateTime.UtcNow; zcNudged = false;
                 await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", nz.EncoderName } });
+                await AllNote(b, nz.W, vcodec, "");
             }
 
             bool needForce = force;
@@ -652,6 +688,8 @@ namespace ActionTunnel.Desktop
                 // open again at once: no turn of the screen's picture in between
                 zc = null; var zr = z;
                 await desk.Run(() => { try { zr.Dispose(); } catch { } return 0; });
+                // over and over without one picture: take its part of the screen instead
+                if (++winResizes >= 8) noOwnPicture = zr.Window;
                 force = true;
                 return true;
             }
@@ -663,6 +701,16 @@ namespace ActionTunnel.Desktop
                 await desk.Run(() => { try { z0.Dispose(); } catch { } return 0; });
                 force = true;
                 return false;
+            }
+            if (z.HasFrame) winResizes = 0;
+            // a window whose own capture opens but never draws: its part of the screen instead
+            if (!z.HasFrame && z.Window != 0 && (DateTime.UtcNow - zcOpenedAt).TotalMilliseconds > 2500)
+            {
+                noOwnPicture = z.Window;
+                zc = null; var zw = z;
+                await desk.Run(() => { try { zw.Dispose(); } catch { } return 0; });
+                force = true;
+                return true;
             }
             if (got > 0) { force = false; zcTail = z.Fresh ? 4 : Math.Max(0, zcTail - 1); }
             if (!z.HasFrame)
@@ -921,7 +969,8 @@ namespace ActionTunnel.Desktop
                     held = D(m, "on") != 0;
                     if (!held) { force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; if (window != 0 && !play) PlaySources.Raise(window); }
                     break;
-                case "mon": monitor = (int)D(m, "i"); force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
+                case "allwide": allMax = Math.Max(0, Math.Min(8192, (int)D(m, "max"))); allTold = ""; force = true; break;
+                case "mon": monitor = (int)D(m, "i"); allOff = false; allTold = ""; force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
                 // 0.7.6: a fresh key frame (the viewer lost packets), relative mouse moves (games
                 // with the pointer locked), and game controllers
                 case "kf": enc264?.KeyFrame(); ffc?.KeyFrame(); zc?.KeyFrame(); pipe?.KeyFrame(); force = true; break;

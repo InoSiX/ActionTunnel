@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 
 namespace ActionTunnel.Desktop
 {
@@ -18,6 +19,20 @@ namespace ActionTunnel.Desktop
             static readonly Dictionary<Rectangle, SharedDup> all = new Dictionary<Rectangle, SharedDup>();
             /// <summary>Longest one viewer waits for a new picture while others share the screen.</summary>
             const int SharedWaitMs = 4;
+
+            /// <summary>One device per graphics card, so the screens' pictures can be put together.</summary>
+            sealed class Gpu { public IntPtr Device, Context; public int Users; }
+            static readonly Dictionary<long, Gpu> gpus = new Dictionary<long, Gpu>(); // guarded by "all"
+            Gpu gpu;
+
+            // "All screens": the screens' own duplications, drawn into one picture on the card
+            SharedDup[] parts;
+            long[] partSeen;
+            bool[] partDrawn;
+            bool dirty;
+            readonly System.Diagnostics.Stopwatch age = System.Diagnostics.Stopwatch.StartNew();
+            [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void D_CopyAt(IntPtr self, IntPtr dst, int dstSub, int x, int y, int z, IntPtr src, int srcSub, IntPtr box);
+            [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int D_Removed(IntPtr self);
 
             readonly object sync = new object();
             readonly Rectangle screen;
@@ -52,7 +67,12 @@ namespace ActionTunnel.Desktop
                 {
                     if (all.TryGetValue(screen, out var have) && !have.dead) { have.users++; return have; }
                     var s = new SharedDup(screen);
-                    try { s.Init(true); }
+                    try
+                    {
+                        // more than one screen and this is not one of them: all of them together
+                        if (Screen.AllScreens.Length > 1 && screen == SystemInformation.VirtualScreen) s.InitAll();
+                        else s.Init(true);
+                    }
                     catch { s.Free(); throw; }
                     s.users = 1;
                     all[screen] = s;
@@ -81,6 +101,7 @@ namespace ActionTunnel.Desktop
                 {
                     if (dead) return -1;
                     if (serial != seen) { seen = serial; return 1; }
+                    if (parts != null) return NextAll(ref seen, waitMs);
                     if (users > 1) waitMs = Math.Min(waitMs, SharedWaitMs);
                     int hr = Fn<D_Acq>(dupl, 8)(dupl, Math.Max(0, waitMs), info, out var res); // AcquireNextFrame
                     if (hr == WAIT_TIMEOUT) return 0;
@@ -112,6 +133,59 @@ namespace ActionTunnel.Desktop
                 }
             }
 
+            int NextAll(ref long seen, int waitMs)
+            {
+                if (users > 1) waitMs = Math.Min(waitMs, SharedWaitMs);
+                var t = System.Diagnostics.Stopwatch.StartNew();
+                while (true)
+                {
+                    bool complete = true;
+                    for (int i = 0; i < parts.Length; i++)
+                    {
+                        var p = parts[i];
+                        int got = p.Next(ref partSeen[i], 0);
+                        if (got < 0) return Lost(p.Error);
+                        if (got > 0)
+                        {
+                            Fn<D_CopyAt>(Context, 46)(Context, latest, 0, p.screen.X - screen.X, p.screen.Y - screen.Y, 0, p.latest, 0, IntPtr.Zero); // CopySubresourceRegion
+                            partDrawn[i] = dirty = true;
+                        }
+                        complete &= partDrawn[i];
+                    }
+                    // the first picture waits (a second at most) until every screen is in it
+                    if (dirty && (complete || age.ElapsedMilliseconds > 1000))
+                    {
+                        dirty = false;
+                        seen = ++serial;
+                        return 1;
+                    }
+                    if (t.ElapsedMilliseconds >= waitMs) return 0;
+                    System.Threading.Thread.Sleep(1);
+                }
+            }
+
+            void InitAll()
+            {
+                var screens = Screen.AllScreens;
+                parts = new SharedDup[screens.Length];
+                partSeen = new long[screens.Length];
+                partDrawn = new bool[screens.Length];
+                for (int i = 0; i < screens.Length; i++)
+                {
+                    parts[i] = Open(screens[i].Bounds, true);
+                    if (parts[i].AdapterLuid != parts[0].AdapterLuid) throw new InvalidOperationException("the screens are on different graphics cards");
+                }
+                Device = parts[0].Device; Context = parts[0].Context; AdapterLuid = parts[0].AdapterLuid;
+                Marshal.AddRef(Device); Marshal.AddRef(Context);
+                var d = Marshal.AllocHGlobal(44);
+                try
+                {
+                    FillTexDesc(d, screen.Width, screen.Height, 87, 0, 0x28, 0, 0);
+                    Check(Fn<D_Tex>(Device, 5)(Device, d, IntPtr.Zero, out latest), "CreateTexture2D(all screens)");
+                }
+                finally { Marshal.FreeHGlobal(d); }
+            }
+
             // the duplication goes at once, so whoever reopens first can make a new one (the
             // device stays until the last viewer of the lost one has let go)
             int Lost(string why)
@@ -131,6 +205,16 @@ namespace ActionTunnel.Desktop
                     Rel(ref latest);
                     Rel(ref Context);
                     Rel(ref Device);
+                    lock (all)
+                    {
+                        if (parts != null) { foreach (var p in parts) p?.Release(); parts = null; }
+                        if (gpu != null && --gpu.Users == 0)
+                        {
+                            Rel(ref gpu.Context); Rel(ref gpu.Device);
+                            if (gpus.TryGetValue(AdapterLuid, out var cur) && cur == gpu) gpus.Remove(AdapterLuid);
+                        }
+                        gpu = null;
+                    }
                     FreeBuf(ref info);
                     FreeBuf(ref desc);
                 }
@@ -167,8 +251,18 @@ namespace ActionTunnel.Desktop
                                     if (Fn<D_Buf>(adapter, 8)(adapter, adapDesc) >= 0) // IDXGIAdapter::GetDesc
                                         AdapterLuid = Marshal.ReadInt64(adapDesc, 296);
 
+                                    int hr;
+                                    // a screen's device is the card's one; a window's viewer has its own
+                                    if (duplicate && gpus.TryGetValue(AdapterLuid, out var g) && Fn<D_Removed>(g.Device, 39)(g.Device) >= 0)
+                                    {
+                                        gpu = g; g.Users++;
+                                        Device = g.Device; Context = g.Context;
+                                        Marshal.AddRef(Device); Marshal.AddRef(Context);
+                                    }
+                                    else
+                                    {
                                     // D3D11_CREATE_DEVICE_BGRA_SUPPORT (0x20) | D3D11_CREATE_DEVICE_VIDEO_SUPPORT (0x800)
-                                    int hr = D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0x820, IntPtr.Zero, 0, 7, out Device, out _, out Context);
+                                    hr = D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0x820, IntPtr.Zero, 0, 7, out Device, out _, out Context);
                                     if (hr < 0) hr = D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out Device, out _, out Context);
                                     Check(hr, "D3D11CreateDevice");
 
@@ -178,6 +272,13 @@ namespace ActionTunnel.Desktop
                                     {
                                         try { Fn<D_SetBool>(mt, 5)(mt, 1); } // SetMultithreadProtected(TRUE)
                                         finally { Marshal.Release(mt); }
+                                    }
+
+                                    if (duplicate)
+                                    {
+                                        gpu = gpus[AdapterLuid] = new Gpu { Device = Device, Context = Context, Users = 1 };
+                                        Marshal.AddRef(Device); Marshal.AddRef(Context);
+                                    }
                                     }
 
                                     if (!duplicate) return;
