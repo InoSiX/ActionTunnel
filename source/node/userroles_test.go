@@ -77,43 +77,36 @@ func TestPCBackupFolders(t *testing.T) {
 		d, _ := json.Marshal(v)
 		a.db.Recs[rkey(kind, id)] = &Record{Kind: kind, ID: id, Data: d}
 	}
-	member := func(name string) *UserRec {
+	member := func(name string, backups ...string) *UserRec {
 		p, _ := cleanPerms(nil, "member", true, true, nil)
-		return &UserRec{Name: name, Status: "active", Role: "member", Perms: p}
+		u := &UserRec{Name: name, Status: "active", Role: "member", Perms: p, PCBackups: backups}
+		put("user", name, u)
+		return u
 	}
-	ann, bob := member("Ann"), member("bob")
-	p, _ := cleanPerms(nil, "admin", true, true, nil)
-	adm := &UserRec{Name: "adm", Status: "active", Role: "admin", Perms: p}
-	put("settings", "site", SiteSettings{PCBackupDir: "n/A/Media/Safe/" + pcBackupDirName})
+	// no saved job: the folder stays private after the job is deleted
+	ann, bob := member("ann", "n/A/Media/Saves/ROG"), member("bob")
 	loc := func(s string) Loc { l, _ := parseLoc(s); return l }
-	base := "n/A/Media/Safe/" + pcBackupDirName
 	for _, c := range []struct {
 		u            *UserRec
 		path         string
 		covers, want bool
 	}{
-		{ann, base + "/Ann/PC", false, false},
-		{bob, base + "/Ann/PC", false, true},
-		{bob, base + "/ann", false, true},
-		{bob, "s/x1/" + pcBackupDirName + "/Ann", false, true}, // no job or setting needed
-		{bob, base + "/bob/PC", true, false},
-		{bob, base, false, false},        // may be looked in
-		{bob, base, true, true},          // but not taken whole
-		{bob, "n/A/Media/Safe", true, true}, // nor the folder above the default one
-		{bob, "n/A/Media/Safe", false, false},
-		{bob, "n/A/Media/Other", true, false},
-		{adm, base + "/Ann", true, false},
+		{ann, "n/A/Media/Saves/ROG/x", false, false},
+		{bob, "n/A/Media/Saves/rog/x", false, true},
+		{bob, "n/A/Media/Saves", false, false},
+		{bob, "n/A/Media/Saves", true, true},
+		{bob, "n/A/Media/Saves/Other", true, false},
 	} {
 		if got := a.othersBackupLocked(c.u, loc(c.path), c.covers); got != c.want {
 			t.Errorf("%s %s covers=%v: %v", c.u.Name, c.path, c.covers, got)
 		}
 	}
-	ents := []Entry{{Name: "Ann", Dir: true}, {Name: "bob", Dir: true}, {Name: "readme.txt"}}
-	got := a.hideOthersBackups(&Ctx{Name: "bob", U: bob}, loc(base), ents)
-	if len(got) != 2 || got[0].Name != "bob" || len(ents) != 3 || ents[0].Name != "Ann" {
+	ents := []Entry{{Name: "ROG", Dir: true}, {Name: "Other", Dir: true}}
+	got := a.hideOthersBackups(&Ctx{Name: "bob", U: bob}, loc("n/A/Media/Saves"), ents)
+	if len(got) != 1 || got[0].Name != "Other" || ents[0].Name != "ROG" {
 		t.Errorf("listing: %+v", got)
 	}
-	if !a.hiddenBackupsLocked(bob)("A", "Media/Safe/"+pcBackupDirName+"/Ann/x.txt") {
+	if !a.hiddenBackupsLocked(bob)("A", "Media/Saves/ROG/x.txt") {
 		t.Error("search showed another account's backup")
 	}
 }

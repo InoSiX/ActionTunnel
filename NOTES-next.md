@@ -16,9 +16,9 @@
 ## Cluster Masters update together
 - Updating the Primary or the Secondary Cluster Master updates both, one after the other, however the first was updated and even with automatic updates off. This starts with the first update after both run this version.
 
-## PC backups: one default place, private per account
-- New PC backups go into **Action Tunnel PC Backups / your name / PC name**. Only that account, admins and the Master can see what is in it.
-- **Backups › Windows PCs** shows the default location, and admins can change it. Until one is set, the first backup an admin makes sets it.
+## PC backups: a default save folder
+- A new PC backup goes into **save folder / PC name**. Only the account that set it up, admins and the Master can see it, also after the backup job is deleted.
+- **Backups › Windows PCs** shows the default save folder, and admins can change it. Until one is set, the first backup an admin makes sets it.
 - Backups you set up before stay where they are and keep running there.
 - The folder picker is grouped into Drives, Folders, Whole user profiles and Already published, with an icon beside each.
 

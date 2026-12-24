@@ -492,7 +492,7 @@ func (a *App) hSiteSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				fail(w, 400, "bad backup location")
 				return
 			}
-			if l, err := parseLoc(d); d != "" && (err != nil || !strings.HasSuffix(strings.ToLower("/"+l.String()), "/"+strings.ToLower(pcBackupDirName))) {
+			if l, err := parseLoc(d); d != "" && (err != nil || (l.Kind == "n" && l.Folder == "")) {
 				fail(w, 400, "bad backup location")
 				return
 			}

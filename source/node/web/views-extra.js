@@ -433,7 +433,7 @@ VIEWS.backups=V=>{const pcs=S.site.nodes.some(n=>n.os==="windows"&&can("devices.
  if(t==="phones"){V.innerHTML=head("Backups","What your phones backed up: contacts, messages, call log, apps, photos, videos, music and documents.")+tl+'<div id="pbv"></div>';phoneBkView($("#pbv"));return}
  if(t==="sync"){V.innerHTML=head("Backups","Folders on different devices kept the same, both ways. The newest change wins.",canAny("files.transfer")?`<button class="btn pri" data-act="fsyncAdd">${svg("plus",16)}Sync folders</button>`:"")+tl+'<div id="fsl" class="col" style="gap:12px"><p class="empty">Loading…</p></div>';return fsyncView($("#fsl"))}
  if(t==="websites"){V.innerHTML=head("Backups","Websites saved so they open and work without the internet.",canAny("files.transfer")?`<button class="btn pri" data-act="webAdd">${svg("plus",16)}Add a website</button>`:"")+tl+'<div id="wcview"></div><div id="wvl" class="col" style="gap:16px"></div>';return websitesView($("#wvl"))}
- V.innerHTML=head("Backups","Back up Windows PCs to another device, a cloud account or remote storage, on a schedule.",`<button class="btn pri" data-act="backupNew">${svg("plus",16)}Back up a Windows PC</button>`)+tl+`<section class="card"><div class="row between nowrap" style="gap:10px"><div class="col grow" style="gap:2px;min-width:0"><b>${svg("folder",16)} Default backup location</b><p class="small muted" style="overflow-wrap:anywhere">${S.site.pcBackupDir?esc(locLabel(S.site.pcBackupDir)):"Not set yet"} · each account has a private folder in it</p></div>${pcbSeesAll()?`<button class="btn sm" data-act="backupPlace">${svg("edit",14)}Change</button>`:""}</div></section><section class="card" id="jl"><p class="empty">Loading…</p></section>`;drawBackups()};
+ V.innerHTML=head("Backups","Back up Windows PCs to another device, a cloud account or remote storage, on a schedule.",`<button class="btn pri" data-act="backupNew">${svg("plus",16)}Back up a Windows PC</button>`)+tl+`<section class="card"><div class="row between nowrap" style="gap:10px"><div class="col grow" style="gap:2px;min-width:0"><b>${svg("folder",16)} Default save folder</b><p class="small muted" style="overflow-wrap:anywhere">${S.site.pcBackupDir?esc(locLabel(S.site.pcBackupDir)):"Not set yet"} · each PC gets a folder of its name in it</p></div>${pcbSeesAll()?`<button class="btn sm" data-act="backupPlace">${svg("edit",14)}Change</button>`:""}</div></section><section class="card" id="jl"><p class="empty">Loading…</p></section>`;drawBackups()};
 
 // ---------- Folder sync (0.7.5) ----------
 // Two or more folders on different devices (or storages) kept the same, both ways. The newest
@@ -469,21 +469,19 @@ ACT.fsyncAdd=async a=>{const x=a?(S.fsyncs||[]).find(y=>y.id===a):null;if(!F.roo
    if(L.length<2)throw new Error("Choose at least two folders");
    await api("/api/foldersync","POST",{id:x?x.id:"",name:v.name,locs:L,every:+v.every||15,deletes:!!v.deletes,flat:!v.subfolders});toast(x?"Saved":"Syncing started")}});
  if(S.view==="backups")route()};
-// Each account's PC backups go into a folder of its own inside "Action Tunnel PC Backups"
-// (userroles.go keeps the others out of it), by default in the location an admin picked.
-const PCB_DIR="Action Tunnel PC Backups";
-const pcbBase=place=>{const p=place.replace(/\/+$/,"");return p.toLowerCase().endsWith("/"+PCB_DIR.toLowerCase())?p:p+"/"+PCB_DIR};
-const atUserDir=n=>String(n||"").replace(/[\x00-\x1f\\/:*?"<>|]/g,"_").replace(/[. ]+$/,"")||"_";
+// A PC backup goes into <save folder>/<PC name>, private to the account that set it up
+// (userroles.go); an admin picks the default save folder.
+const pcbFolder=n=>String(n||"").replace(/[\x00-\x1f\\/:*?"<>|]/g,"_").replace(/[. ]+$/,"")||"_";
 const pcbSeesAll=()=>!!S.me.master||can("backups.all","*");
 // the places a backup may go to, the Cluster Master's (storage role) shared folders first
 function pcbPlaces(roots){const main=roleId("storage"),o=[];[...roots.nodes].sort((a,b)=>(b.id===main)-(a.id===main)).forEach(n=>n.folders.filter(f=>!/^Backup · /.test(f)).forEach(f=>o.push([`n/${n.id}/${f}`,`Device · ${n.name} / ${f}`])));
  roots.storage.filter(s=>s.rw).forEach(s=>o.push([`s/${s.id}`,(s.type==="cloud"?"Cloud · ":"Remote storage · ")+s.name+(s.type==="cloud"?"":" ("+s.type.toUpperCase()+")")]));return o}
 ACT.backupPlace=async()=>{const roots=await api("/api/fs/roots");F.roots=roots;const places=pcbPlaces(roots);
  if(!places.length){toast("Publish a folder on the target (Settings › Shared folders) or add storage first",7000);return}
- const cur=S.site.pcBackupDir||"",parent=cur.slice(0,-(PCB_DIR.length+1)),at=places.find(p=>parent===p[0]||parent.startsWith(p[0]+"/"));
- await dialog({title:"Default backup location",ok:"Save",body:`<p class="small">New PC backups go here, into a folder named <b>${esc(PCB_DIR)}</b> with a private folder for each account. Only that account and admins can see what is in it. Backups you already have stay where they are.</p>`,
-  fields:[{key:"place",label:"Device and shared folder, or storage",type:"select",value:at?at[0]:places[0][0],options:places},{key:"sub",label:"Subfolder in it (optional)",browse:{base:"f_place"},value:at?parent.slice(at[0].length+1):""}],
-  onOk:async v=>{const sub=(v.sub||"").trim().replace(/^\/+|\/+$/g,"");await api("/api/site/settings","POST",{pcBackupDir:pcbBase(v.place+(sub?"/"+sub:""))});await refreshSite();toast("Saved")}});
+ const cur=S.site.pcBackupDir||"",at=places.find(p=>cur===p[0]||cur.startsWith(p[0]+"/"));
+ await dialog({title:"Default save folder",ok:"Save",body:`<p class="small">New PC backups go into a folder here named after the PC. Only the account that set the backup up and admins can see it. Backups you already have stay where they are.</p>`,
+  fields:[{key:"place",label:"Device and shared folder, or storage",type:"select",value:at?at[0]:places[0][0],options:places},{key:"sub",label:"Subfolder in it (optional)",browse:{base:"f_place"},value:at?cur.slice(at[0].length+1):""}],
+  onOk:async v=>{const sub=(v.sub||"").trim().replace(/^\/+|\/+$/g,"");await api("/api/site/settings","POST",{pcBackupDir:v.place.replace(/\/+$/,"")+(sub?"/"+sub:"")});await refreshSite();toast("Saved")}});
  if(S.view==="backups")route()};
 // 0.11: what a backup source is, for its group and icon (the labels come from hBackupPaths)
 const PCB_GLYPH={download:'<path d="M12 9.5v6M9.5 13l2.5 2.5 2.5-2.5"/>',music:'<path d="M10.5 15.5V10l4.5-1v5.5"/><circle cx="9.2" cy="15.5" r="1.3"/><circle cx="13.7" cy="14.5" r="1.3"/>',
@@ -500,10 +498,10 @@ function pcbGroups(paths){const g={drive:[],user:[],folder:[]};
  return [["Drives",g.drive],["Folders",g.folder],["Whole user profiles",g.user],["Already published",pub]].filter(x=>x[1].length).map(x=>`<h4 class="lbl">${x[0]}</h4><div class="chkgrid">${x[1].join("")}</div>`).join("")}
 ACT.backupNew=async()=>{const pcs=S.site.nodes.filter(n=>can("devices.config",n.id)&&n.os==="windows");
  if(!pcs.length){toast("No PC you may configure");return}
- await refreshSite();const roots=await api("/api/fs/roots"),places=pcbPlaces(roots),def=S.site.pcBackupDir||"",me=atUserDir(S.me.user);
- const dsts=(def?[[def,"Default · "+locLabel(def)]]:[]).concat(places.map(p=>[pcbBase(p[0]),p[1]]).filter(p=>p[0]!==def));F.roots=roots;
+ await refreshSite();const roots=await api("/api/fs/roots"),places=pcbPlaces(roots),def=S.site.pcBackupDir||"";
+ const dsts=(def?[[def,"Default · "+locLabel(def)]]:[]).concat(places.filter(p=>p[0]!==def));F.roots=roots;
  if(!dsts.length){toast("Publish a folder on the target (Settings › Shared folders) or add storage first",7000);return}
- const first=await dialog({title:"Back up a PC",body:`<p class="small">Choose the PC and where its backup goes. Next, choose its folders.</p><p class="small muted">It goes into your own folder, <b>${esc(PCB_DIR)} / ${esc(me)}</b>. Only you and admins can see it.</p>`,fields:[{key:"pc",label:"PC to back up",type:"select",value:pcs[0].id,options:pcs.map(n=>[n.id,n.name+(n.online?"":" (asleep)")])},{key:"dst",label:"Back up to",type:"select",value:dsts[0][0],options:dsts}],ok:"Next"});
+ const first=await dialog({title:"Back up a PC",body:`<p class="small">Choose the PC and where its backup goes. Next, choose its folders.</p><p class="small muted">The files go into a folder named after the PC. Only you and admins can see it.</p>`,fields:[{key:"pc",label:"PC to back up",type:"select",value:pcs[0].id,options:pcs.map(n=>[n.id,n.name+(n.online?"":" (asleep)")])},{key:"dst",label:"Back up to",type:"select",value:dsts[0][0],options:dsts}],ok:"Next"});
  if(!first)return;const pc=nodeById(first.pc);let paths;try{paths=await api("/api/pcbackup/paths","GET",undefined,first.pc)}catch(e){toast(pc.name+": "+e.message,7000);return}
  await dialog({title:"Back up "+pc.name,wide:true,body:`<p class="small">Folders to back up. Each becomes a published folder on ${esc(pc.name)} named <i>Backup · …</i>, readable only by accounts that may use it.</p>
   ${pcbGroups(paths)}`,
@@ -512,7 +510,7 @@ ACT.backupNew=async()=>{const pcs=S.site.nodes.filter(n=>can("devices.config",n.
   ok:"Create the backup",onOk:async(v,d)=>{const pick=[...d.querySelectorAll("[data-bp]")].filter(x=>x.checked),pub=[...d.querySelectorAll("[data-bf]")].filter(x=>x.checked).map(x=>x.dataset.bf);
    if(!pick.length&&!pub.length)throw new Error("Choose at least one folder");
    const names=[...pub];for(const x of pick){const nm=("Backup · "+x.dataset.bl.replace(/ › /g," ")).slice(0,40).replace(/[\/\\:]/g,"-");if(!names.includes(nm)){try{await api("/api/folders","POST",{name:nm,path:x.dataset.bp},first.pc)}catch(e){if(!/already published/.test(e.message))throw e}names.push(nm)}}
-   await refreshSite();const dst=first.dst+"/"+me+"/"+atUserDir(pc.name);
+   await refreshSite();const dst=first.dst.replace(/\/+$/,"")+"/"+pcbFolder(pc.name);
    if(!def&&pcbSeesAll())try{await api("/api/site/settings","POST",{pcBackupDir:first.dst});await refreshSite()}catch(e){}
    const job=await api("/api/savedjobs","POST",{name:"Backup: "+pc.name,src:names.map(n=>`n/${pc.id}/${n}`),dst:dst,mode:v.mode,conflict:"newer",verify:true,wake:true,sleepAfter:v.sleep});
    if(v.when!=="manual"){const [hh,mm]=(v.time||"02:30").split(":");await api("/api/schedules","POST",{name:"Backup: "+pc.name,enabled:true,exec:pc.id,when:{type:v.when==="weekly"?"weekly":"daily",time:`${hh}:${mm}`,days:v.when==="weekly"?[0]:[]},steps:[{type:"wake",node:pc.id},{type:"wait",node:pc.id,timeout:300},{type:"job",savedJob:job.id},{type:"waitjobs"}].concat(v.sleep?[{type:"power",node:pc.id,action:"sleep"}]:[])})}

@@ -139,37 +139,14 @@ func (u *UserRec) readOnlyFolder(node, folder string) bool {
 
 // ---------- whose backup is where ----------
 
-// An empty owner is the default PC backup location: nobody's own, but copying, moving or
-// deleting it (or a folder above it) takes everyone's backups along.
 type backupRoot struct{ owner, loc string }
 
-// pcBackupDirName is the folder PC backups go into. Each folder directly inside one belongs
-// to the account of that name, wherever the location is and whether or not its job still
-// exists, so changing the default location or deleting a job never opens old backups.
-const pcBackupDirName = "Action Tunnel PC Backups"
-
-// backupUserDir is the account's folder inside a PC backup location (the web UI's atUserDir).
-func backupUserDir(name string) string {
+// pcBackupFolder is a PC's name as its backup folder (the web UI's pcbFolder).
+func pcBackupFolder(name string) string {
 	if s := strings.TrimRight(safeName(name), ". "); s != "" {
-		return strings.ToLower(s)
+		return s
 	}
 	return "_"
-}
-
-// privateBackup: whose folder the lower-case location s is in, the location it belongs to,
-// and whether s is inside a PC backup location at all.
-func privateBackup(s string) (owner, base string, ok bool) {
-	p := strings.Split(s, "/")
-	for i := 2; i < len(p); i++ { // after "n/<device>" or "s/<storage>"
-		if p[i] == strings.ToLower(pcBackupDirName) {
-			base = strings.Join(p[:i+1], "/")
-			if i+1 < len(p) {
-				owner = p[i+1]
-			}
-			return owner, base, true
-		}
-	}
-	return "", "", false
 }
 
 // backupRootsLocked: the folders that hold somebody's phone or PC backup. Caller holds a.mu.
@@ -177,7 +154,7 @@ func privateBackup(s string) (owner, base string, ok bool) {
 // never changed in place; a new version is a new pointer).
 func (a *App) backupRootsLocked() []backupRoot {
 	out := []backupRoot{}
-	for _, kind := range []string{"user", "savedjob", "settings"} {
+	for _, kind := range []string{"user", "savedjob"} {
 		for _, rr := range a.recList(kind) {
 			if v, ok := rootsCache.Load(kind + "/" + rr.ID); ok && v.(cachedRoots).rec == rr {
 				out = append(out, v.(cachedRoots).roots...)
@@ -211,21 +188,12 @@ func recBackupRoots(rr *Record) []backupRoot {
 			for _, b := range u.PhoneBackups {
 				add(rr.ID, b.Dst)
 			}
-		}
-	case "settings":
-		if rr.ID == "site" {
-			if st := decode[SiteSettings](rr); st != nil && st.PCBackupDir != "" {
-				add("", st.PCBackupDir)
+			for _, d := range u.PCBackups {
+				add(rr.ID, d)
 			}
 		}
 	case "savedjob":
 		if j := decode[SavedJobRec](rr); j != nil && strings.HasPrefix(j.Name, "Backup: ") {
-			// the owner's folder in a PC backup location, so the folders above it are covered
-			if l, err := parseLoc(j.Dst); err == nil {
-				if o, base, ok := privateBackup(strings.ToLower(l.String())); ok && o == backupUserDir(j.Owner) {
-					add(j.Owner, base+"/"+o)
-				}
-			}
 			for _, s := range j.Src {
 				add(j.Owner, s)
 				if l, err := parseLoc(s); err == nil {
@@ -271,17 +239,8 @@ func (a *App) othersBackupLocked(u *UserRec, l Loc, covers bool) bool {
 
 func othersBackup(roots []backupRoot, user, loc string, covers bool) bool {
 	me, s, hit := strings.ToLower(user), strings.ToLower(strings.TrimRight(loc, "/")), false
-	if o, _, ok := privateBackup(s); ok {
-		if o == "" { // the location itself: open to look in, not to take whole
-			if covers {
-				return true
-			}
-		} else {
-			return o != backupUserDir(user)
-		}
-	}
 	for _, b := range roots {
-		in := b.owner != "" && locUnder(s, b.loc)
+		in := locUnder(s, b.loc)
 		if in && b.owner == me {
 			return false
 		}
@@ -329,4 +288,40 @@ func ownWebsite(c *Ctx, x *WebsiteRec) bool {
 		return c.U.legacyRole()
 	}
 	return strings.EqualFold(x.Owner, c.Name)
+}
+
+// claimPCBackup keeps a PC backup's folder (<save folder>/<PC name>) to its account. It is
+// written on the account, so the folder stays private after the job is deleted. A job whose
+// destination is not named after one of its source PCs (made before this) claims nothing.
+// Caller holds a.mu.
+func (a *App) claimPCBackup(c *Ctx, j JobSpec) error {
+	dst, err := parseLoc(j.Dst)
+	if err != nil || !strings.HasPrefix(j.Name, "Backup: ") || dst.Path == "" {
+		return nil
+	}
+	named := false
+	for _, s := range j.Src {
+		if l, err := parseLoc(s); err == nil && l.Kind == "n" {
+			if n := decode[NodeRec](a.recGet("node", l.ID)); n != nil && strings.EqualFold(pcBackupFolder(n.Name), dst.Base()) {
+				named = true
+			}
+		}
+	}
+	if !named {
+		return nil
+	}
+	// also for admins: two accounts in one folder would see each other's files
+	if othersBackup(a.backupRootsLocked(), c.Name, dst.String(), true) {
+		return errors.New("another account already backs up into that folder; choose another save folder")
+	}
+	u := a.userRec(c.Name)
+	if u == nil {
+		return errors.New("user not found")
+	}
+	for _, d := range u.PCBackups {
+		if strings.EqualFold(d, dst.String()) {
+			return nil
+		}
+	}
+	return a.selfUpdate(c, func(u *UserRec) { u.PCBackups = append(u.PCBackups, dst.String()) })
 }
