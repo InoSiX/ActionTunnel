@@ -1139,6 +1139,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/cloud/login", node("", a.hCloudLoginStatus))
 	m.HandleFunc("POST /api/cloud/login/answer", node("", a.hCloudLoginAnswer))
 	m.HandleFunc("GET /api/storage/about", site("", a.hStorageAbout))
+	m.HandleFunc("GET /api/pcbackup/folders", site("", a.hPCBackupFolders))
 	m.HandleFunc("GET /api/pcbackup/paths", node("devices.config", a.hBackupPaths))
 	m.HandleFunc("GET /api/deploy", site("", a.hDeploy))
 	m.HandleFunc("GET /api/deploy/link", site("", a.hDeployLink))

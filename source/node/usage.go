@@ -210,10 +210,10 @@ func (a *App) hFsUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 			if res, ok := a.ix.usageOf(l.ID, p); ok {
 				res.Path, res.Stored, res.At, res.IndexAt = "/"+cleanRel(l.Path), true, m.At, m.At
-				writeJSON(w, 200, res)
+				writeJSON(w, 200, a.visibleUsage(c, l, *res))
 				return
 			}
-			writeJSON(w, 200, ixUsage(m.At, l.Folder, l.Path, func(prefix string, fn func(IndexEntry) bool) { a.ix.scan(l.ID, prefix, fn) }))
+			writeJSON(w, 200, a.visibleUsage(c, l, *ixUsage(m.At, l.Folder, l.Path, func(prefix string, fn func(IndexEntry) bool) { a.ix.scan(l.ID, prefix, fn) })))
 			return
 		}
 	}
@@ -229,7 +229,7 @@ func (a *App) hFsUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 					res.VolTotal, res.VolFree = t, fr
 				}
 			}
-			writeJSON(w, 200, res)
+			writeJSON(w, 200, a.visibleUsage(c, l, *res))
 			return
 		}
 	}
@@ -268,7 +268,7 @@ func (a *App) hFsUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		out.Why = live.why(l.Folder)
 	}
 	out.Path = "/" + base // never the device's own path to someone who only sees the folder
-	writeJSON(w, 200, out)
+	writeJSON(w, 200, a.visibleUsage(c, l, out))
 }
 
 func (a *App) hDiskUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {

@@ -91,3 +91,8 @@
 
 ## Turning the displays off
 - On Windows, the displays-off command is now sent once instead of to every open window, which could keep one monitor flickering on and off.
+
+## PC backup files
+- **Backups › Windows PCs** has a **Backup files** pane to browse and download your PC backups. Admins and the Master see everyone's.
+- The **Files** tab and file search no longer show PC backup folders, or the **Backup · …** folders a PC publishes for its backup. On Android this needs the updated app.
+- Searching, disk usage and File Drop no longer reach into someone else's backup.
