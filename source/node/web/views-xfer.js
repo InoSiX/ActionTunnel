@@ -95,7 +95,7 @@ function xfFolderChooser(host,roots,loc,onChange){
  const top=l=>l.startsWith("s/")?2:3;
  const name=l=>{const p=l.split("/");if(p[0]==="s"){const x=stores.find(v=>v.id===p[1]);return [x?x.name:p[1]].concat(p.slice(2))}return [nodeName(p[1])].concat(p.slice(2))};
  let ents=[],hist=[],fwd=[],filter="",loading=false,err="",missing=false,gen=0;
- host.innerHTML=`<div class="xw wtpick-xw" style="--z:56px;height:min(50vh,460px);min-height:260px;margin-top:8px">
+ host.innerHTML=`<div class="xw wtpick-xw" style="--z:56px">
   <div class="xtop">
    <button type="button" class="xb" data-fc="back" title="Back" aria-label="Back">${svg("back",16)}</button><button type="button" class="xb" data-fc="fwd" title="Forward" aria-label="Forward">${svg("fwd",16)}</button><button type="button" class="xb" data-fc="up" title="Up" aria-label="Up">${svg("upw",16)}</button>
    <label class="xsearch">${svg("search",14)}<input type="search" data-fcq placeholder="Filter this folder…" aria-label="Filter folder"></label>
@@ -136,6 +136,17 @@ function xfFolderChooser(host,roots,loc,onChange){
  q.addEventListener("input",()=>{filter=q.value;draw()});
  load();
  return {value}}
+// the chooser in a window of its own, over the dialog that asked: the chosen folder, or null
+function xfFolderDialog(roots,loc){return new Promise(res=>{
+ const d=document.createElement("dialog");d.className="wtpick-dlg";
+ d.innerHTML=`<div class="dh"><h3>Choose a folder</h3><button type="button" class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div><div class="db"></div><div class="df"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" data-ok disabled>Use this folder</button></div>`;
+ document.body.appendChild(d);
+ const ok=d.querySelector("[data-ok]"),done=v=>{d.close();d.remove();res(v)};
+ const c=xfFolderChooser(d.querySelector(".db"),roots,loc,v=>ok.disabled=!v);
+ d.querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>done(null));ok.onclick=()=>done(c.value()||null);
+ d.addEventListener("cancel",e=>{e.preventDefault();done(null)});d.showModal()})}
+// a folder as a person reads it: the device or storage, then the folders
+function xfLocText(roots,loc){const p=(loc||"").split("/");if(p[0]==="s"){const x=(roots.storage||[]).find(v=>v.id===p[1]);return [x?x.name:p[1]].concat(p.slice(2)).join(" › ")}return loc?[nodeName(p[1])].concat(p.slice(2)).join(" › "):""}
 
 // after 1.0.1: one folder in a single-pane window of the explorer ("#/pop/folder"), e.g. a File
 // Drop job's files. The folder to show goes through local storage (a pop route can't carry a
