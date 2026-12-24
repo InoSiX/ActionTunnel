@@ -37,3 +37,4 @@
 
 ## All screens
 - **All** in the remote screen now captures and encodes on the graphics card like a single screen, with H.264 and H.265, when every screen runs from the same card and none is rotated. Otherwise it works as before.
+- In a browser or the Windows app, each screen in **All** now gets the full Quality width. H.264 stops at 4096 wide, so the viewer changes to H.265 for All when both ends have it and says why; otherwise it says how wide All is sent and why.

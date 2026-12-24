@@ -62,7 +62,23 @@ namespace ActionTunnel.Desktop
         string ffWhy = ""; bool ffOff, ffWorked; DateTime ffRetry = DateTime.MinValue; bool videoTold;
         // native zero-copy D3D11 DXGI -> ID3D11VideoProcessor -> Hardware H.264 MFT (null when not in use)
         volatile ZeroCopyH264 zc;
-        string zcWhy = ""; bool zcOff, zcWorked, hevcAll, allOff, allWorked; DateTime zcRetry = DateTime.MinValue;
+        string zcWhy = ""; bool zcOff, zcWorked, hevcAll, allOff, allWorked;
+        // All screens: the viewer asks for each screen at the Quality width, up to what it can show
+        int allMax; string allTold = "";
+
+        /// <summary>The width of all screens together with each one at the Quality width.</summary>
+        int AllWant(Rectangle b) => (int)(b.Width * Math.Min(1.0, (double)width / Math.Max(1, Screen.AllScreens.Max(s => s.Bounds.Width)))) & ~1;
+
+        /// <summary>Tells the viewer, once, that All is sent smaller than that and with what.</summary>
+        async Task AllNote(Rectangle b, int got, string codec, string why)
+        {
+            if (monitor >= 0) { allTold = ""; return; }
+            int want = AllWant(b);
+            string key = want + "/" + got + "/" + codec;
+            if (allMax == 0 || got >= want - 8 || key == allTold) return;
+            allTold = key;
+            await Note(new Dictionary<string, object> { { "allCap", new Dictionary<string, object> { { "want", want }, { "got", got }, { "codec", codec }, { "max", allMax }, { "why", why } } } });
+        } DateTime zcRetry = DateTime.MinValue;
         double zcNextMs;
         // after 1.0.3: a duplication that gives no first picture (a still sign-in screen): repaint, then GDI
         DateTime zcOpenedAt; bool zcNudged; int zcNoPic; string zcNoPicDesk = "";
@@ -314,6 +330,7 @@ namespace ActionTunnel.Desktop
                     var t0 = clock.Elapsed.TotalMilliseconds;
                     var bmp = await desk.Run(() => Grab(ref lastSum, ref lastSent));
                     capMs = capMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
+                    if (bmp != null) await AllNote(bounds, bmp.Width, h264 ? vcodec : "jpeg", vcodec == "h264" || vcodec == "h265" ? zcWhy : "");
                     // send what is encoded, oldest first; wait only when the queue is full
                     while (encq.Count > 0 && (encq.Peek().IsCompleted || encq.Count >= maxq))
                     {
@@ -581,6 +598,13 @@ namespace ActionTunnel.Desktop
             double k = Math.Min(1.0, (double)width / Math.Max(1, b.Width));
             int w = Math.Max(2, (int)(b.Width * k) & ~1), h = Math.Max(2, (int)(b.Height * k) & ~1);
             int effFps = zcEco ? Math.Min(fps, 30) : fps;
+            if (monitor < 0 && allMax > 0)
+            {
+                // H.264 stops at 4096 wide or high, H.265 at 8192
+                int cap = Math.Min(allMax, vcodec == "h265" ? 8192 : 4096);
+                double ka = Math.Min(Math.Min(1.0, (double)AllWant(b) / Math.Max(1, b.Width)), Math.Min((double)cap / Math.Max(1, b.Width), (double)cap / Math.Max(1, b.Height)));
+                w = Math.Max(2, (int)Math.Round(b.Width * ka) & ~1); h = Math.Max(2, (int)Math.Round(b.Height * ka) & ~1);
+            }
             // a window that only moved keeps its encoder; only the part taken from the screen changes
             var screenRect = window != 0 && monitor < Screen.AllScreens.Length ? Screen.AllScreens[monitor].Bounds : b;
             if (window != 0 && window != noOwnPicture)
@@ -612,7 +636,7 @@ namespace ActionTunnel.Desktop
                 { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => { try { e0.Dispose(); } catch { } }); }
                 await desk.Run(() => { dx.Dispose(); return 0; });
                 double bpp = 0.02 + quality / 100.0 * 0.08;
-                int rate = (int)Math.Max(300_000, Math.Min(w > 2560 ? 18_000_000 : 12_000_000, w * h * (double)effFps * bpp));
+                int rate = (int)Math.Max(300_000, Math.Min(monitor < 0 && allMax > 0 ? 40_000_000 : w > 2560 ? 18_000_000 : 12_000_000, w * h * (double)effFps * bpp));
                 int fp = effFps, mon = monitor, qual = quality; bool dm = drawCursor;
                 string why = "";
                 ZeroCopyH264 nz = null;
@@ -638,6 +662,7 @@ namespace ActionTunnel.Desktop
                 videoTold = true;
                 zcOpenedAt = DateTime.UtcNow; zcNudged = false;
                 await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", nz.EncoderName } });
+                await AllNote(b, nz.W, vcodec, "");
             }
 
             bool needForce = force;
@@ -936,7 +961,8 @@ namespace ActionTunnel.Desktop
                     held = D(m, "on") != 0;
                     if (!held) { force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; if (window != 0 && !play) PlaySources.Raise(window); }
                     break;
-                case "mon": monitor = (int)D(m, "i"); allOff = false; force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
+                case "allwide": allMax = Math.Max(0, Math.Min(8192, (int)D(m, "max"))); allTold = ""; force = true; break;
+                case "mon": monitor = (int)D(m, "i"); allOff = false; allTold = ""; force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
                 // 0.7.6: a fresh key frame (the viewer lost packets), relative mouse moves (games
                 // with the pointer locked), and game controllers
                 case "kf": enc264?.KeyFrame(); ffc?.KeyFrame(); zc?.KeyFrame(); pipe?.KeyFrame(); force = true; break;
