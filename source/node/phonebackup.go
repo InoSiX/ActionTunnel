@@ -14,13 +14,16 @@ package main
 //     the phone is and what fills it) at the top of the backup folder.
 //   - GET /api/phonebackup/summary and /items run on the device that keeps the folder (the
 //     request is passed on like a file read) and read the backup there: the newest contacts
-//     file, the newest messages and call log files, the newest app list, and the files.
+//     file, the messages and call log files together, the newest app list, and the files.
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"path"
@@ -251,6 +254,35 @@ func pbWalk(st Store, base string, fresh bool, key string) (*pbScan, error) {
 	return sc, nil
 }
 
+// pbSnaps finds the dated files of contacts, messages and the call log by listing only those
+// folders. Walking the whole backup (every photo) for this made each page of messages slow.
+func pbSnaps(st Store, base string) (*pbScan, error) {
+	top, err := st.List(base)
+	if err != nil {
+		return nil, errors.New("the backup folder is not there")
+	}
+	sc := &pbScan{at: time.Now(), files: map[string][]pbFile{}, snaps: map[string][]pbFile{}}
+	for _, d := range top {
+		k := pbFolders[strings.ToLower(d.Name)]
+		if !d.Dir || (k != "contacts" && k != "sms" && k != "calls") {
+			continue
+		}
+		ents, err := st.List(path.Join(base, d.Name))
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			if !e.Dir {
+				sc.snaps[k] = append(sc.snaps[k], pbFile{Path: path.Join(d.Name, e.Name), Name: e.Name, Size: e.Size, Mod: e.Mod})
+			}
+		}
+	}
+	for _, l := range sc.snaps {
+		sort.Slice(l, func(i, k int) bool { return l[i].Name > l[k].Name })
+	}
+	return sc, nil
+}
+
 // pbOpen checks the request and opens the backup where it is kept. ok false: answered
 // (an error, or passed on to the device that keeps it).
 func (a *App) pbOpen(w http.ResponseWriter, r *http.Request, c *Ctx) (Store, Loc, bool) {
@@ -320,7 +352,12 @@ func (a *App) hPhoneBackupSummary(w http.ResponseWriter, r *http.Request, c *Ctx
 		if len(sc.snaps[k]) > 0 {
 			nf := sc.snaps[k][0]
 			m["latest"], m["latestMod"] = nf.Name, nf.Mod
-			if n, err := pbCount(st, path.Join(l.Path, nf.Path), k); err == nil {
+			if (k == "sms" || k == "calls") && len(sc.snaps[k]) > 1 {
+				// several files hold it: counted once they have been read (the list does that)
+				if n, ok := pbMergedCount(l.String(), k, pbNames(st, l.Path, sc), sc.snaps[k]); ok {
+					m["count"] = n
+				}
+			} else if n, err := pbCount(st, path.Join(l.Path, nf.Path), k); err == nil {
 				m["count"] = n
 			}
 		}
@@ -400,7 +437,13 @@ func (a *App) hPhoneBackupItems(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	defer st.Close()
 	q := r.URL.Query()
 	kind := q.Get("kind")
-	sc, err := pbWalk(st, l.Path, q.Get("fresh") == "1", l.String())
+	var sc *pbScan
+	var err error
+	if kind == "contacts" || kind == "sms" || kind == "calls" {
+		sc, err = pbSnaps(st, l.Path)
+	} else {
+		sc, err = pbWalk(st, l.Path, q.Get("fresh") == "1", l.String())
+	}
 	if err != nil {
 		fail(w, 404, err.Error())
 		return
@@ -466,16 +509,22 @@ func (a *App) hPhoneBackupItems(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	for _, s := range snaps {
 		names = append(names, map[string]any{"name": s.Name, "mod": s.Mod, "size": s.Size})
 	}
+	if kind == "sms" || kind == "calls" {
+		pick, names = snaps[0], names[:1]
+	}
 	full := path.Join(l.Path, pick.Path)
 	res := map[string]any{"kind": kind, "file": pick.Name, "snapshots": names}
+	if (kind == "sms" || kind == "calls") && len(snaps) > 1 {
+		res["together"] = len(snaps)
+	}
 	var items []map[string]any
 	switch kind {
 	case "contacts":
 		items, err = pbContacts(st, full)
 	case "calls":
-		items, err = pbCalls(st, full, pbNames(st, l.Path, sc))
+		items, err = pbCalls(st, l.String(), l.Path, snaps, pbNames(st, l.Path, sc))
 	case "sms":
-		items, err = pbMessages(st, full, q.Get("thread"), pbNames(st, l.Path, sc))
+		items, err = pbMessages(st, l.String(), l.Path, snaps, q.Get("thread"), pbNames(st, l.Path, sc))
 		res["thread"] = q.Get("thread")
 	case "apps":
 		items, err = pbApps(st, full, sc)
@@ -700,26 +749,213 @@ func xattrs(se xml.StartElement) map[string]string {
 	return m
 }
 
-// ---------- call log ----------
+// ---------- messages and the call log: every file as one list ----------
+//
+// Each backup adds a file with only what is new (older backups wrote full copies), so the
+// list is all of them together, each message or call once.
+
+type pbMerged struct {
+	mu    sync.Mutex
+	files map[string]bool // the files already read: path|mod|size
+	seen  map[string]bool // messages or calls already in
+	convs map[string]*pbConv
+	msgs  map[string][]map[string]any // by conversation, oldest first
+	list  []map[string]any            // conversations or calls, newest first
+	used  time.Time
+}
+
+type pbConv struct {
+	addr, name, last string
+	n                int
+	at               int64
+	out              bool
+}
+
+const pbKept = 4 // backups' lists held in memory
+
+var (
+	pbMergedMu    sync.Mutex
+	pbMergedCache = map[string]*pbMerged{}
+)
+
+func pbSig(f pbFile) string { return fmt.Sprintf("%s|%d|%d", f.Path, f.Mod, f.Size) }
+
+func pbMergedKey(id, kind string, names map[string]string) string {
+	// the names are part of the key: a newer contacts file renames conversations
+	ks := make([]string, 0, len(names))
+	for k := range names {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	h := fnv.New64a()
+	for _, k := range ks {
+		io.WriteString(h, k+"="+names[k]+";")
+	}
+	return fmt.Sprintf("%s|%s|%x", id, kind, h.Sum64())
+}
+
+// pbMergedCount: how many messages or calls the files hold together, when already read.
+func pbMergedCount(id, kind string, names map[string]string, files []pbFile) (int, bool) {
+	pbMergedMu.Lock()
+	x := pbMergedCache[pbMergedKey(id, kind, names)]
+	pbMergedMu.Unlock()
+	if x == nil || !x.mu.TryLock() {
+		return 0, false
+	}
+	defer x.mu.Unlock()
+	for _, f := range files {
+		if !x.files[pbSig(f)] {
+			return 0, false
+		}
+	}
+	return len(x.seen), len(x.files) == len(files)
+}
+
+// pbMerge reads what is not read yet of a backup's files (newest first). The lists it
+// returns are not changed afterwards. A file that cannot be read (one still arriving) is
+// left out, unless none can.
+func pbMerge(st Store, id, kind, base string, files []pbFile, names map[string]string) (*pbMerged, []map[string]any, map[string][]map[string]any, error) {
+	key := pbMergedKey(id, kind, names)
+	pbMergedMu.Lock()
+	x := pbMergedCache[key]
+	if x == nil {
+		if len(pbMergedCache) >= pbKept {
+			oldest := ""
+			for k, v := range pbMergedCache {
+				if oldest == "" || v.used.Before(pbMergedCache[oldest].used) {
+					oldest = k
+				}
+			}
+			delete(pbMergedCache, oldest)
+		}
+		x = &pbMerged{}
+		pbMergedCache[key] = x
+	}
+	x.used = time.Now()
+	pbMergedMu.Unlock()
+
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	now := map[string]bool{}
+	for _, f := range files {
+		now[pbSig(f)] = true
+	}
+	gone := x.files == nil
+	for sig := range x.files {
+		gone = gone || !now[sig]
+	}
+	if gone { // the first time, or a file was removed or changed: start again
+		x.files, x.seen, x.convs, x.msgs, x.list = map[string]bool{}, map[string]bool{}, map[string]*pbConv{}, map[string][]map[string]any{}, []map[string]any{}
+	}
+	added := map[string]bool{} // conversations that got messages
+	calls := []map[string]any{}
+	read := 0
+	var last error
+	for _, f := range files {
+		sig := pbSig(f)
+		if x.files[sig] {
+			read++
+			continue
+		}
+		var err error
+		if kind == "calls" {
+			err = pbReadCalls(st, path.Join(base, f.Path), names, func(k string, c map[string]any) {
+				if !x.seen[k] {
+					x.seen[k] = true
+					calls = append(calls, c)
+				}
+			})
+		} else {
+			err = pbReadMessages(st, path.Join(base, f.Path), func(k, addr, name, body string, at int64, out bool, msg map[string]any) {
+				if x.seen[k] {
+					return
+				}
+				x.seen[k] = true
+				ck := convKey(addr)
+				x.msgs[ck] = append(x.msgs[ck], msg)
+				added[ck] = true
+				cv := x.convs[ck]
+				if cv == nil {
+					cv = &pbConv{addr: addr}
+					x.convs[ck] = cv
+				}
+				cv.n++
+				if at >= cv.at {
+					cv.at, cv.last, cv.out = at, body, out
+					cv.name = nameFor(names, addr, name)
+				}
+			})
+		}
+		if err != nil {
+			last = err
+			continue
+		}
+		x.files[sig] = true
+		read++
+	}
+	for k := range added {
+		l := append([]map[string]any{}, x.msgs[k]...)
+		sort.SliceStable(l, func(i, k int) bool { return l[i]["date"].(int64) < l[k]["date"].(int64) })
+		x.msgs[k] = l
+	}
+	if len(added) > 0 || len(calls) > 0 {
+		out := []map[string]any{}
+		if kind == "calls" {
+			out = append(append(out, x.list...), calls...)
+		} else {
+			for _, cv := range x.convs {
+				out = append(out, map[string]any{"address": cv.addr, "name": cv.name, "count": cv.n, "date": cv.at, "last": ackClip(cv.last, 140), "out": cv.out})
+			}
+		}
+		sort.SliceStable(out, func(i, k int) bool { return out[i]["date"].(int64) > out[k]["date"].(int64) })
+		x.list = out
+	}
+	if read == 0 && last != nil {
+		return nil, nil, nil, last
+	}
+	msgs := make(map[string][]map[string]any, len(x.msgs))
+	for k, v := range x.msgs {
+		msgs[k] = v
+	}
+	return x, x.list, msgs, nil
+}
+
+// pbCalls: the call log, newest first.
+func pbCalls(st Store, id, base string, files []pbFile, names map[string]string) ([]map[string]any, error) {
+	_, l, _, err := pbMerge(st, id, "calls", base, files, names)
+	return l, err
+}
+
+// pbMessages lists the conversations (thread == ""), or one conversation's messages,
+// oldest first. Pictures of MMS messages are not sent, only that there was one.
+func pbMessages(st Store, id, base string, files []pbFile, thread string, names map[string]string) ([]map[string]any, error) {
+	_, convs, msgs, err := pbMerge(st, id, "sms", base, files, names)
+	if err != nil || thread == "" {
+		return convs, err
+	}
+	if l := msgs[convKey(thread)]; l != nil {
+		return l, nil
+	}
+	return []map[string]any{}, nil
+}
 
 var callTypes = map[string]string{"1": "incoming", "2": "outgoing", "3": "missed", "4": "voicemail", "5": "rejected", "6": "blocked"}
 
-func pbCalls(st Store, p string, names map[string]string) ([]map[string]any, error) {
+func pbReadCalls(st Store, p string, names map[string]string, add func(key string, c map[string]any)) error {
 	rc, err := st.Open(p, 0)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rc.Close()
 	d := xml.NewDecoder(rc)
 	d.Strict = false
-	out := []map[string]any{}
 	for {
 		t, err := d.Token()
 		if err == io.EOF {
-			break
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		se, ok := t.(xml.StartElement)
 		if !ok || se.Name.Local != "call" {
@@ -736,69 +972,81 @@ func pbCalls(st Store, p string, names map[string]string) ([]map[string]any, err
 		if num == "null" {
 			num = ""
 		}
-		out = append(out, map[string]any{"number": num, "name": nameFor(names, num, m["contact_name"]), "date": dt / 1000, "duration": dur, "type": ty})
+		add(num+"|"+m["date"]+"|"+m["type"]+"|"+m["duration"], map[string]any{"number": num, "name": nameFor(names, num, m["contact_name"]), "date": dt / 1000, "duration": dur, "type": ty})
 	}
-	sort.SliceStable(out, func(i, k int) bool { return out[i]["date"].(int64) > out[k]["date"].(int64) })
-	return out, nil
 }
 
 // ---------- messages ----------
 
-// pbMessages lists the conversations (thread == ""), or one conversation's messages,
-// oldest first. Pictures of MMS messages are not sent, only that there was one.
-func pbMessages(st Store, p, thread string, names map[string]string) ([]map[string]any, error) {
+// convKey: which conversation a number or group of numbers belongs to.
+func convKey(addr string) string {
+	k := numKey(addr)
+	if k == "" || strings.Contains(addr, "~") {
+		return strings.ToLower(addr)
+	}
+	return k
+}
+
+// pbNoData leaves the inline pictures (data="base64…") out of the XML as it is read: they
+// are most of the file, are not shown in the list, and the XML decoder is slow on them.
+type pbNoData struct {
+	r    *bufio.Reader
+	buf  []byte // read and not yet handed out
+	tail []byte // the last bytes handed out, for a marker split over two reads
+	skip bool
+}
+
+var pbDataAttr = []byte(` data="`)
+
+func (x *pbNoData) Read(p []byte) (int, error) {
+	for len(x.buf) == 0 {
+		chunk, err := x.r.ReadSlice('"')
+		if x.skip {
+			if err == nil { // the closing quote
+				x.skip = false
+				x.buf, x.tail = []byte{'"'}, x.tail[:0]
+				continue
+			}
+			if err != bufio.ErrBufferFull {
+				return 0, err
+			}
+			continue
+		}
+		if len(chunk) > 0 {
+			x.buf = chunk // valid until the next ReadSlice, which is after it is handed out
+			joined := append(x.tail, chunk[max(0, len(chunk)-len(pbDataAttr)):]...)
+			x.skip = err == nil && bytes.HasSuffix(joined, pbDataAttr)
+			x.tail = append(x.tail[:0], joined[max(0, len(joined)-len(pbDataAttr)):]...)
+			break
+		}
+		if err != nil && err != bufio.ErrBufferFull {
+			return 0, err
+		}
+	}
+	n := copy(p, x.buf)
+	x.buf = x.buf[n:]
+	return n, nil
+}
+
+func pbReadMessages(st Store, p string, add func(key, addr, name, body string, at int64, out bool, msg map[string]any)) error {
 	rc, err := st.Open(p, 0)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rc.Close()
-	d := xml.NewDecoder(rc)
+	d := xml.NewDecoder(&pbNoData{r: bufio.NewReaderSize(rc, 64<<10)})
 	d.Strict = false
-	type conv struct {
-		addr, name, last string
-		n                int
-		at               int64
-		out              bool
-	}
-	convs := map[string]*conv{}
-	msgs := []map[string]any{}
-	tk := numKey(thread)
 	var mms map[string]any
-	var mmsAddr string
+	var mmsAddr, mmsKey string
 	var mmsText []string
 	var mmsMedia []string
-	note := func(addr, name, body string, at int64, out bool, msg map[string]any) {
-		k := numKey(addr)
-		if k == "" {
-			k = strings.ToLower(addr)
-		}
-		if strings.Contains(addr, "~") {
-			k = strings.ToLower(addr)
-		}
-		if thread != "" {
-			if k == tk || strings.EqualFold(addr, thread) || (tk == "" && strings.EqualFold(k, thread)) {
-				msgs = append(msgs, msg)
-			}
-			return
-		}
-		cv := convs[k]
-		if cv == nil {
-			cv = &conv{addr: addr}
-			convs[k] = cv
-		}
-		cv.n++
-		if at >= cv.at {
-			cv.at, cv.last, cv.out = at, body, out
-			cv.name = nameFor(names, addr, name)
-		}
-	}
 	for {
 		t, err := d.Token()
 		if err == io.EOF {
-			break
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		switch x := t.(type) {
 		case xml.StartElement:
@@ -811,12 +1059,13 @@ func pbMessages(st Store, p, thread string, names map[string]string) ([]map[stri
 					body = ""
 				}
 				out := m["type"] == "2" || m["type"] == "4" || m["type"] == "5" || m["type"] == "6"
-				note(m["address"], m["contact_name"], body, dt/1000, out, map[string]any{"date": dt / 1000, "out": out, "body": body})
+				add(fmt.Sprintf("s|%s|%s|%t|%s", convKey(m["address"]), m["date"], out, body), m["address"], m["contact_name"], body, dt/1000, out, map[string]any{"date": dt / 1000, "out": out, "body": body})
 			case "mms":
 				m := xattrs(x)
 				dt, _ := strconv.ParseInt(m["date"], 10, 64)
 				mms = map[string]any{"date": dt / 1000, "out": m["msg_box"] == "2" || m["msg_box"] == "4", "name": m["contact_name"]}
 				mmsAddr, mmsText, mmsMedia = m["address"], nil, nil
+				mmsKey = fmt.Sprintf("m|%s|%s|%s|%s|%s", convKey(mmsAddr), m["date"], m["msg_box"], m["m_id"], m["tr_id"])
 			case "part":
 				if mms != nil {
 					m := xattrs(x)
@@ -834,6 +1083,7 @@ func pbMessages(st Store, p, thread string, names map[string]string) ([]map[stri
 			if x.Name.Local == "mms" && mms != nil {
 				body := strings.Join(mmsText, "\n")
 				mms["body"] = body
+				key := mmsKey + "|" + body + "|" + strings.Join(mmsMedia, ",")
 				if len(mmsMedia) > 0 {
 					mms["media"] = mmsMedia
 					if body == "" {
@@ -842,21 +1092,11 @@ func pbMessages(st Store, p, thread string, names map[string]string) ([]map[stri
 				}
 				nm, _ := mms["name"].(string)
 				delete(mms, "name")
-				note(mmsAddr, nm, body, mms["date"].(int64), mms["out"].(bool), mms)
+				add(key, mmsAddr, nm, body, mms["date"].(int64), mms["out"].(bool), mms)
 				mms = nil
 			}
 		}
 	}
-	if thread != "" {
-		sort.SliceStable(msgs, func(i, k int) bool { return msgs[i]["date"].(int64) < msgs[k]["date"].(int64) })
-		return msgs, nil
-	}
-	out := []map[string]any{}
-	for _, cv := range convs {
-		out = append(out, map[string]any{"address": cv.addr, "name": cv.name, "count": cv.n, "date": cv.at, "last": ackClip(cv.last, 140), "out": cv.out})
-	}
-	sort.Slice(out, func(i, k int) bool { return out[i]["date"].(int64) > out[k]["date"].(int64) })
-	return out, nil
 }
 
 // ---------- apps ----------

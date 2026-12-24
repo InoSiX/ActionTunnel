@@ -13,30 +13,31 @@ Object.assign(IC,{pbuser:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1
 const PBK=[["contacts","Contacts","pbuser","#5b8def","Info"],["calls","Call logs","pbcall","#26a69a","Info"],["sms","Messages","pbmsg","#7e57c2","Info"],
  ["music","Music","pbmusic","#5cb85c","Media"],["videos","Videos","pbvideo","#e8b05f","Media"],["photos","Photos","image","#e8705f","Media"],["docs","Documents","pbbook","#d9534f","Media"],
  ["apps","User apps","pbapps","#2f4b7c","Apps"]];
-const PB={list:null,dst:"",sum:null,kind:"home",thread:null,file:"",q:"",items:null,err:""};
+const PB={list:null,dst:"",sum:null,kind:"home",thread:null,file:"",q:"",items:null,err:"",page:0,tpage:0,back:null,end:null,seq:0};
 
 function pbStyle(){if(document.getElementById("pbcss"))return;const st=document.createElement("style");st.id="pbcss";st.textContent=`
 .pbtabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:-1px;position:relative;z-index:1}
 .pbtab{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 16px;border:1px solid var(--line);border-bottom:none;border-radius:10px 10px 0 0;background:var(--bg);cursor:pointer;color:inherit;font:inherit;min-width:110px}
-.pbtab.on{background:var(--card,var(--panel));font-weight:600;border-color:var(--acc)}
+.pbtab.on{background:var(--card,var(--panel));font-weight:600;border-color:var(--accent)}
 .pbbox{display:grid;grid-template-columns:210px 1fr;border:1px solid var(--line);border-radius:0 12px 12px 12px;background:var(--card,var(--panel));min-height:480px;overflow:hidden}
 .pbside{border-right:1px solid var(--line);padding:8px 0;background:var(--bg)}
 .pbside h4{margin:10px 14px 4px;font-size:12px;font-weight:600;opacity:.7}
 .pbside button{display:flex;align-items:center;gap:10px;width:100%;padding:8px 14px 8px 24px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .pbside button.home{padding-left:14px}
-.pbside button:hover{background:color-mix(in srgb,var(--acc) 12%,transparent)}.pbside button.on{background:color-mix(in srgb,var(--acc) 22%,transparent);font-weight:600}
+.pbside button:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}.pbside button.on{background:color-mix(in srgb,var(--accent) 22%,transparent);font-weight:600}
 .pbmain{padding:18px 22px;min-width:0;overflow:auto;max-height:78vh}
 .pbhead{display:flex;gap:26px;align-items:flex-start;flex-wrap:wrap}
-.pbphone{width:120px;height:210px;border:3px solid var(--line);border-radius:18px;display:flex;align-items:center;justify-content:center;flex:none;background:var(--bg);color:var(--acc)}
+.pbphone{width:120px;height:210px;border:3px solid var(--line);border-radius:18px;display:flex;align-items:center;justify-content:center;flex:none;background:var(--bg);color:var(--accent)}
 .pbgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px 28px;flex:1;min-width:260px;align-content:start}
 .pbgrid div b{display:inline-block;min-width:110px}.pbgrid .muted{word-break:break-word}
 .pbbar{display:flex;height:16px;border-radius:4px;overflow:hidden;background:var(--line);margin:6px 0}
 .pbleg{display:flex;flex-wrap:wrap;gap:6px 22px}.pbleg span i{display:inline-block;width:11px;height:11px;margin-right:6px;vertical-align:-1px}
 .pblist{display:flex;flex-direction:column}.pblist>div{display:flex;gap:12px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--line)}
-.pblist>div.click{cursor:pointer}.pblist>div.click:hover{background:color-mix(in srgb,var(--acc) 8%,transparent)}
+.pblist>div.click{cursor:pointer}.pblist>div.click:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}
 .pbthumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
 .pbthumbs button{border:0;padding:0;color:inherit;cursor:pointer;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--bg);display:flex;align-items:center;justify-content:center}.pbthumbs img{width:100%;height:100%;object-fit:cover}
-.pbbub{max-width:70%;padding:8px 12px;border-radius:14px;background:color-mix(in srgb,var(--line) 70%,var(--bg));margin:3px 0;white-space:pre-wrap;word-break:break-word}.pbbub.out{align-self:flex-end;background:color-mix(in srgb,var(--acc) 25%,var(--bg))}
+.pbbub{width:fit-content;max-width:70%;align-self:flex-start;padding:8px 12px;border-radius:14px;border:1px solid var(--line);background:var(--raised);margin:3px 0;white-space:pre-wrap;word-break:break-word}.pbbub.out{align-self:flex-end;border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:color-mix(in srgb,var(--accent) 22%,var(--bg))}
+.pbpager{margin:8px 0;flex-wrap:nowrap}.pbpager button:disabled{opacity:.4}
 @media (max-width:760px){.pbbox{grid-template-columns:1fr}.pbside{border-right:0;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap}.pbside h4{display:none}.pbside button{width:auto;padding:8px 12px}}
 `;document.head.appendChild(st)}
 
@@ -47,7 +48,7 @@ async function phoneBkView(el){pbStyle();
  el.innerHTML=`<div class="pbtabs" role="tablist">${PB.list.map(b=>`<button class="pbtab ${b.dst===PB.dst?"on":""}" role="tab" data-act="pbPick" data-arg="${esc(b.dst)}" title="${esc(locName(b.dst))}">${svg("phone",22)}<span>${esc(b.name)}</span>${b.mine?"":`<span class="xs muted">${esc(b.owner)}</span>`}</button>`).join("")}</div><div class="pbbox" id="pbbox"><p class="empty">Loading…</p></div>`;
  pbLoad()}
 function locName(l){try{return typeof locLabel==="function"?locLabel(l):l}catch(e){return l}}
-ACT.pbPick=a=>{PB.dst=a;PB.kind="home";PB.sum=null;PB.thread=null;PB.file="";PB.q="";document.querySelectorAll(".pbtab").forEach(b=>b.classList.toggle("on",b.dataset.arg===a));pbLoad()};
+ACT.pbPick=a=>{PB.dst=a;PB.kind="home";PB.sum=null;PB.thread=null;PB.file="";PB.q="";pbSmsReset();document.querySelectorAll(".pbtab").forEach(b=>b.classList.toggle("on",b.dataset.arg===a));pbLoad()};
 async function pbLoad(fresh){const box=$("#pbbox");if(box===NOWHERE)return;
  if(!PB.sum||fresh){try{PB.sum=await api("/api/phonebackup/summary?loc="+encodeURIComponent(PB.dst)+(fresh?"&fresh=1":""));PB.err=""}catch(e){PB.sum=null;PB.err=e.message}}
  pbDraw()}
@@ -58,7 +59,7 @@ function pbDraw(){const box=$("#pbbox");if(box===NOWHERE)return;let g="";
  box.innerHTML=side+`<div class="pbmain" id="pbmain"></div>`;const m=$("#pbmain");
  if(PB.err){m.innerHTML=`<p class="crit small">${esc(PB.err)}</p><p class="small muted">The device that keeps this backup (${esc(locName(PB.dst))}) has to be on, and your account allowed to open files there.</p>`;return}
  if(PB.kind==="home")pbHome(m);else pbItems(m)}
-ACT.pbKind=a=>{PB.kind=a;PB.thread=null;PB.file="";PB.q="";PB.items=null;pbDraw()};
+ACT.pbKind=a=>{PB.kind=a;PB.thread=null;PB.file="";PB.q="";PB.items=null;pbSmsReset();pbDraw()};
 ACT.pbRefresh=()=>pbLoad(true);
 
 function pbHome(m){const s=PB.sum||{},i=s.info||{},b=PB.list.find(x=>x.dst===PB.dst)||{};
@@ -82,26 +83,25 @@ function pbCapacity(i){const st=i.storage||{};if(!st.total)return"";const used=s
 
 async function pbItems(m){const k=PB.kind,meta=PBK.find(x=>x[0]===k)||[k,k];
  const head=`<div class="row between" style="gap:10px;margin-bottom:10px">${PB.thread?`<button class="btn sm ghost" data-act="pbBack">${svg("back",16)}All conversations</button><b class="grow">${esc(PB.thread.name||PB.thread.address)}</b>`:`<h3 style="margin:0" class="grow">${esc(meta[1])}</h3><input type="search" id="pbq" placeholder="Search" value="${esc(PB.q)}" style="max-width:240px">`}<span id="pbsnap"></span></div><div id="pbl"><p class="small muted">Reading the backup…</p></div>`;
- m.innerHTML=head;const q=$("#pbq");if(q!==NOWHERE){let t;q.oninput=()=>{clearTimeout(t);t=setTimeout(()=>{PB.q=q.value;pbFetch()},350)}}
+ m.innerHTML=head;const q=$("#pbq");if(q!==NOWHERE){let t;q.oninput=()=>{clearTimeout(t);t=setTimeout(()=>{PB.q=q.value;pbSmsReset();pbFetch()},350)}}
  pbFetch()}
 ACT.pbBack=()=>{PB.thread=null;pbDraw()};
-async function pbFetch(){const k=PB.kind;let r;const l=$("#pbl");
- try{r=await api(`/api/phonebackup/items?loc=${encodeURIComponent(PB.dst)}&kind=${k}&n=1000`+(PB.file?"&file="+encodeURIComponent(PB.file):"")+(PB.thread?"&thread="+encodeURIComponent(PB.thread.address):"")+(PB.q?"&q="+encodeURIComponent(PB.q):""))}
+async function pbFetch(){const k=PB.kind,seq=++PB.seq;let r;const l=$("#pbl");
+ try{r=await api(`/api/phonebackup/items?loc=${encodeURIComponent(PB.dst)}&kind=${k}`+(PB.file?"&file="+encodeURIComponent(PB.file):"")+(k==="sms"?pbSmsRange():"&n=1000"+(PB.q?"&q="+encodeURIComponent(PB.q):"")))}
  catch(e){if(l!==NOWHERE)l.innerHTML=`<p class="crit small">${esc(e.message)}</p>`;return}
- if(k!==PB.kind||$("#pbl")===NOWHERE)return;
+ if(seq!==PB.seq||k!==PB.kind||$("#pbl")===NOWHERE)return;
+ if(k==="sms"&&pbSmsStale(r))return pbFetch();
  const sn=r.snapshots||[];const se=$("#pbsnap");if(se!==NOWHERE&&sn.length>1)se.innerHTML=`<label class="small row" style="gap:6px">Copy <select id="pbfile">${sn.map(s=>`<option ${s.name===r.file?"selected":""} value="${esc(s.name)}">${esc(s.name.replace(/\.\w+$/,""))}</option>`).join("")}</select></label>`;
- const sel=$("#pbfile");if(sel!==NOWHERE)sel.onchange=()=>{PB.file=sel.value;pbFetch()};
+ const sel=$("#pbfile");if(sel!==NOWHERE)sel.onchange=()=>{PB.file=sel.value;pbSmsReset();pbFetch()};
  const it=r.items||[],more=r.total>it.length?`<p class="small muted">Showing ${it.length} of ${r.total}. Search to find the rest.</p>`:"";
  const loc=p=>PB.dst+"/"+p,url=(p,pv)=>"/api/fs/read?loc="+encodeURIComponent(loc(p))+(pv?"&preview=1":"");
  let h="";
+ if(k==="sms"){$("#pbl").innerHTML=pbSmsHtml(r);pbSmsPlace();return}
  if(!it.length)h=`<p class="empty">${["contacts","sms","calls","apps"].includes(k)&&!sn.length?"Not in this backup. On the phone, turn it on under Phone backup › What to back up.":"Nothing here."}</p>`;
  else if(k==="contacts")h=`<div class="pblist">${it.map(c=>`<div><span style="color:#5b8def">${svg("pbuser",22)}</span><div class="grow"><b>${esc(c.name)}</b>${c.org?` <span class="small muted">${esc(c.org)}</span>`:""}
   <div class="small muted">${(c.tel||[]).concat(c.email||[]).map(t=>esc(t.value)+(t.type?` <span class="xs">(${esc(t.type)})</span>`:"")).join(" · ")}</div></div></div>`).join("")}</div>`;
  else if(k==="calls")h=`<div class="pblist">${it.map(c=>`<div><span class="${c.type==="missed"?"crit":""}">${svg("pbcall",18)}</span><div class="grow"><b class="${c.type==="missed"?"crit":""}">${esc(c.name||c.number||"Private number")}</b>
   <div class="small muted">${esc(c.type)}${c.number&&c.name!==c.number?" · "+esc(c.number):""}${c.duration?" · "+pbDur(c.duration):""}</div></div><span class="small muted">${esc(new Date(c.date*1000).toLocaleString())}</span></div>`).join("")}</div>`;
- else if(k==="sms"&&!PB.thread){PB.threads=it;h=`<div class="pblist">${it.map((c,i)=>`<div class="click" data-act="pbThread" data-arg="${i}"><span style="color:#7e57c2">${svg("pbmsg",20)}</span><div class="grow" style="min-width:0"><b>${esc(c.name||c.address)}</b>
-  <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.out?"You: ":""}${esc(c.last)}</div></div><span class="small muted" style="text-align:right">${esc(ago(c.date))}<br>${c.count}</span></div>`).join("")}</div>`}
- else if(k==="sms")h=`<div class="col" style="gap:0">${it.map(x=>`<div class="pbbub ${x.out?"out":""}">${esc(x.body||"")}${(x.media||[]).map(t=>`<div class="xs muted">[${esc(t)}]</div>`).join("")}<div class="xs muted">${esc(new Date(x.date*1000).toLocaleString())}</div></div>`).join("")}</div>`;
  else if(k==="apps")h=`<div class="pblist">${it.map(a=>`<div><span style="color:#2f4b7c">${svg("pbapps",20)}</span><div class="grow"><b>${esc(a.name||a.package)}</b> <span class="small muted">${esc(a.version||"")}</span>
   <div class="small muted">${esc(a.package||"")}${a.saved&&a.saved.length?" · installer saved: "+esc(a.saved.join(", "))+" ("+bytes(a.apkBytes)+")":" · only in the list"}</div></div>${a.store?`<a class="btn sm ghost" href="${esc(safeUrl(a.store))}" target="_blank" rel="noopener noreferrer">Store</a>`:""}</div>`).join("")}</div>`;
  else if(k==="photos"||k==="videos"){PB.media=it;h=`<div class="pbthumbs">${it.map((f,i)=>`<button type="button" data-act="pbOpen" data-arg="${i}" title="${esc(f.path)} · ${bytes(f.size)}"><img loading="lazy" alt="${esc(f.name)}" src="/api/fs/thumb?loc=${encodeURIComponent(loc(f.path))}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'xs muted',textContent:this.alt}))"></button>`).join("")}</div>`}
@@ -111,5 +111,4 @@ async function pbFetch(){const k=PB.kind;let r;const l=$("#pbl");
 ACT.pbOpen=a=>{const f=(PB.media||[])[+a];if(!f)return;
  if(viewable(f.path)){ACT.fview(f.path,{dataset:{inline:1},P:{loc:PB.dst,ents:PB.media.map(x=>({name:x.path,size:x.size}))}});return}
  const l=document.createElement("a");l.href=fsReadUrl(PB.dst+"/"+f.path);l.download=f.name;document.body.appendChild(l);l.click();l.remove()};
-ACT.pbThread=a=>{PB.thread=(PB.threads||[])[+a];if(PB.thread)pbItems($("#pbmain"))};
 function pbDur(s){s=+s||0;return s>=3600?Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min":s>=60?Math.floor(s/60)+" min "+(s%60)+" s":s+" s"}
