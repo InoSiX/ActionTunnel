@@ -49,6 +49,9 @@ type voiceGuest struct {
 	Created   int64  `json:"created"`
 	Uses      int    `json:"uses"`
 	Tunnel    bool   `json:"tunnel,omitempty"` // 1.0: made through the zero-account tunnel
+	// kept (in this file only) so that whoever made a link can copy it again
+	Token     string `json:"token,omitempty"`
+	TunnelURL string `json:"tunnelUrl,omitempty"`
 }
 
 var guestMu sync.Mutex
@@ -224,7 +227,10 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		sum := sha256.Sum256([]byte(tok))
 		g := voiceGuest{ID: randHex(6), Hash: hex.EncodeToString(sum[:]), Label: strings.TrimSpace(in.Label), Room: in.Room,
 			Exp: exp, Unlimited: in.Unlimited, By: c.Name, Created: time.Now().Unix(),
-			Tunnel: viaTun}
+			Tunnel: viaTun, Token: tok}
+		if viaTun {
+			g.TunnelURL = base + page + "#" + tok
+		}
 		if len(g.Label) > 60 {
 			g.Label = g.Label[:60]
 		}
@@ -342,7 +348,14 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			if g.By != c.Name && !admin {
 				continue
 			}
-			list = append(list, map[string]any{"id": g.ID, "label": g.Label, "room": g.Room, "exp": g.Exp, "unlimited": g.Unlimited, "claimed": g.Claimed, "claimedBy": g.ClaimedBy, "by": g.By, "created": g.Created, "uses": g.Uses, "here": in[g.ID], "tunnel": g.Tunnel})
+			m := map[string]any{"id": g.ID, "label": g.Label, "room": g.Room, "exp": g.Exp, "unlimited": g.Unlimited, "claimed": g.Claimed, "claimedBy": g.ClaimedBy, "by": g.By, "created": g.Created, "uses": g.Uses, "here": in[g.ID], "tunnel": g.Tunnel}
+			if g.Token != "" && !g.Claimed {
+				m["token"], m["url"] = g.Token, g.TunnelURL
+				if !g.Tunnel && base != "" {
+					m["url"] = base + page + "#" + g.Token
+				}
+			}
+			list = append(list, m)
 		}
 		rooms := []map[string]any{}
 		for i, n := range mumbleRooms {

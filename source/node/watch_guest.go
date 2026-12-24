@@ -42,6 +42,7 @@ import (
 
 type watchLink struct {
 	ID, Hash, Label, By string
+	Token, TunnelURL    string // so that the link can be copied again (in memory only)
 	Exp, Created        int64
 	Uses                int
 	Tunnel              bool
@@ -163,7 +164,10 @@ func (a *App) hWatchGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		sum := sha256.Sum256([]byte(tok))
 		l := &watchLink{ID: randHex(6), Hash: hex.EncodeToString(sum[:]), Label: strings.TrimSpace(in.Label), By: c.Name,
 			Exp: time.Now().Add(time.Duration(in.Hours * float64(time.Hour))).Unix(), Created: time.Now().Unix(),
-			Tunnel: viaTun, TunnelProvider: tunProv}
+			Tunnel: viaTun, TunnelProvider: tunProv, Token: tok}
+		if viaTun {
+			l.TunnelURL = base + "/guest/watch#" + tok
+		}
 		if r := []rune(l.Label); len(r) > 60 {
 			l.Label = string(r[:60])
 		}
@@ -206,6 +210,24 @@ func (a *App) hWatchGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	nick := a.chatNick(c, q.Get("device"))
+	if r.Method == http.MethodGet && q.Get("all") == "1" { // every room's links this person may manage
+		all := []map[string]any{}
+		now := time.Now().Unix()
+		watchHub.Lock()
+		for _, rm := range watchHub.rooms {
+			for _, l := range rm.links {
+				if l.Exp > now && watchMayManage(c, nick, rm, l) {
+					m := watchLinkView(l, base)
+					m["room"] = rm.Chan
+					all = append(all, m)
+				}
+			}
+		}
+		watchHub.Unlock()
+		sort.Slice(all, func(i, j int) bool { return all[i]["created"].(int64) > all[j]["created"].(int64) })
+		writeJSON(w, 200, map[string]any{"links": all})
+		return
+	}
 	watchHub.Lock()
 	rm := watchHub.rooms[q.Get("id")]
 	if rm == nil {
@@ -259,11 +281,22 @@ func (a *App) hWatchGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				gs = append(gs, map[string]any{"sid": g.sid, "nick": g.nick, "name": g.name})
 			}
 		}
-		links = append(links, map[string]any{"id": l.ID, "label": l.Label, "exp": l.Exp, "by": l.By, "created": l.Created, "uses": l.Uses, "tunnel": l.Tunnel, "guests": gs})
+		m := watchLinkView(l, base)
+		m["guests"] = gs
+		links = append(links, m)
 	}
 	watchHub.Unlock()
 	sort.Slice(links, func(i, j int) bool { return links[i]["created"].(int64) > links[j]["created"].(int64) })
 	writeJSON(w, 200, map[string]any{"links": links, "base": base, "tunnel": a.voiceTunnelProvider()})
+}
+
+// watchLinkView: a link as listed to those who may manage it, with its address.
+func watchLinkView(l *watchLink, base string) map[string]any {
+	url := l.TunnelURL
+	if !l.Tunnel && base != "" {
+		url = base + "/guest/watch#" + l.Token
+	}
+	return map[string]any{"id": l.ID, "label": l.Label, "exp": l.Exp, "by": l.By, "created": l.Created, "uses": l.Uses, "tunnel": l.Tunnel, "url": url, "token": l.Token}
 }
 
 // GET /guest/watch: the page a Watch Together guest link opens (no sign-in).

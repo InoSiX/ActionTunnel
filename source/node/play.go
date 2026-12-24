@@ -47,6 +47,7 @@ type playLink struct {
 	Uses                int
 	Tunnel              bool
 	TunnelProvider      string
+	playRoom            // the host window's state (playhost.go)
 	Voice               string // the voice channel of this game: the guests and the host talk there
 }
 
@@ -54,6 +55,7 @@ type playGuest struct {
 	sid, link, name, ip string
 	joined, seen        int64
 	rtc                 string // the screen session while connected
+	playSeat                   // the slot and controller (playhost.go)
 	voiceEnd            func() // set once the guest was let into voice: takes them out again
 }
 
@@ -75,9 +77,9 @@ func playLinkLive(l *playLink) bool { return l != nil && l.Exp > time.Now().Unix
 // who never connected or left more than 10 minutes ago.
 func playPruneLocked() {
 	now := time.Now().Unix()
-	for id, l := range playHub.links {
-		if l.Exp <= now {
-			delete(playHub.links, id)
+	for _, l := range playHub.links {
+		if l.Exp <= now || playHostGone(l, time.Now()) {
+			playEndLocked(l, "the Play Together link ended")
 		}
 	}
 	for sid, g := range playHub.guests {
@@ -105,6 +107,10 @@ func playDropGuestLocked(sid, why string) {
 		return
 	}
 	delete(playHub.guests, sid)
+	if l := playHub.links[g.link]; l != nil {
+		playNeutralLocked(l, g)
+		l.ver++
+	}
 	g.endVoice()
 	if g.rtc != "" {
 		if v, ok := rtcSessions.Load(g.rtc); ok {
@@ -153,11 +159,8 @@ func (a *App) hPlay(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				fail(w, 404, "no such Play Together link (or you may not end it)")
 				return
 			}
-			delete(playHub.links, lid)
-			for _, g := range playPlayersLocked(lid) {
-				playDropGuestLocked(g.sid, "the Play Together link ended")
-				n++
-			}
+			n = len(playPlayersLocked(lid))
+			playEndLocked(l, "the Play Together link ended")
 		} else {
 			g := playHub.guests[q.Get("guest")]
 			var l *playLink
@@ -187,8 +190,8 @@ func (a *App) hPlay(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			continue
 		}
 		gs := []map[string]any{}
-		for i, g := range playPlayersLocked(l.ID) {
-			m := map[string]any{"sid": g.sid, "name": g.name, "joined": g.joined, "player": i + 2, "connected": false}
+		for _, g := range playPlayersLocked(l.ID) {
+			m := map[string]any{"sid": g.sid, "name": g.name, "joined": g.joined, "player": g.slot, "connected": false}
 			if v, ok := rtcSessions.Load(g.rtc); ok && g.rtc != "" {
 				s := v.(*rtcSession)
 				m["connected"] = true
@@ -197,7 +200,11 @@ func (a *App) hPlay(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 			gs = append(gs, m)
 		}
-		links = append(links, map[string]any{"id": l.ID, "label": l.Label, "by": l.By, "exp": l.Exp, "created": l.Created,
+		url := l.URL
+		if !(all || l.By == c.Name) {
+			url = ""
+		}
+		links = append(links, map[string]any{"url": url, "token": l.token, "id": l.ID, "label": l.Label, "by": l.By, "exp": l.Exp, "created": l.Created,
 			"players": l.Players, "uses": l.Uses, "voice": l.Voice, "tunnel": l.Tunnel, "monitor": l.Monitor, "width": l.Width, "fps": l.FPS, "guests": gs})
 	}
 	playHub.Unlock()
@@ -248,7 +255,7 @@ func (a *App) playCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	sum := sha256.Sum256([]byte(tok))
 	l := &playLink{ID: randHex(6), Hash: hex.EncodeToString(sum[:]), Label: strings.TrimSpace(in.Label), By: c.Name,
 		Exp: time.Now().Add(time.Duration(in.Hours * float64(time.Hour))).Unix(), Created: time.Now().Unix(),
-		Players: clampInt(in.Players, 1, 3, 1), Monitor: in.Monitor, Width: clampInt(in.Width, 640, 3840, 1920),
+		Players: clampInt(in.Players, 1, 3, 3), Monitor: in.Monitor, Width: clampInt(in.Width, 640, 3840, 1920),
 		FPS: clampInt(in.FPS, 30, 60, 60), Tunnel: viaTun, TunnelProvider: tunProv}
 	if rl := []rune(l.Label); len(rl) > 60 {
 		l.Label = string(rl[:60])
@@ -260,6 +267,7 @@ func (a *App) playCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "this PC already has 20 Play Together links: end some first")
 		return
 	}
+	l.token, l.URL = tok, a.playLinkURL(base, tok)
 	of := l.Label
 	if of == "" {
 		a.mu.Lock()
@@ -272,6 +280,7 @@ func (a *App) playCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	l.Voice = "Play: " + of + " " + l.ID[:4]
 	playHub.links[l.ID] = l
 	playHub.Unlock()
+	go a.playWatch(l.ID)
 	a.auditLog(c, "play together", "made a link for "+strconv.Itoa(l.Players)+" guest(s)", true)
 	logf("play together: %s made link %s until %s", c.Name, l.ID, time.Unix(l.Exp, 0).Format(time.RFC3339))
 	warn := tunWarn
@@ -280,7 +289,7 @@ func (a *App) playCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	} else if viaTun {
 		warn += "This link goes through a free zero-account tunnel, so no router port is needed for the page. Its address changes when this PC restarts: make a new link then."
 	}
-	writeJSON(w, 200, map[string]any{"id": l.ID, "url": a.playLinkURL(base, tok), "token": tok, "exp": l.Exp, "tunnel": viaTun, "voice": l.Voice,
+	writeJSON(w, 200, map[string]any{"id": l.ID, "url": l.URL, "token": tok, "exp": l.Exp, "tunnel": viaTun, "voice": l.Voice,
 		"warn": strings.TrimSpace(warn)})
 }
 
@@ -356,8 +365,15 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			return
 		}
 		// the same browser coming back (a reload) takes its old place
+		var seat playSeat
 		if old := playHub.guests[in.SID]; old != nil && old.link == l.ID {
+			seat = playSeat{slot: old.slot, benched: old.benched}
 			playDropGuestLocked(old.sid, "you opened Play Together again")
+		}
+		if l.banned[in.SID] || l.banned[ip+"|"+name] {
+			playHub.Unlock()
+			fail(w, 403, "The host removed you from this room.")
+			return
 		}
 		if len(playPlayersLocked(l.ID)) >= l.Players {
 			playHub.Unlock()
@@ -365,13 +381,16 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			return
 		}
 		now := time.Now().Unix()
-		g := &playGuest{sid: randHex(16), link: l.ID, name: name, ip: ip, joined: now, seen: now}
+		g := &playGuest{sid: randHex(16), link: l.ID, name: name, ip: ip, joined: now, seen: now, playSeat: seat}
 		playHub.guests[g.sid] = g
 		l.Uses++
-		player := len(playPlayersLocked(l.ID)) + 1
+		l.ver++
+		player := playNextSlotLocked(l.ID) // the slot their first button press takes
+		lid := l.ID
 		label := l.Label
 		playHub.Unlock()
-		logf("play together: %s joined link %s from %s", name, l.ID, ip)
+		logf("play together: %s joined link %s from %s", name, lid, ip)
+		a.playPadHost(lid) // the controllers are ready before the first press
 		writeJSON(w, 200, map[string]any{"sid": g.sid, "name": name, "host": host, "label": label, "player": player,
 			"ice": a.rtcICE(), "ok": rtcOS})
 	case "offer":
@@ -396,7 +415,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		}
 		cur := true
 		res, code, msg := a.rtcOpen(rtcOfferIn{SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
-			Direct: in.Direct, Codec: "h264", H264Mode: "smooth", Cursor: &cur, Audio: true}, name, in.SID)
+			Window: lk.Window, Direct: in.Direct, Codec: "h264", H264Mode: "smooth", Cursor: &cur, Audio: true}, name, in.SID)
 		if code != 0 {
 			fail(w, code, msg)
 			return
@@ -404,6 +423,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		playHub.Lock()
 		if g2 := playHub.guests[in.SID]; g2 == g {
 			g.rtc = res["id"].(string)
+			l.ver++
 		} else if v, ok := rtcSessions.Load(res["id"].(string)); ok { // removed meanwhile
 			go v.(*rtcSession).close("the host removed you")
 		}
