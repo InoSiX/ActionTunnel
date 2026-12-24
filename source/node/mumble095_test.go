@@ -119,11 +119,15 @@ func TestMumble095(t *testing.T) {
 	}
 	// push to talk and latency reach the others
 	bob.send(mUserState, pbuf{}.uint(1, uint64(bob.session.Load())).boolean(usPTT, true))
-	if !wait(has(gc, func(m map[string]any) bool { return m["t"] == "user" && m["session"] == bob.session.Load() && m["ptt"] == true })) {
+	if !wait(has(gc, func(m map[string]any) bool {
+		return m["t"] == "user" && m["session"] == bob.session.Load() && m["ptt"] == true
+	})) {
 		t.Fatal("ptt not seen")
 	}
 	carol.send(mPing, pbuf{}.uint(1, 1).fixed32(10, math.Float32bits(87)))
-	if !wait(has(gb, func(m map[string]any) bool { return m["t"] == "user" && m["session"] == carol.session.Load() && m["latency"] == uint64(87) })) {
+	if !wait(has(gb, func(m map[string]any) bool {
+		return m["t"] == "user" && m["session"] == carol.session.Load() && m["latency"] == uint64(87)
+	})) {
 		t.Fatal("latency not seen")
 	}
 	// a shared screen: bob and carol in Room 1, carol shows screens, bob shares
@@ -151,6 +155,14 @@ func TestMumble095(t *testing.T) {
 	gc.mu.Unlock()
 	if binary.BigEndian.Uint32(f) != bob.session.Load() || f[4] != 1 || string(f[5:]) != "\x09\x09\x09" {
 		t.Fatalf("frame %x", f)
+	}
+	// the sharer's figures reach those who show the screen
+	bob.send(mVideoStats, []byte(`{"fps":30}`))
+	if !wait(has(gc, func(m map[string]any) bool {
+		raw, _ := m["s"].(json.RawMessage)
+		return m["t"] == "vstats" && m["session"] == uint32(bob.session.Load()) && string(raw) == `{"fps":30}`
+	})) {
+		t.Fatal("stats not relayed")
 	}
 	// 1.0: the shared screen's sound reaches carol only once her page asked for it
 	bob.send(mShareAudio, []byte{0xFC, 1, 2})

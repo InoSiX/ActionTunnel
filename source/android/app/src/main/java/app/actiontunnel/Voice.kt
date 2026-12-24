@@ -1,5 +1,8 @@
 package app.actiontunnel
 
+import kotlin.math.roundToInt
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -232,6 +235,8 @@ object NativeVoice {
     }
 
     fun send(o: JSONObject) { try { ws?.send(o.toString()) } catch (_: Exception) {} }
+    /** Bytes waiting to leave on the voice socket: a slow upload. */
+    fun queued(): Long = ws?.queueSize() ?: 0L
     fun sendVoice(b: ByteArray) { try { ws?.send(b.toByteString()) } catch (_: Exception) {} }
 
     private class Listener(val g: Int) : WebSocketListener() {
@@ -323,6 +328,7 @@ object NativeVoice {
                 users[s] = n
                 people(); syncVideo(); VoiceService.refresh()
             }
+            "vstats" -> m.optJSONObject("s")?.let { ScreenViewer.senderStats(m.optLong("session"), it) }
             "userGone" -> {
                 val s = m.optLong("session")
                 val removed = m.s("by").isNotEmpty() || m.s("reason").isNotEmpty()
@@ -1005,6 +1011,14 @@ object ScreenViewer {
         var aspect by mutableFloatStateOf(16f / 9f)
         var live by mutableStateOf(false)
         var err by mutableStateOf("")
+        /** The figures of this screen, as the remote screen shows them. */
+        var stats by mutableStateOf("")
+        val frames = AtomicInteger()
+        val bytes = AtomicLong()
+        @Volatile var sent: JSONObject? = null
+        @Volatile var sentAt = 0L
+        @Volatile var w = 0
+        @Volatile var h = 0
     }
 
     private class Packet(val key: Boolean, val data: ByteArray)
@@ -1153,10 +1167,12 @@ object ScreenViewer {
                                 } else f.getInteger(MediaFormat.KEY_HEIGHT)
                                 if (w > 0 && h > 0) {
                                     val ratio = w.toFloat() / h.toFloat()
+                                    state.w = w; state.h = h
                                     main.post { state.aspect = ratio }
                                 }
                             } else if (outIdx >= 0) {
                                 mc.releaseOutputBuffer(outIdx, true)
+                                state.frames.incrementAndGet()
                                 if (!state.live) main.post { state.live = true }
                             }
                             outIdx = mc.dequeueOutputBuffer(info, 0)
@@ -1187,7 +1203,43 @@ object ScreenViewer {
         return slot.state
     }
 
+    fun senderStats(session: Long, o: JSONObject) {
+        val slot = slots[session] ?: return
+        slot.state.sent = o
+        slot.state.sentAt = System.currentTimeMillis()
+    }
+
+    private var statAt = 0L
+    private val statTick = object : Runnable {
+        override fun run() {
+            if (slots.isEmpty()) { statAt = 0L; return }
+            val now = System.currentTimeMillis()
+            val secs = (now - statAt) / 1000.0
+            statAt = now
+            slots.values.forEach { slot ->
+                val st = slot.state
+                val fps = st.frames.getAndSet(0) / secs
+                val bytes = st.bytes.getAndSet(0) / secs
+                if (!st.live) return@forEach
+                val o = st.sent?.takeIf { now - st.sentAt < 7_000 }
+                val sentFps = o?.optDouble("fps") ?: 0.0
+                val lim = shareLimit(o?.optString("lim").orEmpty())
+                    .ifEmpty { if (sentFps > 0 && fps < sentFps * 0.75) "held back on the way to this device" else "" }
+                st.stats = shareStatLine(slot.codec, st.w, st.h,
+                    "${fps.roundToInt()} fps" + (o?.let { " (sent ${sentFps.roundToInt()}/${it.optInt("want")})" } ?: ""), bytes, lim)
+            }
+            main.postDelayed(this, 2_000)
+        }
+    }
+
+    private fun startStats() {
+        main.post {
+            if (statAt == 0L) { statAt = System.currentTimeMillis(); main.postDelayed(statTick, 2_000) }
+        }
+    }
+
     fun sync(active: Map<Long, String>) {
+        if (active.isNotEmpty()) startStats()
         slots.keys.filter { it !in active }.forEach { s ->
             slots.remove(s)?.stop()
         }
@@ -1220,6 +1272,7 @@ object ScreenViewer {
     fun frame(session: Long, key: Boolean, src: ByteArray, off: Int, len: Int) {
         val slot = slots[session] ?: return
         if (len <= 0) return
+        slot.state.bytes.addAndGet(len.toLong())
         val copy = src.copyOfRange(off, off + len)
         if (!slot.queue.offer(Packet(key, copy))) {
             // Drop stale buffered frames if behind, keeping the newest keyframe
@@ -1234,6 +1287,26 @@ object ScreenViewer {
         slots.values.forEach { it.stop() }
         slots.clear()
     }
+}
+
+internal fun shareLimit(lim: String) = when (lim) {
+    "net" -> "held back by the sharer's upload"
+    "enc" -> "held back by the sharer's encoding"
+    "still" -> "the screen changed less often"
+    else -> ""
+}
+
+/** One line of figures for a shared screen, the same words as the web viewer. */
+internal fun shareStatLine(codec: String, w: Int, h: Int, fps: String, bytesPerSecond: Double, lim: String): String {
+    val name = when {
+        codec.startsWith("avc") -> "H.264"
+        codec.startsWith("hev") || codec.startsWith("hvc") -> "H.265"
+        codec.startsWith("vp8") -> "VP8"
+        codec.startsWith("vp09") || codec.startsWith("vp9") -> "VP9"
+        else -> codec
+    }
+    val rate = if (bytesPerSecond >= 1048576) "%.1f MB/s".format(bytesPerSecond / 1048576) else "${(bytesPerSecond / 1024).roundToInt()} KB/s"
+    return listOf("through the Cluster Master", name, if (w > 0 && h > 0) "$w×$h" else "", fps, rate, lim).filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
 /**

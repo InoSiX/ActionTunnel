@@ -360,6 +360,10 @@ func (m *mumbleConn) reader() error {
 			if m.video.Load() && m.shareAudio.Load() && len(b) > 4 && m.audioOut != nil {
 				m.audioOut(b)
 			}
+		case mVideoStats:
+			if m.video.Load() && len(b) > 4 && json.Valid(b[4:]) {
+				m.out(map[string]any{"t": "vstats", "session": binary.BigEndian.Uint32(b), "s": json.RawMessage(append([]byte(nil), b[4:]...))})
+			}
 		case mVideoKey:
 			m.out(map[string]any{"t": "vkey"})
 		case mReject:
@@ -734,25 +738,26 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 			}
 			txt := string(raw)
 			var in struct {
-				T        string  `json:"t"`
-				Server   string  `json:"server"`
-				User     string  `json:"user"`
-				Password string  `json:"password"`
-				Pin      string  `json:"pin"`
-				Device   string  `json:"device"`
-				DevID    string  `json:"devId"`
-				Text     string  `json:"text"`
-				Channel  uint32  `json:"channel"`
-				On       bool    `json:"on"`
-				Name     string  `json:"name"`    // mkchan (0.7.9)
-				Cam      bool    `json:"cam"`     // "share": the picture is a webcam
-				Audio    bool    `json:"audio"`   // 1.0: "video" with the shared screens' sound too
-				Session  uint32  `json:"session"` // 0.8.7: a private message, or whom to move/mute/kick
-				Parent   uint32  `json:"parent"`  // 0.8.7: mkchan under this channel (else Root)
-				TS       float64 `json:"ts"`      // 0.9.5: ping
-				RTT      float64 `json:"rtt"`     // 0.9.5: the page's last measured round trip (ms)
-				ID       uint64  `json:"id"`      // "textdel": the chat line
-				Ref      uint64  `json:"ref"`     // "text": the page's own number for the line
+				T        string          `json:"t"`
+				Server   string          `json:"server"`
+				User     string          `json:"user"`
+				Password string          `json:"password"`
+				Pin      string          `json:"pin"`
+				Device   string          `json:"device"`
+				DevID    string          `json:"devId"`
+				Text     string          `json:"text"`
+				Channel  uint32          `json:"channel"`
+				On       bool            `json:"on"`
+				Stats    json.RawMessage `json:"s"`       // "vstats": a sharer's figures
+				Name     string          `json:"name"`    // mkchan (0.7.9)
+				Cam      bool            `json:"cam"`     // "share": the picture is a webcam
+				Audio    bool            `json:"audio"`   // 1.0: "video" with the shared screens' sound too
+				Session  uint32          `json:"session"` // 0.8.7: a private message, or whom to move/mute/kick
+				Parent   uint32          `json:"parent"`  // 0.8.7: mkchan under this channel (else Root)
+				TS       float64         `json:"ts"`      // 0.9.5: ping
+				RTT      float64         `json:"rtt"`     // 0.9.5: the page's last measured round trip (ms)
+				ID       uint64          `json:"id"`      // "textdel": the chat line
+				Ref      uint64          `json:"ref"`     // "text": the page's own number for the line
 			}
 			if json.Unmarshal([]byte(txt), &in) != nil {
 				continue
@@ -889,6 +894,10 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 			case "share": // 0.9.5: sharing the screen (name: the codec) or not ("")
 				if mc != nil && len(in.Name) <= 40 {
 					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session.Load())).str(usShare, in.Name).boolean(usCam, in.Cam))
+				}
+			case "vstats": // the figures of the screen this page shares
+				if mc != nil && len(in.Stats) > 1 && len(in.Stats) <= 600 {
+					mc.send(mVideoStats, in.Stats)
 				}
 			case "video": // 0.9.5: shows screen shares (or stops)
 				if mc != nil {

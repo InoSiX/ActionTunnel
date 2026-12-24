@@ -17,6 +17,7 @@
 
 ## Voice screen share
 - Computers get **Quality** (Low, Medium, High) and **Frames per second** for what they share, in Voice settings. Low is 1280 pixels wide, Medium 1920 (as before), High 2560 at 30 frames a second. For games, pick 30 frames a second or more. A browser share changes at once; the Windows app's Native GPU capture at the next share.
+- A shared screen shows the same figures as the remote screen, for the sharer and every viewer: codec, size, frames a second (shown and sent), data rate and what is holding it back.
 
 ## Roles
 - The role shown as "Member (family)" is now just **Member**.

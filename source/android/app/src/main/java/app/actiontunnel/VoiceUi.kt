@@ -286,6 +286,7 @@ fun VoiceScreen() {
                     Column(Modifier.weight(1f)) {
                         Text("Sharing your screen with this channel", fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (VoiceScreenShare.inUse.isNotEmpty()) Text(VoiceScreenShare.inUse, fontSize = 11.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (VoiceScreenShare.stats.isNotEmpty()) Text(VoiceScreenShare.stats, fontSize = 11.sp, color = muted())
                         Text(VoiceScreenShare.soundNote.ifEmpty { if (VoiceScreenShare.soundPausedUi) "Screen sound paused" else "With your apps' sound (not the voice chat)" },
                             fontSize = 11.sp, color = muted(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -459,10 +460,20 @@ private fun VoiceScreenShares(sharers: List<JSONObject>, onFullscreen: (Long) ->
                     IconButton({ onFullscreen(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.OpenInFull, "Full screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
                     IconButton({ onHide(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, "Hide screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
                 }
-                if (!u.b("cam")) ShareVolume(s, u.s("name"), Modifier.align(Alignment.BottomCenter))
+                if (!u.b("cam")) Column(Modifier.align(Alignment.BottomCenter)) {
+                    ShareStats(st.stats)
+                    ShareVolume(s, u.s("name"), Modifier)
+                }
             }
         }
     }
+}
+
+/** Over a shared screen: its figures. */
+@Composable
+private fun ShareStats(text: String) {
+    if (text.isNotEmpty()) Text(text, color = Color(0xFFDDDDDD), fontSize = 10.sp, lineHeight = 13.sp,
+        modifier = Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 2.dp))
 }
 
 /** Over a shared screen: how loud its sound is here, kept by the sharer's name. */
@@ -599,7 +610,10 @@ private fun FullscreenShareDialog(session: Long, name: String, codec: String, wh
                 TalkButton(Modifier.fillMaxWidth(0.75f), onDark = true)
             }
             val sharer = NativeVoice.users[session]
-            if (sharer != null && !sharer.b("cam")) ShareVolume(session, sharer.s("name"), Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
+            if (sharer != null && !sharer.b("cam")) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp)) {
+                ShareStats(st.stats)
+                ShareVolume(session, sharer.s("name"), Modifier)
+            }
         }
     }
 }

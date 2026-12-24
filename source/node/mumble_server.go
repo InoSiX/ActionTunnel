@@ -54,6 +54,7 @@ const (
 	// 1.0: the sound of a shared screen (20 ms Opus, stereo): [data] in, [session 4][data] out.
 	// The sharer's browser or phone leaves the voice chat's own sound out of it (no echo).
 	mShareAudio = 203
+	mVideoStats = 208 // a sharer's figures: [json] in, [session 4][json] out to its viewers
 	// chat messages carry an id (field usTextID) so an administrator can delete one.
 	// mTextIDs: from a client, empty: "I know ids"; to a sender: {1: id, 2: ref} for their own line.
 	// mTextDelete: {1: id}, from an administrator and on to everyone who knows ids.
@@ -585,6 +586,8 @@ func (ms *mumbleServer) serve(c net.Conn) {
 			ms.videoIn(s, b)
 		case mShareAudio:
 			ms.shareAudioIn(s, b)
+		case mVideoStats:
+			ms.videoStatsIn(s, b)
 		case mVideoWant:
 			ms.mu.Lock()
 			if ms.isWatchSessLocked(s) {
@@ -745,6 +748,26 @@ func (ms *mumbleServer) shareAudioIn(s *mumbleSess, b []byte) {
 			case o.vout <- mframe(mShareAudio, out):
 			default:
 			}
+		}
+	}
+}
+
+// videoStatsIn: what a sharer measured of its own screen share, to those who show it.
+func (ms *mumbleServer) videoStatsIn(s *mumbleSess, b []byte) {
+	if len(b) < 2 || len(b) > 600 {
+		return
+	}
+	out := make([]byte, 4+len(b))
+	binary.BigEndian.PutUint32(out, s.id)
+	copy(out[4:], b)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if s.share == "" || ms.isWatchSessLocked(s) {
+		return
+	}
+	for id, o := range ms.sess {
+		if id != s.id && o.ch == s.ch && o.video {
+			o.queue(mVideoStats, out)
 		}
 	}
 }

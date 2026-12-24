@@ -93,7 +93,7 @@ VK.pingStart=send=>{clearInterval(VK.pingT);const go=()=>send({t:"ping",ts:perfo
 VK.pingStop=()=>{clearInterval(VK.pingT);VK.rtt=VK.srv=0};
 // userGone when someone was removed (not just left): the line everyone reads; "" for a plain leave
 VK.gone=(m,name,me)=>m.by||m.reason?(me?"You were":name+" was")+" removed from voice"+(m.by?" by "+m.by:"")+(m.reason?": "+m.reason:""):"";
-VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
+VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
 VK.myLat=()=>VK.rtt||VK.srv?Math.round(VK.rtt+VK.srv):0;
 VK.latCls=ms=>ms<100?"good":ms<250?"warn":"crit";
 VK.latHTML=ms=>ms?`<span class="vklat ${VK.latCls(ms)}" title="Latency: ${ms} ms">${ms} ms</span>`:"";
@@ -135,16 +135,16 @@ VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeSh
    if(m==="vshare:ended"){if(!S2.stopped)VK.shareStop();return}
    if(m.startsWith("vshare:f:")){if(S2.stopped||!S2.ws||S2.ws.readyState!==1)return;
     const key=m[9]==="1"?1:0,b64=m.slice(11);if(!b64)return;
-    if(S2.ws.bufferedAmount>1.5e6){askKey();return}
+    if(S2.ws.bufferedAmount>1.5e6){S2.skNet=1;askKey();return}
     if(S2.key&&!key)return;
     let raw;try{raw=atob(b64)}catch(_){return}
     if(raw.length+2>1000000){VK.noteErr("share-native-big",`key=${key} bytes=${raw.length}`);askKey();return}
     if(key)S2.key=false;
     const d=new Uint8Array(raw.length+2);d[0]=0x10;d[1]=key;for(let i=0;i<raw.length;i++)d[i+2]=raw.charCodeAt(i);
-    S2.ws.send(d);S2.lastSent=performance.now()}};
+    S2.ws.send(d);S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}};
   S2.onNativeMsg=onMsg;VK.share=S2;
   window.chrome.webview.addEventListener("message",onMsg);
-  try{window.chrome.webview.postMessage((()=>{const q=VK.shareQ(),f=q.pick||(VK.cfg.shareQ==="l"?15:30);return `vshare:start:${f}:${q.w}:${f>30?Math.min(8e6,q.cap*1.5):q.cap}`})())}catch(e){VK.shareStop();reject(e)}})};
+  try{window.chrome.webview.postMessage((()=>{const q=VK.shareQ(),f=q.pick||(VK.cfg.shareQ==="l"?15:30);S2.want=f;return `vshare:start:${f}:${q.w}:${f>30?Math.min(8e6,q.cap*1.5):q.cap}`})())}catch(e){VK.shareStop();reject(e)}})};
 VK.canView=()=>typeof VideoDecoder!=="undefined";
 // Worker-backed ticker avoids main-thread setInterval throttling when switching tabs on mobile browsers
 VK.mkTicker=(ms,fn)=>{try{const code=`let t=0;onmessage=e=>{if(e.data==="stop"){clearInterval(t);close()}else{clearInterval(t);t=setInterval(()=>postMessage(0),e.data)}};`;
@@ -199,19 +199,20 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
   if(S2.enc){try{S2.enc.close()}catch(e){}}
   S2.enc=new VideoEncoder({output:ch=>{if(S2.stopped)return;const key=ch.type==="key",d=new Uint8Array(ch.byteLength+2);ch.copyTo(d.subarray(2));d[0]=0x10;d[1]=key?1:0;
     if(d.length>1000000){VK.noteErr("share-big",`key=${key} bytes=${d.length} ${S2.w}x${S2.h}`);S2.key=true;if(key&&S2.scale>0.5){S2.scale=Math.max(0.5,S2.scale*0.75);const old=S2.enc;S2.enc=null;try{old&&old.close()}catch(_){}}return} // too large for one message: downscale & send a smaller keyframe
-    if(S2.ws&&S2.ws.readyState===1){S2.ws.send(d);S2.lastSent=performance.now()}},
+    if(S2.ws&&S2.ws.readyState===1){S2.ws.send(d);S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}},
    error:e=>{console.warn("encoder",e);VK.noteErr("share-enc",(e&&e.message)||e);if(S2.stopped)return;const now=performance.now();
     if(now-S2.encErrAt>5000){S2.encErrAt=now;try{S2.enc&&S2.enc.close()}catch(_){}S2.enc=null;S2.key=true;return} // recover once from transient iOS tab-switch encoder reset
     VK.shareStop()}});
   S2.enc.configure(cfg);S2.w=w;S2.h=h;S2.key=true;if(cfg.codec!==S2.codec){S2.codec=cfg.codec;send({t:"share",name:cfg.codec,cam})}};
- const frame=async f=>{if(S2.stopped||S2.busy){try{f.close()}catch(_){}return}S2.busy=true;let src=f,extra=null;
+ const frame=async f=>{if(S2.stopped||S2.busy){if(S2.busy)S2.skEnc=(S2.skEnc||0)+1;try{f.close()}catch(_){}return}S2.busy=true;let src=f,extra=null;
   try{if(S2.track.readyState==="ended"){VK.shareStop();return}
    if(!f.displayWidth||!f.displayHeight)return;
    const [w,h]=fit(f.displayWidth,f.displayHeight);
    if(!S2.enc||S2.enc.state!=="configured"||Math.abs(w-S2.w)>2||Math.abs(h-S2.h)>2)await setup(w,h);
    if(S2.stopped||!S2.enc||S2.enc.state!=="configured"||!S2.ws||S2.ws.readyState!==1)return;
    // a slow line: frames are skipped here, before encoding, so nothing after them breaks
-   if(S2.enc.encodeQueueSize>2||S2.ws.bufferedAmount>1.5e6)return;
+   if(S2.ws.bufferedAmount>1.5e6){S2.skNet=1;return}
+   if(S2.enc.encodeQueueSize>2){S2.skEnc=(S2.skEnc||0)+1;return}
    if(f.displayWidth!==w||f.displayHeight!==h){const cv=S2.scaleCv||(S2.scaleCv=document.createElement("canvas"));if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
     cv.getContext("2d").drawImage(f,0,0,w,h);extra=new VideoFrame(cv,{timestamp:f.timestamp});src=extra}
    const now=performance.now();if(S2.lastSent&&now-S2.lastSent>2000)S2.key=true;
@@ -388,14 +389,39 @@ VK.previewNote=S2=>{const el=VK.prev;if(!el||!S2)return;const n=el.querySelector
 VK.previewClose=()=>{const el=VK.prev||document.getElementById("vkprev");VK.prev=null;if(VK.prevFit)removeEventListener("resize",VK.prevFit);if(!el)return;const v=el.querySelector("video");if(v)v.srcObject=null;el.remove()};
 VK.previewShow=()=>{if(VK.share&&!VK.prev){const c=VK.cfg.preview;VK.cfg.preview=true;VK.previewOpen(VK.share);VK.cfg.preview=c}};
 
+// ---- figures of a shared screen, as the remote screen shows them ----
+// The sharer measures what it sends and tells the viewers; each viewer measures what it shows.
+VK.sent={};
+VK.codecName=c=>{c=String(c||"");return /^avc/.test(c)?"H.264":/^(hev|hvc)/.test(c)?"H.265":/^vp8/.test(c)?"VP8":/^(vp09|vp9)/.test(c)?"VP9":c||"video"};
+VK.rate=b=>b>=1048576?(b/1048576).toFixed(1)+" MB/s":Math.round(b/1024)+" KB/s";
+VK.limText={net:"held back by the sharer's upload",enc:"held back by the sharer's encoding",still:"the screen changed less often"};
+// o: {codec,w,h,fps,bytes (a second),sent,want,lim}; fps is null on the sharer's own side
+VK.statLine=o=>["through the Cluster Master",VK.codecName(o.codec),o.w&&o.h?o.w+"×"+o.h:"",(o.fps!=null?Math.round(o.fps)+" fps":"")+(o.sent!=null?(o.fps!=null?" (sent ":"sending ")+Math.round(o.sent)+(o.want?"/"+o.want:"")+(o.fps!=null?")":" fps"):""),VK.rate(o.bytes||0),o.lim||""].filter(Boolean).join(" · ");
+VK.statShow=(box,text)=>{if(!box)return;let e=box.querySelector(":scope>.vkstat");if(!e){e=document.createElement("div");e.className="vkstat";box.appendChild(e)}if(e.textContent!==text)e.textContent=e.title=text};
+VK.statsIn=(s,o)=>{if(!o||typeof o!=="object")return;VK.sent[s]={o,at:Date.now()};const L=VK.last,u=L&&L.users[s];if(u&&VK.pops[u.name])VK.bcPost({t:"vs",name:u.name,o})};
+// what a viewer (v counts its own pictures and bytes) shows, with the sharer's figures when fresh
+VK.viewStat=(v,codec,sent,secs,behind)=>{const fps=(v.nf||0)/secs,bytes=(v.nb||0)/secs;v.nf=v.nb=0;const o=sent&&Date.now()-sent.at<7000?sent.o:null;
+ const lim=behind?"held back by this device's drawing":o&&o.lim&&VK.limText[o.lim]?VK.limText[o.lim]:o&&o.fps&&fps<o.fps*.75?"held back on the way to this device":"";
+ return VK.statLine({codec,w:v.cv.width,h:v.cv.height,fps,bytes,sent:o&&o.fps,want:o&&o.want,lim})};
+// the sharer's side: count, show it under the preview, tell the viewers
+VK.shareStat=secs=>{const S2=VK.share;if(!S2||S2.cam||!S2.codec)return;
+ const fps=(S2.nf||0)/secs,bytes=(S2.nb||0)/secs,want=Math.max(S2.native?S2.want:VK.shareQ().fps,Math.round(fps));
+ const lim=S2.skNet?"net":S2.skEnc>2?"enc":fps<want*.8?"still":"";S2.nf=S2.nb=S2.skNet=S2.skEnc=0;
+ const o={codec:S2.codec,w:S2.w||0,h:S2.h||0,fps:Math.round(fps*10)/10,want,bytes:Math.round(bytes),lim};
+ if(S2.ws&&S2.ws.readyState===1)S2.send({t:"vstats",s:o});
+ VK.statShow(VK.prev,VK.statLine({codec:o.codec,w:o.w,h:o.h,fps:null,sent:o.fps,want,bytes,lim:VK.limText[lim]}))};
+VK.statAt=Date.now();
+setInterval(()=>{const secs=(Date.now()-VK.statAt)/1000;VK.statAt=Date.now();if(!(secs>0))return;VK.shareStat(secs);
+ for(const s of Object.keys(VK.views||{})){const v=VK.views[s];if(v.cam||!v.got)continue;VK.statShow(v.el,VK.viewStat(v,v.codec,VK.sent[s],secs,v.dec&&v.dec.decodeQueueSize>5))}},2000);
+
 // viewing: a tile for each person sharing in my channel, inside box
-VK.videoIn=b=>{const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(4),key=b[8]&1,data=b.subarray(9),v=VK.views[s];VK.popFwd(s,key,data);if(!v||!v.dec||v.dec.state==="closed")return;
+VK.videoIn=b=>{const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(4),key=b[8]&1,data=b.subarray(9),v=VK.views[s];VK.popFwd(s,key,data);if(v)v.nb=(v.nb||0)+data.length;if(!v||!v.dec||v.dec.state==="closed")return;
  if(v.dec.decodeQueueSize>30){VK.viewReset(s);return}
  if(v.wait&&!key)return;v.wait=false;try{v.dec.decode(new EncodedVideoChunk({type:key?"key":"delta",timestamp:(v.ts+=66666),data}))}catch(e){VK.viewReset(s)}};
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible"||!VK.send)return;for(const s of Object.keys(VK.views)){const v=VK.views[s];if(v&&(v.wait||!v.got))VK.send({t:"vkey",session:+s})}});
 VK.viewReset=s=>{const v=VK.views[s];if(!v)return;try{v.dec.close()}catch(e){}v.dec=null;v.wait=true;VK.viewDec(s);if(VK.send)VK.send({t:"vkey",session:+s})};
 VK.viewDec=s=>{const v=VK.views[s];if(!v||!VK.canView())return;
- v.dec=new VideoDecoder({output:f=>{const c=v.cv;if(c.width!==f.displayWidth||c.height!==f.displayHeight){c.width=f.displayWidth;c.height=f.displayHeight}c.getContext("2d").drawImage(f,0,0);f.close();if(!v.got){v.got=true;v.el.classList.add("live")}},error:()=>{setTimeout(()=>VK.viewReset(s),200)}});
+ v.dec=new VideoDecoder({output:f=>{const c=v.cv;if(c.width!==f.displayWidth||c.height!==f.displayHeight){c.width=f.displayWidth;c.height=f.displayHeight}c.getContext("2d").drawImage(f,0,0);f.close();v.nf=(v.nf||0)+1;if(!v.got){v.got=true;v.el.classList.add("live")}},error:()=>{setTimeout(()=>VK.viewReset(s),200)}});
  try{v.dec.configure({codec:v.codec,optimizeForLatency:true,hardwareAcceleration:"no-preference"})}catch(e){v.err=true}v.wait=true;v.ts=0};
 // users: session → user; send: the page's sender; me/chan: my session and channel
 VK.sync=(box,users,me,chan,send)=>{VK.send=send;VK.last=box?{box,users,me,chan,send}:null;if(!box)return;VK.bcOpen();const want=Object.values(users).filter(u=>u.session!==me&&(u.channel||0)===chan&&u.share&&!VK.hidden[u.session]);
@@ -452,15 +478,16 @@ VK.popView=(el,name)=>{const P={cv:el.querySelector("canvas"),w:el.querySelector
  const bc=new BroadcastChannel("at_vkshare"),say=(t,key)=>{try{bc.postMessage({t,name,viewer:true,key:!!key})}catch(e){}};
  const idle=t=>{el.classList.remove("live");P.got=false;P.cv.width=P.cv.width;P.w.innerHTML=t};
  const mk=codec=>{try{P.dec&&P.dec.close()}catch(e){}P.codec=codec;P.wait=true;P.ts=0;
-  P.dec=new VideoDecoder({output:f=>{const c=P.cv;if(c.width!==f.displayWidth||c.height!==f.displayHeight){c.width=f.displayWidth;c.height=f.displayHeight}c.getContext("2d").drawImage(f,0,0);f.close();P.last=Date.now();if(!P.got){P.got=true;el.classList.add("live")}},
+  P.dec=new VideoDecoder({output:f=>{const c=P.cv;if(c.width!==f.displayWidth||c.height!==f.displayHeight){c.width=f.displayWidth;c.height=f.displayHeight}c.getContext("2d").drawImage(f,0,0);f.close();P.nf=(P.nf||0)+1;P.last=Date.now();if(!P.got){P.got=true;el.classList.add("live")}},
    error:()=>{P.dec=null;P.codec="";say("hello",true)}});
   try{P.dec.configure({codec,optimizeForLatency:true,hardwareAcceleration:"no-preference"})}catch(e){P.dec=null}};
  bc.onmessage=e=>{const m=e.data||{};if(m.name!==name||m.viewer)return;P.owner=Date.now();
-  if(m.t==="f"){label(m.cam);if(!P.dec||P.dec.state==="closed"||m.codec!==P.codec)mk(m.codec);if(!P.dec)return;if(P.wait&&!m.key)return;P.wait=false;
+  if(m.t==="vs"){P.sent={o:m.o,at:Date.now()}}
+  else if(m.t==="f"){P.nb=(P.nb||0)+m.data.byteLength;label(m.cam);if(!P.dec||P.dec.state==="closed"||m.codec!==P.codec)mk(m.codec);if(!P.dec)return;if(P.wait&&!m.key)return;P.wait=false;
    try{P.dec.decode(new EncodedVideoChunk({type:m.key?"key":"delta",timestamp:(P.ts+=66666),data:m.data}))}catch(_){P.wait=true;say("hello",true)}}
   else if(m.t==="gone"){try{P.dec&&P.dec.close()}catch(_){}P.dec=null;P.codec="";idle(`${who} is not sharing their ${VK.popCam?"webcam":"screen"} right now. It shows here again when they do.`)}
   else if(m.t==="close"){const w=typeof WV!=="undefined"&&WV;if(w)w.postMessage("win:close");else window.close()}};
- say("hello",true);const t=setInterval(()=>{say("hello");if(!P.got&&!P.owner)P.w.textContent=`Waiting for ${who}'s screen… Join voice in Action Tunnel to see it.`},2000);
+ say("hello",true);let at=Date.now();const t=setInterval(()=>{const secs=(Date.now()-at)/1000;at=Date.now();if(P.got&&!VK.popCam&&secs>0)VK.statShow(el,VK.viewStat(P,P.codec,P.sent,secs,P.dec&&P.dec.decodeQueueSize>5));else{const x=el.querySelector(":scope>.vkstat");if(x)x.remove()}say("hello");if(!P.got&&!P.owner)P.w.textContent=`Waiting for ${who}'s screen… Join voice in Action Tunnel to see it.`},2000);
  addEventListener("pagehide",()=>{clearInterval(t);say("bye")})};
 
 // ---- diagnostics export (copy + .txt download for Voice and Watch Together) ----
@@ -646,6 +673,7 @@ VK.diagWire=(root,getExtra)=>{
 .vkvbar{position:absolute;left:0;right:0;top:0;z-index:2;display:flex;align-items:center;gap:4px;padding:4px 6px;background:linear-gradient(rgba(0,0,0,.6),transparent);color:#fff;font-size:12px;opacity:.9}
 .vkv.vkmax .vkvbar{padding-top:max(4px,env(safe-area-inset-top));padding-left:max(6px,env(safe-area-inset-left));padding-right:max(6px,env(safe-area-inset-right))}
 .vkvbar .vkvn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vkvbar button{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:6px;cursor:pointer;min-width:26px;height:24px;padding:0 5px;font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex:none}.vkvbar button:hover{background:rgba(255,255,255,.28)}.vkvbar .vksvol{width:68px;flex:none;accent-color:var(--accent,#5b8cff);cursor:pointer}
+.vkstat{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:2px 8px;background:rgba(0,0,0,.55);color:#ddd;font-size:11px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.vkprev>.vkstat{position:static;white-space:normal}.vkprev.min>.vkstat{display:none}
 .vkvwait{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;color:#bbb;font-size:13px;text-align:center;padding:16px}.vkv.live .vkvwait{display:none}
 .vkdrop{outline:2px dashed var(--accent,#5b8cff);outline-offset:-2px;background:color-mix(in srgb,var(--accent,#5b8cff) 12%,transparent)}
 [draggable="true"].mbu{cursor:grab}

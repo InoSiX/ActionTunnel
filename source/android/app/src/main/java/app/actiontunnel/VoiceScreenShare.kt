@@ -1,5 +1,8 @@
 package app.actiontunnel
 
+import kotlin.math.roundToInt
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -158,16 +161,40 @@ object VoiceScreenShare {
         pkt[1] = if (key) 1 else 0
         System.arraycopy(payload, 0, pkt, 2, payload.size)
         NativeVoice.sendVoice(pkt)
+        statFrames.incrementAndGet(); statBytes.addAndGet(pkt.size.toLong())
         if (key) lastKeyAt = System.currentTimeMillis()
+    }
+
+    /** The figures of what is being sent, as the remote screen shows them. */
+    var stats by mutableStateOf("")
+    private val statFrames = AtomicInteger()
+    private val statBytes = AtomicLong()
+
+    // every 2 s: shown here and told to the viewers
+    private fun sendStats(secs: Double) {
+        val d = dup ?: return
+        val fps = statFrames.getAndSet(0) / secs
+        val bytes = statBytes.getAndSet(0) / secs
+        val want = optsFor(VoiceCfg.shareEngine).fps
+        val lim = if (NativeVoice.queued() > 1_500_000) "net" else if (fps < want * 0.8) "still" else ""
+        val w = d.w; val h = d.h
+        NativeVoice.send(jobj("t" to "vstats", "s" to jobj("codec" to codecName, "w" to w, "h" to h,
+            "fps" to (fps * 10).roundToInt() / 10.0, "want" to want, "bytes" to bytes.roundToInt(), "lim" to lim)))
+        val line = shareStatLine(codecName, w, h, "sending ${fps.roundToInt()}/$want fps", bytes, shareLimit(lim))
+        main.post { if (running) stats = line }
     }
 
     // A key frame at least every 5 s, so someone who starts watching sees a picture soon
     @Volatile private var lastKeyAt = 0L
     private fun keepKeys() {
         Thread({
+            var statAt = System.currentTimeMillis()
+            statFrames.set(0); statBytes.set(0)
             while (running) {
                 try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
                 if (!NativeVoice.connected) { stop(); break }
+                val now = System.currentTimeMillis()
+                if (now - statAt >= 2_000L) { sendStats((now - statAt) / 1000.0); statAt = now }
                 if (System.currentTimeMillis() - lastKeyAt > 5_000L) { lastKeyAt = System.currentTimeMillis(); requestKeyFrame() }
             }
         }, "voice-share-keys").apply { isDaemon = true; start() }
@@ -266,7 +293,7 @@ object VoiceScreenShare {
         if (wasAnnounced && NativeVoice.connected) {
             NativeVoice.send(jobj("t" to "share", "name" to ""))
         }
-        main.post { active = false; inUse = "" }
+        main.post { active = false; inUse = ""; stats = "" }
         VoiceShareService.stop(AppState.ctx)
         VLog.i("voice screen share stopped")
     }
