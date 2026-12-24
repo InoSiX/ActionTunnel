@@ -50,7 +50,7 @@ body.roomv .rvctl{border-top:1px solid var(--line);padding:6px 8px;display:flex;
 body.roomv .rvrow{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
 body.roomv .rvrow .row{gap:5px;white-space:nowrap;flex:none}
 body.roomv .vvol{flex:1;min-width:0;padding-left:10px;border-left:1px solid var(--line)}body.roomv .vvol input[type=range]{flex:1;min-width:44px;width:auto}
-body.roomv .banner{margin:6px 8px 0;padding:6px 8px;font-size:12px}
+body.roomv .dlg>div{max-height:100%;overflow:auto}body.roomv .banner{margin:6px 8px 0;padding:6px 8px;font-size:12px}
 .rvbtn{border:0;background:none;color:var(--muted);border-radius:6px;min-width:26px;height:22px;padding:0 4px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none}.rvbtn:hover,.rvbtn.on{background:var(--raised);color:var(--text)}
 .rvvol{display:flex;flex-direction:column;gap:4px;padding:6px 8px;margin:0 4px 4px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}.rvvol input[type=range]{flex:1;min-width:0;accent-color:var(--accent);cursor:pointer}.rvvol b{min-width:38px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}.rvvol .btn.sm{height:24px;padding:0 8px;font-size:11px}
 .rvpct{flex:none;font-variant-numeric:tabular-nums}.rvpct:empty{display:none}
@@ -74,6 +74,9 @@ function pttBind(b,dn,up){if(!b||b.dataset.ptt)return;b.dataset.ptt=1;const st=b
  const end=e=>{if(id===null||e.pointerId!==id)return;id=null;up()};["pointerup","pointercancel","lostpointercapture"].forEach(x=>b.addEventListener(x,end))}
 // 0.9.5: "#atw:…&n=<name>": the voice of a Watch Together guest page (watch-guest.html), which holds this page in a frame and joins at once
 const HASH=location.hash.slice(1).split("&"),HP=new URLSearchParams(HASH.slice(1).join("&")),ROOMV=HASH[0].startsWith("atw:"),IN_FRAME=ROOMV&&window.parent!==window;
+// "&own=1": a frame that has no settings dialog of its own (Play Together): the dialog opens here
+const OWN=HP.get("own")==="1";
+const tell=m=>{if(IN_FRAME&&OWN)try{parent.postMessage(m,location.origin)}catch(_){}};
 if(ROOMV)document.body.classList.add("roomv");
 // persistent per-device id so opening the same link on the same device replaces the old connection
 function getDevId(){try{let d=localStorage.getItem("at_device_id")||"";if(!/^[a-f0-9]{16,64}$/i.test(d)){const b=new Uint8Array(16);crypto.getRandomValues(b);d=[...b].map(x=>x.toString(16).padStart(2,"0")).join("");localStorage.setItem("at_device_id",d)}return d}catch(_){return""}}
@@ -201,6 +204,7 @@ function draw(){const el=$("#app");
  ctl();extras(cur)}
 function extras(cur){if(!ROOMV)VK.sync($("#shares"),G.users,G.me,cur,send);const ms=VK.myLat();if(ROOMV&&IN_FRAME){try{parent.postMessage({t:"at-wt-voice-lat",ms},location.origin)}catch(_){}}const l=$("#lat");if(l){l.innerHTML=ms?`Latency <b class="vklat ${VK.latCls(ms)}">${ms} ms</b>`:""}}
 function ctl(){const c=$("#ctl");if(!c)return;const tk=G.open?G.vadOn||G.held:G.tx;
+ tell({t:"at-voice-state",muted:G.muted,open:G.open});
  const lbl="🎙 "+(G.muted?"Muted":G.open?(tk?"Speaking…":"Open mic"):tk?"Talking…":"Hold to talk");
  // 0.8.9: the talk button is kept, not drawn again, while the settings are the same: drawing it
  // again under the finger let go of it on phones
@@ -230,7 +234,7 @@ function setOpen(on){G.open=on;GC.open=on;gcSave();send({t:"ptt",on:!on});G.held
 // 0.9.5: settings: push-to-talk key, voice activation level, microphone, noise removal, echo guard.
 // In Watch Together (ROOMV), screen-share options are omitted and the dialog pops out to the parent viewport.
 async function settings(){let devs=[];try{if(!VK.held){const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput"&&d.deviceId!=="default"&&d.deviceId!=="communications").map(d=>({deviceId:d.deviceId,label:d.label}))}catch(e){}
- if(IN_FRAME){parent.postMessage({t:"at-wt-voice-settings",ptt:GC.ptt,vad:GC.vad,mic:GC.mic,open:G.open,ns:VK.cfg.ns,echo:VK.cfg.echo,outVol:G.outVol,devs,diag:guestDiagExtra().voice},location.origin);return}
+ if(IN_FRAME&&!OWN){parent.postMessage({t:"at-wt-voice-settings",ptt:GC.ptt,vad:GC.vad,mic:GC.mic,open:G.open,ns:VK.cfg.ns,echo:VK.cfg.echo,outVol:G.outVol,devs,diag:guestDiagExtra().voice},location.origin);return}
  let key=GC.ptt;const d=document.createElement("div");d.className="dlg";
  const ovPct=Math.round((G.outVol==null?1:G.outVol)*100);
  d.innerHTML=`<div role="dialog" aria-modal="true" aria-label="Settings"><h1 style="margin:0">${ROOMV?"Voice settings":"Settings"}</h1>
@@ -243,6 +247,7 @@ async function settings(){let devs=[];try{if(!VK.held){const s=await navigator.m
   ${VK.diagHTML()}
   <div class="row" style="justify-content:flex-end"><button class="btn" type="button" id="sno">Cancel</button><button class="btn pri" type="button" id="sok">Save</button></div></div>`;
  document.body.appendChild(d);const kb=d.querySelector("#skey");
+ tell({t:"at-voice-dlg",open:true});const gone=new MutationObserver(()=>{if(!d.isConnected){gone.disconnect();tell({t:"at-voice-dlg",open:false})}});gone.observe(document.body,{childList:true});
  d.querySelector("#svad").oninput=e=>d.querySelector("#svadv").textContent=e.target.value+" dB";
  d.querySelector("#sovo").oninput=e=>d.querySelector("#sovol").textContent=e.target.value+"%";
  VK.diagWire(d,()=>guestDiagExtra());
@@ -256,7 +261,7 @@ async function settings(){let devs=[];try{if(!VK.held){const s=await navigator.m
 function guestDiagExtra(){
  const curCh=(G.me&&G.chans[(G.users[G.me]||{}).channel||0])||{};
  return {
-  activity:ROOMV?"Watch Together Guest (Voice)":"Voice Guest",
+  activity:OWN?"Play Together Guest (Voice)":ROOMV?"Watch Together Guest (Voice)":"Voice Guest",
   audioCtx:G.ctx,
   voice:{
    connected:!!(G.ws&&G.ws.readyState===1&&G.me),
@@ -275,6 +280,9 @@ function guestDiagExtra(){
 }
 if(IN_FRAME)addEventListener("message",e=>{if(e.origin!==location.origin)return;const m=e.data||{};
  if(m.t==="at-wt-open-settings")settings();
+ else if(m.t==="at-voice-mute"){if(G.muted!==!!m.on){const b=$("#mu");if(b)b.click()}}
+ else if(m.t==="at-voice-open"){if(G.open!==!!m.on)setOpen(!!m.on)}
+ else if(m.t==="at-voice-key"){if(G.me&&!G.open&&m.code===GC.ptt)talk(!!m.down)}
  else if(m.t==="at-wt-get-diag"){parent.postMessage({t:"at-wt-diag",diag:guestDiagExtra().voice},location.origin)}
  else if(m.t==="at-wt-voice-cfg"){const restart=m.mic!==GC.mic||m.ns!==VK.cfg.ns;GC.ptt=m.ptt||GC.ptt;GC.vad=+m.vad||-50;GC.mic=m.mic||"";VK.cfg.ns=m.ns||"normal";VK.cfg.echo=!!m.echo;VK.cfgSave();gcSave();G.outVol=Math.max(0,Math.min(2,isNaN(+m.outVol)?1:+m.outVol));VK.setOutVol(G.outVol);if(!!m.open!==G.open)setOpen(!!m.open);if(restart&&G.enc){const was=G.tx;micOff();if(was||G.open)talk(true,G.open?"open":undefined)}ctl()}});
 function connect(){clearTimeout(G.retryT);G.err="";G.users={};G.chans={};G.me=0;if(!G.stay)G.log=[];
