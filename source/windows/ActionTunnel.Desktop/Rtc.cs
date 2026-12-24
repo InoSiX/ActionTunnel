@@ -175,7 +175,7 @@ namespace ActionTunnel.Desktop
             {
                 // 0.7.9: say why it ended, on the PC and to the viewer (it used to end in silence)
                 if (why != null) try { if (ws.State == WebSocketState.Open) await Note(new Dictionary<string, object> { { "error", "The PC stopped sharing: " + why } }); } catch { }
-                try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
+                try { if (ws.State == WebSocketState.Open) await Task.WhenAny(ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None), Task.Delay(2000)); } catch { }
                 Stop();
                 if (recv != null) try { await Task.WhenAny(recv, Task.Delay(1000)); } catch { }
                 try { ws.Dispose(); } catch { }
