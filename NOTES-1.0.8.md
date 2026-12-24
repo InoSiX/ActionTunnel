@@ -1,4 +1,4 @@
-# Action Tunnel (next release)
+# Action Tunnel 1.0.8
 
 ## Task Manager: GPU %
 - **Processes** has a **GPU** column (web, Windows, Linux and DSM), sortable like the others, and the Android list shows GPU % under each process. Windows measures any GPU; Linux needs an NVIDIA card with nvidia-smi. A device that cannot measure it shows no GPU figure.
