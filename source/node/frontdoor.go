@@ -202,7 +202,7 @@ func (a *App) frontDoorLoop() {
 	wasOn, holderWas := false, false
 	for {
 		a.mu.Lock()
-		on := a.inSite() && a.frontDoorCfgLocked().On
+		on := a.inSite() && a.frontDoorCfgLocked().On && !a.strand.holding()
 		upnp := a.node.UPnP
 		port := a.frontDoorPort()
 		cfg := *a.frontDoorCfgLocked()

@@ -78,7 +78,7 @@ const fmtRate=n=>S.prefs.units==="bytes"?rate(n):bits(n);
 const dur=s=>{s=Math.max(0,Math.floor(s));const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+" d "+h+" h":h?h+" h "+m+" min":m?m+" min":s+" s"};
 const ago=t=>{if(!t)return"never";const s=Math.floor(Date.now()/1000)-t;return s<45?"just now":s<3600?Math.floor(s/60)+" min ago":s<86400?Math.floor(s/3600)+" h ago":Math.floor(s/86400)+" d ago"};
 const hc=()=>S.prefs.units_clock==="12"?{hour12:true}:S.prefs.units_clock==="24"?{hour12:false}:{};
-const when=t=>t?new Date(t*1000).toLocaleString([], Object.assign({dateStyle:"medium",timeStyle:"short"},hc())):"";
+const atTime=t=>t?new Date(t*1000).toLocaleString([], Object.assign({dateStyle:"medium",timeStyle:"short"},hc())):"";
 const day=t=>t?new Date(t*1000).toLocaleDateString([], {day:"numeric",month:"short",year:"numeric"}):"";
 const temp=c=>S.prefs.units_temp==="F"?Math.round(c*9/5+32)+"°F":Math.round(c)+"°C";
 const pct=v=>Math.round(v||0)+"%";
@@ -861,7 +861,7 @@ ACT.updAll=()=>{const p=updPending(),l=siteLatest();dialog({title:p.length?"Acti
   try{const u=await api("/api/update/check");updChecked=Math.floor(Date.now()/1000);await refreshSite();if(u.error){t.className="xs crit";t.textContent=u.error;b.disabled=false;return}if(d.open)ACT.updAll()}
   catch(x){t.className="xs crit";t.textContent=x.message;b.disabled=false}}}})};
 // The relay holder changed: phones and PCs outside the home reconnect through the new one.
-function renderRelay(){const b=$("#relaybar"),c=S.site&&S.site.relayChange;let seen=0;try{seen=+localStorage.getItem("at_relay_seen")||0}catch(e){}
+function renderRelay(){const b=$("#relaybar"),c=S.site&&!S.site.stranded&&S.site.relayChange;let seen=0;try{seen=+localStorage.getItem("at_relay_seen")||0}catch(e){}
  const hb=S.site&&S.site.holdBack;let hbSeen="";try{hbSeen=sessionStorage.getItem("at_hb")||""}catch(e){}
  if((!c||c.time<=seen)&&hb&&hb.kind!=="settling"&&hb.kind!=="confirming"&&hbSeen!==hb.primary+hb.holder+hb.kind){b.classList.remove("hide");
   b.innerHTML=`${svg("warn",18)}<span class="grow"><b>${esc(hb.holderName)} is the Cluster Master, not ${esc(hb.primaryName)}</b> (since ${ago(hb.since)}): ${esc(hb.why)}.${hb.fix?" "+esc(hb.fix):""}</span><button class="btn sm" data-act="go" data-arg="settings/connection">Settings</button><button class="btn sm ghost" data-act="hbHide" data-arg="${esc(hb.primary+hb.holder+hb.kind)}">Hide</button>`;return}
@@ -879,11 +879,36 @@ ACT.relaySeen=a=>{try{localStorage.setItem("at_relay_seen",a)}catch(e){}renderRe
 // pair devices answers the request, on whichever device they are using
 let rejoinTimer=0;
 function renderRejoin(){const b=$("#rejoinbar");if(!b||!S.site)return;const st=S.site.stranded,asks=S.site.rejoins||[];let h="";
+ document.body.classList.toggle("oldcopy",!!st&&S.view!=="settings"&&S.view!=="admin"&&!cutoffShows());if(!st)S.oldCopy=false;
+ const page=cutoffShows(),shown=document.getElementById("cutoff");
+ if(page!==!!shown&&!POP&&S.view==="home"){route();return}
  if(st){const j=st.rejoin||{},busy=j.state==="waiting"||j.state==="joining";
-  h+=`<div class="banner crit">${svg("warn",18)}<span class="grow"><b>The other devices of ${esc(S.site.site)} refuse this one.</b> What you see here is an old copy, since ${ago(st.since)}.${st.clock?" This device's clock looks wrong: set the time first.":st.why==="refused"?"":" It was removed from the cluster."}${busy?` Approve the request on any other device, signed in as an administrator. Check that it shows the code <b class="mono">${esc(j.code)}</b>.`:""}${j.message?" "+esc(j.message):""}</span>${busy?'<button class="btn sm ghost" data-act="rejoinCancel">Cancel</button>':st.clock||!can("devices.pair")?"":'<button class="btn sm pri" data-act="rejoinStart">Rejoin</button>'}</div>`;
+  if(shown)cutoffDraw(shown);
+  else h+=`<div class="banner crit">${svg("warn",18)}<span class="grow"><b>The other devices of ${esc(S.site.site)} refuse this one.</b> What you see here is an old copy${st.lastSync?", last synced "+esc(atTime(st.lastSync)):""}.${st.clock?" This device's clock looks wrong: set the time first.":st.why==="refused"?"":" It was removed from the cluster."}${busy?` Approve the request on any other device, signed in as an administrator. Check that it shows the code <b class="mono">${esc(j.code)}</b>.`:""}${j.message?" "+esc(j.message):""}</span><button class="btn sm ghost" data-act="cutoffPage">Details</button>${busy?'<button class="btn sm ghost" data-act="rejoinCancel">Cancel</button>':st.clock||!can("devices.pair")?"":'<button class="btn sm pri" data-act="rejoinStart">Ask to rejoin</button>'}</div>`;
   clearTimeout(rejoinTimer);if(busy)rejoinTimer=setTimeout(refreshSite,3000)}
- h+=asks.map(r=>`<div class="banner warn">${svg("warn",18)}<span class="grow"><b>${esc(r.name)} asks to rejoin</b> (from ${esc(r.ip)}). Approve only if it shows the code <b class="mono">${esc(r.code)}</b>.${r.revoked?" A Master Recovery revoked it: make sure you still have this device.":""}</span><button class="btn sm pri" data-act="rejoinApprove" data-arg="${esc(r.id)}">Approve</button><button class="btn sm ghost" data-act="rejoinDeny" data-arg="${esc(r.id)}">Deny</button></div>`).join("");
+ h+=asks.map(r=>`<div class="banner warn">${svg("warn",18)}<span class="grow"><b>${esc(r.name)} asks to rejoin</b> (from ${esc(r.ip)}${r.version?", version "+esc(r.version):""}). Approve only if it shows the code <b class="mono">${esc(r.code)}</b>.${r.revoked?" A Master Recovery revoked it: approve only if you still have this device.":""}</span><button class="btn sm pri" data-act="rejoinApprove" data-arg="${esc(r.id)}">Approve</button><button class="btn sm ghost" data-act="rejoinDeny" data-arg="${esc(r.id)}">Deny</button></div>`).join("");
  b.classList.toggle("hide",!h);if(b.dataset.h!==h){b.dataset.h=h;b.innerHTML=h}}
+// 1.0.9: the page a cut-off device shows in place of Home, until its old copy is asked for
+const cutoffShows=()=>!!(S.site&&S.site.stranded&&S.view==="home"&&!S.oldCopy&&!POP);
+// the steps of a request to rejoin, with the code both screens show
+function rejoinSteps(j,ver){const joining=j.state==="joining",found=joining||j.reached;
+ const step=(on,done,t)=>`<li class="${done?"good":on?"":"muted"}">${done?"✓":on?'<span class="spin"></span>':"○"} ${t}</li>`;
+ return `<p class="small">Approve the request on any other device, signed in as an administrator. Check that it shows this code:</p><div class="bigcode mono">${esc(j.code)}</div>
+ <ul class="steps small">${step(false,true,"Running version "+esc(ver))}${step(!found,found,found?"A device of the cluster has the request":"Looking for the cluster")}${step(found&&!joining,joining,"An administrator approves")}${step(joining,false,"Join with a new identity and restart")}</ul>
+ ${j.until?`<p class="xs muted">The request ends at ${esc(new Date(j.until*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}))}.</p>`:""}${j.message?`<p class="small muted">${esc(j.message)}</p>`:""}`}
+const ANSWERS={none:"No answer",refused:"Refused this device",removed:"Refused: removed",revoked:"Refused: revoked"};
+function cutoffDraw(el){const s=S.site,st=s.stranded,j=st.rejoin||{},busy=j.state==="waiting"||j.state==="joining",me=s.nodes.find(n=>n.self)||{};
+ const why=st.why==="revoked"?"A Master Recovery revoked it.":st.why==="removed"?"It was removed from the cluster.":"They no longer accept it.";
+ const h=`<div class="banner crit">${svg("warn",18)}<span class="grow"><b>The other devices of ${esc(s.site)} refuse this one.</b> ${why} What the app would show is an old copy, so shared services are paused here until a device accepts it again.${st.clock?" <b>This device's clock looks wrong: set the time first.</b>":""}</span></div>
+ <section class="card">${busy?`<h3>Asking to rejoin</h3>${rejoinSteps(j,me.version)}<div class="row"><button class="btn ghost" data-act="rejoinCancel">Cancel request</button></div>`
+  :`<div class="row">${can("devices.pair")&&!st.clock?'<button class="btn pri" data-act="rejoinStart">Ask to rejoin</button>':""}<button class="btn" data-act="cutoffOld">View old copy</button></div>${can("devices.pair")?"":'<p class="small muted">Sign in as an administrator to ask to rejoin.</p>'}${j.message?`<p class="small muted">${esc(j.message)}</p>`:""}`}</section>
+ <section class="card"><h3>This device</h3><dl class="kv"><dt>Name</dt><dd>${esc(me.name)}</dd><dt>Version</dt><dd>${esc(me.version)}</dd><dt>Certificate</dt><dd class="mono">${esc((me.fp||"").slice(0,16))}…</dd><dt>Last successful sync</dt><dd>${atTime(st.lastSync)?esc(atTime(st.lastSync)):"Not known"}</dd><dt>Refused since</dt><dd>${esc(atTime(st.since))}</dd><dt>Clock</dt><dd>${st.clock?'<span class="crit">Differs from the others</span>':"Agrees with the others"}</dd></dl></section>
+ <section class="card"><h3>What each device answered</h3>${st.peers.map(p=>`<div class="row between trow"><b>${esc(p.name)}</b><span class="small ${p.answer==="none"?"muted":"crit"}">${esc(ANSWERS[p.answer]||p.answer)}${p.at?" · "+ago(p.at):""}</span></div>`).join("")||'<p class="small muted">No other device is listed.</p>'}</section>
+ <section class="card"><h3>Paused on this device</h3><ul class="small"><li>VPN, voice and chat</li><li>File Drop, the front door and router port mappings</li><li>The Cluster Master role</li></ul><p class="small muted">Signing in here still works, and your files are untouched.</p></section>
+ <div class="row">${can("users.manage")?`<button class="btn" data-act="diagLogs">${svg("download",16)}Download logs</button>`:""}<button class="btn" data-act="go" data-arg="settings/updates">Check for updates</button>${can("users.manage")?'<button class="btn danger" data-act="leave" data-arg="0">Leave and erase the old copy</button>':""}</div>`;
+ if(el.dataset.h!==h){el.dataset.h=h;el.innerHTML=h}}
+ACT.cutoffOld=()=>{S.oldCopy=true;route()};
+ACT.cutoffPage=()=>{S.oldCopy=false;if(S.view==="home")route();else location.hash="#/home"};
 ACT.rejoinStart=async()=>{try{await api("/api/rejoin/start","POST",{})}catch(e){toast(e.message,7000)}refreshSite()};
 ACT.rejoinCancel=async()=>{try{await api("/api/rejoin/cancel","POST",{})}catch(e){toast(e.message,7000)}refreshSite()};
 async function rejoinAnswer(id,what){const r=(S.site.rejoins||[]).find(x=>x.id===id);if(!r)return;
@@ -896,7 +921,10 @@ async function rejoinSetup(a,st){const box=a.querySelector("#rejoinbox");if(!box
  const call=async extra=>{const i=box.querySelector("[name=code]");const r=await fetch("/api/setup/rejoin",{method:"POST",headers:{"X-AT":"1","Content-Type":"application/json"},body:JSON.stringify(Object.assign({code:i?i.value:box.dataset.code||""},extra))});
   const j=await r.json();if(!r.ok)throw new Error(j.error||"Request failed");if(i)box.dataset.code=i.value;return j};
  const draw=j=>{const busy=j.state==="waiting"||j.state==="joining";
-  box.innerHTML=`<b>Rejoin ${esc(st.former.site)}</b><span class="small muted">This device was removed from the cluster. Ask to be let back in; its name, shared folders and settings stay.</span>${busy?`<span class="small">Approve the request on any other device, signed in as an administrator. Code <b class="mono">${esc(j.code)}</b></span>`:st.local?"":codeField(st)}${j.message?`<span class="small muted">${esc(j.message)}</span>`:""}<div class="row"><button class="btn ${busy?"ghost":"pri"}" type="button">${busy?"Cancel":"Rejoin"}</button></div><p class="crit small"></p>`;
+  const f=st.former,rev=f.why==="revoked";
+  box.innerHTML=`<b>${rev?"This device was revoked by a Master Recovery":"This device was removed from "+esc(f.site)}</b><span class="small muted">${f.at?esc(atTime(f.at))+(f.by?", run on "+esc(f.by):"")+". ":""}It no longer belongs to ${esc(f.site)}.</span>
+  <div class="row" style="align-items:flex-start;gap:24px"><div class="small"><b>Closed on this device</b><ul><li>Everyone was signed out</li><li>Sign-in and pairing are off</li><li>Remote access with cluster accounts is off</li><li>VPN, voice, chat and port mappings are stopped</li></ul></div><div class="small"><b>Still yours</b><ul><li>Your files are untouched</li><li>The computer itself works as before</li><li>Its name, shared folders and settings are kept</li></ul></div></div>
+  ${busy?rejoinSteps(j,st.version):st.local?"":codeField(st)}${!busy&&j.message?`<span class="small muted">${esc(j.message)}</span>`:""}<div class="row"><button class="btn ${busy?"ghost":"pri"}" type="button">${busy?"Cancel request":"Ask to rejoin"}</button>${st.local?'<a class="btn" href="/api/setup/logs" download="ActionTunnel-logs.zip">Download logs</a>':""}</div><p class="crit small"></p>`;
   box.querySelector("button").onclick=async()=>{try{draw(await call(busy?{cancel:true}:{}));if(!busy)poll()}catch(e){box.querySelector(".crit").textContent=e.message}}};
  const poll=()=>{clearTimeout(rejoinTimer);rejoinTimer=setTimeout(async()=>{if(!box.isConnected)return;
   try{const s=await fetch("/api/status").then(r=>r.json());if(!s.setup)return boot();const j=await call({status:true});draw(j);if(j.state==="waiting"||j.state==="joining")poll()}catch(e){poll()}},3000)};
@@ -953,9 +981,13 @@ function route(){
  const top=S.view==="more"?"more":S.view,mob=mobileTabs();
  $$("#nav button[data-act=go]").forEach(b=>{const on=b.dataset.arg===top||(top==="more"&&b.dataset.arg==="more")||(!mob.includes(top)&&b.dataset.arg==="more"&&innerWidth<=820&&b.classList.contains("mob"));on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});
  const V=$("#view");dtabWatch();const f=VIEWS[S.view];if(!f){V.innerHTML=head("Not found");return}
+ document.body.classList.toggle("oldcopy",!!(S.site&&S.site.stranded)&&S.view!=="settings"&&S.view!=="admin"&&!cutoffShows());
+ if(cutoffShows()){V.innerHTML=head("Cut off")+'<div id="cutoff" class="col"></div>';cutoffDraw($("#cutoff"));renderRejoin();return}
+ const gone=document.getElementById("cutoff");if(gone)gone.remove();
  if(window.skinRoute&&skinRoute(V)){const mw=document.querySelector(".mainwrap");if(mw)mw.scrollTop=0;return} // 1.0: a skin's board
  try{f(V)}catch(e){V.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`;console.error(e)}
  if(POP)popHoist(V);
+ if(S.site&&S.site.stranded){renderRelay();renderRejoin()} // the banner follows the page shown
  const mw=document.querySelector(".mainwrap");if(mw)mw.scrollTop=0}
 // 1.0: back and forward buttons in the title bar. The browser keeps the real history, so the
 // buttons, Alt+Left/Right and a mouse's back button all agree. Each history entry is stamped with

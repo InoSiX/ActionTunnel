@@ -370,7 +370,7 @@ var alertTypes = []map[string]string{
 	{"id": "service_stopped", "name": "Service stopped"}, {"id": "reboot_pending", "name": "Restart pending"},
 	{"id": "transfer_done", "name": "Transfer finished"}, {"id": "transfer_failed", "name": "Transfer failed"},
 	{"id": "login_failed", "name": "Failed sign-ins"}, {"id": "attack", "name": "Cluster under attack"}, {"id": "ip_changed", "name": "Public IP changed"},
-	{"id": "relay_changed", "name": "Cluster Master changed"}, {"id": "relay_held", "name": "Cluster Master not handed back"}, {"id": "rejoin_request", "name": "Removed device asks to rejoin"}, {"id": "update_available", "name": "Update available"}, {"id": "backup_failed", "name": "Backup failed"},
+	{"id": "relay_changed", "name": "Cluster Master changed"}, {"id": "relay_held", "name": "Cluster Master not handed back"}, {"id": "rejoin_request", "name": "Removed device asks to rejoin"}, {"id": "removed_knocking", "name": "Removed device still trying to connect"}, {"id": "update_available", "name": "Update available"}, {"id": "backup_failed", "name": "Backup failed"},
 	{"id": "connector", "name": "Connector event"},
 }
 

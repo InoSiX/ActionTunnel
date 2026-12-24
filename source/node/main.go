@@ -113,6 +113,8 @@ func cleanExcludes(in []string) ([]string, error) {
 
 type NodeConf struct {
 	Former   *formerSite `json:"former,omitempty"` // the cluster that removed this device (rejoin.go)
+	CutOff   *cutOffMark `json:"cutOff,omitempty"` // refused by the cluster (cutoff.go)
+	LastSync int64       `json:"lastSync,omitempty"`
 	NodeID   string      `json:"nodeId"`
 	Name     string      `json:"name"`
 	Kind     string      `json:"kind"`
@@ -247,16 +249,17 @@ type App struct {
 	upSince     map[string]time.Time // when each device last came online, for handing the relay back
 	candHolder  string               // holder being confirmed by holderWatch
 	candSince   time.Time
-	relayChg    relayChange  // last relay holder change, shown to clients
-	hb          holdBack     // 0.8.7: why the chosen primary does not hold the relay (holdlog.go)
-	beat        beatState    // heartbeat: Primary/Secondary heartbeat (heartbeat.go)
-	stag        staggerState // one Cluster Master updates at a time (updstagger.go)
-	rc          *recovState  // 0.8.4: the recovery chain, read from the database (recovery.go)
-	strand      strandState  // devices that refuse this one (rejoin.go)
-	rejoin      rejoinRun    // this device asking to be let back in
-	rejoins     rejoinList   // removed devices asking this cluster
-	lockApplied int          // 0.8.5: epoch+1 of the Lockdown this device has applied (lockdown.go)
-	cardGen     int          // 0.8.5: changes when a card replacement record is stored (cardreplace.go)
+	relayChg    relayChange       // last relay holder change, shown to clients
+	hb          holdBack          // 0.8.7: why the chosen primary does not hold the relay (holdlog.go)
+	beat        beatState         // heartbeat: Primary/Secondary heartbeat (heartbeat.go)
+	stag        staggerState      // one Cluster Master updates at a time (updstagger.go)
+	rc          *recovState       // 0.8.4: the recovery chain, read from the database (recovery.go)
+	strand      strandState       // devices that refuse this one (rejoin.go)
+	knocks      map[string]*knock // removed devices still trying (cutoff.go); under mu
+	rejoin      rejoinRun         // this device asking to be let back in
+	rejoins     rejoinList        // removed devices asking this cluster
+	lockApplied int               // 0.8.5: epoch+1 of the Lockdown this device has applied (lockdown.go)
+	cardGen     int               // 0.8.5: changes when a card replacement record is stored (cardreplace.go)
 }
 
 var app *App
@@ -537,6 +540,9 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		a.node.Port = port
 	}
 	a.defaults()
+	if a.inSite() {
+		a.strand.restore(a.node.CutOff)
+	}
 	a.dropOldRecovery()     // 0.8.4: the recovery email is gone
 	a.applyRecoveryLocked() // an order saved but not yet applied (stopped in between)
 	a.applyLockdownLocked()
@@ -758,6 +764,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/site/admit", a.unlessLocked(a.hAdmit))
 	m.HandleFunc("POST /api/site/rejoin", a.unlessLocked(a.hRejoinAsk))
 	m.HandleFunc("POST /api/setup/rejoin", a.hSetupRejoin)
+	m.HandleFunc("GET /api/setup/logs", a.hSetupLogs)
+	m.HandleFunc("GET /api/device/check", a.hDeviceCheck)
 	m.HandleFunc("POST /api/join", a.hJoin)
 	m.HandleFunc("POST /api/login", a.unlessLocked(a.hLogin))
 	m.HandleFunc("POST /api/login/device", a.unlessLocked(a.hLoginDevice))

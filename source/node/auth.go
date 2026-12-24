@@ -555,22 +555,29 @@ func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
 					a.addrs[from] = net.JoinHostPort(cip, strconv.Itoa(n.Port))
 				}
 			}
-		} else if r.URL.Path == "/api/peer/sync" && a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path) >= 0 {
-			// a removed node may still sync once: it receives only its own removal, and leaves.
-			// 0.8.4: one revoked by a Master Recovery gets the recovery orders, which it can
-			// check with the recovery key it has (the removal is signed with the master's new key)
+		} else if r.URL.Path == "/api/peer/sync" || r.URL.Path == "/api/peer/sync2" {
 			t := a.db.Recs[rkey("node", from)]
-			if a.nodeRevoked(from) {
+			revoked := a.nodeRevoked(from)
+			if revoked || t != nil && t.Del {
+				a.noteKnockLocked(from, r)
+			}
+			switch {
+			case r.URL.Path != "/api/peer/sync": // the caller goes on to /api/peer/sync
+			case revoked:
+				// 0.8.4: one revoked by a Master Recovery gets the recovery orders, which it
+				// checks with the recovery key it already has. However old its site key is (it
+				// may have missed any number of rotations), so it can lock itself: the orders
+				// hold public keys, hashes and names, and only its random ID asks for them.
 				recs := a.recoveryRecs()
-				if t != nil && t.Del {
+				if t != nil && t.Del && a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path) >= 0 {
 					recs = append(recs, t)
 				}
 				a.mu.Unlock()
 				w.Header().Set(refusedHeader, "revoked")
 				writeJSON(w, 200, map[string]any{"recs": recs})
 				return
-			}
-			if t != nil && t.Del {
+			case t != nil && t.Del && a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path) >= 0:
+				// a removed node may still sync once: it receives only its own removal, and leaves
 				a.mu.Unlock()
 				w.Header().Set(refusedHeader, "removed")
 				writeJSON(w, 200, map[string]any{"recs": []*Record{t}})
@@ -671,7 +678,10 @@ func (a *App) hStatus(w http.ResponseWriter, r *http.Request) {
 		"site": a.node.SiteName, "siteId": a.node.SiteID, "version": version, "os": osName(), "fp": a.certFP,
 		"dsm": strings.HasPrefix(r.Header.Get("X-AT-Forwarded"), "dsm"), "nas": isDSM()}
 	if f := a.node.Former; f != nil && !a.inSite() {
-		out["former"] = map[string]any{"site": f.SiteName, "rejoin": a.rejoin.view()}
+		out["former"] = map[string]any{"site": f.SiteName, "rejoin": a.rejoin.view(), "why": f.Why, "by": f.By, "at": f.At}
+	}
+	if _, _, _, cut := a.strand.stranded(); cut && a.inSite() {
+		out["cutOff"] = true // the app says so before anyone signs in
 	}
 	if l := a.lockStatusLocked(); l != nil { // 0.8.5
 		out["lockdown"] = l
@@ -1871,6 +1881,7 @@ func (a *App) peerDo(id, method, path string, body io.Reader, assert string, tim
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(versionHeader, version)
 	a.signPeer(req)
 	if assert != "" {
 		req.Header.Set("X-AT-Assert", assert)

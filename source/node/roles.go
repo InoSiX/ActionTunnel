@@ -64,7 +64,7 @@ func (a *App) roleHolder(role string) string {
 		return h
 	}
 	if s := a.secondaryLocked(); s != "" && s != h && a.isOnline(s) {
-		return s
+		return a.ownRole(s)
 	}
 	return h
 }

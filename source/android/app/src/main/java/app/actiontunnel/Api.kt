@@ -189,7 +189,8 @@ class SiteConn(val site: SiteEntry) {
                     try {
                         probe.newCall(Request.Builder().url("https://$a/api/status").build()).execute().use { r ->
                             val o = JSONObject(r.body?.string() ?: "{}")
-                            if (o.s("siteId") == site.id) Triple(a, o.s("node"), distinct.indexOfFirst { it.first == a }) else null
+                            // a device cut off from the cluster (1.0.9) is taken only when no other answers
+                            if (o.s("siteId") == site.id) Triple(a, o.s("node"), distinct.indexOfFirst { it.first == a } + if (o.b("cutOff")) 1000 else 0) else null
                         }
                     } catch (_: Exception) { null }
                 }
@@ -312,6 +313,25 @@ class SiteConn(val site: SiteEntry) {
                     o
                 }
         }
+
+    /**
+     * 1.0.9: asks the device in reach whether this phone is still paired, without signing in.
+     * Null when nothing answers, or the device runs a version that can't say.
+     */
+    suspend fun check(): JSONObject? = withContext(Dispatchers.IO) {
+        try {
+            if (!connect()) return@withContext null
+            val req = Request.Builder().url("https://$addr/api/device/check")
+                .header("X-AT-Device", "${site.deviceId}:${site.deviceSecret}").build()
+            client.newCall(req).execute().use { r -> if (r.isSuccessful) JSONObject(r.body?.string() ?: "{}") else null }
+        } catch (_: Exception) { null }
+    }
+
+    /** A revoked or removed phone keeps nothing it could sign in with. */
+    fun forgetSignIn() {
+        site.token = ""; site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0
+        Store.upsert(site)
+    }
 
     /**
      * The session belongs to the device that issued it. When that device is asleep and

@@ -1,0 +1,15 @@
+# Action Tunnel 1.0.9
+
+## A device that was cut off says so
+- A device the rest of the cluster refuses (removed, or revoked by a Master Recovery, while it was off) no longer shows its old copy as if nothing happened. **Home** says what happened, what each device answered, when it last synced and what is paused, with **Ask to rejoin**, **Download logs**, **Check for updates** and **Leave**. **View old copy** shows the old pages, greyed.
+- While it is refused it runs no VPN, voice, chat, File Drop or front door, asks the router for no ports and never takes the Cluster Master role. Nothing is erased, and it starts held back after a restart too.
+- A revoked device now learns of the revocation however long it was away: it checks the order against the recovery key it already has, locks itself, and shows what is closed, what is still yours and **Ask to rejoin**.
+- **Admin › Devices** lists removed or revoked devices that are still trying to connect, with version, address and last attempt, and sends a notification.
+- Cut-off devices no longer show as "Asleep".
+
+## Phones
+- The sign-in screen says by itself that the phone was revoked or removed, without a password being tried, with **Pair again**; its saved sign-in is dropped and the VPN switched off.
+- The app prefers a device that is not cut off, and warns when the one it talks to is.
+
+## Older versions
+- A device still on 1.0.3 or earlier shows no warning of its own: update it first. A revoked one locks itself as soon as the other devices run this version.

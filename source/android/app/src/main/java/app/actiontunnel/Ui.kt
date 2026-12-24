@@ -363,7 +363,7 @@ fun NodeChips(filter: (JSONObject) -> Boolean = { true }) {
 }
 
 /** Why a device is not online, as it said before leaving (0.7.6): a sleeping PC is "Asleep", not "Offline". */
-fun offLabel(n: JSONObject): String = when (n.s("off")) {
+fun offLabel(n: JSONObject): String = if (n.b("refused")) "Refuses this device" else when (n.s("off")) {
     "sleep" -> "Asleep"
     "shutdown" -> "Shut down"
     "restart" -> "Restarting"

@@ -84,16 +84,27 @@ fun NotAnsweringDialog(n: JSONObject, onDismiss: () -> Unit) {
 
 // ---------- removed devices asking to rejoin ----------
 
+/** 1.0.9: the device this phone is talking to is refused by the rest of the cluster: what it shows is old. */
+@Composable
+fun CutOffBanner() {
+    if (AppState.site.optJSONObject("stranded") == null) return
+    val name = AppState.nodeName(AppState.conn?.nodeId ?: "")
+    Banner("$name is cut off from the cluster, so this is an old copy. Shared services are paused on it.", crit()) {
+        TextButton({ AppState.scope.launchSafe { AppState.conn?.connect(); AppState.refresh() } }) { Text("Use another") }
+    }
+}
+
 /** A device that was removed from the cluster asks to be let back in; the server lists these only for those who may pair devices. */
 @Composable
 fun RejoinBanner() {
+    CutOffBanner()
     AppState.site.a("rejoins").objs().forEach { r ->
         fun answer(what: String) = AppState.scope.launchSafe {
             if (what == "approve" && !AppState.confirmBiometric("Let ${r.s("name")} rejoin, code ${r.s("code")}")) return@launchSafe
             AppState.api("POST", "/api/rejoin/$what", jobj("id" to r.s("id"), "code" to r.s("code")))
             AppState.refresh()
         }
-        Banner("${r.s("name")} asks to rejoin (from ${r.s("ip")}). Approve only if it shows the code ${r.s("code")}." +
+        Banner("${r.s("name")} asks to rejoin (from ${r.s("ip")}${if (r.s("version").isNotEmpty()) ", version ${r.s("version")}" else ""}). Approve only if it shows the code ${r.s("code")}." +
             (if (r.b("revoked")) " A Master Recovery revoked it: make sure you still have this device." else ""), warnC()) {
             TextButton({ answer("approve") }) { Text("Approve") }
             TextButton({ answer("deny") }) { Text("Deny") }

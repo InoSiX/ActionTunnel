@@ -408,7 +408,7 @@ fun DeviceInfo(n: JSONObject) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (n.s("desc").isNotEmpty()) Text(n.s("desc"), fontSize = 14.sp)
         Rows {
-            KV("Status", if (n.b("online")) "Online" else "Asleep · seen ${ago(n.l("lastSeen"))}")
+            KV("Status", if (n.b("online")) "Online" else if (n.b("refused")) offLabel(n) else "Asleep · seen ${ago(n.l("lastSeen"))}")
             n.a("nets").objs().firstOrNull()?.let { KV("Address", it.s("ip")) }
             if (m != null) KV("Up for", dur(m.l("uptime")))
             KV("System", n.s("os"))
@@ -449,7 +449,10 @@ fun wakeNow(id: String, name: String) = AppState.scope.launchSafe {
 fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Unit) {
     val id = n.s("id"); val m = Metrics.cache[id]; val online = n.b("online")
     when (def.kind) {
-        "wake" -> if (!online && n.b("noWake")) TileBox {
+        "wake" -> if (n.b("refused")) TileBox {
+            TileLabel("Old copy")
+            Text(offLabel(n), fontWeight = FontWeight.SemiBold, color = crit(), fontSize = 14.sp)
+        } else if (!online && n.b("noWake")) TileBox {
             TileLabel("Asleep · ${ago(n.l("lastSeen"))}")
             Text("Wake-on-LAN off", fontWeight = FontWeight.SemiBold, color = muted(), fontSize = 14.sp)
         } else TileBox(onClick = if (!online && (AppState.can("power.wake", id) || AppState.me.length() == 0)) ({ wakeNow(id, n.s("name")) }) else null) {
