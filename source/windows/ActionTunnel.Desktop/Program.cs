@@ -340,6 +340,12 @@ namespace ActionTunnel.Desktop
         }
 
         /// <summary>Opens (or brings forward) a pop-out such as "monitor/&lt;device&gt;".</summary>
+        // OpenMain shows the main window on a page asked for by a pop-out.
+        public void OpenMain(string page)
+        {
+            Ui(() => { ShowWindow(); form?.OpenPage(page); });
+        }
+
         public void OpenPop(string route)
         {
             route = (route ?? "").Trim();
@@ -1532,6 +1538,7 @@ namespace ActionTunnel.Desktop
             // 0.7.7: the page asks for the size its controls need ("win:fit:W:H", in page pixels)
             if (msg.StartsWith("win:fit:")) { FitTo(msg.Substring(8)); return true; }
             if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8)); return true; }
+            if (msg.StartsWith("win:main:")) { TrayContext.Current?.OpenMain(msg.Substring(9)); return true; }
             if (msg.StartsWith("win:dsm:")) { TrayContext.Current?.OpenDsm(msg.Substring(8)); return true; }
             // 0.7.5: the page's clipboard, read and written here (see clipRead in core.js)
             if (msg.StartsWith("win:clipread:"))

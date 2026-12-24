@@ -22,6 +22,11 @@
 - Both sides of a conversation are in rounded boxes (web, Windows, Linux, DSM and Android).
 - Messages and call log backups now save only what is new. Nothing is removed from the backup, also what you delete on the phone; the viewer shows all files as one list, and **Restore to this phone** reads them all. Copies made before stay and are part of the list.
 
+## Pop-out windows
+- The tabs of the popped-out **Transfers** window (Active, Saved and scheduled, PC backups, Done) can be selected again.
+- **Details** on a transfer opens again, in the pop-out, on Home and in the main window.
+- Buttons in a pop-out that lead to another page (Open Files, Open File Drop) now open it in the main window.
+
 ## Phone Backup photos and videos
 - **Windows app:** clicking a picture or video in a phone backup now opens it in the app, with Left and Right for the next one and a Download button. It used to open a browser that said "Sign in first". The same viewer is used in the Linux app and in browsers.
 - **Android app:** tap a picture to view it, and pinch or double tap to zoom. Long press it for View, Download or Share.
