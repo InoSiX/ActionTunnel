@@ -72,6 +72,22 @@ namespace ActionTunnel.Desktop
             return new Dictionary<string, object> { { "screens", screens }, { "windows", windows } };
         }
 
+        [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int cmd);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+
+        /// <summary>A viewer looks at this window: restore it and put it on top, so clicks reach it.</summary>
+        public static void Raise(long hwnd)
+        {
+            var h = new IntPtr(hwnd);
+            if (!IsWindow(h)) return;
+            if (IsIconic(h)) ShowWindowAsync(h, 9); // SW_RESTORE
+            const uint keep = 0x0001 | 0x0002 | 0x4000; // NOSIZE | NOMOVE | ASYNCWINDOWPOS
+            SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, keep); // topmost and back: above the others even
+            SetWindowPos(h, new IntPtr(-2), 0, 0, 0, 0, keep); // when Windows refuses the focus change
+            SetForegroundWindow(h);
+        }
+
         /// <summary>Where the window is now, cut to its screen (even sizes); false while it is closed or minimised.</summary>
         public static bool TryRect(long hwnd, out Rectangle rect, out int screen)
         {

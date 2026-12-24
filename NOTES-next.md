@@ -43,6 +43,8 @@
 - **Windows app:** clicking a picture or video in a phone backup now opens it in the app, with Left and Right for the next one and a Download button. It used to open a browser that said "Sign in first". The same viewer is used in the Linux app and in browsers.
 - **Android app:** tap a picture to view it, and pinch or double tap to zoom. Long press it for View, Download or Share.
 - **Android app:** tap a video to play it in the app, play it in another app, or download it.
+- **Backing up:** a file is sent under a temporary name and gets its real name only once it is all there, so an interrupted upload no longer leaves a cut-off photo or video that looks complete. A cut-off file from an earlier version stays; the next backup saves a full copy beside it if the original is still on the phone.
+- **Searching a backup** on Android no longer shows an error while you type.
 
 ## Play Together guest page
 - Picture quality (codec, size, frame rate, bandwidth, loss) is shown on the page. In full screen, tick **Show quality metrics** in the drop-down for a small readout you can drag (top right at first).
@@ -54,6 +56,40 @@
 - Each guest gets **H.265** (a sharper picture at the same data rate) when their browser and the PC's graphics card support it, and H.264 otherwise. If H.265 shows no picture, the page reconnects with H.264 by itself.
 - Everyone watching the same screen now shares one capture. Before, a second viewer could not capture it on the graphics card and fell back to a slower way.
 
+## VPN page: WireGuard for PCs
+- The VPN page is one column.
+- **Download WireGuard** link, and a 1-click **Install** for each online Windows or Linux PC (Raspberry Pi included).
+- WireGuard is in the programs list (Deployment › Other programs, and a device's Programs).
+
 ## Tools: Cluster
 - The Cluster page under Network & Apps is gone. **Tools** now has a **Cluster** tab beside the device tabs, with **Local Network Discovery** and **Duplicate files** (every published folder).
 - **Duplicate files** on a device's tab still searches only that device.
+
+## The file index is kept on disk
+- The index of published folders is no longer held in memory. It lives in Action Tunnel's data folder, and Disk usage and folder sizes are read from there, also right after a restart.
+- A first read pauses while the device is busy and goes on where it was, instead of starting over.
+- A published folder can hold 5 million files and folders (was 1.5 million).
+- When Disk usage has to read the disk, the web and desktop apps say why.
+- Changes are saved once a minute; **Measure again** saves them at once.
+
+## Task Manager: Disk is disk only
+- On Windows, the **Disk** column (and Top disk on Home and Monitor) counts only disk reads and writes. Pipe traffic no longer counts, so FFmpeg no longer shows hundreds of MB/s while the remote screen runs.
+
+## Remote screen keeps your codec choice (Windows app)
+- With **Graphics card decodes video** on, the codec, picture size, sound and other choices made in a screen window are now kept. Before, the next window put the old ones back, which also stopped it from opening in H.265.
+- Remote screens start in **H.265 · Smooth** wherever both ends can do it. Codecs saved before this update are cleared once; what you choose afterwards stays.
+
+## Screens: tabs in one window
+- A screen window now has a tab for each of the PC's monitors, and **+** adds a tab for one of its windows. The other monitors connect in the background, so changing tabs does not wait for a new connection. The PC captures and sends nothing for hidden tabs. A button opens the current screen in a window of its own as well.
+- Needs this version on the PC being viewed too.
+
+## Who is viewing: a quiet tab
+- The loud "is viewing and controlling this screen" notification is gone. While someone views the screen (WebRTC or Action Tunnel VNC), a small tab with the app's icon sits at the middle of the right edge. Click it to see who is connected, a few figures, and **Stop sharing**. Viewers do not see it.
+
+## VNC
+- The Smooth/Eco buttons are gone from the Remote Desktop page; the choice stays in the viewer's title bar.
+- The viewer marks the selected monitor more clearly and shows picture size, frames a second and Mbit/s in its title bar.
+- The viewer's title bar has the USB button from the remote screen: plug a controller, drive or other USB device in to the PC.
+
+## Turning the displays off
+- On Windows, the displays-off command is now sent once instead of to every open window, which could keep one monitor flickering on and off.

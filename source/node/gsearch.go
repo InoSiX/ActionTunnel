@@ -89,7 +89,7 @@ func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
 			// read from disk a piece at a time (0.9.4): nothing of the index stays in memory
 			a.ix.scan(s.id, f, func(e IndexEntry) bool {
 				folder, rest, ok := strings.Cut(e.P, "/")
-				if !ok || rest == "" {
+				if !ok || rest == "" || e.H {
 					return true
 				}
 				if hidden(s.id, e.P) {

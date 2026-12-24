@@ -751,7 +751,14 @@ type IndexEntry struct {
 	S int64  `json:"s"`
 	M int64  `json:"m"`
 	D bool   `json:"d,omitempty"`
-	T int64  `json:"t,omitempty"` // a folder's total size (0.9.1)
+	T int64  `json:"t,omitempty"` // a folder's total size on disk (0.9.1)
+	// 1.0.8: what Disk usage needs, so it is answered from the saved copy
+	K int64  `json:"k,omitempty"` // a file: space on disk minus size
+	F int64  `json:"f,omitempty"` // a folder: files below it
+	N int64  `json:"n,omitempty"` // a folder: folders below it
+	H bool   `json:"h,omitempty"` // not listed or searched: housekeeping, or the published folder itself
+	Q string `json:"q,omitempty"` // a published folder: the settings it was read with
+	X bool   `json:"x,omitempty"` // a published folder: too big, not all of it is here
 }
 
 type FolderIndex struct {
@@ -768,7 +775,7 @@ func (a *App) ixList(node, folder, p string) []Entry {
 		prefix += "/" + p
 	}
 	a.ix.scan(node, prefix, func(e IndexEntry) bool {
-		if rest, ok := strings.CutPrefix(e.P, prefix+"/"); ok && rest != "" && !strings.Contains(rest, "/") {
+		if rest, ok := strings.CutPrefix(e.P, prefix+"/"); ok && rest != "" && !e.H && !strings.Contains(rest, "/") {
 			out = append(out, Entry{Name: rest, Dir: e.D, Size: e.S, Mod: e.M, Tree: e.T})
 		}
 		return true
@@ -785,7 +792,7 @@ func (a *App) ixSearch(node, folder, p, q string) []map[string]any {
 		prefix += "/" + p
 	}
 	a.ix.scan(node, prefix, func(e IndexEntry) bool {
-		if e.P == prefix || !strings.Contains(strings.ToLower(path.Base(e.P)), q) {
+		if e.H || e.P == prefix || !strings.Contains(strings.ToLower(path.Base(e.P)), q) {
 			return true
 		}
 		out = append(out, map[string]any{"path": "/" + strings.TrimPrefix(e.P, folder+"/"), "name": path.Base(e.P), "dir": e.D, "size": e.S, "mod": e.M})

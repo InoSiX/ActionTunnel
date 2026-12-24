@@ -77,6 +77,13 @@ type rtcSession struct {
 	padSeq           [4]uint16
 	padHas           [4]bool
 	padN             atomic.Int64 // controller packets passed on
+	// after 1.0.7: a viewer's tabs keep one connection per screen or window; the hidden ones
+	// are held (nothing captured or sent)
+	held      atomic.Bool
+	codec     string // what the viewer was answered with
+	monitor   int
+	window    int64
+	soundOnly bool
 }
 
 var rtcSessions sync.Map // id -> *rtcSession
@@ -231,7 +238,7 @@ func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	mons := rtcMonitors.n
 	rtcMonitors.Unlock()
 	codecs, _, hasFF, codecWhy := a.rtcCodecsDetailed() // 0.9.3+: what this PC can send as video, best first
-	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs, "ffmpeg": hasFF, "codecWhy": codecWhy})
+	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs, "ffmpeg": hasFF, "codecWhy": codecWhy, "tabs": true})
 }
 
 // POST /api/rtc/offer {sdp, fps, width, quality}: the viewer's offer; answers with this PC's.
@@ -251,6 +258,11 @@ type rtcOfferIn struct {
 	DC265    bool   `json:"dc265"`    // after 1.0.4: the viewer decodes H.265 from a data channel (the Windows app)
 	// after 1.0.6: no picture, only the PC's sound (the VNC viewer, whose protocol has none)
 	SoundOnly bool `json:"soundOnly"`
+	// after 1.0.7: opened as a hidden tab (capture starts when it is shown)
+	Held bool `json:"held"`
+	// after 1.0.7: a signed-in viewer's tab of one window (Window is what counts; Play
+	// Together sets it itself and never from what a guest sends)
+	ViewWindow int64 `json:"window"`
 }
 
 func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -258,6 +270,7 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	in.Window = in.ViewWindow
 	res, code, msg := a.rtcOpen(in, c.Name, "")
 	if code != 0 {
 		fail(w, code, msg)
@@ -277,14 +290,18 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	if !a.helper.connected() && a.rtcAgentSession() < 0 {
 		return nil, 409, "nobody is signed in to the desktop, or the Action Tunnel tray app is not running there"
 	}
-	n := 0
+	// hidden tabs cost next to nothing: four pictures at once, twelve connections in all
+	n, all := 0, 0
 	rtcSessions.Range(func(_, v any) bool {
-		if v.(*rtcSession).pc != nil {
-			n++
+		if s := v.(*rtcSession); s.pc != nil {
+			all++
+			if !s.held.Load() {
+				n++
+			}
 		}
 		return true
 	})
-	if n >= 4 {
+	if n >= 4 && !in.Held || all >= 12 {
 		return nil, 429, "four people are already viewing this screen"
 	}
 	se := webrtc.SettingEngine{}
@@ -299,7 +316,8 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		return nil, 500, err.Error()
 	}
 	s := &rtcSession{id: randHex(8), user: who, pc: pc, input: make(chan string, 256), ready: make(chan struct{}), started: time.Now(),
-		play: play, pad: make(chan []byte, 64)}
+		play: play, pad: make(chan []byte, 64), monitor: in.Monitor, window: in.Window, soundOnly: in.SoundOnly}
+	s.held.Store(in.Held && play == "")
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		switch dc.Label() {
 		case "screen":
@@ -333,6 +351,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 				if string(m.Data) == `{"t":"bye"}` {
 					go s.close("the viewer closed it")
 					return
+				}
+				if strings.HasPrefix(string(m.Data), `{"t":"hold"`) {
+					s.held.Store(strings.Contains(string(m.Data), `"on":1`))
 				}
 				select {
 				case s.input <- string(m.Data):
@@ -406,6 +427,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		pc.Close()
 		return nil, 500, err.Error()
 	}
+	s.codec = ""
+	if s.video != nil || s.vdc != nil {
+		s.codec = vcodec
+	}
 	rtcSessions.Store(s.id, s)
 	// the tray app in the signed-in session captures and controls the screen
 	ov := map[string]any{"fps": clampInt(in.FPS, 1, 60, 15), "width": clampInt(in.Width, 640, 3840, 1600),
@@ -418,6 +443,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	if in.Window != 0 {
 		ov["window"] = in.Window
+	}
+	if s.held.Load() {
+		ov["hold"] = true
 	}
 	if in.SoundOnly {
 		ov["soundOnly"] = true
@@ -449,7 +477,8 @@ func (a *App) rtcStartCapture(s *rtcSession, ov map[string]any, who, play string
 	// administrator and the sign-in screen); the tray app when the agent cannot start.
 	// Play Together takes the tray app first: Windows captures a single window only for the
 	// signed-in user, and the voices to leave out of the sound play in that app.
-	if as := a.rtcAgentSession(); as >= 0 && (play == "" || !a.helper.connected()) {
+	// A viewer's tab of one window goes the same way, for the same reason.
+	if as := a.rtcAgentSession(); as >= 0 && (play == "" && ov["window"] == nil || !a.helper.connected()) {
 		s.mu.Lock()
 		s.session = as // 0.7.9: before the agent starts, so a quick agent is not refused
 		s.mu.Unlock()
@@ -791,15 +820,14 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			s.mu.Lock()
 			dc := s.screen
 			s.mu.Unlock()
+			// how many screens there are is noted even before the viewer's path is up
+			if len(msg) > 0 && msg[0] == '{' {
+				rtcNoteMonitors(msg)
+			}
 			if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
 				continue
 			}
 			if len(msg) > 0 && msg[0] == '{' { // a note (JSON); frames are JPEG (0xFF 0xD8)
-				var note struct {
-					Screen struct {
-						Monitors int `json:"monitors"`
-					} `json:"screen"`
-				}
 				// 0.8.0: the helper's timings go out with what this end skipped
 				if len(msg) > 8 && string(msg[:8]) == `{"perf":` {
 					var m map[string]any
@@ -813,11 +841,6 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 							}
 						}
 					}
-				}
-				if json.Unmarshal(msg, &note) == nil && note.Screen.Monitors > 0 {
-					rtcMonitors.Lock()
-					rtcMonitors.n = note.Screen.Monitors
-					rtcMonitors.Unlock()
 				}
 				dc.SendText(string(msg))
 				continue
@@ -833,6 +856,20 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 		}
 		s.close("the tray app stopped")
 	}}.ServeHTTP(w, r)
+}
+
+// rtcNoteMonitors keeps the screen count a helper's note names.
+func rtcNoteMonitors(msg []byte) {
+	var note struct {
+		Screen struct {
+			Monitors int `json:"monitors"`
+		} `json:"screen"`
+	}
+	if json.Unmarshal(msg, &note) == nil && note.Screen.Monitors > 0 {
+		rtcMonitors.Lock()
+		rtcMonitors.n = note.Screen.Monitors
+		rtcMonitors.Unlock()
+	}
 }
 
 // sendChunked sends one frame in messages of at most 60 KB (what every browser takes in

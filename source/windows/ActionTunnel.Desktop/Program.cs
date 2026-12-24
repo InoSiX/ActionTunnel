@@ -60,7 +60,20 @@ namespace ActionTunnel.Desktop
         {
             try { var t = (ITaskbarList2)new TaskbarList(); t.HrInit(); t.MarkFullscreenWindow(h, on); Marshal.ReleaseComObject(t); } catch { }
         }
-        public static void DisplayOff() => SendMessage((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2);
+        [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        static NativeWindow displayOffWindow;
+        // WM_SYSCOMMAND / SC_MONITORPOWER goes once, to a hidden window of our own. Broadcast to every
+        // window it was repeated by each one, and a monitor that woke while entering standby kept flickering.
+        // Call on the UI thread.
+        public static void DisplayOff()
+        {
+            if (displayOffWindow == null)
+            {
+                displayOffWindow = new NativeWindow();
+                displayOffWindow.CreateHandle(new CreateParams());
+            }
+            PostMessage(displayOffWindow.Handle, 0x0112, (IntPtr)0xF170, (IntPtr)2);
+        }
 
         // Authenticode verification (WinVerifyTrust with WINTRUST_ACTION_GENERIC_VERIFY_V2)
         [StructLayout(LayoutKind.Sequential)]
@@ -278,8 +291,10 @@ namespace ActionTunnel.Desktop
         public static Icon AppIcon;
         public static TrayContext Current;
         ToolStripMenuItem stopShare;
+        ViewerTab viewerTab;
+        System.Windows.Forms.Timer viewerTimer;
         /// <summary>Shows "Stop screen sharing" while someone sees this screen.</summary>
-        public void RtcChanged() => Ui(() => { var n = RtcStreamer.Count; stopShare.Visible = n > 0; stopShare.Text = n > 1 ? $"Stop screen sharing ({n} viewers)" : "Stop screen sharing"; RtcDrop.Viewers(RtcStreamer.Controllers()); });
+        public void RtcChanged() => Ui(() => { var n = RtcStreamer.People; stopShare.Visible = n > 0; stopShare.Text = n > 1 ? $"Stop screen sharing ({n} viewers)" : "Stop screen sharing"; RtcDrop.Viewers(RtcStreamer.Controllers()); });
         public static bool Quitting;
         readonly Dictionary<string, PopForm> pops = new Dictionary<string, PopForm>();
         readonly Dictionary<string, DsmForm> dsms = new Dictionary<string, DsmForm>();
@@ -332,6 +347,19 @@ namespace ActionTunnel.Desktop
             helper = new Helper(this);
             clip = new ClipWindow(helper);
             helper.Start();
+            // the quiet tab that shows who is viewing this screen (WebRTC and VNC)
+            viewerTab = new ViewerTab(AppIcon, async () => { RtcStreamer.StopAll(); helper.StopAgents(); try { await helper.StopViewersAsync(); } catch { } });
+            var viewing = false;
+            viewerTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+            viewerTimer.Tick += async (o, e) =>
+            {
+                if (viewing) return;
+                viewing = true;
+                try { viewerTab.Update(await helper.ViewersAsync()); }
+                catch { viewerTab.Update(new List<ViewerInfo>()); }
+                finally { viewing = false; }
+            };
+            viewerTimer.Start();
             new Thread(() => { try { while (!Quitting) { showEvent.WaitOne(); if (!Quitting) Ui(ShowWindow); } } catch { } }) { IsBackground = true }.Start();
             StartUpdateWatch();
             if (!startHidden) ShowWindow();
@@ -993,19 +1021,23 @@ namespace ActionTunnel.Desktop
                 try
                 {
                     var mainCore = TrayContext.Current?.MainCore;
+                    var lsJson = "";
                     if (mainCore != null)
                     {
                         var origin = $"https://localhost:{Program.Port}";
                         var cookies = await mainCore.CookieManager.GetCookiesAsync(origin);
                         foreach (var ck in cookies)
                             web.CoreWebView2.CookieManager.AddOrUpdateCookie(web.CoreWebView2.CookieManager.CreateCookieWithSystemNetCookie(ck.ToSystemNetCookie()));
-                        var lsJson = await mainCore.ExecuteScriptAsync("JSON.stringify(localStorage)");
-                        if (!string.IsNullOrEmpty(lsJson) && lsJson != "null")
-                        {
-                            await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
-                                $"try{{if(!sessionStorage.getItem('at_hw_sync')){{sessionStorage.setItem('at_hw_sync','1');var d=JSON.parse({lsJson});for(var k in d)localStorage.setItem(k,d[k]);}}}}catch(e){{}}");
-                        }
+                        // what earlier pop-outs saved goes in first, so the copy has it
+                        await PopSettings.FlushAsync(mainCore);
+                        if (PopSettings.OnApp(mainCore))
+                            lsJson = await mainCore.ExecuteScriptAsync("JSON.stringify(localStorage)");
                     }
+                    var copy = string.IsNullOrEmpty(lsJson) || lsJson == "null" ? "" : $"var d=JSON.parse({lsJson});for(var k in d)localStorage.setItem(k,d[k]);";
+                    await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+                        $"try{{if(!sessionStorage.getItem('at_hw_sync')){{sessionStorage.setItem('at_hw_sync','1');{copy}{PopSettings.Overlay()}}}}}catch(e){{}}");
+                    // after the copy: from here on, what this window saves goes back to the main one
+                    await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(PopSettings.Report);
                 }
                 catch { }
             }
@@ -1027,6 +1059,8 @@ namespace ActionTunnel.Desktop
                     if (msg == null) return;
                     bool own = IsOwnPage(e.Source);
                     if (!own && !AllowLocalExplainMessage(e.Source, msg)) return;
+                    // a hardware-decoding pop-out saved a setting (see PopSettings)
+                    if (own && msg.StartsWith("win:ls:")) { _ = PopSettings.ChangedAsync(msg.Substring(7), TrayContext.Current?.MainCore); return; }
                     // 0.7.6: files dropped on Files: where they are on this computer (for Move)
                     if (own && msg.StartsWith("win:paths:"))
                     {
@@ -1746,6 +1780,8 @@ namespace ActionTunnel.Desktop
                     showingExplain = false;
             };
             web.CoreWebView2.NavigationCompleted += (s2, e2) => ShowPage();
+            // settings pop-outs saved while this window had no page yet
+            web.CoreWebView2.NavigationCompleted += (s2, e2) => _ = PopSettings.FlushAsync(web.CoreWebView2);
             showingExplain = false;
             web.CoreWebView2.NavigateToString(Busy("Looking for the Action Tunnel service…"));
             // The fingerprint comes from the running service; there is nothing to wait for
@@ -2264,6 +2300,25 @@ namespace ActionTunnel.Desktop
 
         string Base => $"https://127.0.0.1:{Program.Port}";
 
+        /// <summary>Who views this screen now, for the tab at the screen's edge.</summary>
+        public async Task<List<ViewerInfo>> ViewersAsync()
+        {
+            using (var limit = new CancellationTokenSource(3000))
+            using (var r = await http.GetAsync($"{Base}/api/local/viewers", limit.Token))
+            {
+                r.EnsureSuccessStatusCode();
+                var d = json.Deserialize<Dictionary<string, List<ViewerInfo>>>(await r.Content.ReadAsStringAsync());
+                return d != null && d.TryGetValue("viewers", out var l) && l != null ? l : new List<ViewerInfo>();
+            }
+        }
+
+        public async Task StopViewersAsync()
+        {
+            var m = new HttpRequestMessage(HttpMethod.Post, $"{Base}/api/local/viewers/stop") { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            m.Headers.Add("X-AT-Tray", "1");
+            using (await http.SendAsync(m)) { }
+        }
+
         void Loop()
         {
             int session = Process.GetCurrentProcess().SessionId;
@@ -2396,15 +2451,11 @@ namespace ActionTunnel.Desktop
                 case "rtc-notice": // 0.7.0: the service's agent shows this screen; the tray only tells the person and offers Stop
                     {
                         var rsid = Str(c, "text");
-                        if (Str(c, "action") == "end") { RtcStreamer.AgentSessions.TryRemove(rsid, out _); tray.RtcChanged(); tray.Toast("Action Tunnel", "Screen sharing has ended."); }
+                        if (Str(c, "action") == "end") { RtcStreamer.AgentSessions.TryRemove(rsid, out _); tray.RtcChanged(); }
                         else
                         {
                             RtcStreamer.AgentSessions[rsid] = Str(c, "body");
                             tray.RtcChanged();
-                            var who = Str(c, "body");
-                            tray.Toast("Action Tunnel", who.EndsWith(" (Play Together)")
-                                ? $"{who.Substring(0, who.Length - 16)} joined Play Together: they see this screen and play with a controller. Right-click the tray icon › Stop screen sharing to end it."
-                                : $"{who} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
                         }
                     }
                     break;

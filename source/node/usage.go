@@ -50,6 +50,7 @@ type usageResult struct {
 	Stored   bool        `json:"stored,omitempty"` // a saved copy: the device is asleep or offline; information only
 	Took     int64       `json:"tookMs"`
 	At       int64       `json:"at"`
+	Why      string      `json:"why,omitempty"` // why the disk was read and not the index
 }
 
 var usageCache = struct {
@@ -203,6 +204,15 @@ func (a *App) hFsUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				fail(w, 409, "that device is asleep and no saved index exists yet; wake it to measure")
 				return
 			}
+			p := l.Folder
+			if rel := cleanRel(l.Path); rel != "" {
+				p += "/" + rel
+			}
+			if res, ok := a.ix.usageOf(l.ID, p); ok {
+				res.Path, res.Stored, res.At, res.IndexAt = "/"+cleanRel(l.Path), true, m.At, m.At
+				writeJSON(w, 200, res)
+				return
+			}
 			writeJSON(w, 200, ixUsage(m.At, l.Folder, l.Path, func(prefix string, fn func(IndexEntry) bool) { a.ix.scan(l.ID, prefix, fn) }))
 			return
 		}
@@ -254,6 +264,9 @@ func (a *App) hFsUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	out := *res
+	if l.Kind == "n" && l.ID == a.node.NodeID {
+		out.Why = live.why(l.Folder)
+	}
 	out.Path = "/" + base // never the device's own path to someone who only sees the folder
 	writeJSON(w, 200, out)
 }
