@@ -21,7 +21,7 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .g{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:12px}
 .top{display:flex;align-items:center;gap:8px;max-width:1376px;margin:0 auto 10px}.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vw{flex:0 0 auto;width:var(--w,min(1044px,calc(100% - 332px)));max-width:100%}.box{position:relative}
-.bar{display:flex;align-items:center;justify-content:flex-end;gap:6px;padding:8px 2px}
+.bar{display:flex;align-items:center;justify-content:flex-end;gap:6px;padding:8px 2px}.vol{accent-color:var(--accent);cursor:pointer}.bar .vol{flex:0 1 110px;min-width:48px}#volv{min-width:34px;text-align:right}
 .stage{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}
 .stage canvas{width:100%;height:100%;object-fit:contain;background:#000}
 /* the video element only feeds the canvas where the browser cannot hand out frames: no player is ever shown */
@@ -49,7 +49,7 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .dlg>div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;max-width:460px;width:100%;display:flex;flex-direction:column;gap:12px}
 .lat{font-variant-numeric:tabular-nums}.card.lone{max-width:460px;margin:8vh auto 0;padding:20px}
 @media (max-width:900px){.vw{width:var(--w,100%)}.side{flex:1 1 100%}.voice iframe{height:290px}}
-@media (max-width:480px){.bar .btn.sm{padding:0 8px;font-size:12px}}
+@media (max-width:480px){.bar .btn.sm{padding:0 8px;font-size:12px}.bar .vol{flex:1 1 50px;min-width:42px}#volv{display:none}}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}@keyframes sp{to{transform:rotate(360deg)}}
 </style>
 </head>
@@ -106,16 +106,19 @@ function rumble(slot,large,small){for(const s of slots.values())if(s.slot===slot
  try{if(!large&&!small){v.reset&&v.reset();return}v.playEffect("dual-rumble",{startDelay:0,duration:1000,strongMagnitude:large/255,weakMagnitude:small/255}).catch(()=>{})}catch(_){}}}
 
 // ---------- the page ----------
+// iPhones keep the volume at 100% (only the phone's buttons change it): the slider is hidden there
+const VOL_OK=(()=>{try{const a=document.createElement("audio");a.volume=0.5;return Math.abs(a.volume-0.5)<0.01}catch(_){return true}})();
 function shell(){$("#app").innerHTML=`<div class="top"><div class="grow"><h1 class="ell">Play Together</h1><div class="xs muted" id="sub">Joining…</div></div><button class="btn sm" id="bleave" type="button">Leave</button></div>
  <div class="g"><div class="vw" id="vw"><div class="box"><div class="stage" id="stage"><canvas id="cv"></canvas><audio id="aud" autoplay></audio>
  <div class="hud" id="hud" title="Drag to move" hidden></div><div class="cover" id="cover"><span class="spin"></span><span>Connecting…</span></div>
  <div class="fsw" id="fsw"><div class="fsd" id="fsd" hidden role="dialog" aria-label="Full screen controls"><button class="btn pri" id="fsexit" type="button">Exit full screen</button><button class="btn" id="fsmute" type="button">Mute</button>
+ ${VOL_OK?`<label class="chk"><span>Volume</span><input type="range" class="vol grow" id="fsvol" min="0" max="100" value="100"></label>`:""}
  <label class="chk"><input type="checkbox" id="fshud"><span>Show quality metrics</span></label>
  <label class="chk" data-voice hidden><input type="checkbox" id="fsmic"><span>Mute my microphone</span></label><label class="chk" data-voice hidden><input type="checkbox" id="fsopen"><span>Open microphone</span></label>
  <button class="btn" id="fsleave" type="button">Leave</button></div>
  <button class="fstab" id="fstab" type="button" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="28" height="16" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button></div></div>
  ${["n","s","e","w","nw","ne","sw","se"].map(d=>`<div class="rs" data-d="${d}" title="Drag to resize, double-click to reset"></div>`).join("")}</div>
- <div class="bar"><span class="grow"></span><button class="btn sm" id="bmute" type="button">Mute</button><button class="btn sm" id="bfs" type="button">Full screen</button></div></div>
+ <div class="bar"><span class="grow"></span><button class="btn sm" id="bmute" type="button">Mute</button>${VOL_OK?`<input type="range" class="vol" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv">100%</span>`:""}<button class="btn sm" id="bfs" type="button">Full screen</button></div></div>
  <div class="side"><section class="card voice" id="voice"></section>
  <section class="card"><b>Your controllers</b><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="bg"><span>Keep sending when not focused</span></label><div class="xs warn" id="bgw" style="margin-top:4px" hidden></div></section>
@@ -124,7 +127,10 @@ function shell(){$("#app").innerHTML=`<div class="top"><div class="grow"><h1 cla
  <p class="xs muted" style="margin:8px 0 0">Your controller goes on its own channel that never resends or reorders packets, so a lost packet costs nothing: the next one (sent at once and at least every 50 ms) replaces it. It is encrypted, as everything in WebRTC is: that adds microseconds, not milliseconds. Your keyboard and mouse stay with you; only controllers reach the PC.</p></section></div></div>`;
  $("#bfs").onclick=()=>{const s=$("#stage");if(document.fullscreenElement)exitFs();else if(s.requestFullscreen)s.requestFullscreen().catch(()=>{})};
  $("#bleave").onclick=leave;
- const a=$("#aud"),bm=$("#bmute");const snd=()=>{bm.textContent=$("#fsmute").textContent=a.muted?"Unmute":"Mute"};bm.onclick=$("#fsmute").onclick=()=>{a.muted=!a.muted;if(!a.muted)a.play().catch(()=>{});snd()};a.onvolumechange=snd;snd();
+ const a=$("#aud"),bm=$("#bmute");const vols=[...document.querySelectorAll(".vol")];
+ const snd=()=>{bm.textContent=$("#fsmute").textContent=a.muted?"Unmute":"Mute";const n=Math.round(a.volume*100);vols.forEach(v=>v.value=n);if($("#volv"))$("#volv").textContent=n+"%"};
+ // as Watch Together: the slider at 0 is mute, and unmuting from there goes back to full
+ vols.forEach(v=>v.oninput=()=>{a.volume=+v.value/100;a.muted=a.volume===0;if(!a.muted)a.play().catch(()=>{})});bm.onclick=$("#fsmute").onclick=()=>{a.muted=!a.muted;if(!a.muted){if(a.volume===0)a.volume=1;a.play().catch(()=>{})}snd()};a.onvolumechange=snd;snd();
  const drawer=on=>{$("#fsd").hidden=!on;$("#fsw").classList.toggle("open",on);$("#fstab").setAttribute("aria-expanded",on)};
  $("#fstab").onclick=()=>drawer($("#fsd").hidden);$("#fsexit").onclick=()=>{drawer(false);exitFs()};$("#fsleave").onclick=()=>{exitFs();leave()};
  document.addEventListener("fullscreenchange",()=>{if(!document.fullscreenElement)drawer(false)});

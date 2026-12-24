@@ -34,4 +34,4 @@
 
 ## Watch Together and Play Together guest pages
 - The two pages opened from an invite link now put shared things in the same place: **Leave** top right; **Mute** and **Full screen** under the picture; **Voice** at the top of the side column (same width, same buttons); the join and "you left" cards look and sit the same.
-- Play Together: "Sound on/off" now reads **Mute/Unmute**, and the "you left" card has **Join again**.
+- Play Together: there is now a volume slider like Watch Together's, "Sound on/off" now reads **Mute/Unmute**, and the "you left" card has **Join again**.
