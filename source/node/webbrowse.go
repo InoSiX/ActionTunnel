@@ -607,6 +607,9 @@ func (c *browseCapture) attach(m *mirror) {
 			jar.SetCookies(&url.URL{Scheme: "https", Host: host, Path: "/"}, []*http.Cookie{ck})
 		}
 	}
+	if !m.noVideos {
+		c.backgroundVideos(m)
+	}
 	go func() {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
@@ -622,6 +625,43 @@ func (c *browseCapture) attach(m *mirror) {
 			}
 		}
 	}()
+}
+
+// backgroundVideos also looks for the page's videos the way a background download does: the
+// page is opened in the hidden browser, which starts its players and also sees into frames from
+// other sites. What was on screen stays the page that is saved. So a video is found also when
+// it would not play in the window. Without a hidden browser, what the window saw has to do.
+func (c *browseCapture) backgroundVideos(m *mirror) {
+	live := m.br
+	name, err := m.openBrowser()
+	if err != nil {
+		m.q.set(m.j, func() { m.j.logf("videos are only those the window loaded: %v", err) })
+		return
+	}
+	alt := m.br
+	m.br, live.alt = live, alt
+	alt.page.onHuman, alt.page.onGate = nil, nil // nobody is asked a second time
+	ck := []map[string]any{}
+	for _, k := range c.cooks { // the window's sign-in goes with it
+		ck = append(ck, map[string]any{"name": k.Name, "value": k.Value, "domain": k.Domain, "path": k.Path, "secure": k.Secure})
+	}
+	ctx, cancel := context.WithTimeout(alt.ctx, 3*time.Minute)
+	defer cancel()
+	alt.b.call(ctx, alt.page.session, "Network.setCookies", map[string]any{"cookies": ck}, nil)
+	p, err := alt.page.load(ctx, c.page, "", true)
+	if err != nil {
+		m.q.set(m.j, func() { m.j.logf("videos are only those the window loaded: %s in %s: %v", c.page.Host, name, err) })
+		return
+	}
+	k := keyOf(c.page)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.captured[k] = append(append([]*url.URL(nil), c.media...), p.media...)
+	if p.main != nil {
+		m.mains = map[string]string{k: keyOf(p.main)}
+	}
+	m.asked, m.moved = map[string][]*url.URL{k: p.asked}, p.moved
+	live.cache[k].dom = p.dom
 }
 
 // onThisComputer: an address that only this computer (or its own network link) answers.

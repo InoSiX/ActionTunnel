@@ -21,12 +21,21 @@ func TestBrowseAndDownload(t *testing.T) {
 	defer func() { browseHeadlessOK = false; browseState.open = nil }()
 	tmp := t.TempDir()
 	clip := makeClip(t, filepath.Join(tmp, "v.webm"), 3, "320x180")
+	// a player in a frame from another site, as many video sites have it
+	inFrame := makeClip(t, filepath.Join(tmp, "f.webm"), 2, "160x90")
+	var player string
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/player":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<!doctype html><video src="/framed.webm" muted autoplay></video>`)
+		case "/framed.webm":
+			w.Header().Set("Content-Type", "video/webm")
+			w.Write(inFrame)
 		case "/":
 			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprintf(w, `<!doctype html><html><head><title>Shown</title><link rel="stylesheet" href="/s.css"></head><body><p>%s</p><img src="/p.png"><video id="v" src="/clip.webm" muted autoplay></video>
-<script>document.body.insertAdjacentHTML("afterbegin","<h1>drawn by script</h1>")</script></body></html>`, longText)
+			fmt.Fprintf(w, `<!doctype html><html><head><title>Shown</title><link rel="stylesheet" href="/s.css"></head><body><p>%s</p><img src="/p.png"><video id="v" src="/clip.webm" muted autoplay></video><iframe src="%s"></iframe>
+<script>document.body.insertAdjacentHTML("afterbegin","<h1>drawn by script</h1>")</script></body></html>`, longText, player)
 		case "/s.css":
 			w.Header().Set("Content-Type", "text/css")
 			w.Write([]byte("body{margin:1px}"))
@@ -41,6 +50,7 @@ func TestBrowseAndDownload(t *testing.T) {
 		}
 	}))
 	defer s.Close()
+	player = strings.Replace(s.URL, "127.0.0.1", "localhost", 1) + "/player"
 	a, h, _ := loginTestApp(t)
 	out := t.TempDir()
 	a.node.Folders = []Folder{{Name: "Saves", Path: out}}
@@ -68,6 +78,11 @@ func TestBrowseAndDownload(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	time.Sleep(2500 * time.Millisecond)
+	// a window a person browses in is not labelled as automated
+	var automated bool
+	if err := tab.eval(ctx, `navigator.webdriver`, &automated); err != nil || automated {
+		t.Errorf("navigator.webdriver = %v (%v)", automated, err)
+	}
 	var sz struct{ W, H float64 }
 	if err := tab.eval(ctx, `({w:innerWidth,h:innerHeight})`, &sz); err != nil {
 		t.Fatal(err)
@@ -94,7 +109,7 @@ func TestBrowseAndDownload(t *testing.T) {
 	if err := bs.b.call(ctx, tab.session, "Page.navigate", map[string]any{"url": "about:blank"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	var page, pic, css, video string
+	var page, pic, css, video, framed string
 	filepath.Walk(out, func(p string, fi os.FileInfo, err error) error {
 		if err == nil && !fi.IsDir() {
 			b, _ := os.ReadFile(p)
@@ -105,6 +120,8 @@ func TestBrowseAndDownload(t *testing.T) {
 				pic = string(b)
 			case "s.css":
 				css = string(b)
+			case "framed.webm":
+				framed = string(b)
 			case "clip.webm":
 				video = string(b)
 			}
@@ -116,5 +133,8 @@ func TestBrowseAndDownload(t *testing.T) {
 	}
 	if pic != "\x89PNG picture" || !strings.Contains(css, "margin") || video != string(clip) {
 		t.Errorf("files: picture %q, css %q, video %d of %d bytes; %v", pic, css, len(video), len(clip), j.Log)
+	}
+	if framed != string(inFrame) {
+		t.Errorf("the framed player's video: %d of %d bytes; %v", len(framed), len(inFrame), j.Log)
 	}
 }
