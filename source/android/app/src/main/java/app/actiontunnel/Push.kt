@@ -215,7 +215,7 @@ class PushService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(android.app.NotificationChannel("at-updates", "App updates", NotificationManager.IMPORTANCE_DEFAULT))
         val open = packageManager.getLaunchIntentForPackage(packageName) ?: return
-        nm.notify(31, Notification.Builder(this, "at-updates").setSmallIcon(android.R.drawable.stat_sys_download_done)
+        nm.notify(31, Notification.Builder(this, "at-updates").setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("Action Tunnel $latest is available").setContentText("Open the app to install it.").setAutoCancel(true)
             .setContentIntent(android.app.PendingIntent.getActivity(this, 31, open, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
             .build())
