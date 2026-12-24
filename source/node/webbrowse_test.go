@@ -138,3 +138,115 @@ func TestBrowseAndDownload(t *testing.T) {
 		t.Errorf("the framed player's video: %d of %d bytes; %v", len(framed), len(inFrame), j.Log)
 	}
 }
+
+// Linked pages chosen in the window are saved with the page and open from its copy; a click
+// while choosing does not leave the page.
+func TestBrowseChooseLinkedPages(t *testing.T) {
+	testBrowser(t)
+	allowLoopbackDial(t)
+	browseHeadlessOK = true
+	defer func() { browseHeadlessOK = false; browseState.open = nil }()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprintf(w, `<!doctype html><title>Root</title><body style="margin:0"><a href="/a" style="display:block;width:200px;height:100px"><img src="/p.png" style="width:200px;height:100px"></a><a href="/b" style="display:block;width:200px;height:100px">b</a><p>%s</p><script>document.addEventListener("click",()=>{location.href="/b"})</script>`, longText)
+		case "/a":
+			fmt.Fprintf(w, `<!doctype html><title>A</title><h1>page A</h1><a href="/">home</a><p>%s</p>`, longText)
+		case "/b":
+			fmt.Fprintf(w, `<!doctype html><title>B</title><h1>page B</h1><p>%s</p>`, longText)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer s.Close()
+	a, h, _ := loginTestApp(t)
+	out := t.TempDir()
+	a.node.Folders = []Folder{{Name: "Saves", Path: out}}
+	a.power = &PowerState{}
+	a.jobs = newJobQueue(a)
+	go a.jobs.run()
+	req := httptest.NewRequest("POST", "/api/webbrowse", strings.NewReader(`{"dst":"n/n1/Saves/Web","url":"`+s.URL+`/"}`))
+	req.RemoteAddr = "127.0.0.1:5000"
+	req.Header.Set("X-AT", "1")
+	req.Header.Set("Authorization", "Bearer "+tokRoot)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	bs := browseState.open
+	defer bs.close()
+	var tab *browseTab
+	bs.mu.Lock()
+	for _, x := range bs.tabs {
+		tab = x
+	}
+	bs.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	time.Sleep(2500 * time.Millisecond)
+	var sz struct{ W, H float64 }
+	if err := tab.eval(ctx, `({w:innerWidth,h:innerHeight})`, &sz); err != nil {
+		t.Fatal(err)
+	}
+	click := func(x, y float64) {
+		for _, kind := range []string{"mousePressed", "mouseReleased"} {
+			if err := bs.b.call(ctx, tab.session, "Input.dispatchMouseEvent", map[string]any{"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(700 * time.Millisecond)
+	}
+	click(sz.W-60, sz.H-86) // Choose linked pages
+	click(100, 50)          // the thumbnail of A
+	if shot := os.Getenv("AT_SHOT"); shot != "" {
+		var r struct{ Data []byte }
+		if bs.b.call(ctx, tab.session, "Page.captureScreenshot", nil, &r) == nil {
+			os.WriteFile(shot, r.Data, 0o600)
+		}
+	}
+	var here string
+	if err := tab.eval(ctx, `location.pathname`, &here); err != nil || here != "/" {
+		t.Fatalf("a click while choosing left the page: %q %v", here, err)
+	}
+	click(sz.W-60, sz.H-36) // Download
+	var j *Job
+	for i := 0; i < 400 && (j == nil || j.Finished == 0); i++ {
+		time.Sleep(200 * time.Millisecond)
+		bs.mu.Lock()
+		ids := append([]string{}, bs.jobs...)
+		bs.mu.Unlock()
+		if len(ids) == 1 {
+			j = a.jobs.snapshot(a.jobs.get(ids[0]))
+		}
+	}
+	if j == nil || j.Status != "done" {
+		t.Fatalf("job: %+v", j)
+	}
+	pages := map[string]string{}
+	filepath.Walk(out, func(p string, fi os.FileInfo, err error) error {
+		if err == nil && !fi.IsDir() && strings.HasSuffix(p, ".html") {
+			b, _ := os.ReadFile(p)
+			pages[filepath.Base(filepath.Dir(p))+"/"+filepath.Base(p)] = string(b)
+		}
+		return nil
+	})
+	var root, pageA string
+	for k, v := range pages {
+		switch {
+		case k == "a/index.html":
+			pageA = v
+		case strings.Contains(v, "<title>Root</title>"):
+			root = v
+		case strings.Contains(v, "page B"):
+			t.Errorf("a page that was not chosen was saved: %s", k)
+		}
+	}
+	if !strings.Contains(pageA, "page A") || !strings.Contains(pageA, `href="../index.html"`) {
+		t.Errorf("page A: %d pages\n%s\n%v", len(pages), pageA, j.Log)
+	}
+	if !strings.Contains(root, `href="a/index.html"`) || !strings.Contains(root, `href="`+s.URL+`/b"`) {
+		t.Errorf("root:\n%s", root)
+	}
+}

@@ -127,6 +127,8 @@ type mirror struct {
 	br       *mirrorBrowser
 	brName   string
 	captured map[string][]*url.URL // page -> videos its players asked for
+	picked   map[string]bool       // pages chosen in the browsing window: saved and linked
+	pickList []*url.URL
 	moved    map[string]string     // redirected URL -> final signed URL seen by the browser
 	mains    map[string]string     // page -> the video its own player plays (1.0.3)
 	xfer     xferStats
@@ -388,7 +390,7 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 			return "data:,", true
 		}
 		if page {
-			if !m.inScope(u) || depth >= m.depth {
+			if (!m.inScope(u) || depth >= m.depth) && !m.picked[keyOf(u)] {
 				// outside what is saved: keep a full link to the live site
 				return u.String(), true
 			}
@@ -772,6 +774,9 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	go m.watchProgress(rateStop)
 	defer stopRate()
 	add(m.root, 0, true)
+	for _, u := range m.pickList {
+		add(u, 1, true)
+	}
 	q.set(j, func() {
 		j.Status, j.Current = "running", m.root.String()
 		j.logf("saving %s into %s", m.root, folder)

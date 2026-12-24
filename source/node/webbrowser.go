@@ -1294,8 +1294,16 @@ func (m *mirror) browserLoad(u *url.URL) (*browserPage, error) {
 		return p, nil
 	}
 	mb.cmu.Unlock()
-	if mb.live != nil {
-		return nil, errors.New("only the page that was on screen is saved")
+	picked := mb.live != nil
+	if picked {
+		// besides the page on screen, the pages chosen there, opened by the hidden browser
+		if !m.picked[keyOf(u)] {
+			return nil, errors.New("only the page that was on screen is saved")
+		}
+		if mb.alt == nil {
+			return nil, errors.New("there is no hidden browser to open the chosen pages with")
+		}
+		mb = mb.alt
 	}
 	mb.pageMu.Lock()
 	defer mb.pageMu.Unlock()
@@ -1308,6 +1316,9 @@ func (m *mirror) browserLoad(u *url.URL) (*browserPage, error) {
 	p, err := mb.page.load(ctx, u, ref, !m.noVideos)
 	if err != nil {
 		return nil, err
+	}
+	if picked && len(p.dom) > 0 { // saved as seen, like the page it was chosen on
+		p.body = staticPage(p.dom)
 	}
 	if len(p.scripts) > 0 {
 		m.mu.Lock()

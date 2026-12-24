@@ -64,6 +64,7 @@ type browseCapture struct {
 	page  *url.URL
 	dom   []byte
 	media []*url.URL
+	links []*url.URL // other pages the person chose to save with it
 	cooks []*browseCookie
 	at    time.Time
 }
@@ -390,18 +391,21 @@ func (t *browseTab) watch(method string, p json.RawMessage) {
 		t.mu.Lock()
 		ours := e.Name == "atBrowse" && e.ContextID == t.world
 		t.mu.Unlock()
-		var in struct{ A, ID string }
+		var in struct {
+			A, ID string
+			Links []string
+		}
 		if ours && json.Unmarshal([]byte(e.Payload), &in) == nil {
-			go t.pressed(in.A, in.ID)
+			go t.pressed(in.A, in.ID, in.Links)
 		}
 	}
 }
 
-func (t *browseTab) pressed(what, id string) {
+func (t *browseTab) pressed(what, id string, links []string) {
 	s := t.s
 	switch what {
 	case "download":
-		if err := t.download(); err != nil {
+		if err := t.download(links); err != nil {
 			t.say(err.Error())
 		}
 	case "cancel":
@@ -438,7 +442,7 @@ func (t *browseTab) overlay(js string) {
 func (t *browseTab) say(msg string) { t.overlay("window.atSay&&atSay(" + jsStr(msg) + ")") }
 
 // download captures the page on this tab and starts its job.
-func (t *browseTab) download() error {
+func (t *browseTab) download(links []string) error {
 	s := t.s
 	ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
 	defer cancel()
@@ -464,6 +468,11 @@ vids:[...document.querySelectorAll("video")].filter(v=>!v.closest("a[href]")).ma
 	for _, v := range pg.Vids {
 		if vu, err := url.Parse(v); err == nil && (vu.Scheme == "http" || vu.Scheme == "https") {
 			c.media = append(c.media, vu)
+		}
+	}
+	for _, l := range links[:min(len(links), 100)] {
+		if lu, err := url.Parse(l); err == nil && (lu.Scheme == "http" || lu.Scheme == "https") && (!onThisComputer(lu) || onThisComputer(u)) {
+			c.links = append(c.links, lu)
 		}
 	}
 	var ck struct {
@@ -597,6 +606,12 @@ func (c *browseCapture) attach(m *mirror) {
 	mb.cache[keyOf(c.page)] = &browserPage{status: 200, final: c.page, body: c.dom, ctype: "text/html; charset=utf-8", moved: map[string]string{}}
 	m.br, m.root, m.brName = mb, c.page, c.s.browser
 	m.captured = map[string][]*url.URL{keyOf(c.page): c.media}
+	if len(c.links) > 0 {
+		m.picked, m.pickList = map[string]bool{keyOf(c.page): true}, c.links
+		for _, l := range c.links {
+			m.picked[keyOf(l)] = true
+		}
+	}
 	if jar, ok := m.cl.Jar.(*cookiejar.Jar); ok {
 		for _, k := range c.cooks {
 			host := strings.TrimPrefix(k.Domain, ".")
@@ -607,7 +622,7 @@ func (c *browseCapture) attach(m *mirror) {
 			jar.SetCookies(&url.URL{Scheme: "https", Host: host, Path: "/"}, []*http.Cookie{ck})
 		}
 	}
-	if !m.noVideos {
+	if !m.noVideos || len(c.links) > 0 {
 		c.backgroundVideos(m)
 	}
 	go func() {
@@ -660,7 +675,7 @@ func (c *browseCapture) backgroundVideos(m *mirror) {
 	if p.main != nil {
 		m.mains = map[string]string{k: keyOf(p.main)}
 	}
-	m.asked, m.moved = map[string][]*url.URL{k: p.asked}, p.moved
+	m.asked, m.ranScripts, m.moved = map[string][]*url.URL{k: p.asked}, map[string]bool{}, p.moved
 	live.cache[k].dom = p.dom
 }
 
