@@ -59,3 +59,10 @@
 ## Tools: Cluster
 - The Cluster page under Network & Apps is gone. **Tools** now has a **Cluster** tab beside the device tabs, with **Local Network Discovery** and **Duplicate files** (every published folder).
 - **Duplicate files** on a device's tab still searches only that device.
+
+## The file index is kept on disk
+- The index of published folders is no longer held in memory. It lives in Action Tunnel's data folder, and Disk usage and folder sizes are read from there, also right after a restart.
+- A first read pauses while the device is busy and goes on where it was, instead of starting over.
+- A published folder can hold 5 million files and folders (was 1.5 million).
+- When Disk usage has to read the disk, the web and desktop apps say why.
+- Changes are saved once a minute; **Measure again** saves them at once.
