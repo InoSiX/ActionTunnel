@@ -1322,7 +1322,7 @@ func (a *App) netOnce(reset bool) {
 		netState.resetAt = time.Now()
 		netState.Unlock()
 	}
-	if !inSite {
+	if !inSite || a.strand.holding() { // cut off: the router is not this device's to set
 		a.unmapIfMapped()
 		return
 	}

@@ -52,7 +52,7 @@ function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);
  const lbl=`<span class="lbl">${esc(def[1])}</span>`;
  switch(k){
   // online is said by the line in the device's header, so the tile only shows while it is away
-  case"wake":return n.online?"":n.noWake?`<div class="htile"><span class="lbl">${esc(offLabel(n))} · ${ago(n.lastSeen)}</span><b class="muted" style="font-size:14px">Wake-on-LAN off</b></div>`
+  case"wake":return n.online?"":n.refused?`<div class="htile"><span class="lbl">Old copy</span><b class="crit" style="font-size:14px">Refuses this device</b></div>`:n.noWake?`<div class="htile"><span class="lbl">${esc(offLabel(n))} · ${ago(n.lastSeen)}</span><b class="muted" style="font-size:14px">Wake-on-LAN off</b></div>`
    :`<button class="htile act" data-act="wake" data-arg="${esc(n.id)}" ${can("power.wake",n.id)?"":"disabled"}><span class="lbl">Asleep · ${ago(n.lastSeen)}</span><b class="acc" style="font-size:16px">${svg("bolt",16)} Wake</b></button>`;
   case"power":return `<div class="htile span2"><div class="row between nowrap"><span class="lbl">Power</span><button class="btn sm ghost icon" data-act="power" data-arg="${esc(n.id)}" title="More power options (delay, when transfers finish)">${svg("more",16)}</button></div>
    <div class="prow">${powerActs(n).map(a=>`<button class="btn icon${a[4]?" warnb":""}" data-act="pwr" data-arg="${esc(n.id)}" data-a="${a[0]}" title="${a[1]}" aria-label="${a[1]}">${svg(a[3],18)}</button>`).join("")}</div></div>`;

@@ -65,6 +65,12 @@ func (a *App) holderWatch() {
 			continue
 		}
 		h := a.relayHolder()
+		if h == "" { // cut off (cutoff.go): no holder to speak of, and nothing to warn about
+			a.lastHolder, a.candHolder = "", ""
+			a.mu.Unlock()
+			time.Sleep(5 * time.Second)
+			continue
+		}
 		prev := a.lastHolder
 		// A new holder must hold for 20 seconds before it counts, so a missed sync or a
 		// brief network hiccup does not send warnings back and forth.

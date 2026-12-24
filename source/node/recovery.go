@@ -480,7 +480,8 @@ func (a *App) applyRecoveryLocked() {
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			if a.inSite() {
-				a.rememberFormerLocked()
+				o := st.Orders[st.Epoch-1]
+				a.rememberFormerLocked("revoked", o.ByName, o.Time)
 				a.leaveLocked()
 			}
 		}()

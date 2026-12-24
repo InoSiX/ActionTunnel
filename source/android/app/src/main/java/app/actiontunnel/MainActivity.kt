@@ -585,6 +585,19 @@ fun LoginScreen() {
         unpaired = e is ApiError && e.code == 401 && (e.data.optBoolean("unpaired") || err.contains("not paired", true))
     }
     val scope = rememberCoroutineScope()
+    // 1.0.9: the phone finds out by itself, before anyone types a password
+    var check by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var looks by remember { mutableStateOf(0) }
+    LaunchedEffect(site?.id, looks) {
+        val r = AppState.conn?.check()
+        check = r
+        if (r != null && !r.b("paired") && (r.s("why") == "revoked" || r.s("why") == "removed")) {
+            AppState.conn?.forgetSignIn()
+            Vpn.disconnect() // its key was replaced or removed: a dead tunnel would only block the phone
+        }
+    }
+    val why = check?.takeIf { !it.b("paired") }?.s("why") ?: ""
+    val gone = why == "revoked" || why == "removed"
     Centered {
         Logo()
         Text("Sign in", style = MaterialTheme.typography.headlineSmall)
@@ -613,10 +626,21 @@ fun LoginScreen() {
                 Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(6.dp)); Text("Sign in (QR code)") }
             OutlinedButton({ scope.launch { withCode(Act.photo?.invoke(), "Couldn't find a sign-in code in that picture.") } }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Sign in from a photo of the code") }
         }
-        if (unpaired) Card(Modifier.fillMaxWidth()) {
+        if (check?.b("cutOff") == true) Card(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("This phone has to be paired again", style = MaterialTheme.typography.titleMedium)
-                Text("${site?.name ?: "The cluster"} no longer knows this phone: it was removed, or revoked by a Master Recovery. Your account and password are fine.", fontSize = 14.sp)
+                Text("${check?.s("device")} is cut off", style = MaterialTheme.typography.titleMedium, color = crit())
+                Text("The only device in reach is refused by the rest of ${site?.name ?: "the cluster"}, so anything it shows is old. Try again on your home network, or open it and ask to rejoin.", fontSize = 14.sp)
+                OutlinedButton({ looks++ }, Modifier.fillMaxWidth()) { Text("Look again") }
+            }
+        }
+        if (unpaired || gone) Card(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(when (why) { "revoked" -> "This phone was revoked"; "removed" -> "This phone was removed"; else -> "This phone has to be paired again" }, style = MaterialTheme.typography.titleMedium)
+                Text(when (why) {
+                    "revoked" -> "A Master Recovery of ${site?.name ?: "the cluster"} revoked this phone. It can't sign in, and the VPN is off."
+                    "removed" -> "This phone was removed from ${site?.name ?: "the cluster"}. It can't sign in, and the VPN is off."
+                    else -> "${site?.name ?: "The cluster"} no longer knows this phone: it was removed, or revoked by a Master Recovery."
+                } + " Your account and password are fine.", fontSize = 14.sp)
                 Text("1. On a PC, sign in and open Admin › Devices › Pair a phone.\n2. Tap Pair again below and scan the code it shows.\n3. Sign in.", fontSize = 14.sp)
                 Text("The phone's old entry is replaced, so it is not listed twice.", color = muted(), fontSize = 12.sp)
                 Button({ AppState.screen = Screen.Pair }, Modifier.fillMaxWidth()) { Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(8.dp)); Text("Pair again") }

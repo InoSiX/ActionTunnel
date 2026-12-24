@@ -119,7 +119,7 @@ func (a *App) frontDoorHandoffRound() {
 	a.mu.Lock()
 	c := a.frontDoorCfgLocked()
 	p, s := a.frontDoorRolesLocked(c)
-	on := a.inSite() && c.On
+	on := a.inSite() && c.On && !a.strand.holding()
 	self := a.node.NodeID
 	pn := decode[NodeRec](a.recGet("node", p))
 	held, heldWhy := a.routerHoldLocked() // updstagger.go: a short update or blink needs no port move

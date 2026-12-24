@@ -53,6 +53,10 @@ type formerSite struct {
 	SiteName string   `json:"siteName"`
 	OldID    string   `json:"oldId"`
 	Addrs    []string `json:"addrs"`
+	// how this device came to leave: "revoked" or "removed", when and by whom
+	Why string `json:"why,omitempty"`
+	At  int64  `json:"at,omitempty"`
+	By  string `json:"by,omitempty"`
 	// the certificates of the cluster's devices: only an answer from one of them is taken
 	// (a Master Recovery changes the cluster's signing root, but not these)
 	Pins []string `json:"pins"`
@@ -63,6 +67,9 @@ type strandState struct {
 	sync.Mutex
 	since, last time.Time
 	refused     map[string]time.Time
+	whyBy       map[string]string
+	okAt        time.Time // the last time a device accepted this one
+	sticky      bool      // refused long enough: stays until a device accepts
 	why         string
 	clock       bool // the refusals are explained by a wrong clock
 }
@@ -71,13 +78,20 @@ func (s *strandState) refuse(id, why string, clockWrong bool) {
 	s.Lock()
 	defer s.Unlock()
 	now := time.Now()
-	if s.since.IsZero() || now.Sub(s.last) > strandFresh {
+	if s.since.IsZero() || !s.sticky && now.Sub(s.last) > strandFresh {
 		s.since = now
 	}
 	if s.refused == nil {
 		s.refused = map[string]time.Time{}
 	}
 	s.last, s.refused[id], s.clock = now, now, clockWrong
+	if s.whyBy == nil {
+		s.whyBy = map[string]string{}
+	}
+	s.whyBy[id] = why
+	if now.Sub(s.since) >= strandAfter {
+		s.sticky = true
+	}
 	if why == "removed" || why == "revoked" || s.why == "" {
 		s.why = why
 	}
@@ -87,7 +101,7 @@ func (s *strandState) accept(id string) {
 	s.Lock()
 	defer s.Unlock()
 	delete(s.refused, id)
-	s.since, s.why, s.clock = time.Time{}, "", false
+	s.since, s.why, s.clock, s.sticky, s.okAt = time.Time{}, "", false, false, time.Now()
 }
 
 func (s *strandState) refusedBy(id string) bool {
@@ -101,7 +115,7 @@ func (s *strandState) refusedBy(id string) bool {
 func (s *strandState) stranded() (time.Time, string, bool, bool) {
 	s.Lock()
 	defer s.Unlock()
-	if s.since.IsZero() || time.Since(s.since) < strandAfter || time.Since(s.last) > strandFresh {
+	if s.since.IsZero() || !s.sticky && (time.Since(s.since) < strandAfter || time.Since(s.last) > strandFresh) {
 		return time.Time{}, "", false, false
 	}
 	return s.since, s.why, s.clock, true
@@ -111,6 +125,7 @@ func (s *strandState) reset() {
 	s.Lock()
 	defer s.Unlock()
 	s.since, s.last, s.refused, s.why, s.clock = time.Time{}, time.Time{}, nil, "", false
+	s.whyBy, s.sticky, s.okAt = nil, false, time.Time{}
 }
 
 // noteSyncAnswer reads a peer's answer to a sync: accepted, or refused.
@@ -129,8 +144,10 @@ func (a *App) noteSyncAnswer(id, path string, resp *http.Response) {
 			skew = time.Since(t).Abs() > clockSkewMax
 		}
 		a.strand.refuse(id, why, skew)
+		a.noteCutOff(false)
 	case resp.StatusCode == http.StatusOK:
 		a.strand.accept(id)
+		a.noteCutOff(true)
 	}
 }
 
@@ -188,8 +205,9 @@ func (a *App) formerLocked() formerSite {
 }
 
 // rememberFormerLocked is called before this device leaves because it was removed.
-func (a *App) rememberFormerLocked() {
+func (a *App) rememberFormerLocked(why, by string, at int64) {
 	f := a.formerLocked()
+	f.Why, f.By, f.At = why, by, at
 	a.node.Former = &f
 }
 
@@ -215,12 +233,18 @@ type rejoinRun struct {
 	sync.Mutex
 	state, code, msg string // state: "", waiting, joining, denied, failed
 	stop             chan struct{}
+	until            time.Time // when an unanswered request gives up
+	reached          bool      // a device of the cluster has the request
 }
 
 func (j *rejoinRun) view() map[string]any {
 	j.Lock()
 	defer j.Unlock()
-	return map[string]any{"state": j.state, "code": j.code, "message": j.msg}
+	out := map[string]any{"state": j.state, "code": j.code, "message": j.msg, "reached": j.reached}
+	if !j.until.IsZero() && j.state == "waiting" {
+		out["until"] = j.until.Unix()
+	}
+	return out
 }
 
 func (j *rejoinRun) set(state, msg string) {
@@ -307,6 +331,7 @@ func (a *App) startRejoin() error {
 		close(a.rejoin.stop)
 	}
 	a.rejoin.stop, a.rejoin.state, a.rejoin.msg = stop, "waiting", "Looking for the cluster…"
+	a.rejoin.until, a.rejoin.reached = time.Now().Add(rejoinWait), false
 	a.rejoin.code = rejoinCode(ask.Pub, id.fp, id.id)
 	a.rejoin.Unlock()
 	go a.rejoinLoop(f, ask, id, eph, stop)
@@ -399,6 +424,9 @@ func (a *App) rejoinLoop(f formerSite, ask rejoinAsk, id *newIdentity, eph *ecdh
 				return
 			}
 		}
+		a.rejoin.Lock()
+		a.rejoin.reached = reached > 0
+		a.rejoin.Unlock()
 		switch {
 		case reached > 0:
 			a.rejoin.set("waiting", "Waiting for approval.")
@@ -459,7 +487,7 @@ func (a *App) applyRejoin(f formerSite, addr string, r *rejoinReply, id *newIden
 	a.cert, a.certFP = id.cert, id.fp
 	a.node.NodeID, a.node.NextFP, a.node.NextPub = id.id, "", ""
 	a.node.SiteID, a.node.SiteName, a.node.SiteRoot, a.node.SiteKey, a.node.KeyGen, a.node.Epoch = in.SiteID, in.SiteName, in.SiteRoot, in.SiteKey, in.KeyGen, 0
-	a.node.PrevKeys, a.node.Former, a.node.VPN = nil, nil, VPNConf{}
+	a.node.PrevKeys, a.node.Former, a.node.VPN, a.node.CutOff, a.node.LastSync = nil, nil, VPNConf{}, nil, 0
 	a.db = SiteDB{Recs: map[string]*Record{}}
 	a.rc = nil
 	a.addrs = map[string]string{in.From: addr}
@@ -686,7 +714,7 @@ func (a *App) rejoinViewLocked() []map[string]any {
 			continue
 		}
 		out = append(out, map[string]any{"id": id, "name": p.ask.Node.Name, "os": p.ask.Node.OS, "code": p.code, "ip": p.ip,
-			"revoked": p.revoked, "oldName": p.oldName, "since": p.first.Unix()})
+			"revoked": p.revoked, "oldName": p.oldName, "version": p.ask.Node.Version, "since": p.first.Unix()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["since"].(int64) < out[j]["since"].(int64) })
 	return out
@@ -709,6 +737,9 @@ func (a *App) hRejoinDecide(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if p == nil || p.state != "waiting" || p.code != in.Code {
 		fail(w, 404, "that request is no longer waiting; press Rejoin on the device again")
 		return
+	}
+	if approve {
+		delete(a.knocks, p.ask.OldID) // it is coming back
 	}
 	name := p.ask.Node.Name
 	if name == "" {

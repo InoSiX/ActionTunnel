@@ -67,11 +67,14 @@ func (a *App) markReach(id string, ok bool) {
 	a.mu.Unlock()
 }
 
-// relayHolder is the first online node in the site's relay order. A device that
+// electRelay: the holder is the first online node in the site's relay order. A device that
 // comes back (after a wake, a restart or a network drop) takes the relay back only
 // once it has been online for a minute, so connections do not move to a PC whose
 // network and port mapping are still starting. Caller holds a.mu.
-func (a *App) relayHolder() string {
+func (a *App) relayHolder() string { return a.ownRole(a.electRelay()) }
+
+// electRelay is the election itself; relayHolder leaves out a cut-off self (cutoff.go).
+func (a *App) electRelay() string {
 	if a.upSince == nil {
 		a.upSince = map[string]time.Time{}
 	}
@@ -260,7 +263,7 @@ func (a *App) onDBChange() {
 					return
 				}
 				logf("this node was removed from the cluster")
-				a.rememberFormerLocked()
+				a.rememberFormerLocked("removed", "", time.Now().Unix())
 				a.leaveLocked()
 			}()
 		}
@@ -412,11 +415,13 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	out := map[string]any{"site": a.node.SiteName, "siteId": a.node.SiteID, "self": a.node.NodeID, "nodes": nodes, "wakeDevices": wake, "devices": devs, "latest": latestVersion(),
 		"webSessions": sess, "storage": stores, "labels": labels, "unpaired": unpaired, "relay": a.relayHolder(), "svcRoles": a.rolesJSONLocked(), "secondary": a.secondaryLocked(), "primary": a.primaryLocked(), "permDefs": permDefs, "relayChange": a.relayChangeJSON(), "holdBack": a.holdBackJSON(), "secReady": a.secondaryReadyLocked(), "beat": a.beatJSONLocked(), "gone": a.goneNamesLocked(), "tunnels": a.localActiveTunnels()}
 	if since, why, clock, ok := a.strand.stranded(); ok {
-		out["stranded"] = map[string]any{"since": since.Unix(), "why": why, "clock": clock, "rejoin": a.rejoin.view()}
+		out["stranded"] = a.strandedJSONLocked(since, why, clock)
+		out["relayChange"], out["holdBack"] = nil, nil // nothing of an old copy to act on
 	}
 	out["pcBackupDir"] = st.PCBackupDir
 	if c.U.Master || canSome(c.U, "devices.pair") {
 		out["rejoins"] = a.rejoinViewLocked()
+		out["knocks"] = a.knocksJSONLocked()
 	}
 	if c.U.can("devices.config", a.node.NodeID) {
 		safe := *st
@@ -645,6 +650,8 @@ func (a *App) hLabel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 // leaveLocked removes this node from its site and returns to setup state.
 func (a *App) leaveLocked() {
 	a.node.SiteID, a.node.SiteKey, a.node.SiteRoot, a.node.SiteName, a.node.Epoch = "", nil, "", "", 0
+	a.node.CutOff, a.node.LastSync = nil, 0
+	a.strand.reset()
 	a.db = SiteDB{Recs: map[string]*Record{}}
 	a.saveDB()
 	a.saveNode()
