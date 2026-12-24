@@ -73,6 +73,7 @@ namespace ActionTunnel.Desktop
         readonly RemotePads pads = new RemotePads();
         bool play; // after 1.0.2: a Play Together guest (screen and controllers only)
         long window; // Play Together: one window is shared instead of a screen (0 = a screen)
+        long snd; // Play Together, the host's choice: 0 automatic, -1 the whole PC, -2 none, else a window's program
         bool padsOnly; // Play Together: the room's controller helper (no viewer)
         long noOwnPicture; // a window Windows would not capture by itself
         bool padTold;
@@ -105,6 +106,7 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("play", out var plv) && plv is bool plb) play = plb;
             if (o.TryGetValue("padsOnly", out var pov) && pov is bool pob) padsOnly = pob;
             if (o.TryGetValue("window", out var wv) && long.TryParse(wv?.ToString(), out var wh)) window = wh;
+            if (o.TryGetValue("snd", out var snv) && long.TryParse(snv?.ToString(), out var sn)) snd = sn;
             pads.Rumble = (i, l, sm) => Task.Run(() => SendRumble(i, l, sm));
             if (o.TryGetValue("hold", out var hov) && hov is bool hob) held = hob;
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
@@ -197,7 +199,10 @@ namespace ActionTunnel.Desktop
             // Play Together: the game's voice chat plays in this app and must not go to the guests again
             if (play) audio.LeaveOutApp = LoopbackAudio.AppProcess(Agent);
             // a shared window brings only its own program's sound: no call or chat on this PC comes back to the room
-            if (play && window != 0) audio.OnlyProcess = PlaySources.SoundProcess(window);
+            if (play && window != 0 && snd == 0) audio.OnlyProcess = PlaySources.SoundProcess(window);
+            // the host chose one program: nothing else may be heard, also when it cannot be captured
+            if (play && snd > 0) { audio.OnlyProcess = PlaySources.SoundProcess(snd); audio.Strict = true; }
+            if (play && (snd == -2 || (snd > 0 && audio.OnlyProcess == 0))) audio.Silent = true;
             audio.Start();
             _ = Note(new Dictionary<string, object> { { "sound", "on" } });
         }
@@ -890,7 +895,7 @@ namespace ActionTunnel.Desktop
             var kind = Str(m, "t");
             // Play Together guests send a controller only: never a mouse, keys or the clipboard
             // ("src" and "sources" come from the host window through the service, which passes no guest input on)
-            if (play && kind != "pad" && kind != "kf" && kind != "src" && kind != "sources") return;
+            if (play && kind != "pad" && kind != "kf" && kind != "src" && kind != "snd" && kind != "sources") return;
             switch (kind)
             {
                 case "m": Move(D(m, "x"), D(m, "y")); break;
@@ -905,6 +910,9 @@ namespace ActionTunnel.Desktop
                 case "src":
                     if (!play) break;
                     monitor = Math.Max(0, (int)D(m, "mon")); window = (long)D(m, "win"); RestartSound(); force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
+                case "snd":
+                    if (!play) break;
+                    snd = (long)D(m, "snd"); RestartSound(); break;
                 case "sources":
                     _ = Note(new Dictionary<string, object> { { "sources", PlaySources.List() } });
                     break;

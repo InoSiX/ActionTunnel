@@ -28,6 +28,10 @@ namespace ActionTunnel.Desktop
         public int LeaveOutApp;
         /// <summary>Only this process tree's sound (a shared window's program); 0 for the PC's sound.</summary>
         public int OnlyProcess;
+        /// <summary>With <see cref="OnlyProcess"/>: silence, not the PC's sound, when it cannot be captured.</summary>
+        public bool Strict;
+        /// <summary>Nothing is captured: the track carries silence.</summary>
+        public bool Silent;
 
         /// <summary>The Action Tunnel app of this session: this process, or for the service's capture process the tray app.</summary>
         public static int AppProcess(bool agent)
@@ -94,7 +98,18 @@ namespace ActionTunnel.Desktop
                     // left out: everything the PC plays except that process tree (Windows 10 2004 or newer);
                     // where Windows cannot, the whole speaker sound as before
                     cap = null;
-                    if (OnlyProcess != 0) try { cap = new Capture(OnlyProcess, true); } catch { }
+                    if (Silent)
+                    {
+                        while (!stopping)
+                        {
+                            long due = (long)(clock.Elapsed.TotalMilliseconds / 20);
+                            if (due - made > 50) made = due - 1;
+                            while (made < due && !stopping) Emit(true);
+                            Thread.Sleep(10);
+                        }
+                        break;
+                    }
+                    if (OnlyProcess != 0) try { cap = new Capture(OnlyProcess, true); } catch { if (Strict) throw; }
                     if (cap == null && LeaveOutApp != 0) try { cap = new Capture(LeaveOutApp); } catch { }
                     if (cap == null) cap = new Capture();
                     Error = "";

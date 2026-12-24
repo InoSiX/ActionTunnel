@@ -36,3 +36,4 @@
 - The two pages opened from an invite link now put shared things in the same place: **Leave** top right; **Mute** and **Full screen** under the picture; **Voice** at the top of the side column (same width, same buttons); the join and "you left" cards look and sit the same.
 - Play Together: there is now a volume slider like Watch Together's, "Sound on/off" now reads **Mute/Unmute**, and the "you left" card has **Join again**.
 - Android app, Watch Together room: a phone held upright now has the volume slider too (on the line with the time).
+- Play Together room window: a **Sound** list picks what guests hear: automatic, everything on the PC, one program only, or nothing. It can be changed while people play.

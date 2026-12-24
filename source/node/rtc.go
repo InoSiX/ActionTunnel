@@ -250,6 +250,7 @@ type rtcOfferIn struct {
 	Quality  int    `json:"quality"`
 	Monitor  int    `json:"monitor"`
 	Window   int64  `json:"-"`        // Play Together: one window instead of a screen
+	Sound    int64  `json:"-"`        // Play Together: the host's choice of sound (playRoom.Sound)
 	Direct   bool   `json:"direct"`   // 0.7.1: never through the Cluster Master's relay (TURN)
 	Codec    string `json:"codec"`    // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
 	H264Mode string `json:"h264Mode"` // "smooth" (constant fps) or "eco" (<=30 fps, change-driven)
@@ -443,6 +444,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	if in.Window != 0 {
 		ov["window"] = in.Window
+	}
+	if in.Sound != 0 {
+		ov["snd"] = in.Sound
 	}
 	if s.held.Load() {
 		ov["hold"] = true

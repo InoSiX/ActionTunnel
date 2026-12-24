@@ -435,7 +435,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			codec = "h264"
 		}
 		res, code, msg := a.rtcOpen(rtcOfferIn{SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
-			Window: lk.Window, Direct: in.Direct, Codec: codec, H264Mode: "smooth", Cursor: &cur, Audio: true}, name, in.SID)
+			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: "smooth", Cursor: &cur, Audio: true}, name, in.SID)
 		if code != 0 {
 			fail(w, code, msg)
 			return

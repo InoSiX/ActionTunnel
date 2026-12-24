@@ -22,6 +22,7 @@ import (
 type playRoom struct {
 	URL, token string
 	Window     int64 // the window shared, 0 = the screen l.Monitor
+	Sound      int64 // the sound that goes with it: 0 automatic, -1 the whole PC, -2 none, else a window's program
 	ver        int64 // counts changes the host window has to show
 	hostSeen   time.Time
 	hostBusy   int
@@ -306,6 +307,19 @@ func playMoveLocked(l *playLink, g *playGuest, slot int) {
 	}
 }
 
+// playTellLocked passes a change of what is shared to each guest's capture helper.
+func playTellLocked(l *playLink, m map[string]any) {
+	msg, _ := json.Marshal(m)
+	for _, g := range playPlayersLocked(l.ID) {
+		if v, ok := rtcSessions.Load(g.rtc); ok && g.rtc != "" {
+			select {
+			case v.(*rtcSession).input <- string(msg):
+			default:
+			}
+		}
+	}
+}
+
 // playStateLocked: what the host window shows.
 func playStateLocked(l *playLink) map[string]any {
 	gs := []map[string]any{}
@@ -318,18 +332,19 @@ func playStateLocked(l *playLink) map[string]any {
 			"lt": int(st[2]), "rt": int(st[3]), "axes": []int{ax(4), ax(6), ax(8), ax(10)}})
 	}
 	return map[string]any{"v": l.ver, "id": l.ID, "url": l.URL, "token": l.token, "label": l.Label, "exp": l.Exp,
-		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "by": l.By, "sources": l.sources, "padError": l.padErr, "guests": gs}
+		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "sound": l.Sound, "by": l.By, "sources": l.sources, "padError": l.padErr, "guests": gs}
 }
 
 // /api/play/host (the link's maker, the master or an administrator):
 // GET ?link=&v= answers when the room differs from version v, or after 8 seconds (this is also
 // how the service knows the host window is open). POST {link, op}: "source" {monitor, window},
+// "sound" {sound},
 // "sources" (list again), "move" {guest, slot}, "remove" {guest}, "bye" (the window closes).
 func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
 		Link, Op, Guest string
 		Slot, Monitor   int
-		Window          int64
+		Window, Sound   int64
 	}
 	if r.Method == http.MethodPost {
 		if !readJSON(w, r, &in) {
@@ -402,15 +417,11 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	case "source":
 		l.Monitor, l.Window = max(in.Monitor, 0), max(in.Window, 0)
-		msg, _ := json.Marshal(map[string]any{"t": "src", "mon": l.Monitor, "win": l.Window})
-		for _, g := range playPlayersLocked(l.ID) {
-			if v, ok := rtcSessions.Load(g.rtc); ok && g.rtc != "" {
-				select {
-				case v.(*rtcSession).input <- string(msg):
-				default:
-				}
-			}
-		}
+		playTellLocked(l, map[string]any{"t": "src", "mon": l.Monitor, "win": l.Window})
+		l.ver++
+	case "sound":
+		l.Sound = max(in.Sound, -2)
+		playTellLocked(l, map[string]any{"t": "snd", "snd": l.Sound})
 		l.ver++
 	case "move", "remove":
 		g := playHub.guests[in.Guest]
