@@ -9,9 +9,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -25,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,7 +146,13 @@ fun MediaPlayerHost() {
                     IconButton({ if (st.isPlaying) st.pause() else st.play() }) {
                         Icon(if (st.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (st.isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(32.dp))
                     }
-                    Text("${st.positionText} / ${st.durationText}", color = Color.White, fontSize = 13.sp)
+                    Text("${st.positionText} / ${st.durationText}", color = Color.White, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                    // this file's volume only, as in the other players; unmuting goes back to what it was
+                    var before by remember { mutableStateOf(1f) }
+                    IconButton({ if (st.volume > 0f) { before = st.volume; st.volume = 0f } else st.volume = before }) {
+                        Icon(if (st.volume > 0f) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff, if (st.volume > 0f) "Mute" else "Unmute", tint = Color.White)
+                    }
+                    Slider(st.volume, { st.volume = it }, Modifier.width(120.dp))
                 }
             }
         }
