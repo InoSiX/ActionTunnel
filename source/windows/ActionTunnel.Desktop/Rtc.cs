@@ -62,7 +62,7 @@ namespace ActionTunnel.Desktop
         string ffWhy = ""; bool ffOff, ffWorked; DateTime ffRetry = DateTime.MinValue; bool videoTold;
         // native zero-copy D3D11 DXGI -> ID3D11VideoProcessor -> Hardware H.264 MFT (null when not in use)
         volatile ZeroCopyH264 zc;
-        string zcWhy = ""; bool zcOff, zcWorked, hevcAll; DateTime zcRetry = DateTime.MinValue;
+        string zcWhy = ""; bool zcOff, zcWorked, hevcAll, allOff, allWorked; DateTime zcRetry = DateTime.MinValue;
         double zcNextMs;
         // after 1.0.3: a duplication that gives no first picture (a still sign-in screen): repaint, then GDI
         DateTime zcOpenedAt; bool zcNudged; int zcNoPic; string zcNoPicDesk = "";
@@ -292,10 +292,10 @@ namespace ActionTunnel.Desktop
                         hevcAll = false; h264 = true; force = true;
                         await Note(new Dictionary<string, object> { { "video", "h265" }, { "encoder", zc?.EncoderName ?? "" } });
                     }
-                    else if (h264 && vcodec == "h265" && monitor < 0)
+                    else if (h264 && vcodec == "h265" && monitor < 0 && allOff)
                     {
                         hevcAll = true; h264 = false; force = true;
-                        await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", "H.265 cannot show all screens at once; sending pictures instead." } });
+                        await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", "H.265 cannot show all screens at once here (" + zcWhy + "); sending pictures instead." } });
                     }
                     if (await OwnStep(perfAt, encq, clock)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs = clock.Elapsed.TotalMilliseconds; continue; }
                     if (await FfStep(perfAt, encq)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs = clock.Elapsed.TotalMilliseconds; continue; }
@@ -606,7 +606,7 @@ namespace ActionTunnel.Desktop
             }
             if (z == null)
             {
-                if (monitor < 0 || DateTime.UtcNow < zcRetry) return false;
+                if ((monitor < 0 && allOff) || DateTime.UtcNow < zcRetry) return false;
                 while (encq.Count > 0) { var prev = await encq.Dequeue(); if (prev != null) await SendFrame(prev); }
                 // Release any software capture/encoder first so we don't hold duplicate DXGI handles
                 { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => { try { e0.Dispose(); } catch { } }); }
@@ -626,10 +626,13 @@ namespace ActionTunnel.Desktop
                 if (nz == null)
                 {
                     zcWhy = why;
+                    // all screens at once failing (rotated, two graphics cards) leaves single screens alone
+                    if (monitor < 0) { if (allWorked) zcRetry = DateTime.UtcNow.AddSeconds(3); else allOff = true; return false; }
                     if (!zcWorked) zcOff = true; else zcRetry = DateTime.UtcNow.AddSeconds(3);
                     return false;
                 }
-                zcWorked = true; zcWhy = ""; reinit = false;
+                if (monitor < 0) allWorked = true; else zcWorked = true;
+                zcWhy = ""; reinit = false;
                 zc = z = nz;
                 capVia = "d3d11-mft";
                 videoTold = true;
@@ -933,7 +936,7 @@ namespace ActionTunnel.Desktop
                     held = D(m, "on") != 0;
                     if (!held) { force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; if (window != 0 && !play) PlaySources.Raise(window); }
                     break;
-                case "mon": monitor = (int)D(m, "i"); force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
+                case "mon": monitor = (int)D(m, "i"); allOff = false; force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
                 // 0.7.6: a fresh key frame (the viewer lost packets), relative mouse moves (games
                 // with the pointer locked), and game controllers
                 case "kf": enc264?.KeyFrame(); ffc?.KeyFrame(); zc?.KeyFrame(); pipe?.KeyFrame(); force = true; break;

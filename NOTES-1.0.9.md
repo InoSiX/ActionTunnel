@@ -34,3 +34,6 @@
 
 ## Window tabs
 - A tab of one window that drew nothing ("No picture") now shows that part of the screen instead, and a minimized or closed window is named as such.
+
+## All screens
+- **All** in the remote screen now captures and encodes on the graphics card like a single screen, with H.264 and H.265, when every screen runs from the same card and none is rotated. Otherwise it works as before.
