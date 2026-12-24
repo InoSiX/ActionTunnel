@@ -211,6 +211,9 @@ func pbWalk(st Store, base string, fresh bool, key string) (*pbScan, error) {
 				walk(p, c, depth+1)
 				continue
 			}
+			if strings.HasSuffix(e.Name, ".at-part") { // a phone's upload that did not finish
+				continue
+			}
 			f := pbFile{Path: p, Name: e.Name, Size: e.Size, Mod: e.Mod}
 			ext := strings.ToLower(path.Ext(e.Name))
 			switch c {

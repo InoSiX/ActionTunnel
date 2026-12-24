@@ -62,6 +62,8 @@ var depCatalog = []depSpec{
 	// Remote screen sound while the PC's TV is off (VirtualSpeaker.cs). Its licence does not let
 	// another program's installer run its setup, so it is installed by hand.
 	{ID: "vbcable", Name: "VB-CABLE", Adds: "Remote screen sound while this PC's TV or speakers are off (a virtual speaker)", Lic: "Donationware", URL: "https://vb-audio.com/Cable/", OS: []string{"windows"}, Optional: true},
+	// the VPN's client on a PC: the VPN page's file is imported into it
+	{ID: "wireguard", Name: "WireGuard", Adds: "Connecting this PC to the VPN with the file from the VPN page", Lic: "MIT / GPL", URL: "https://www.wireguard.com/install/", OS: []string{"windows", "linux", "raspberrypi"}, Optional: true},
 	{ID: "avnc", Name: "AVNC", Adds: "VNC remote desktop on the phone", Lic: "GPL", URL: "https://play.google.com/store/apps/details?id=com.gaurav.avnc", OS: []string{"android"}},
 }
 
@@ -310,6 +312,16 @@ func (a *App) depState(d *depSpec) (installed bool, detail string, canInstall bo
 	case "remmina":
 		installed = lookPath("remmina", "xfreerdp", "xfreerdp3")
 		canInstall = aptReady()
+	case "wireguard":
+		if runtime.GOOS == "windows" {
+			installed = programFiles(`WireGuard\wireguard.exe`)
+			canInstall = true
+		} else {
+			installed = lookPath("wg-quick")
+			if canInstall = aptReady(); !canInstall {
+				why = "Install WireGuard by hand (sudo apt install wireguard)"
+			}
+		}
 	case "vlc":
 		installed = programFiles(`VideoLAN\VLC\vlc.exe`)
 		canInstall = runtime.GOOS == "windows"
@@ -396,6 +408,13 @@ func (a *App) depInstallPath(id string, installed bool) string {
 		}
 		if runtime.GOOS == "windows" {
 			return `C:\Program Files\TightVNC\tvnserver.exe`
+		}
+	case "wireguard":
+		if p := programFilesPath(`WireGuard\wireguard.exe`); p != "" {
+			return p
+		}
+		if runtime.GOOS == "windows" {
+			return `C:\Program Files\WireGuard\wireguard.exe`
 		}
 	case "vlc":
 		if p := programFilesPath(`VideoLAN\VLC\vlc.exe`); p != "" {
@@ -687,6 +706,11 @@ func (a *App) runDepInstall(id, pw string) (string, error) {
 		return a.installTightVNC(pw)
 	case "vlc":
 		return a.installVLC()
+	case "wireguard":
+		if runtime.GOOS == "windows" {
+			return a.installWireGuard()
+		}
+		return aptInstall(id, "wireguard-tools")
 	case "usbipd", "usbipwin2":
 		return a.installUsbipWin(id)
 	case "vigembus":
@@ -902,6 +926,40 @@ func (a *App) installVLC() (string, error) {
 		return "", errors.New("the VLC installer failed: " + err.Error())
 	}
 	return "VLC is installed.", nil
+}
+
+var wireguardMSI = map[string]*regexp.Regexp{
+	"amd64": regexp.MustCompile(`wireguard-amd64-[0-9.]+\.msi`),
+	"arm64": regexp.MustCompile(`wireguard-arm64-[0-9.]+\.msi`),
+	"386":   regexp.MustCompile(`wireguard-x86-[0-9.]+\.msi`),
+}
+
+// installWireGuard installs the official WireGuard app from download.wireguard.com.
+// DO_NOT_LAUNCH keeps its window from opening (the service runs in no one's desktop).
+func (a *App) installWireGuard() (string, error) {
+	re := wireguardMSI[runtime.GOARCH]
+	if runtime.GOOS != "windows" || re == nil {
+		return "", errors.New("WireGuard's installer is for Windows PCs")
+	}
+	base := "https://download.wireguard.com/windows-client/"
+	u := latestLink(base, re, base, "")
+	if u == "" {
+		return "", errors.New("cannot find WireGuard's installer on download.wireguard.com")
+	}
+	msi, err := a.downloadTo("wireguard", u, "wireguard-setup.msi")
+	if err != nil {
+		return "", errors.New("cannot download WireGuard: " + err.Error())
+	}
+	defer os.Remove(msi)
+	depStep("wireguard", "Verifying WireGuard installer")
+	if err := verifyAuthenticode(msi); err != nil {
+		return "", errors.New("refused WireGuard installer: " + err.Error())
+	}
+	depStep("wireguard", "Installing WireGuard")
+	if err := runOut(exec.Command("msiexec", "/i", msi, "/quiet", "/norestart", "DO_NOT_LAUNCH=1")); err != nil && !msiRebootOnly(err) {
+		return "", errors.New("the WireGuard installer failed: " + err.Error())
+	}
+	return "WireGuard is installed. Import the file from the VPN page into it.", nil
 }
 
 // msiRebootOnly: msiexec's 3010 means installed, restart to finish.
