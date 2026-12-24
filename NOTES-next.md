@@ -16,6 +16,12 @@
 ## Cluster Masters update together
 - Updating the Primary or the Secondary Cluster Master updates both, one after the other, however the first was updated and even with automatic updates off. This starts with the first update after both run this version.
 
+## PC backups: a default save folder
+- A new PC backup goes into **save folder / PC name**. Only the account that set it up, admins and the Master can see it, also after the backup job is deleted.
+- **Backups › Windows PCs** shows the default save folder, and admins can change it. Until one is set, the first backup an admin makes sets it.
+- Backups you set up before stay where they are and keep running there.
+- The folder picker is grouped into Drives, Folders, Whole user profiles and Already published, with an icon beside each.
+
 ## Phone backup messages
 - Messages open much faster: the backup is read once and kept, without the MMS pictures the list never shows, and only the backup's message and contact folders are looked at.
 - Conversations come 50 to a page and a conversation's messages 100 to a page, newest first, with **Older** and **Newer**.
