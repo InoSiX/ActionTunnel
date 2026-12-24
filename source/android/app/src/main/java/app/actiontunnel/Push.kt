@@ -111,7 +111,10 @@ class PushService : Service() {
             scope.launch {
                 while (isActive) {
                     delay(10 * 60_000)
-                    site?.let { try { fetchAndNotify(it) } catch (_: Exception) {} }
+                    site?.let {
+                        try { fetchAndNotify(it) } catch (_: Exception) {}
+                        try { tellAppUpdate(it) } catch (_: Exception) {}
+                    }
                 }
             }
         }
@@ -196,6 +199,28 @@ class PushService : Service() {
             }
         }
         stopSelf()
+    }
+
+    /**
+     * 1.0.9: a newer app is told about once per version, to any account, also while the app is
+     * closed. The cluster's own "Update available" alerts only reach those who manage users.
+     * Installing still verifies the signed release, in the app.
+     */
+    private suspend fun tellAppUpdate(conn: SiteConn) {
+        val now = System.currentTimeMillis()
+        if (now - Store.long("upd.bg") < 24 * 3600_000L) return
+        val latest = conn.call("GET", "/api/update/check?for=android").s("latest")
+        Store.putLong("upd.bg", now)
+        if (latest.isEmpty() || !newerThan(latest, BuildConfigVersion) || latest == Store.str("upd.told") || latest == Store.str("upd.skip")) return
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(android.app.NotificationChannel("at-updates", "App updates", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = packageManager.getLaunchIntentForPackage(packageName) ?: return
+        nm.notify(31, Notification.Builder(this, "at-updates").setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Action Tunnel $latest is available").setContentText("Open the app to install it.").setAutoCancel(true)
+            .setContentIntent(android.app.PendingIntent.getActivity(this, 31, open, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
+            .build())
+        Store.putStr("upd.told", latest)
+        Store.putLong("upd.asked", 0) // the app offers it on the next look, without the six-hour wait
     }
 
     private suspend fun fetchAndNotify(conn: SiteConn) = fetching.withLock {

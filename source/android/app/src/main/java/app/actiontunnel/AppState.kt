@@ -172,6 +172,7 @@ object AppState {
         Store.current = s.id
         conn = SiteConn(s)
         me = JSONObject(); site = JSONObject(); node = ""
+        stale = false; freshAt = 0
         screen = if (s.token.isEmpty()) Screen.Login else Screen.Main
         if (s.token.isNotEmpty()) scope.launch { refresh() }
     }
@@ -242,12 +243,17 @@ object AppState {
         if (c != null && token.isNotEmpty()) scope.launch(Dispatchers.IO) { c.endSession(token) }
     }
 
+    /** 1.0.9: what is on screen is no longer being updated; [freshAt] is when it last was. */
+    var stale by mutableStateOf(false)
+    var freshAt by mutableStateOf(0L)
+
     /** Loads the user, the site and every device's addresses, and stores them for offline use (e.g. waking while all PCs sleep). */
     suspend fun refresh() {
         try {
             val m = api("GET", "/api/me")
             val s = api("GET", "/api/site")
             me = m; site = s
+            stale = false; freshAt = System.currentTimeMillis() / 1000
             path = conn?.path ?: ""
             prefs = (m.optJSONObject("layout") ?: JSONObject())
             m.optJSONObject("theme")?.let { Theme.fromServer(it) }
@@ -292,6 +298,7 @@ object AppState {
             WolWidget.refreshAll(ctx) // the Wake-on-LAN widgets show who is awake now
             VpnQuick.refresh(ctx) // and the VPN widget the cluster's current name
         } catch (e: ApiError) {
+            if (e.code == 0 && !quiet()) stale = true
             if (e.code != 401) toast(e.message ?: "Cannot reach the cluster")
         }
     }

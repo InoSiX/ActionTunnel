@@ -11,5 +11,9 @@
 - The sign-in screen says by itself that the phone was revoked or removed, without a password being tried, with **Pair again**; its saved sign-in is dropped and the VPN switched off.
 - The app prefers a device that is not cut off, and warns when the one it talks to is.
 
+- When the app can't reach the cluster it says the screen shows old data, and from when, with **Retry**.
+- A sleeping device's tile says so when your account can't wake it, instead of showing a Wake button that does nothing.
+- The phone notifies you once when a newer app is available, whatever your role (with push alerts on).
+
 ## Older versions
 - A device still on 1.0.3 or earlier shows no warning of its own: update it first. A revoked one locks itself as soon as the other devices run this version.
