@@ -812,6 +812,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/local/clip", a.hLocalClip)
 	m.HandleFunc("POST /api/local/helper", a.hHelperResult)
 	m.HandleFunc("GET /api/local/rtc", a.hRTCHelper)
+	m.HandleFunc("GET /api/local/viewers", a.hViewers)
+	m.HandleFunc("POST /api/local/viewers/stop", a.hViewersStop)
 	m.HandleFunc("POST /api/local/rtcdrop", a.hRTCDropTray)
 	m.HandleFunc("POST /api/local/rtcdrop/next", a.hRTCDropNext)
 

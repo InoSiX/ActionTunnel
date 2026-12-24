@@ -6,11 +6,11 @@
 let VNCW=null;
 const vncCanEmbed=()=>!window.AT_BASE&&!S.vncOwn&&"WebSocket" in window;
 function vncWebClose(){const v=VNCW;if(!v)return;VNCW=null;v.done=true;try{v.rfb&&v.rfb.disconnect()}catch(e){}
- vncSoundStop(v);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});v.el.remove();removeEventListener("hashchange",vncWebClose)}
+ clearInterval(v.statT);v.usbEnd&&v.usbEnd();vncSoundStop(v);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});v.el.remove();removeEventListener("hashchange",vncWebClose)}
 async function vncWeb(n){vncWebClose();
  const el=document.createElement("div");el.className="vncw";el.setAttribute("role","dialog");el.setAttribute("aria-label","VNC · "+n.name);
  const builtin=!!(n.vnc&&n.vnc.builtin);
- el.innerHTML=`<div class="vncbar"><b class="grow">VNC · ${esc(n.name)}</b><span class="vncmons" role="group" aria-label="Screen"></span><span class="vncsnd"></span>${builtin?`<select data-v="mode" aria-label="Picture"><option value="smooth">Smooth</option><option value="eco">Eco</option></select>`:""}<button class="btn icon sm" type="button" data-v="kb" title="Keyboard" aria-label="Keyboard">${svg("keyboard",16)}</button><button class="btn sm" type="button" data-v="cad">Ctrl+Alt+Del</button><button class="btn sm" type="button" data-v="full">Full screen</button>${S.status.local?`<button class="btn sm" type="button" data-v="own">My VNC viewer</button>`:""}<button class="btn icon sm" type="button" data-v="close" title="Close" aria-label="Close">${svg("x",16)}</button></div><div class="vncscr"></div><div class="vncmsg" role="status"></div><textarea class="vnckb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type on ${esc(n.name)}"></textarea>`;
+ el.innerHTML=`<div class="vncbar"><b class="grow">VNC · ${esc(n.name)}</b><span class="vncstat xs muted" aria-label="Connection"></span><span class="vncmons" role="group" aria-label="Screen"></span><span class="vncsnd"></span><button class="btn sm ghost icon" type="button" data-v="usb" title="USB devices: plug a controller, key, drive or other USB device from this computer (or any device of the cluster) in to this PC" aria-label="USB devices" aria-expanded="false">${svg("usb",16)}</button>${builtin?`<select data-v="mode" aria-label="Picture"><option value="smooth">Smooth</option><option value="eco">Eco</option></select>`:""}<button class="btn icon sm" type="button" data-v="kb" title="Keyboard" aria-label="Keyboard">${svg("keyboard",16)}</button><button class="btn sm" type="button" data-v="cad">Ctrl+Alt+Del</button><button class="btn sm" type="button" data-v="full">Full screen</button>${S.status.local?`<button class="btn sm" type="button" data-v="own">My VNC viewer</button>`:""}<button class="btn icon sm" type="button" data-v="close" title="Close" aria-label="Close">${svg("x",16)}</button></div><div class="vncscr"></div><div class="vncmsg" role="status"></div><textarea class="vnckb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type on ${esc(n.name)}"></textarea>`;
  document.body.appendChild(el);
  const v=VNCW={el,n,rfb:null,done:false,gen:0},q=s=>el.querySelector(s);
  addEventListener("hashchange",vncWebClose);
@@ -20,6 +20,7 @@ async function vncWeb(n){vncWebClose();
  q('[data-v="full"]').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{});if(v.rfb)v.rfb.focus()};
  document.addEventListener("fullscreenchange",()=>{const b=q('[data-v="full"]');if(b)b.textContent=document.fullscreenElement?"Exit full screen":"Full screen"});
  const own=q('[data-v="own"]');if(own)own.onclick=async()=>{vncWebClose();S.vncOwn=true;try{await ACT.rdp(n.id,"5900")}finally{S.vncOwn=false}};
+ vncUsb(v,q('[data-v="usb"]'));
  vncWebKeys(v,q(".vnckb"),q('[data-v="kb"]'));
  vncSoundBar(v);
  await vncWebConnect(v)}
@@ -31,7 +32,7 @@ function vncPick(v,i){const s=v.rfb&&v.rfb._sock;if(!s)return;s.sQpush8(0xad);s.
 function vncScreens(v,m){const box=v.el.querySelector(".vncmons");
  if(!m||!(m.count>1)){box.innerHTML="";return}
  const btn=(i,label,title)=>`<button class="btn sm ghost" type="button" data-scr="${i}" aria-pressed="${i===m.shown}" title="${title}" aria-label="${title}">${label}</button>`;
- box.innerHTML=Array.from({length:m.count},(_,i)=>btn(i,`<svg width="22" height="20" viewBox="0 0 22 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1" y="1" width="20" height="14" rx="2"/><path d="M7 19h8M11 15v4"/><text x="11" y="11.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="currentColor" stroke="none">${i+1}</text></svg>`,"Screen "+(i+1))).join("")+btn(-1,"All","Every screen at once");
+ box.innerHTML=Array.from({length:m.count},(_,i)=>btn(i,rtcMonIcon(i+1),"Screen "+(i+1))).join("")+btn(-1,"All","Every screen at once");
  box.querySelectorAll("[data-scr]").forEach(b=>b.onclick=()=>{const i=+b.dataset.scr;try{localStorage.setItem("at_vncscr_"+v.n.id,i)}catch(e){}vncPick(v,i);v.rfb&&v.rfb.focus()})}
 // VNC carries no sound: a Windows PC's comes over the remote screen's connection, sound only
 function vncSndPref(){try{return Object.assign({vol:100},JSON.parse(localStorage.getItem("at_rtcsnd")||"{}"))}catch(e){return{vol:100}}}
@@ -62,6 +63,24 @@ async function vncSoundStart(v){vncSoundStop(v);const n=v.n;
   if(stale()||!a.soundOnly){api("/api/rtc/close","POST",{id:a.id},n.id).catch(()=>{});if(!stale())toast("Sound needs a newer Action Tunnel on "+n.name,6000);return}
   await pc.setRemoteDescription({type:"answer",sdp:a.sdp})
  }catch(e){if(!v.done)toast("No sound from "+n.name+": "+e.message,6000)}}
+// the title bar's figures: the picture's size, pictures a second and how much arrives
+function vncStats(v,rfb,el){let bytes=0,frames=0,at=performance.now();const s=rfb._sock,ws=s&&s._websocket,d=rfb._display;
+ if(ws&&ws.addEventListener)ws.addEventListener("message",e=>{bytes+=e.data.byteLength||e.data.size||0});
+ if(d&&d.flip){const flip=d.flip.bind(d);d.flip=(...a)=>{frames++;return flip(...a)}}
+ clearInterval(v.statT);v.statT=setInterval(()=>{if(v.done||v.rfb!==rfb){clearInterval(v.statT);return}
+  const now=performance.now(),sec=(now-at)/1000,mb=bytes*8/sec/1e6,size=d&&d.width?d.width+"×"+d.height+" · ":"";
+  el.textContent=size+(d&&d.flip?Math.round(frames/sec)+" fps · ":"")+mb.toFixed(mb<10?1:0)+" Mbit/s";bytes=0;frames=0;at=now},1000)}
+// the remote screen's USB picker (views-usb.js), over the VNC viewer
+function vncUsb(v,btn){const n=v.n,box=document.createElement("div");v.usb=usbWin(n.id);let t=0;
+ box.className="rtcdrop rtcusb vncusb";box.hidden=true;box.setAttribute("role","dialog");box.setAttribute("aria-label","USB devices");document.body.appendChild(box);
+ const open=on=>{box.hidden=!on;btn.setAttribute("aria-expanded",on);clearInterval(t);if(!on)return;
+  const r=btn.getBoundingClientRect();box.style.top=(r.bottom+4)+"px";box.style.right=Math.max(8,innerWidth-r.right)+"px";box.style.maxHeight=Math.max(200,innerHeight-r.bottom-16)+"px";
+  usbPanel(box,n.id,v.usb);t=setInterval(()=>{if(box.hidden||!box.isConnected){clearInterval(t);return}if(!box.querySelector("select:focus"))usbPanel(box,n.id,v.usb)},8000)};
+ btn.onclick=e=>{e.stopPropagation();open(box.hidden)};
+ const off=e=>{if(!box.hidden&&!box.contains(e.target)&&!btn.contains(e.target)&&!e.target.closest("dialog,#toast"))open(false)};
+ const bye=()=>usbWinClose(v.usb);
+ document.addEventListener("pointerdown",off,true);addEventListener("beforeunload",bye);
+ v.usbEnd=()=>{clearInterval(t);box.remove();document.removeEventListener("pointerdown",off,true);removeEventListener("beforeunload",bye);usbWinClose(v.usb)}}
 // typing on a phone or tablet: its keyboard writes into a hidden box, whose changes are sent on
 function vncWebKeys(v,box,btn){const reset=()=>{box.value="____";box.setSelectionRange(4,4)},key=k=>{if(v.rfb)v.rfb.sendKey(k,null)};
  btn.onclick=()=>{reset();box.focus()};
@@ -73,6 +92,7 @@ async function vncWebConnect(v){const gen=++v.gen,n=v.n,scr=v.el.querySelector("
  const stale=()=>v.done||gen!==v.gen;
  const say=(html,retry)=>{msg.hidden=!html;msg.innerHTML=html+(retry?` <button class="btn sm pri" type="button">Try again</button>`:"");const b=msg.querySelector("button");if(b)b.onclick=()=>vncWebConnect(v)};
  if(v.rfb){const old=v.rfb;v.rfb=null;try{old.disconnect()}catch(e){}}
+ clearInterval(v.statT);const stat=v.el.querySelector(".vncstat");stat.textContent="";
  vncScreens(v,null);scr.textContent="";say('<span class="spin"></span> Connecting…');
  const path="/api/vnc/ws?to="+encodeURIComponent(n.id)+(n.vnc&&n.vnc.builtin?"&mode="+vncMode(n):"");
  let RFB;try{RFB=(await import("/assets/novnc.js")).default}catch(e){say("This browser is too old for the built-in viewer: "+esc(e.message));return}
@@ -82,7 +102,7 @@ async function vncWebConnect(v){const gen=++v.gen,n=v.n,scr=v.el.querySelector("
  rfb.scaleViewport=true;rfb.background="#000";
  rfb.showDotCursor=true; // a server with no mouse pointer of its own (or an empty one) still shows where you are
  rfb.addEventListener("desktopname",e=>{const t=(e.detail&&e.detail.name)||"";if(!stale()&&t.startsWith("AT-SCREENS:"))try{vncScreens(v,JSON.parse(t.slice(11)))}catch(x){}});
- rfb.addEventListener("connect",()=>{if(stale())return;up=true;say("");if(vncPicks(n))vncPick(v,vncScreen(n));rfb.focus()});
+ rfb.addEventListener("connect",()=>{if(stale())return;up=true;say("");vncStats(v,rfb,stat);usbAutoPlug(v.usb);if(vncPicks(n))vncPick(v,vncScreen(n));rfb.focus()});
  rfb.addEventListener("securityfailure",e=>{refused=(e.detail&&e.detail.reason)||"the password was not accepted"});
  rfb.addEventListener("credentialsrequired",async e=>{const want=(e.detail&&e.detail.types)||["password"];
   const r=await dialog({title:"Sign in to VNC on "+n.name,ok:"Connect",fields:(want.includes("username")?[{key:"username",label:"User name"}]:[]).concat([{key:"password",label:"Password",type:"password"}])});

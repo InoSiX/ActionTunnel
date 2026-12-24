@@ -335,12 +335,11 @@ VIEWS.remote=async V=>{
    const rr=(k,ic,btns,hint,side)=>`<div class="rdrow"><span class="rdk" ${hint?`title="${esc(hint)}"`:""}>${svg(ic,15)} ${k}</span><span class="rdbs"><span class="rdside">${side||""}</span>${btns}</span></div>`;
    if(rtc&&on)rows.push(rr("WebRTC","pc",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${esc(n.id)}/${i}" title="${m>1?"Screen "+(i+1)+": o":"O"}pens in a window of its own (or brings it to the front), nothing to install">${m>1?svg("pc",14)+" "+(i+1):"Open"}</button>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install"));
    if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="3389">Connect</button>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
-   // after 1.0.3: Action Tunnel VNC (the device's own, built in): Smooth or Eco, then Connect
+   // after 1.0.3: Action Tunnel VNC (the device's own, built in); Smooth or Eco is in the viewer's bar
    const vb=n.vnc&&n.vnc.builtin;
-   if(rd&&on&&vb&&vb.on&&vb.ready){const md=vncMode(n),vs=vncNote(n);
+   if(rd&&on&&vb&&vb.on&&vb.ready){const vs=vncNote(n);
     rows.push(rr("VNC","window",`<button class="btn sm pri rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900" title="Opens the screen here, signed in already">Connect</button>`,"Action Tunnel VNC: built into "+n.name+", no password, any VNC viewer",
-     `<button type="button" class="btn sm ghost icon" data-act="vncInfo" data-arg="${esc(n.id)}" title="${esc(vs.short)}" aria-label="${esc(vs.short)}">${svg("info",14)}</button>`));
-    rows.push(`<div class="rdrow rdsub"><span class="rdk muted">Picture</span><span class="rdbs"><span class="rdseg" role="group" aria-label="Capture rate"><button type="button" class="btn sm ${md==="smooth"?"pri":"ghost"}" data-act="vncMode" data-arg="${esc(n.id)}" data-mode="smooth" aria-pressed="${md==="smooth"}" title="30 pictures a second: for working on ${esc(n.name)}">Smooth</button><button type="button" class="btn sm ${md==="eco"?"pri":"ghost"}" data-act="vncMode" data-arg="${esc(n.id)}" data-mode="eco" aria-pressed="${md==="eco"}" title="10 pictures a second: the least CPU on ${esc(n.name)}">Eco</button></span></span></div>`)}
+     `<button type="button" class="btn sm ghost icon" data-act="vncInfo" data-arg="${esc(n.id)}" title="${esc(vs.short)}" aria-label="${esc(vs.short)}">${svg("info",14)}</button>`));}
    else if(rd&&on){const vs=vncNote(n);rows.push(rr("VNC","window",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900">Connect</button>`,"A VNC viewer, through Action Tunnel",
     `<button type="button" class="btn sm ghost icon${vs.level==="warn"?" warnc":""}" data-act="vncInfo" data-arg="${esc(n.id)}" title="${esc(vs.short)}" aria-label="${esc(vs.short)}">${svg(vs.level==="warn"?"warn":"info",14)}</button>`))}
    // 0.8.8: Raspberry Pi Connect, Raspberry Pi's own remote screen and shell (connect.raspberrypi.com)
@@ -379,8 +378,6 @@ ACT.vncGet=async()=>{const r=await api("/api/vnc/packages");const p=r.packages;c
 // installed", even where TightVNC was running.
 // after 1.0.3: Smooth or Eco for Action Tunnel VNC, remembered per device on this viewer
 function vncMode(n){let m="";try{m=localStorage.getItem("at_vncmode_"+n.id)||""}catch(e){}return m==="eco"||m==="smooth"?m:((n.vnc&&n.vnc.builtin&&n.vnc.builtin.mode)||"smooth")}
-ACT.vncMode=(id,b)=>{const m=b&&b.dataset.mode;if(m!=="eco"&&m!=="smooth")return;try{localStorage.setItem("at_vncmode_"+id,m)}catch(e){}
- const t=b.closest(".rdseg");if(t)t.querySelectorAll("button").forEach(x=>{const on=x.dataset.mode===m;x.classList.toggle("pri",on);x.classList.toggle("ghost",!on);x.setAttribute("aria-pressed",on)})};
 function vncNote(n){const v=n.vnc,srv=v&&v.server;
  const vb=v&&v.builtin;
  if(vb&&vb.on&&vb.ready)return {level:"info",builtin:true,short:"Action Tunnel VNC on "+n.name,text:`<b>Action Tunnel VNC</b> is built into ${esc(n.name)}: nothing to install there and no password to type, because the connection only opens for people signed in to Action Tunnel with permission to control it. Any VNC viewer works (TigerVNC, RealVNC Viewer, Remmina, AVNC). The screen is read with <b>${esc(vb.capture||"screen capture")}</b>, and only the parts that change are sent.${vb.viewers?` ${vb.viewers} viewer${vb.viewers>1?"s are":" is"} connected now.`:""}`};

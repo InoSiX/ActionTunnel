@@ -39,6 +39,8 @@ namespace ActionTunnel.Desktop
         /// that has the input (the normal one, or the secure one while it is shown).
         /// </summary>
         public bool Agent;
+        // after 1.0.7: the viewer keeps a connection per tab; a hidden one captures and sends nothing
+        volatile bool held;
         readonly DeskThread desk = new DeskThread();
         // 0.8.0: DXGI Desktop Duplication first (fast, sees the lock screen); GDI when it cannot
         readonly DxgiCapture dx = new DxgiCapture();
@@ -104,6 +106,7 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("padsOnly", out var pov) && pov is bool pob) padsOnly = pob;
             if (o.TryGetValue("window", out var wv) && long.TryParse(wv?.ToString(), out var wh)) window = wh;
             pads.Rumble = (i, l, sm) => Task.Run(() => SendRumble(i, l, sm));
+            if (o.TryGetValue("hold", out var hov) && hov is bool hob) held = hob;
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
             h264 = cvs == "h264" || cvs == "h265" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
             if (h264) vcodec = cvs;
@@ -117,6 +120,8 @@ namespace ActionTunnel.Desktop
         /// <summary>Sessions shown by the service's agent (0.7.0), by ID: the viewer's name.</summary>
         public static readonly ConcurrentDictionary<string, string> AgentSessions = new ConcurrentDictionary<string, string>();
         public static int Count => Active.Count + AgentSessions.Count;
+        /// <summary>How many are viewing: one person's tabs are several connections.</summary>
+        public static int People => Active.Values.Select(s => s.viewer).Concat(AgentSessions.Values).Distinct().Count();
         /// <summary>Who can control this screen now (Play Together guests only watch and play).</summary>
         public static string Controllers() => string.Join(", ", Active.Values.Where(s => !s.play).Select(s => s.viewer)
             .Concat(AgentSessions.Values.Where(n => !n.EndsWith(" (Play Together)"))).Distinct());
@@ -137,12 +142,11 @@ namespace ActionTunnel.Desktop
             string why = null;
             Active[sid] = this;
             tray?.RtcChanged();
-            if (!padsOnly) tray?.Toast("Action Tunnel", play ? $"{viewer} joined Play Together: they see this screen and play with a controller. Right-click the tray icon › Stop screen sharing to end it."
-                : $"{viewer} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
             Task recv = null;
             try
             {
                 await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{port}/api/local/rtc?sid={Uri.EscapeDataString(sid)}"), stop.Token);
+                if (window != 0 && !play && !held) PlaySources.Raise(window);
                 recv = Task.Run(ReceiveLoop);
                 if (sound) StartSound();
                 if (soundOnly) while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open) await Task.Delay(500, stop.Token);
@@ -166,7 +170,6 @@ namespace ActionTunnel.Desktop
                 desk.Post(() => { var z0 = zc; zc = null; try { z0?.Dispose(); } catch { } });
                 desk.Post(() => dx.Dispose());
                 tray?.RtcChanged();
-                tray?.Toast("Action Tunnel", why == null ? "Screen sharing has ended." : "Screen sharing has ended: " + why);
                 desk.Dispose();
                 // 0.8.8: the capture device (D3D11, desktop duplication) is released on the desktop thread;
                 // wait for it, so neither the agent process nor the app ends with it still open
@@ -182,7 +185,7 @@ namespace ActionTunnel.Desktop
             int skipped = 0; bool told = false;
             audio = new LoopbackAudio(pkt =>
             {
-                if (stop.IsCancellationRequested || ws.State != WebSocketState.Open) return;
+                if (held || stop.IsCancellationRequested || ws.State != WebSocketState.Open) return;
                 var m = new byte[pkt.Length + 1]; m[0] = (byte)'A'; Buffer.BlockCopy(pkt, 0, m, 1, pkt.Length);
                 // a picture being sent holds the socket: wait at most 200 ms, then skip the piece
                 if (!sendLock.Wait(200)) { skipped++; return; }
@@ -250,6 +253,19 @@ namespace ActionTunnel.Desktop
             {
                 while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open)
                 {
+                    if (held)
+                    {
+                        // the encoder and the capture are let go (a graphics card runs only so many
+                        // at once) and made again when the tab is shown, which starts with a key frame
+                        while (encq.Count > 0) { try { await encq.Dequeue(); } catch { } }
+                        { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => e0.Dispose()); }
+                        { var f0 = ffc; ffc = null; if (f0 != null) await Task.Run(() => f0.Dispose()); }
+                        CloseOwn();
+                        if (zc != null) await desk.Run(() => { var z0 = zc; zc = null; try { z0?.Dispose(); } catch { } return 0; });
+                        try { await Task.Delay(40, stop.Token); } catch { }
+                        force = true; lastSum = 0; sentFrames = 0; perfAt = DateTime.UtcNow;
+                        continue;
+                    }
                     bounds = PickScreen();
                     if (bounds.IsEmpty) { try { await Task.Delay(200, stop.Token); } catch { } force = true; continue; }
                     if (bounds != noted)
@@ -374,7 +390,7 @@ namespace ActionTunnel.Desktop
         /// </summary>
         async Task<bool> FfStep(DateTime perfAt, Queue<Task<byte[]>> encq)
         {
-            if (!h264 || vcodec == "h264" || vcodec == "h265" || ffOff) return false;
+            if (!h264 || vcodec == "h264" || vcodec == "h265" || ffOff || window != 0) return false;
             var b = bounds;
             var f = ffc;
             // the desktop thread stays on the input desktop; ffmpeg runs on the normal one
@@ -451,7 +467,7 @@ namespace ActionTunnel.Desktop
         /// </summary>
         async Task<bool> OwnStep(DateTime perfAt, Queue<Task<byte[]>> encq, System.Diagnostics.Stopwatch clock)
         {
-            if (!h264 || vcodec == "h264" || vcodec == "h265" || ownOff || FfCapture.IsHw(ffEncoder)) { if (own != null) CloseOwn(); return false; }
+            if (!h264 || vcodec == "h264" || vcodec == "h265" || ownOff || window != 0 || FfCapture.IsHw(ffEncoder)) { if (own != null) CloseOwn(); return false; }
             var b = bounds;
             double k = Math.Min(1.0, (double)width / Math.Max(1, b.Width));
             int w = Math.Max(2, (int)(b.Width * k) & ~1), h = Math.Max(2, (int)(b.Height * k) & ~1);
@@ -890,7 +906,12 @@ namespace ActionTunnel.Desktop
                     if (!play) break;
                     monitor = Math.Max(0, (int)D(m, "mon")); window = (long)D(m, "win"); RestartSound(); force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
                 case "sources":
-                    if (play) _ = Note(new Dictionary<string, object> { { "sources", PlaySources.List() } });
+                    _ = Note(new Dictionary<string, object> { { "sources", PlaySources.List() } });
+                    break;
+                // after 1.0.7: this tab was hidden or shown; a window's tab brings its window to the front
+                case "hold":
+                    held = D(m, "on") != 0;
+                    if (!held) { force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; if (window != 0 && !play) PlaySources.Raise(window); }
                     break;
                 case "mon": monitor = (int)D(m, "i"); force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
                 // 0.7.6: a fresh key frame (the viewer lost packets), relative mouse moves (games

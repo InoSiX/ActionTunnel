@@ -11,12 +11,14 @@ const RTC={};
 ACT.rtcOpen=async a=>{await rtcDcProbe;const [id,m]=String(a).split("/"),n=nodeById(id);if(!n)return;$("#dlg").open&&$("#dlg").close();
  ACT.popOut("screen/"+id+"/"+(m==null||m===""?0:+m))};
 // a screen in a pop-out of its own (0.6.9): "#/pop/screen/<device>/<monitor>"
-VIEWS.screen=async V=>{await rtcDcProbe;const [id,m]=(POP?POP.arg:S.sub).split("/"),n=nodeById(id);V.innerHTML="";
+VIEWS.screen=async V=>{await rtcDcProbe;const [id,m,solo]=(POP?POP.arg:S.sub).split("/"),n=nodeById(id);V.innerHTML="";
  if(!POP){ACT.rtcOpen(id+"/"+(+m||0));location.hash="#/remote";return}
  if(!n){V.innerHTML='<p class="empty">This device is not in the cluster.</p>';return}
  let cfg;try{cfg=await api("/api/rtc/config",undefined,undefined,id)}catch(e){V.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
  if(!cfg.ok){V.innerHTML=`<p class="empty">${esc(cfg.why||"This PC cannot share its screen.")}</p>`;return}
- if(RTC[id+"/"+(+m||0)])return;rtcWindow(n,cfg,+m||0,true)};
+ if(RTC[id+"/"+(+m||0)]||RTC_TABS[id])return;
+ // after 1.0.7: one window holds a tab per screen (and per window of the PC); "solo" is one screen apart
+ if(cfg.tabs&&!solo)rtcTabs(n,cfg,+m||0);else rtcWindow(n,cfg,+m||0,true)};
 
 // a phone's screen (0.6.9): the same window; the phone asks its owner first
 ACT.phoneScreen=async dev=>{const d=(S.site.devices||[]).find(x=>x.id===dev);if(!d)return;$("#dlg").open&&$("#dlg").close();
@@ -209,16 +211,50 @@ function rtcGathered(pc){return new Promise(res=>{let quiet=0;const go=()=>{clea
 // 1.0.2: ask for stereo Opus on the audio line (adds stereo=1 to its fmtp)
 function rtcStereo(sdp){const m=sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);if(!m)return sdp;
  return sdp.replace(new RegExp("a=fmtp:"+m[1]+" ([^\\r\\n]*)"),(x,p)=>/stereo=1/.test(p)?x:`a=fmtp:${m[1]} ${p};stereo=1;sprop-stereo=1`)}
-function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
+// after 1.0.7: the tabs of a screen window. Each keeps a connection of its own, so changing is
+// near instant; the PC holds the hidden ones (captures and sends nothing for them).
+const RTC_TABS={};
+function rtcTabs(n,cfg,first){let kept={};try{kept=JSON.parse(sessionStorage.getItem("at_rtctabs")||"{}")}catch(e){}
+ const T=RTC_TABS[n.id]={map:{},wins:kept.wins||[],mons:cfg.monitors||1,cur:kept.cur!=null?kept.cur:String(first),warmed:false};
+ const keep=()=>{try{sessionStorage.setItem("at_rtctabs",JSON.stringify({cur:T.cur,wins:T.wins}))}catch(e){}};
+ const winOf=k=>k[0]==="w"?T.wins.find(x=>"w"+x.win===k):null;
+ const open=k=>{const t=winOf(k);T.map[k]=rtcWindow(n,cfg,t?0:+k,true,null,T,{win:t?t.win:0,title:t?t.title:"",held:k!==T.cur});return T.map[k]};
+ T.to=k=>{const was=T.map[T.cur];if(k===T.cur&&was)return;const full=was&&document.fullscreenElement===was.w;
+  T.cur=k;if(was)was.hold(true);const now=T.map[k]||open(k);now.hold(false);if(full&&now.w.requestFullscreen)now.w.requestFullscreen().catch(()=>{});keep();T.draw()};
+ T.shut=k=>{T.wins=T.wins.filter(x=>"w"+x.win!==k);if(T.cur===k)T.to("0");const R=T.map[k];delete T.map[k];if(R)R.shut();keep();T.draw()};
+ T.draw=()=>Object.entries(T.map).forEach(([mine,R])=>{const box=R.scr;if(!box)return;
+  const b=(k,label,title,extra)=>`<button class="btn sm ghost" type="button" data-tab="${k}" aria-pressed="${k===T.cur}" title="${esc(title)}" aria-label="${esc(title)}" ${extra||""}>${label}</button>`;
+  box.innerHTML=(T.mons>1||T.wins.length?Array.from({length:T.mons},(_,i)=>b(String(i),rtcMonIcon(i+1),"Screen "+(i+1))).join(""):"")
+   +(T.mons>1?b("-1","All","Every screen at once"):"")
+   +T.wins.map(x=>b("w"+x.win,`<span class="ell" style="max-width:110px">${esc(x.title)}</span><span data-shut="w${x.win}" title="Close this tab">×</span>`,x.title,'style="gap:4px"')).join("")
+   +`<button class="btn sm ghost" type="button" data-tabadd title="Add a tab with one of the PC's windows" aria-label="Add a window">+</button>`
+   +(T.mons>1&&/^\d/.test(T.cur)?`<button class="btn sm ghost icon" type="button" data-apart title="Open this screen in a window of its own as well" aria-label="Open in its own window">${svg("window",16)}</button>`:"");
+  box.querySelectorAll("[data-tab]").forEach(x=>x.onclick=e=>{const shut=e.target.closest("[data-shut]");if(shut){T.shut(shut.dataset.shut);return}T.to(x.dataset.tab)});
+  const add=box.querySelector("[data-tabadd]");if(add)add.onclick=()=>{T.asking=true;if(!R.send({t:"sources"})){T.asking=false;toast("The screen is still connecting")}};
+  const apart=box.querySelector("[data-apart]");if(apart)apart.onclick=()=>ACT.popOut("screen/"+n.id+"/"+T.cur+"/solo")});
+ T.pick=async src=>{if(!T.asking)return;T.asking=false;const list=(src.windows||[]).filter(x=>!T.wins.some(t=>t.win===x.h));
+  if(!list.length){toast("No other window is open on "+n.name);return}
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  const k=await dialog({title:"Add a window of "+n.name,ok:"Open",fields:[{key:"w",label:"Window",type:"select",options:list.map(x=>[String(x.h),(x.app?x.app+" · ":"")+x.title.slice(0,80)+(x.min?" (minimized)":"")])}]});
+  if(!k)return;const x=list.find(y=>String(y.h)===k.w);if(!x)return;T.wins.push({win:x.h,title:x.title.slice(0,60)});T.to("w"+x.h)};
+ // the other screens connect in the background once the first picture's path is up (four at most)
+ // the PC's first word of how many screens it has can leave before the path is up: ask again
+ T.up=()=>setTimeout(async()=>{if(T.mons<2)try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>1){T.mons=c.monitors;T.draw()}}catch(e){}T.warm()},1200);
+ T.warm=()=>{if(T.warmed||T.mons<2)return;T.warmed=true;let i=0;for(let m=0;m<Math.min(T.mons,4);m++){const k=String(m);setTimeout(()=>{if(!T.map[k]&&k!==T.cur){open(k);T.draw()}},300*i++)}};
+ if(T.cur[0]==="w"&&!winOf(T.cur))T.cur=String(first);
+ open(T.cur);T.draw()}
+function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
+ // a window's tab is H.264 or H.265 (the other encoders take whole screens)
+ const chosen=()=>tab&&tab.win&&/^(av1|vp)/.test(st.codec||"")?"vs":st.codec;
  const q=Object.assign({q:"m",mon:0},st),Q={l:{fps:10,width:1280,quality:45},m:{fps:24,width:1600,quality:60},h:{fps:30,width:2560,quality:75}};
- if(fixed!=null)q.mon=fixed;const rkey=n.id+"/"+(fixed==null?"x":fixed);
+ if(fixed!=null)q.mon=fixed;const rkey=n.id+"/"+(tab&&tab.win?"w"+tab.win:fixed==null?"x":fixed);
  const w=document.createElement("div");w.className="awin rtcw"+(pop?" popfill":"");w.setAttribute("role","dialog");w.setAttribute("aria-label","Screen of "+n.name);
  Object.assign(w.style,{left:Math.max(8,innerWidth/2-620)+"px",top:"56px",width:Math.min(1240,innerWidth-16)+"px",height:Math.min(820,innerHeight-70)+"px",zIndex:43});
- w.innerHTML=`<header class="awh"><span class="awt">${svg(phone?"phone":"pc",16)}<b>${fixed!=null?"Screen "+(fixed+1):"Screen"} · ${esc(n.name)}</b></span><span class="xs muted rtcst">Connecting…</span>
+ w.innerHTML=`<header class="awh"><span class="awt">${svg(phone?"phone":"pc",16)}<b>${tab&&tab.win?esc(tab.title):fixed!=null?"Screen "+(fixed+1):"Screen"} · ${esc(n.name)}</b></span><span class="xs muted rtcst">Connecting…</span>
   <span class="row nowrap rtcbtns" style="gap:4px"><span class="rtcscr row nowrap" style="gap:2px"></span><span class="rtcsnd row nowrap" style="gap:2px"><button class="btn sm ghost icon" data-rw="snd" aria-label="${phone?"Phone":"PC"} sound">${svg("speaker",16)}</button><input type="range" class="rtcvol" min="0" max="100" step="1" style="width:76px" aria-label="${phone?"Phone":"PC"} sound volume"></span><span class="rtcsetsrc" style="display:none"><select class="rtcmon" title="Screen" style="min-height:28px;width:auto;font-size:12px;${fixed!=null?"display:none":""}"><option value="0">Screen 1</option></select>
   <select class="rtcq" title="Picture quality" style="min-height:28px;width:auto;font-size:12px"><option value="l">Low (slow connection)</option><option value="m">Medium</option><option value="h">High</option></select>
   <select class="rtcfps" title="Frames per second (most 60)" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto fps</option>${[5,10,15,20,30,45,60].map(f=>`<option value="${f}">${f} fps</option>`).join("")}</select>
-  ${phone?"":`<select class="rtccodec" title="Video codec: AV1 and VP9 need fewer bits than H.264. H.265 is used where the PC and this viewer both have it. Otherwise H.264 in a browser and Pictures (JPEG) in the Windows app. Changing reconnects." style="min-height:28px;width:auto;font-size:12px">${rtcCodecOptions(cfg,rtcPcCap(cfg,st.codec))}</select>`}
+  ${phone?"":`<select class="rtccodec" title="Video codec: AV1 and VP9 need fewer bits than H.264. H.265 is used where the PC and this viewer both have it. Otherwise H.264 in a browser and Pictures (JPEG) in the Windows app. Changing reconnects." style="min-height:28px;width:auto;font-size:12px">${rtcCodecOptions(cfg,rtcPcCap(cfg,chosen()))}</select>`}
   ${phone?`<select class="rtcpcap" title="How the phone captures and sends its screen. Changing reconnects (the phone asks again)." style="min-height:28px;width:auto;font-size:12px">${rtcPhoneCapOptions(rtcPhoneCap(cfg.phoneH265),cfg.phoneH265)}</select>`:""}
   ${phone?"":`<select class="rtcpath" title="Path: Auto uses the Cluster Master's relay only when no direct path is found; Direct only never does" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto path</option><option value="d" ${st.direct?"selected":""}>Direct only</option></select>`}</span>
   ${phone?`<button class="btn sm ghost icon" data-rw="g" data-g="back" title="Back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="home" title="Home" aria-label="Home">${svg("home",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="recents" title="Recent apps" aria-label="Recent apps">${svg("window",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="notifications" title="Notifications" aria-label="Notifications">${svg("bell",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="lock" title="Lock the phone" aria-label="Lock">${svg("lock",16)}</button>`
@@ -237,10 +273,11 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const cv=w.querySelector("canvas"),ctx=cv.getContext("2d"),stEl=w.querySelector(".rtcst"),msg=w.querySelector(".rtcmsg"),mon=w.querySelector(".rtcmon"),qs=w.querySelector(".rtcq"),fp=w.querySelector(".rtcfps");qs.value=q.q;fp.value=q.fps?String(q.fps):"";
  // the frame rate chosen on its own (0.7.0) wins over the quality preset's
  const QF=()=>{const o=Object.assign({},Q[qs.value],fp.value?{fps:Math.min(60,+fp.value)}:{});
-  const cap=rtcPcCap(cfg,st.codec);if(!fp.value&&(cap==="vs"||cap==="hs"))o.fps=60;else if(!fp.value&&(cap==="v"||cap==="he"))o.fps=Math.min(o.fps,30);
+  const cap=rtcPcCap(cfg,chosen());if(!fp.value&&(cap==="vs"||cap==="hs"))o.fps=60;else if(!fp.value&&(cap==="v"||cap==="he"))o.fps=Math.min(o.fps,30);
   if(phone)o.fpsAsk=fp.value?+fp.value:0; // after 1.0.3: Fast capture keeps its own 60/30 unless a rate is picked
   return o};
  const R=RTC[rkey]={w,pc:null,inp:null};
+ if(tabs){R.held=!!tab.held;w.classList.toggle("rtchide",R.held)}
  // drag and drop (views-rtcdrop.js): files dropped on a PC's picture, and files the PC sends
  const dd=phone?null:rtcDropSetup({w,R,n,monitor:()=>fixed!=null?fixed:+(w.querySelector(".rtcmon")||{}).value||0});
  // 1.0.2: the PC's sound: on unless turned off in the gear menu; mute and volume in the title bar (kept for next time)
@@ -253,7 +290,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   sndB.title=!sndOn?`The ${DW}'s sound is off (turn it on in the gear menu)`:R.sndWhy?`No sound from the ${DW}: `+R.sndWhy:R.sndBlocked?`Click to hear the ${DW}'s sound (this browser waits for a click before playing sound)`:away?`The ${DW}'s sound is playing in another of its windows: click to play it here`:mute?`Unmute the ${DW}'s sound`:`Mute the ${DW}'s sound`;
   sndB.classList.toggle("on",!!R.sndBlocked)};
  const sndSave=()=>{try{localStorage.setItem("at_rtcsnd",JSON.stringify(SND))}catch(e){}};
- if(sndB){const owner=rtcSoundOwner("at-rtcsnd:"+n.id,v=>{R.sndOwner=v;sndShow()});R.sndEnd=owner.end;
+ if(sndB){const owner=rtcSoundOwner("at-rtcsnd:"+n.id,v=>{R.sndOwner=v;sndShow()});R.sndEnd=owner.end;R.sndTake=owner.take;
   sndB.onclick=()=>{if(!sndOn){setBtn.click();return}if(!R.sndOwner&&!SND.mute&&+SND.vol!==0&&!R.sndBlocked){owner.take();return}if(R.sndBlocked){R.sndBlocked=false;aud.play().catch(()=>{});if(SND.mute)SND.mute=false}else SND.mute=!SND.mute;if(!SND.mute&&+SND.vol===0)SND.vol=50;sndSave();sndShow()};
   volEl.oninput=()=>{SND.vol=+volEl.value;SND.mute=false;sndSave();if(R.sndBlocked){R.sndBlocked=false;aud.play().catch(()=>{})}sndShow()};
   volEl.addEventListener("pointerdown",e=>e.stopPropagation());sndShow()}
@@ -292,7 +329,8 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   R.usbOff=e=>{if(!usbD.hidden&&!usbD.contains(e.target)&&e.target!==usbB&&!usbB.contains(e.target)){usbD.hidden=true;usbB.setAttribute("aria-expanded","false")}};document.addEventListener("pointerdown",R.usbOff,true)}
  // 0.8.0: a PC with several screens: a button for each in the title bar; one window per screen
  const scr=w.querySelector(".rtcscr");
- const drawScreens=m=>{if(phone||!(m>1)){scr.innerHTML="";return}const cur=fixed==null?0:fixed;
+ R.scr=scr;
+ const drawScreens=m=>{if(tabs){if(m>0)tabs.mons=m;tabs.draw();if(R.up&&!R.held)tabs.warm();return}if(phone||!(m>1)){scr.innerHTML="";return}const cur=fixed==null?0:fixed;
   scr.innerHTML=Array.from({length:m},(_,i)=>`<button class="btn sm ghost" data-scr="${i}" aria-pressed="${i===cur}" title="${i===cur?"This window shows screen "+(i+1):"Open screen "+(i+1)+" (or bring its window to the front)"}" aria-label="Screen ${i+1}">${rtcMonIcon(i+1)}</button>`).join("")+`<button class="btn sm ghost" data-scr="-1" aria-pressed="${cur===-1}" title="Every screen at once">All</button>`;
   scr.querySelectorAll("[data-scr]").forEach(b=>b.onclick=()=>{const i=+b.dataset.scr;if(i!==cur)ACT.popOut("screen/"+n.id+"/"+i)})};
  drawScreens(cfg.monitors||0);let parts=[],frames=0,bytesIn=0,lastT=Date.now(),drawing=false,pending=null,closed=false;
@@ -339,8 +377,14 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   await sendPower(n.id,body);toast((act==="sleep"?"Sleep":"Shut down")+" sent to "+n.name)}));
  // a pop-out has the window's own title bar (0.7.0): the controls go there, not in a second bar
  if(pop){const hd=w.querySelector(".awh"),ctl=hd.querySelector(":scope > .row"),stx=hd.querySelector(".rtcst");ctl.classList.add("rtcctl");stx.classList.add("rtcctl");
-  const place=()=>{const pb=$("#popbar");if(pb===NOWHERE)return;const g=pb.querySelector("[data-pw=gear]");if(!pb.contains(ctl)){const at=g&&g.parentNode===pb?g:pb.querySelector(":scope>.pbmore,:scope>[data-pw=close]");pb.insertBefore(stx,at);pb.insertBefore(ctl,at)}if(g)g.style.display="none"};
-  hd.remove();w.classList.add("nohead");place();R.place=place}
+  const place=()=>{const pb=$("#popbar");if(pb===NOWHERE||R.held)return;const g=pb.querySelector("[data-pw=gear]");if(!pb.contains(ctl)){const at=g&&g.parentNode===pb?g:pb.querySelector(":scope>.pbmore,:scope>[data-pw=close]");pb.insertBefore(stx,at);pb.insertBefore(ctl,at)}if(g)g.style.display="none"};
+  hd.remove();w.classList.add("nohead");place();R.place=place;R.unplace=()=>{const pb=$("#popbar");if(pb!==NOWHERE)popUnroll(pb); // rolled-up items go home first
+   ctl.remove();stx.remove()}}
+ if(tabs){
+  R.hold=on=>{if(!!R.held===on&&!on){R.place&&R.place();R.active=true;R.sndTake&&R.sndTake();return}R.held=on;w.classList.toggle("rtchide",on);send({t:"hold",on:on?1:0});
+   if(on){R.active=false;try{if(locked())document.exitPointerLock()}catch(e){}drop.hidden=true;usbD.hidden=true;R.unplace&&R.unplace();return}
+   R.active=true;R.lastPic=Date.now();R.stallTold=false;R.place&&R.place();R.sndTake&&R.sndTake();fit();send({t:"kf"});const v=w.querySelector("video");(v.style.display!=="none"?v:cv).focus()};
+  R.shut=()=>{R.reopening=true;usbWinKeep(R.usb);close()}}
  // the picture: frames come in pieces of up to 60 KB (first byte 1 = more follows)
  const draw=async b=>{if(drawing){pending=b;return}drawing=true;
   try{const bmp=await createImageBitmap(new Blob([b],{type:"image/jpeg"}));if(cv.width!==bmp.width||cv.height!==bmp.height){cv.width=bmp.width;cv.height=bmp.height;fit()}ctx.drawImage(bmp,0,0);bmp.close&&bmp.close();R.lastPic=Date.now();
@@ -352,6 +396,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const note=t=>{let j;try{j=JSON.parse(t)}catch(e){return}
   if(j.clip!==undefined&&R.wantClip){R.wantClip=false;const c=j.clip;clipWrite(c).then(()=>toast(c?"Copied "+n.name+"'s clipboard here":n.name+"'s clipboard holds no text")).catch(()=>dialog({title:n.name+"'s clipboard",cancel:"Close",body:copyField("Text",c,c)}));return}
   if(j.error){say(esc(j.error),true);stEl.textContent="Stopped";return}
+  if(j.sources){tabs&&tabs.pick(j.sources);return}
   if(j.dragout){dd&&dd.offered(j.dragout);return}
   if(j.sound){R.sndWhy=j.sound==="off"?(j.why||`the ${DW} could not capture its sound`):"";sndShow();if(R.sndWhy)toast("No sound from "+n.name+": "+R.sndWhy,8000);return}
   if(j.video&&j.video!=="jpeg"){R.video=true;R.vcodecOn=R.inUse=j.video;R.venc=j.encoder||"";if(vid.videoWidth){vid.style.display="";cv.style.display="none"}if(R.asked!==j.video)toast(`Asked for ${RTC_CN[R.asked]}; ${n.name} sends ${RTC_CN[j.video]||j.video} instead.`,6000);return}
@@ -378,7 +423,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  // 0.7.6: keys go to the PC whenever this window is the one in front (the last one clicked), not
  // only while the picture has the focus; in full screen the browser also gives up its own
  // shortcuts (Keyboard Lock), so Esc, Alt+Tab and the Windows key reach the PC as well
- R.active=true;document.querySelectorAll(".rtcw").forEach(x=>{const o=Object.values(RTC).find(r=>r.w===x);if(o&&o!==R)o.active=false});
+ R.active=!R.held;if(!R.held)document.querySelectorAll(".rtcw").forEach(x=>{const o=Object.values(RTC).find(r=>r.w===x);if(o&&o!==R)o.active=false});
  const actOff=e=>{if(!w.contains(e.target))R.active=false;else if(e.target.closest("#clipwin"))R.active=false;else if(!e.target.closest(".awh,select,button,input"))R.active=true};document.addEventListener("pointerdown",actOff,true);
  const held=new Set();
  const key=down=>e=>{if(closed||!R.active||!R.up)return; // 0.7.8: only once the screen is connected (keys were swallowed app-wide while it tried)
@@ -424,9 +469,10 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   const pc=R.pc=new RTCPeerConnection({iceServers:ice});
   const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onData;
   R.inp=pc.createDataChannel("input",{ordered:true});
+  if(tabs)R.inp.onopen=()=>send({t:"hold",on:R.held?1:0});
   // after 1.0.4: H.265 in the Windows app comes on a data channel (see rtcDc265). The video
   // transceiver below stays, for a PC or phone that sends H.264 or an older version there
-  const useDc=RTC_DC265&&(phone?(RTC_PCAP[rtcPhoneCap(cfg.phoneH265)]||RTC_PCAP.vs)[0]:RTC_VC[rtcPcCap(cfg,st.codec)])==="h265";
+  const useDc=RTC_DC265&&(phone?(RTC_PCAP[rtcPhoneCap(cfg.phoneH265)]||RTC_PCAP.vs)[0]:RTC_VC[rtcPcCap(cfg,chosen())])==="h265";
   if(useDc){const vdc=pc.createDataChannel("video",{ordered:true});vdc.binaryType="arraybuffer";let vparts=[];
    const d=R.dc=rtcDc265(ms=>{vid.srcObject=ms;vid.play().catch(()=>{})},()=>send({t:"kf"}),()=>{R.video=false;vid.style.display="none";say(`This app could not decode the H.265 picture. Pick another video codec in the gear menu.`,true)});
    vdc.onmessage=e=>{const a=new Uint8Array(e.data);bytesIn+=a.length;vparts.push(a.subarray(1));if(a[0]===1)return;
@@ -435,7 +481,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   // 0.7.6: the picture as H.264 video when the PC can encode it (JPEG pictures stay as the fallback)
   // 0.7.9: video only when chosen, or by default outside the Windows app (WebView2 froze on
   // some graphics drivers while decoding the PC's H.264, taking the whole app with it)
-  const inApp=!!(window.chrome&&window.chrome.webview),cap=rtcPcCap(cfg,st.codec),vc=RTC_VC[cap]||"",wantVideo=!!vc||(!cap&&!inApp);
+  const inApp=!!(window.chrome&&window.chrome.webview),cap=rtcPcCap(cfg,chosen()),vc=RTC_VC[cap]||"",wantVideo=!!vc||(!cap&&!inApp);
   // 0.9.3: AV1, VP9 or VP8 when chosen (and this PC offers it), else H.264
   const vwant=vc&&(cfg.codecs||["h264"]).includes(vc)?vc:"h264";R.vcodec=vwant;
   R.asked=phone?"":wantVideo?vwant:"jpeg";R.inUse=R.asked; // 0.9.4: what this window asked for; the PC's note says what it really sends
@@ -457,7 +503,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    try{pc.close()}catch(_){}stEl.textContent="Failed";say(why+(phone?"":` <button class="btn sm" type="button" data-rtcalt="${esc(n.id)}">Use Remote Desktop or VNC instead</button>`),true);
    const b=w.querySelector("[data-rtcalt]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}};
   R.giveUp=setTimeout(()=>giveUp(`The screen of ${esc(n.name)} did not connect within 25 seconds.`),25000);
-  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="connected"){R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);if(R.usb)usbAutoPlug(R.usb)}
+  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="connected"){R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);if(R.usb&&!R.held)usbAutoPlug(R.usb);if(tabs&&!R.held)tabs.up()}
    if(s==="failed"){clearTimeout(R.giveUp);giveUp(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`);return}
    if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
   // 1.0.2: the PC's sound in stereo (a browser decodes Opus to mono unless its own offer asks for two channels)
@@ -467,13 +513,14 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   await gathered;
   if(closed){try{pc.close()}catch(_){}return}
   const h264Mode=vwant==="h265"?(cap==="he"?"eco":"smooth"):vwant==="h264"?(cap==="vs"?"smooth":cap==="v"?"eco":""):""; // Auto: steady at the asked fps
-  const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp,codec:pcap?pcap[0]:"jpeg",mode:pcap?pcap[1]:"",audio:sndOn,dc265:useDc}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct,codec:R.vcodec||"h264",h264Mode,audio:sndOn,dc265:useDc,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
+  const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp,codec:pcap?pcap[0]:"jpeg",mode:pcap?pcap[1]:"",audio:sndOn,dc265:useDc}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,held:!!R.held,window:tab&&tab.win||0,monitor:+q.mon,direct,codec:R.vcodec||"h264",h264Mode,audio:sndOn,dc265:useDc,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
   const a=await Promise.race([offer,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${n.name} did not answer the screen request within 20 seconds.`)),20000))]);R.id=a.id;R.dcOn=!!a.dc265;
   if(closed){try{pc.close()}catch(_){}if(!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});return}
   if(phone)setTimeout(()=>{if(!closed)send(Object.assign({t:"q"},QF()))},1500);
   await pc.setRemoteDescription({type:"answer",sdp:a.sdp});
   if(closed){try{pc.close()}catch(_){}return}
   R.t=setInterval(async()=>{if(closed){clearInterval(R.t);return}if(R.place)R.place();
+   if(R.held){R.lastPic=Date.now();bytesIn=0;frames=0;return}
    // 0.7.9: connected but no picture: say so and offer pictures instead of video
    if(R.up&&!R.stallTold&&!R.asking&&Date.now()-(R.lastPic||R.upAt||Date.now())>12000){R.stallTold=true;
     say(`No picture from ${esc(n.name)} for 12 seconds. ${R.video?`<button class="btn sm" type="button" data-rtcjpeg="1">Retry with pictures (JPEG)</button>`:""} <button class="btn sm" type="button" data-rtcalt3="1">Use Remote Desktop or VNC</button>`,true);
@@ -497,7 +544,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
     stEl.textContent=`${via?via+" · ":""}${inUse}${off?" (asked for "+RTC_CN[R.asked]+")":""} · ${shown} fps${P&&P.sent!=null?" (sent "+Math.round(P.sent)+"/"+P.want+")":""} · ${bytes(bytesIn/dt)}/s${lim?" · "+lim:""}`;stEl.title=tip;perfEl.textContent=tip.replace(/\n/g," · ")}
    frames=0;bytesIn=0},2000);
  }catch(e){clearTimeout(R.giveUp);R.active=false;try{R.pc&&R.pc.close()}catch(_){}if(closed)return;say(esc(e.message)+(phone?"":` <button class="btn sm" type="button" data-rtcalt2="1">Use Remote Desktop or VNC instead</button>`),true);stEl.textContent="Failed";
-  const b=w.querySelector("[data-rtcalt2]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}}})()}
+  const b=w.querySelector("[data-rtcalt2]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}}})();return R}
 
 // after 1.0.2: a controller's state for the PC's fast controller channel, in XInput's layout:
 // [P][index][seq u16][buttons u16][LT][RT][LX LY RX RY i16, up positive][flags: 1 = unplugged] (20 bytes)

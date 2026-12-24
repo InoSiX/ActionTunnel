@@ -110,7 +110,12 @@ func TestLiveTreeFullAndRefresh(t *testing.T) {
 	if s, _ := treeTotals(tr, "a/b"); s != -1 {
 		t.Fatal("removed folder still saved")
 	}
-	// reading again changes nothing
+	// reading again changes nothing. The folder's own date is not followed between reads, so it
+	// is put back to the saved one (the changes above may have crossed into another second)
+	head, _ := tr.a.ix.get("n1", "F")
+	if err := os.Chtimes(d, time.Unix(head.M, 0), time.Unix(head.M, 0)); err != nil {
+		t.Fatal(err)
+	}
 	v := tr.a.ix.meta("n1").Ver
 	if !tr.full() || tr.a.ix.meta("n1").Ver != v {
 		t.Fatalf("second read: version %d to %d", v, tr.a.ix.meta("n1").Ver)
