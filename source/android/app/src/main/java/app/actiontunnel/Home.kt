@@ -455,7 +455,10 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
         } else if (!online && n.b("noWake")) TileBox {
             TileLabel("Asleep · ${ago(n.l("lastSeen"))}")
             Text("Wake-on-LAN off", fontWeight = FontWeight.SemiBold, color = muted(), fontSize = 14.sp)
-        } else TileBox(onClick = if (!online && (AppState.can("power.wake", id) || AppState.me.length() == 0)) ({ wakeNow(id, n.s("name")) }) else null) {
+        } else if (!online && AppState.me.length() > 0 && !AppState.can("power.wake", id)) TileBox {
+            TileLabel("Asleep · ${ago(n.l("lastSeen"))}")
+            Text("Your account can't wake devices", fontWeight = FontWeight.SemiBold, color = muted(), fontSize = 14.sp)
+        } else TileBox(onClick = if (!online) ({ wakeNow(id, n.s("name")) }) else null) {
             TileLabel(if (online) "Awake" else "Asleep · ${ago(n.l("lastSeen"))}")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Bolt, null, Modifier.size(18.dp), tint = if (online) good() else MaterialTheme.colorScheme.primary)

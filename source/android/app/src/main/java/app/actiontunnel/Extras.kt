@@ -84,6 +84,16 @@ fun NotAnsweringDialog(n: JSONObject, onDismiss: () -> Unit) {
 
 // ---------- removed devices asking to rejoin ----------
 
+/** 1.0.9: old data is never shown as if it were live. */
+@Composable
+fun StaleBanner() {
+    if (!AppState.stale) return
+    val since = if (AppState.freshAt > 0) " from ${ago(AppState.freshAt)}" else " this phone saved earlier"
+    Banner("Can't reach ${Store.site()?.name ?: "the cluster"}. You are seeing old data$since.", warnC()) {
+        TextButton({ AppState.scope.launchSafe { AppState.conn?.connect(); AppState.refresh() } }) { Text("Retry") }
+    }
+}
+
 /** 1.0.9: the device this phone is talking to is refused by the rest of the cluster: what it shows is old. */
 @Composable
 fun CutOffBanner() {
@@ -98,6 +108,7 @@ fun CutOffBanner() {
 @Composable
 fun RejoinBanner() {
     CutOffBanner()
+    StaleBanner()
     AppState.site.a("rejoins").objs().forEach { r ->
         fun answer(what: String) = AppState.scope.launchSafe {
             if (what == "approve" && !AppState.confirmBiometric("Let ${r.s("name")} rejoin, code ${r.s("code")}")) return@launchSafe
