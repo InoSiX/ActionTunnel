@@ -15,6 +15,11 @@
 - A sleeping device's tile says so when your account can't wake it, instead of showing a Wake button that does nothing.
 - The phone notifies you once when a newer app is available, whatever your role (with push alerts on).
 
+## Voice screen share
+- Computers get **Quality** (Low, Medium, High) and **Frames per second** for what they share, in Voice settings. Low is 1280 pixels wide, Medium 1920 (as before), High 2560 at 30 frames a second. For games, pick 30 frames a second or more. A browser share changes at once; the Windows app's Native GPU capture at the next share.
+- Screen sharing in Voice uses **H.265** by itself while everyone watching can play it (less upload for the same picture) and goes back to H.264 the moment someone who cannot joins, without anyone reconnecting. It needs a sharer whose browser, PC or phone can encode H.265.
+- A shared screen shows the same figures as the remote screen, for the sharer and every viewer: codec, size, frames a second (shown and sent), data rate and what is holding it back.
+
 ## Roles
 - The role shown as "Member (family)" is now just **Member**.
 - Device permissions (wake, files, monitoring, processes, services, power) can be limited to chosen devices, including ones a role includes. Devices added later are not in a chosen list.

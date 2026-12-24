@@ -1922,6 +1922,7 @@ namespace ActionTunnel.Desktop
                     if (vs != null) _ = Task.Run(() => vs.Dispose());
                     return;
                 }
+                if (msg.StartsWith("vshare:hevc:")) { voiceShare?.SetHevc(msg.EndsWith("1")); return; }
                 if (msg == "vshare:key")
                 {
                     voiceShare?.KeyFrame();

@@ -1,5 +1,8 @@
 package app.actiontunnel
 
+import kotlin.math.roundToInt
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -232,6 +235,8 @@ object NativeVoice {
     }
 
     fun send(o: JSONObject) { try { ws?.send(o.toString()) } catch (_: Exception) {} }
+    /** Bytes waiting to leave on the voice socket: a slow upload. */
+    fun queued(): Long = ws?.queueSize() ?: 0L
     fun sendVoice(b: ByteArray) { try { ws?.send(b.toByteString()) } catch (_: Exception) {} }
 
     private class Listener(val g: Int) : WebSocketListener() {
@@ -251,7 +256,7 @@ object NativeVoice {
             if (b.size > 9 && b[0] == (-1).toByte() && b[1] == (-1).toByte() && b[2] == (-1).toByte() && b[3] == (-1).toByte()) {
                 val sess = ByteBuffer.wrap(b, 4, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffffffffL
                 val key = (b[8].toInt() and 1) != 0
-                ScreenViewer.frame(sess, key, b, 9, b.size - 9)
+                ScreenViewer.frame(sess, key, b, 9, b.size - 9, (b[8].toInt() and 2) != 0)
                 return
             }
             // 1.0: a shared screen's sound: [FF FF FF FE][session 4][Opus]; played like a voice of
@@ -323,6 +328,8 @@ object NativeVoice {
                 users[s] = n
                 people(); syncVideo(); VoiceService.refresh()
             }
+            "vcodec" -> VoiceScreenShare.useHevc(m.optBoolean("hevc"))
+            "vstats" -> m.optJSONObject("s")?.let { ScreenViewer.senderStats(m.optLong("session"), it) }
             "userGone" -> {
                 val s = m.optLong("session")
                 val removed = m.s("by").isNotEmpty() || m.s("reason").isNotEmpty()
@@ -389,7 +396,7 @@ object NativeVoice {
         val want = active.isNotEmpty()
         if (want != videoWanted) {
             videoWanted = want
-            send(jobj("t" to "video", "on" to want, "audio" to true))
+            send(jobj("t" to "video", "on" to want, "audio" to true, "hevc" to ScreenViewer.canHevc))
         }
         watchedCodecs.keys.filter { it !in active }.forEach { watchedCodecs.remove(it) }
         active.forEach { (s, codec) ->
@@ -1005,9 +1012,23 @@ object ScreenViewer {
         var aspect by mutableFloatStateOf(16f / 9f)
         var live by mutableStateOf(false)
         var err by mutableStateOf("")
+        /** The figures of this screen, as the remote screen shows them. */
+        var stats by mutableStateOf("")
+        val frames = AtomicInteger()
+        val bytes = AtomicLong()
+        @Volatile var sent: JSONObject? = null
+        @Volatile var sentAt = 0L
+        @Volatile var w = 0
+        @Volatile var h = 0
     }
 
-    private class Packet(val key: Boolean, val data: ByteArray)
+    private class Packet(val key: Boolean, val data: ByteArray, val hevc: Boolean)
+
+    /** This phone plays H.265 (told to the sharer, who uses it when everyone watching does). */
+    val canHevc: Boolean by lazy {
+        try { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { i -> !i.isEncoder && i.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) } } }
+        catch (_: Exception) { false }
+    }
 
     private class Slot(val session: Long, var codec: String) {
         val state = ScreenState()
@@ -1016,6 +1037,8 @@ object ScreenViewer {
         @Volatile var resetRequested = false
         @Volatile var running = true
         var thread: Thread? = null
+        /** The frames are H.265 now (flag 2), whatever the share is named. */
+        @Volatile var hevc = false
 
         fun start() {
             if (thread != null) return
@@ -1067,6 +1090,8 @@ object ScreenViewer {
             var dec: MediaCodec? = null
             var curSurface: Surface? = null
             var curCodec = ""
+            var curHevc = false
+            var held: Packet? = null
             var waitKey = true
             var lastKeyReqMs = 0L
             var ptsUs = 0L
@@ -1088,14 +1113,15 @@ object ScreenViewer {
                         Thread.sleep(25)
                         continue
                     }
-                    if (resetRequested || s !== curSurface || codec != curCodec) {
+                    if (resetRequested || s !== curSurface || codec != curCodec || hevc != curHevc) {
                         resetRequested = false
                         releaseDec()
                         curSurface = s
                         curCodec = codec
+                        curHevc = hevc
                         main.post { state.live = false; state.err = "" }
                         try {
-                            dec = createDecoder(mimeFor(curCodec), s)
+                            dec = createDecoder(if (curHevc) MediaFormat.MIMETYPE_VIDEO_HEVC else mimeFor(curCodec), s)
                             waitKey = true
                             lastKeyReqMs = System.currentTimeMillis()
                             NativeVoice.requestKeyFrame(session)
@@ -1116,7 +1142,13 @@ object ScreenViewer {
                         }
                     }
 
-                    val pkt = queue.poll(30, TimeUnit.MILLISECONDS) ?: continue
+                    val pkt = held ?: queue.poll(30, TimeUnit.MILLISECONDS) ?: continue
+                    held = null
+                    if (pkt.hevc != curHevc) {
+                        // the format changes on a key frame: keep it for the new decoder
+                        if (pkt.key) { hevc = pkt.hevc; held = pkt }
+                        continue
+                    }
                     val mc = dec ?: continue
                     if (waitKey) {
                         if (!pkt.key) continue
@@ -1153,10 +1185,12 @@ object ScreenViewer {
                                 } else f.getInteger(MediaFormat.KEY_HEIGHT)
                                 if (w > 0 && h > 0) {
                                     val ratio = w.toFloat() / h.toFloat()
+                                    state.w = w; state.h = h
                                     main.post { state.aspect = ratio }
                                 }
                             } else if (outIdx >= 0) {
                                 mc.releaseOutputBuffer(outIdx, true)
+                                state.frames.incrementAndGet()
                                 if (!state.live) main.post { state.live = true }
                             }
                             outIdx = mc.dequeueOutputBuffer(info, 0)
@@ -1187,7 +1221,43 @@ object ScreenViewer {
         return slot.state
     }
 
+    fun senderStats(session: Long, o: JSONObject) {
+        val slot = slots[session] ?: return
+        slot.state.sent = o
+        slot.state.sentAt = System.currentTimeMillis()
+    }
+
+    private var statAt = 0L
+    private val statTick = object : Runnable {
+        override fun run() {
+            if (slots.isEmpty()) { statAt = 0L; return }
+            val now = System.currentTimeMillis()
+            val secs = (now - statAt) / 1000.0
+            statAt = now
+            slots.values.forEach { slot ->
+                val st = slot.state
+                val fps = st.frames.getAndSet(0) / secs
+                val bytes = st.bytes.getAndSet(0) / secs
+                if (!st.live) return@forEach
+                val o = st.sent?.takeIf { now - st.sentAt < 7_000 }
+                val sentFps = o?.optDouble("fps") ?: 0.0
+                val lim = shareLimit(o?.optString("lim").orEmpty())
+                    .ifEmpty { if (sentFps > 0 && fps < sentFps * 0.75) "held back on the way to this device" else "" }
+                st.stats = shareStatLine(if (slot.hevc) "hvc1" else slot.codec, st.w, st.h,
+                    "${fps.roundToInt()} fps" + (o?.let { " (sent ${sentFps.roundToInt()}/${it.optInt("want")})" } ?: ""), bytes, lim)
+            }
+            main.postDelayed(this, 2_000)
+        }
+    }
+
+    private fun startStats() {
+        main.post {
+            if (statAt == 0L) { statAt = System.currentTimeMillis(); main.postDelayed(statTick, 2_000) }
+        }
+    }
+
     fun sync(active: Map<Long, String>) {
+        if (active.isNotEmpty()) startStats()
         slots.keys.filter { it !in active }.forEach { s ->
             slots.remove(s)?.stop()
         }
@@ -1217,15 +1287,16 @@ object ScreenViewer {
         }
     }
 
-    fun frame(session: Long, key: Boolean, src: ByteArray, off: Int, len: Int) {
+    fun frame(session: Long, key: Boolean, src: ByteArray, off: Int, len: Int, hevc: Boolean = false) {
         val slot = slots[session] ?: return
         if (len <= 0) return
+        slot.state.bytes.addAndGet(len.toLong())
         val copy = src.copyOfRange(off, off + len)
-        if (!slot.queue.offer(Packet(key, copy))) {
+        if (!slot.queue.offer(Packet(key, copy, hevc))) {
             // Drop stale buffered frames if behind, keeping the newest keyframe
             if (key) {
                 slot.queue.clear()
-                slot.queue.offer(Packet(true, copy))
+                slot.queue.offer(Packet(true, copy, hevc))
             }
         }
     }
@@ -1234,6 +1305,26 @@ object ScreenViewer {
         slots.values.forEach { it.stop() }
         slots.clear()
     }
+}
+
+internal fun shareLimit(lim: String) = when (lim) {
+    "net" -> "held back by the sharer's upload"
+    "enc" -> "held back by the sharer's encoding"
+    "still" -> "the screen changed less often"
+    else -> ""
+}
+
+/** One line of figures for a shared screen, the same words as the web viewer. */
+internal fun shareStatLine(codec: String, w: Int, h: Int, fps: String, bytesPerSecond: Double, lim: String): String {
+    val name = when {
+        codec.startsWith("avc") -> "H.264"
+        codec.startsWith("hev") || codec.startsWith("hvc") -> "H.265"
+        codec.startsWith("vp8") -> "VP8"
+        codec.startsWith("vp09") || codec.startsWith("vp9") -> "VP9"
+        else -> codec
+    }
+    val rate = if (bytesPerSecond >= 1048576) "%.1f MB/s".format(bytesPerSecond / 1048576) else "${(bytesPerSecond / 1024).roundToInt()} KB/s"
+    return listOf("through the Cluster Master", name, if (w > 0 && h > 0) "$w×$h" else "", fps, rate, lim).filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
 /**

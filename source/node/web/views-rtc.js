@@ -47,15 +47,6 @@ let RTC_DC265=false;
 const rtcDcProbe=(async()=>{try{if(!(window.chrome&&window.chrome.webview)||!window.VideoDecoder||!window.MediaStreamTrackGenerator)return;
  RTC_DC265=!!(await VideoDecoder.isConfigSupported({codec:"hev1.1.6.L153.B0",codedWidth:1920,codedHeight:1080,hardwareAcceleration:"prefer-hardware"})).supported}catch(e){}})();
 const RTC_DC265_WHY="needs “Graphics card decodes video” and HEVC Video Extensions";
-// the picture size from an H.265 key frame's SPS (WebCodecs shows a 1280x720 crop without it)
-function rtcHevcSize(a){for(let i=0;i+5<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==1||((a[i+3]>>1)&63)!==33)continue;
-  const d=[];let z=0;for(let j=i+5;j<a.length&&d.length<96;j++){const c=a[j];if(z>=2&&c===3){z=0;continue}z=c?0:z+1;d.push(c)}
-  let p=0;const u=n=>{let v=0;while(n--){v=v*2+((d[p>>3]>>(7-(p&7)))&1);p++}return v},ue=()=>{let n=0;while(n<31&&!u(1))n++;return (2**n)-1+u(n)};
-  u(4);const sub=u(3);u(1);u(96);const has=[];for(let k=0;k<sub;k++)has.push([u(1),u(1)]);if(sub)for(let k=sub;k<8;k++)u(2);has.forEach(([pr,lv])=>{if(pr)u(88);if(lv)u(8)});
-  ue();const chroma=ue();if(chroma===3)u(1);let wd=ue(),ht=ue();
-  if(u(1)){const l=ue(),r=ue(),t=ue(),b=ue(),sx=chroma===1||chroma===2?2:1,sy=chroma===1?2:1;wd-=(l+r)*sx;ht-=(t+b)*sy}
-  return wd>0&&ht>0?{w:wd,h:ht}:null}
- return null}
 // a whole picture per call (in order); show(stream) once, kf() asks for a key frame, fail() gives up
 function rtcDc265(show,kf,fail){let dec=null,size="",gen=null,wr=null,n=0,need=true,errs=0,asked=0,done=false;
  const ask=()=>{need=true;if(Date.now()-asked>1000){asked=Date.now();kf()}};
