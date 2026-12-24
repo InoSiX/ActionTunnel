@@ -63,7 +63,7 @@ const roleName=r=>ROLE_NAMES[r]||cap(r||"custom");
 const startRole=u=>u.role==="admin"?"admin":u.roles2&&ROLE_NAMES[u.role]?u.role:"custom";
 function permEditor(u){const groups={};permDefs().forEach(p=>(groups[p.Group]=groups[p.Group]||[]).push(p));const nodes=S.site.nodes;
  const val=k=>{const l=(u.perms||{})[k];if(!l||!l.length)return"";if(l.includes("*"))return"*";return l.length===1?l[0]:"custom:"+l.join(",")};
- const roles=[["viewer","Viewer (look only)"],["member","Member (family)"],["power","Power User"]].concat(S.me.master||u.role==="admin"?[["admin","Admin"]]:[]).concat([["custom","Custom"]]);
+ const roles=[["viewer","Viewer (look only)"],["member","Member"],["power","Power User"]].concat(S.me.master||u.role==="admin"?[["admin","Admin"]]:[]).concat([["custom","Custom"]]);
  return `<div class="col" style="gap:4px">${fieldHTML({key:"role",label:"Role",type:"select",value:startRole(u),options:roles})}<p class="xs muted">What the role includes is locked on. Turn on anything else this account needs.</p></div>
  <div class="perm-grid" id="perms">${Object.entries(groups).map(([g,ps])=>`<h4>${esc(g)}</h4>`+ps.map(p=>{const v=val(p.Key);return `<span>${esc(p.Label)}</span><select data-perm="${esc(p.Key)}" style="width:auto;min-height:34px"><option value="">Off</option><option value="*" ${v==="*"?"selected":""}>All devices</option>${nodes.map(n=>`<option value="${esc(n.id)}" ${v===n.id?"selected":""}>Only ${esc(n.name)}</option>`).join("")}${v.startsWith("custom:")?`<option value="${esc(v)}" selected>${v.split(",").length} devices</option>`:""}</select>`}).join("")).join("")}</div>
  <h4 class="small muted" style="margin-top:10px">Folders this user may open</h4><div class="col" id="ufolders">${folderChecks(u)}</div>

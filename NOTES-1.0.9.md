@@ -15,5 +15,8 @@
 - A sleeping device's tile says so when your account can't wake it, instead of showing a Wake button that does nothing.
 - The phone notifies you once when a newer app is available, whatever your role (with push alerts on).
 
+## Roles
+- The role shown as "Member (family)" is now just **Member**.
+
 ## Older versions
 - A device still on 1.0.3 or earlier shows no warning of its own: update it first. A revoked one locks itself as soon as the other devices run this version.

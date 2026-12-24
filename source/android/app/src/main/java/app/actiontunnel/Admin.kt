@@ -242,7 +242,7 @@ fun AdminScreen() {
     }
     approve?.let { u ->
         // a device on an older version knows only the older roles
-        val roles = if (AppState.me.b("roles2")) listOf("member" to "Member (family)", "viewer" to "Viewer (look only)", "power" to "Power User")
+        val roles = if (AppState.me.b("roles2")) listOf("member" to "Member", "viewer" to "Viewer (look only)", "power" to "Power User")
             else listOf("viewer" to "Viewer (metrics and file browsing)", "operator" to "Operator (adds power, transfers, processes)")
         FormDialog("Approve ${u.s("name")}", listOf(Field("role", "Role", "select", roles[0].first, roles +
             if (AppState.me.b("master")) listOf("admin" to "Admin (everything except the master)") else emptyList())), "Approve",
