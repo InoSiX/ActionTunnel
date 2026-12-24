@@ -219,16 +219,20 @@ ACT.webOpenRun=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w)return
 ACT.webBrowse=async()=>{const i=await browseInfo();
  if(!i.available){await dialog({title:"Browse and download",cancel:"Close",body:`<p class="small">This opens a browser on the computer you are using: ${esc(i.reason)}.</p><p class="small muted">Open Action Tunnel on a Windows PC with Edge or Chrome, or use <b>Add a website</b> to download in the background.</p>`});return}
  if(!F.roots)try{F.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}
- const last=wbLast(),mine=F.roots.nodes.find(n=>n.id===((S.status&&S.status.id)||S.me.node)&&n.folders.length)||F.roots.nodes.find(n=>n.folders.length);
- const def=last.dst||(mine?`n/${mine.id}/${mine.folders[0]}/Website backups`:""),cut=l=>l.startsWith("n/")?3:2,rootOf=l=>l.split("/").slice(0,cut(l)).join("/"),subOf=l=>l.split("/").slice(cut(l)).join("/");
- await dialog({title:"Browse and download",ok:"Open browser",
+ // 1.0.7: it starts where the website backups already go (the list's folder), else the folder
+ // "Add a website" offers: "Website backups" on the Cluster Master
+ let sites=S.websites;if(!sites)try{sites=(await api("/api/websites")).websites}catch(e){}
+ const used=((sites||[]).find(w=>w.site.dst)||{}).site,m=F.roots.nodes.find(n=>n.id===roleId("websites")&&n.folders.length)||F.roots.nodes.find(n=>n.folders.length);
+ const def=used?used.dst:m?`n/${m.id}/${pickFolder(m)}/Website backups`:"";
+ const last=wbLast();let pick;
+ await dialog({title:"Browse and download",ok:"Open browser",wide:true,
   body:`<p class="small muted">Browse as usual and press <b>Download this page</b> on anything you want to keep. Each one is saved as you see it, as its own transfer, and you can browse on meanwhile.</p>`,
-  fields:[{key:"browser",label:"Browser",type:"select",value:last.browser||i.browsers[0].id,options:i.browsers.map(b=>[b.id,b.name])},{key:"url",label:"Start at (optional)",value:""},
-   {key:"root",label:"Save on",type:"select",value:rootOf(def),options:[]},{key:"sub",label:"Folder in it",browse:{base:"f_root"},value:def?subOf(def):"Website backups"}],
-  init:d=>{d.querySelector('[name="root"]').innerHTML=rootOptions(rootOf(def)||"")},
-  onOk:async v=>{const dst=[v.root,v.sub.trim().replace(/^\/+|\/+$/g,"")].filter(Boolean).join("/");
+  fields:[{key:"browser",label:"Browser",type:"select",value:last.browser||i.browsers[0].id,options:i.browsers.map(b=>[b.id,b.name])},{key:"url",label:"Start at (optional)",value:""}],
+  init:d=>{d.classList.add("wtpick-dlg");const host=document.createElement("div");d.querySelector("#dform").appendChild(host);
+   pick=xfFolderChooser(host,F.roots,def,v=>{const ok=d.querySelector("#dok");if(ok)ok.disabled=!v})},
+  onOk:async v=>{const dst=pick.value();if(!dst)throw new Error("Open the folder to save in");
    await api("/api/webbrowse","POST",{browser:v.browser,dst,url:v.url.trim()});
-   try{localStorage.setItem("at_webbrowse",JSON.stringify({browser:v.browser,dst}))}catch(e){}return true}})};
+   try{localStorage.setItem("at_webbrowse",JSON.stringify({browser:v.browser}))}catch(e){}return true}})};
 ACT.webRun=a=>{const w=(S.websites||[]).find(x=>x.id===a);if(w)webStart(a,w.site)};
 // runs it; when the Cluster Master cannot get the site, offers to download from this device
 // visible (1.0.3): the page opens in a browser the person sees and can use; it is saved when they say so

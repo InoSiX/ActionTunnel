@@ -18,7 +18,7 @@
 
 ## Browse and download
 
-- Backups > Websites > **Browse and download**: opens Edge, Chrome, Brave or Chromium (your choice) on the computer you are using. Press **Download this page** on any page: it is saved as you see it, as its own transfer, with a panel showing progress, while you browse on. **Save now** on a website opens it there too; **In background** downloads it as before.
+- Backups > Websites > **Browse and download**: opens Edge, Chrome, Brave or Chromium (your choice) on the computer you are using. Press **Download this page** on any page: it is saved as you see it, as its own transfer, with a panel showing progress, while you browse on. The folder to save in is picked in a one-pane file window that starts in the website backups folder. Extensions you install in that browser stay. **Save now** on a website opens it there too; **In background** downloads it as before.
 - A saved copy's Videos page shows each video's size, largest first, and can be sorted.
 
 ## PC backups: a default save folder

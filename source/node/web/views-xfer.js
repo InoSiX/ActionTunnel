@@ -85,6 +85,58 @@ function xfRefuse(loc){const r=xfRootOf(loc),info=XF.bad.get(r)||{reason:"missin
  }
  dialog({title:"Published path not found",cancel:"Close",body:`<p class="small">The configured path for <b>${esc(name)}</b>${dev?` on <b>${esc(dev)}</b>`:""}${info.path?` (<code>${esc(info.path)}</code>)`:""} does not exist right now, so nothing was copied or uploaded.</p><p class="xs muted">Reconnect the drive, or update the folder's path in Settings › Shared folders.</p>`})}
 
+// 1.0.7: a folder chosen inside a dialog, in a single pane of the explorer. It starts at loc (which
+// need not exist yet: the folder is made when something is saved in it). value() is "" while
+// nothing that can be saved in is open.
+function xfFolderChooser(host,roots,loc,onChange){
+ const nodes=roots.nodes.filter(n=>n.folders.length),stores=roots.storage||[];
+ const okLoc=l=>{const p=(l||"").split("/");return p[0]==="n"?p.length>=3&&nodes.some(n=>n.id===p[1]&&n.folders.includes(p[2])):p[0]==="s"&&stores.some(x=>x.id===p[1])};
+ if(!okLoc(loc))loc=nodes.length?`n/${nodes[0].id}/${pickFolder(nodes[0])}`:stores.length?"s/"+stores[0].id:"";
+ const top=l=>l.startsWith("s/")?2:3;
+ const name=l=>{const p=l.split("/");if(p[0]==="s"){const x=stores.find(v=>v.id===p[1]);return [x?x.name:p[1]].concat(p.slice(2))}return [nodeName(p[1])].concat(p.slice(2))};
+ let ents=[],hist=[],fwd=[],filter="",loading=false,err="",missing=false,gen=0;
+ host.innerHTML=`<div class="xw wtpick-xw" style="--z:56px;height:min(50vh,460px);min-height:260px;margin-top:8px">
+  <div class="xtop">
+   <button type="button" class="xb" data-fc="back" title="Back" aria-label="Back">${svg("back",16)}</button><button type="button" class="xb" data-fc="fwd" title="Forward" aria-label="Forward">${svg("fwd",16)}</button><button type="button" class="xb" data-fc="up" title="Up" aria-label="Up">${svg("upw",16)}</button>
+   <label class="xsearch">${svg("search",14)}<input type="search" data-fcq placeholder="Filter this folder…" aria-label="Filter folder"></label>
+   <button type="button" class="xb" data-fc="mk" title="New folder in here" aria-label="New folder">${svg("folderplus",16)}</button><button type="button" class="xb" data-fc="refresh" title="Refresh" aria-label="Refresh">${svg("refresh",16)}</button>
+  </div>
+  <div class="xmid"><nav class="xside" aria-label="Shared folders"></nav>
+   <div class="xpanes"><section class="xpane act"><div class="xph"><div class="xcrumbs"></div></div><div class="xbody" tabindex="0"></div></section></div></div>
+  <div class="xstat"></div></div>`;
+ const $f=q=>host.querySelector(q),side=$f(".xside"),cr=$f(".xcrumbs"),body=$f(".xbody"),stat=$f(".xstat"),q=$f("[data-fcq]");
+ const value=()=>okLoc(loc)&&!loading&&!err?loc:"";
+ const draw=()=>{
+  const it=(l,ic,t)=>`<button type="button" class="xsi${loc===l||loc.startsWith(l+"/")?" on":""}" data-fcgo="${esc(l)}" title="${esc(t)}">${ic}<span class="ell">${esc(t)}</span></button>`;
+  side.innerHTML=nodes.map(n=>`<div class="xsh">${esc(n.name)}${n.online?"":" (asleep)"}</div>`+n.folders.map(f=>it(`n/${n.id}/${f}`,`<span class="xsic">${xfFolder(16,isSysRoot(n,f)?"#8a93a0":"#4a9eef")}</span>`,f)).join("")).join("")+(stores.length?`<div class="xsh">Storage</div>`+stores.map(x=>it("s/"+x.id,svg(x.type==="cloud"?"cloud":"nas",16),x.name)).join(""):"");
+  const p=loc.split("/"),n=top(loc),names=name(loc);
+  cr.innerHTML=names.map((t,k)=>`${k?`<span class="xcs">${svg("fwd",12)}</span>`:""}${k?`<button type="button" class="xcrumb" data-fcgo="${esc(p.slice(0,n+k-1).join("/"))}">${esc(t)}</button>`:`<span class="xcrumb">${esc(t)}</span>`}`).join("");
+  const vis=ents.filter(e=>!filter||e.toLowerCase().includes(filter.toLowerCase()));
+  body.innerHTML=loading?'<p class="empty">Loading…</p>':err?`<p class="empty">${esc(err)}</p>`:missing?'<p class="empty">This folder is not there yet. It is made when the first page is saved.</p>':!vis.length?`<p class="empty">${ents.length?"Nothing matches the filter":"No folders in here. Files are saved right here."}</p>`:
+   vis.map(e=>`<div class="xtile xt" tabindex="0" data-fcit="${esc(joinLoc(loc,e))}" title="${esc(e)}"><span class="xic" style="height:56px">${xfFolder(56)}</span><span class="xnm">${esc(e)}</span></div>`).join("");
+  const v=value();
+  stat.innerHTML=`<span class="ell">${v?`Saves in: <b>${esc(names.join(" › "))}</b>`:loading?"":"Open a shared folder"}</span>`;
+  $f("[data-fc=mk]").disabled=!v||missing;$f("[data-fc=up]").disabled=p.length<=n;$f("[data-fc=back]").disabled=!hist.length;$f("[data-fc=fwd]").disabled=!fwd.length;
+  onChange&&onChange(v)};
+ const load=async()=>{const my=++gen,at=loc;err="";missing=false;ents=[];loading=!!at;draw();if(!at)return;
+  try{const r=await api("/api/fs/list?loc="+encodeURIComponent(at));if(my!==gen)return;
+   ents=(r.entries||[]).filter(x=>x.dir).filter(sysFilter(locNas(at))).map(x=>x.name).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"}))}
+  catch(e){if(my!==gen)return;if(at.split("/").length>top(at)&&xfBadReason(e)==="missing_path")missing=true;else err=e.message||"Could not open the folder"}
+  loading=false;draw()};
+ const goto_=(l,noHist)=>{if(l!==loc&&!noHist){hist.push(loc);fwd=[]}loc=l;filter="";q.value="";load()};
+ host.addEventListener("click",async e=>{
+  const g=e.target.closest("[data-fcgo]");if(g){e.preventDefault();goto_(g.dataset.fcgo);return}
+  const t=e.target.closest("[data-fcit]");if(t){e.preventDefault();goto_(t.dataset.fcit);return}
+  const b=e.target.closest("[data-fc]");if(!b||b.disabled)return;e.preventDefault();const k=b.dataset.fc;
+  if(k==="back"){fwd.push(loc);goto_(hist.pop(),true)}else if(k==="fwd"){hist.push(loc);goto_(fwd.pop(),true)}
+  else if(k==="up")goto_(loc.split("/").slice(0,-1).join("/"));else if(k==="refresh")load();
+  else if(k==="mk"){const at=loc,n=await askFolderName();if(!n)return;try{await api("/api/fs/op","POST",{op:"mkdir",loc:at,name:n});goto_(joinLoc(at,n))}catch(x){toast(x.message,6000)}}});
+ // Enter in the filter or on a folder must not press the dialog's button
+ host.addEventListener("keydown",e=>{if(e.key!=="Enter")return;const t=e.target.closest("[data-fcit]");if(t){e.preventDefault();goto_(t.dataset.fcit)}else if(e.target===q)e.preventDefault()});
+ q.addEventListener("input",()=>{filter=q.value;draw()});
+ load();
+ return {value}}
+
 // after 1.0.1: one folder in a single-pane window of the explorer ("#/pop/folder"), e.g. a File
 // Drop job's files. The folder to show goes through local storage (a pop route can't carry a
 // location): a window that opens reads it, one already open gets the storage event.
