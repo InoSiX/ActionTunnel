@@ -150,7 +150,9 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
  const d=el.querySelector(".rtcfsd"),tab=el.querySelector(".rtcfstab"),box=el.querySelector("[data-fs=usb]"),sel=el.querySelector("[data-fs=fit]");let t=0;
  const draw=async()=>{if(!box)return;let r;try{r=await api("/api/usb",undefined,undefined,n.id)}catch(e){box.innerHTML=`<p class="xs crit">${esc(e.message)}</p>`;return}
   const l=(r.sessions||[]).filter(s=>s.role!=="export");
-  box.innerHTML=l.length?l.map(s=>`<div class="row nowrap" style="gap:8px;padding:4px 0"><span>${USB_ICON[s.category]||"🔌"}</span><span class="col grow" style="min-width:0;gap:0"><span class="small ell">${esc(s.name||s.busid)}</span><span class="xs muted ell">from ${esc(s.peerName||"a browser")}</span></span><button type="button" class="btn sm ghost crit" data-id="${esc(s.id)}">Disconnect</button></div>`).join(""):'<p class="xs muted">None.</p>';
+  // controllers arriving as virtual ones have no session here (usbip_vpad.go)
+  const pads=(r.pads||[]).map(p=>`<div class="row nowrap" style="gap:8px;padding:4px 0"><span>🎮</span><span class="col grow" style="min-width:0;gap:0"><span class="small ell">${esc(p.label)}</span><span class="xs muted ell">virtual controller</span></span></div>`).join("");
+  box.innerHTML=l.length||pads?pads+l.map(s=>`<div class="row nowrap" style="gap:8px;padding:4px 0"><span>${USB_ICON[s.category]||"🔌"}</span><span class="col grow" style="min-width:0;gap:0"><span class="small ell">${esc(s.name||s.busid)}</span><span class="xs muted ell">from ${esc(s.peerName||"a browser")}</span></span><button type="button" class="btn sm ghost crit" data-id="${esc(s.id)}">Disconnect</button></div>`).join(""):'<p class="xs muted">None.</p>';
   box.querySelectorAll("[data-id]").forEach(b=>b.onclick=async()=>{b.disabled=true;const s=l.find(x=>x.id===b.dataset.id);
    try{await api("/api/usb/share?id="+encodeURIComponent(s.id),"DELETE",undefined,n.id)}catch(e){toast(e.message,6000);b.disabled=false;return}
    // as the USB picker's Unplug: not plugged in again next time
