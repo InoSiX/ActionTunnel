@@ -18,9 +18,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"path"
@@ -251,6 +254,35 @@ func pbWalk(st Store, base string, fresh bool, key string) (*pbScan, error) {
 	return sc, nil
 }
 
+// pbSnaps finds the dated files of contacts, messages and the call log by listing only those
+// folders. Walking the whole backup (every photo) for this made each page of messages slow.
+func pbSnaps(st Store, base string) (*pbScan, error) {
+	top, err := st.List(base)
+	if err != nil {
+		return nil, errors.New("the backup folder is not there")
+	}
+	sc := &pbScan{at: time.Now(), files: map[string][]pbFile{}, snaps: map[string][]pbFile{}}
+	for _, d := range top {
+		k := pbFolders[strings.ToLower(d.Name)]
+		if !d.Dir || (k != "contacts" && k != "sms" && k != "calls") {
+			continue
+		}
+		ents, err := st.List(path.Join(base, d.Name))
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			if !e.Dir {
+				sc.snaps[k] = append(sc.snaps[k], pbFile{Path: path.Join(d.Name, e.Name), Name: e.Name, Size: e.Size, Mod: e.Mod})
+			}
+		}
+	}
+	for _, l := range sc.snaps {
+		sort.Slice(l, func(i, k int) bool { return l[i].Name > l[k].Name })
+	}
+	return sc, nil
+}
+
 // pbOpen checks the request and opens the backup where it is kept. ok false: answered
 // (an error, or passed on to the device that keeps it).
 func (a *App) pbOpen(w http.ResponseWriter, r *http.Request, c *Ctx) (Store, Loc, bool) {
@@ -400,7 +432,13 @@ func (a *App) hPhoneBackupItems(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	defer st.Close()
 	q := r.URL.Query()
 	kind := q.Get("kind")
-	sc, err := pbWalk(st, l.Path, q.Get("fresh") == "1", l.String())
+	var sc *pbScan
+	var err error
+	if kind == "contacts" || kind == "sms" || kind == "calls" {
+		sc, err = pbSnaps(st, l.Path)
+	} else {
+		sc, err = pbWalk(st, l.Path, q.Get("fresh") == "1", l.String())
+	}
 	if err != nil {
 		fail(w, 404, err.Error())
 		return
@@ -475,7 +513,7 @@ func (a *App) hPhoneBackupItems(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	case "calls":
 		items, err = pbCalls(st, full, pbNames(st, l.Path, sc))
 	case "sms":
-		items, err = pbMessages(st, full, q.Get("thread"), pbNames(st, l.Path, sc))
+		items, err = pbMessages(st, l.String(), full, q.Get("thread"), pbNames(st, l.Path, sc))
 		res["thread"] = q.Get("thread")
 	case "apps":
 		items, err = pbApps(st, full, sc)
@@ -744,15 +782,131 @@ func pbCalls(st Store, p string, names map[string]string) ([]map[string]any, err
 
 // ---------- messages ----------
 
+// Messages are read once per backup file and kept: a backup holds every message and every
+// MMS picture, so reading it again for each page or conversation would take seconds each time.
+type pbSms struct {
+	once  sync.Once
+	convs []map[string]any            // newest first
+	msgs  map[string][]map[string]any // by conversation, oldest first
+	err   error
+	used  time.Time
+}
+
+const pbSmsKept = 4 // backup files held in memory
+
+var (
+	pbSmsMu    sync.Mutex
+	pbSmsCache = map[string]*pbSms{}
+)
+
+// convKey: which conversation a number or group of numbers belongs to.
+func convKey(addr string) string {
+	k := numKey(addr)
+	if k == "" || strings.Contains(addr, "~") {
+		return strings.ToLower(addr)
+	}
+	return k
+}
+
 // pbMessages lists the conversations (thread == ""), or one conversation's messages,
 // oldest first. Pictures of MMS messages are not sent, only that there was one.
-func pbMessages(st Store, p, thread string, names map[string]string) ([]map[string]any, error) {
-	rc, err := st.Open(p, 0)
+func pbMessages(st Store, id, p, thread string, names map[string]string) ([]map[string]any, error) {
+	e, err := st.Stat(p)
 	if err != nil {
 		return nil, err
 	}
+	// the names are part of the key: a newer contacts file renames conversations
+	h := fnv.New64a()
+	ks := make([]string, 0, len(names))
+	for k := range names {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	for _, k := range ks {
+		io.WriteString(h, k+"="+names[k]+";")
+	}
+	key := fmt.Sprintf("%s|%s|%d|%d|%x", id, p, e.Mod, e.Size, h.Sum64())
+	pbSmsMu.Lock()
+	x := pbSmsCache[key]
+	if x == nil {
+		if len(pbSmsCache) >= pbSmsKept {
+			oldest := ""
+			for k, v := range pbSmsCache {
+				if oldest == "" || v.used.Before(pbSmsCache[oldest].used) {
+					oldest = k
+				}
+			}
+			delete(pbSmsCache, oldest)
+		}
+		x = &pbSms{}
+		pbSmsCache[key] = x
+	}
+	x.used = time.Now()
+	pbSmsMu.Unlock()
+	x.once.Do(func() { x.convs, x.msgs, x.err = pbReadMessages(st, p, names) })
+	if x.err != nil {
+		pbSmsMu.Lock()
+		delete(pbSmsCache, key)
+		pbSmsMu.Unlock()
+		return nil, x.err
+	}
+	if thread == "" {
+		return x.convs, nil
+	}
+	if l := x.msgs[convKey(thread)]; l != nil {
+		return l, nil
+	}
+	return []map[string]any{}, nil
+}
+
+// pbNoData leaves the inline pictures (data="base64…") out of the XML as it is read: they
+// are most of the file, are not shown in the list, and the XML decoder is slow on them.
+type pbNoData struct {
+	r    *bufio.Reader
+	buf  []byte // read and not yet handed out
+	tail []byte // the last bytes handed out, for a marker split over two reads
+	skip bool
+}
+
+var pbDataAttr = []byte(` data="`)
+
+func (x *pbNoData) Read(p []byte) (int, error) {
+	for len(x.buf) == 0 {
+		chunk, err := x.r.ReadSlice('"')
+		if x.skip {
+			if err == nil { // the closing quote
+				x.skip = false
+				x.buf, x.tail = []byte{'"'}, x.tail[:0]
+				continue
+			}
+			if err != bufio.ErrBufferFull {
+				return 0, err
+			}
+			continue
+		}
+		if len(chunk) > 0 {
+			x.buf = chunk // valid until the next ReadSlice, which is after it is handed out
+			joined := append(x.tail, chunk[max(0, len(chunk)-len(pbDataAttr)):]...)
+			x.skip = err == nil && bytes.HasSuffix(joined, pbDataAttr)
+			x.tail = append(x.tail[:0], joined[max(0, len(joined)-len(pbDataAttr)):]...)
+			break
+		}
+		if err != nil && err != bufio.ErrBufferFull {
+			return 0, err
+		}
+	}
+	n := copy(p, x.buf)
+	x.buf = x.buf[n:]
+	return n, nil
+}
+
+func pbReadMessages(st Store, p string, names map[string]string) ([]map[string]any, map[string][]map[string]any, error) {
+	rc, err := st.Open(p, 0)
+	if err != nil {
+		return nil, nil, err
+	}
 	defer rc.Close()
-	d := xml.NewDecoder(rc)
+	d := xml.NewDecoder(&pbNoData{r: bufio.NewReaderSize(rc, 64<<10)})
 	d.Strict = false
 	type conv struct {
 		addr, name, last string
@@ -761,26 +915,14 @@ func pbMessages(st Store, p, thread string, names map[string]string) ([]map[stri
 		out              bool
 	}
 	convs := map[string]*conv{}
-	msgs := []map[string]any{}
-	tk := numKey(thread)
+	msgs := map[string][]map[string]any{}
 	var mms map[string]any
 	var mmsAddr string
 	var mmsText []string
 	var mmsMedia []string
 	note := func(addr, name, body string, at int64, out bool, msg map[string]any) {
-		k := numKey(addr)
-		if k == "" {
-			k = strings.ToLower(addr)
-		}
-		if strings.Contains(addr, "~") {
-			k = strings.ToLower(addr)
-		}
-		if thread != "" {
-			if k == tk || strings.EqualFold(addr, thread) || (tk == "" && strings.EqualFold(k, thread)) {
-				msgs = append(msgs, msg)
-			}
-			return
-		}
+		k := convKey(addr)
+		msgs[k] = append(msgs[k], msg)
 		cv := convs[k]
 		if cv == nil {
 			cv = &conv{addr: addr}
@@ -798,7 +940,7 @@ func pbMessages(st Store, p, thread string, names map[string]string) ([]map[stri
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		switch x := t.(type) {
 		case xml.StartElement:
@@ -847,16 +989,15 @@ func pbMessages(st Store, p, thread string, names map[string]string) ([]map[stri
 			}
 		}
 	}
-	if thread != "" {
-		sort.SliceStable(msgs, func(i, k int) bool { return msgs[i]["date"].(int64) < msgs[k]["date"].(int64) })
-		return msgs, nil
+	for _, l := range msgs {
+		sort.SliceStable(l, func(i, k int) bool { return l[i]["date"].(int64) < l[k]["date"].(int64) })
 	}
 	out := []map[string]any{}
 	for _, cv := range convs {
 		out = append(out, map[string]any{"address": cv.addr, "name": cv.name, "count": cv.n, "date": cv.at, "last": ackClip(cv.last, 140), "out": cv.out})
 	}
 	sort.Slice(out, func(i, k int) bool { return out[i]["date"].(int64) > out[k]["date"].(int64) })
-	return out, nil
+	return out, msgs, nil
 }
 
 // ---------- apps ----------

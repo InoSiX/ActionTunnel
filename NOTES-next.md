@@ -7,3 +7,9 @@
 
 ## Cluster Masters update together
 - Updating the Primary or the Secondary Cluster Master updates both, one after the other, however the first was updated and even with automatic updates off. This starts with the first update after both run this version.
+
+## Phone backup messages
+- Messages open much faster: the backup is read once and kept, without the MMS pictures the list never shows, and only the backup's message and contact folders are looked at.
+- Conversations come 50 to a page and a conversation's messages 100 to a page, newest first, with **Older** and **Newer**.
+- Going back from a conversation returns to the page and place you opened it from.
+- Both sides of a conversation are in rounded boxes (web, Windows, Linux, DSM and Android).

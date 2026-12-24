@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -62,11 +65,11 @@ func TestPhoneBackupRead093(t *testing.T) {
 		t.Fatalf("contacts %v", c)
 	}
 	names := pbNames(st, "bk", sc)
-	conv, err := pbMessages(st, "bk/"+sc.snaps["sms"][0].Path, "", names)
+	conv, err := pbMessages(st, "t", "bk/"+sc.snaps["sms"][0].Path, "", names)
 	if err != nil || len(conv) != 2 || conv[1]["name"] != "Ann Smith" || conv[1]["count"] != 2 || conv[0]["last"] != "[image]" {
 		t.Fatalf("conv %v %v", conv, err)
 	}
-	msgs, _ := pbMessages(st, "bk/"+sc.snaps["sms"][0].Path, "5551234567", names)
+	msgs, _ := pbMessages(st, "t", "bk/"+sc.snaps["sms"][0].Path, "5551234567", names)
 	if len(msgs) != 2 || msgs[1]["out"] != true {
 		t.Fatalf("msgs %v", msgs)
 	}
@@ -77,5 +80,17 @@ func TestPhoneBackupRead093(t *testing.T) {
 	apps, _ := pbApps(st, "bk/"+sc.snaps["apps"][0].Path, sc)
 	if len(apps) != 2 || apps[0]["name"] != "Alpha" || apps[0]["apkBytes"].(int64) != 3 {
 		t.Fatalf("apps %v", apps)
+	}
+}
+
+// The inline pictures are left out as the file is read, also when the marker falls across two reads.
+func TestPhoneBackupNoData(t *testing.T) {
+	in := `<smses><sms body="say data=&quot;x" /><part data="` + strings.Repeat("A", 300) + `" /><part data="" x="1"/></smses>`
+	want := `<smses><sms body="say data=&quot;x" /><part data="" /><part data="" x="1"/></smses>`
+	for size := 16; size < 80; size++ {
+		got, err := io.ReadAll(&pbNoData{r: bufio.NewReaderSize(strings.NewReader(in), size)})
+		if err != nil || string(got) != want {
+			t.Fatalf("size %d: %v %q", size, err, got)
+		}
 	}
 }
