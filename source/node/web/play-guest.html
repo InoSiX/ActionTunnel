@@ -118,9 +118,9 @@ function drawPads(){const el=$("#pads");if(!el)return;const l=pads(),sent=[...sl
  const rows=sent.map(s=>`<div class="pad"><div class="grow"><div class="small"><b>Controller ${s.slot+1}</b></div><div class="xs muted">${name(s.g)}</div>
    ${s.g.mapping==="standard"?"":`<div class="xs warn">The browser does not know this controller's layout: set it with Configure buttons.</div>`}</div>
    ${l.length>1?`<button class="btn sm" type="button" data-drop="${s.g.index}">Stop</button>`:""}</div>`)
-  .concat(l.filter(g=>!slots.has(g.index)).map(g=>`<div class="pad"><div class="grow"><div class="small muted">Not sent</div><div class="xs muted">${name(g)}</div></div><button class="btn sm" type="button" data-use="${g.index}">Use too</button></div>`));
+  .concat(l.filter(g=>!slots.has(g.index)).map(g=>`<div class="pad"><div class="grow"><div class="small muted">Not sent</div><div class="xs muted">${name(g)}</div></div><button class="btn sm" type="button" data-use="${g.index}">Use this one</button></div>`));
  el.innerHTML=rows.join("")||`<p class="small muted" style="margin:0">Plug in a controller (USB or Bluetooth) and press any button on it. Browsers only show a controller after a button press.</p>`;
- el.querySelectorAll("[data-use]").forEach(b=>b.onclick=()=>{const g=pads().find(x=>x.index===+b.dataset.use);if(g)use(g)});
+ el.querySelectorAll("[data-use]").forEach(b=>b.onclick=()=>{const g=pads().find(x=>x.index===+b.dataset.use);if(!g)return;for(const i of [...slots.keys()]){off.add(i);drop(i)}use(g)}); // one person, one controller
  el.querySelectorAll("[data-drop]").forEach(b=>b.onclick=()=>{off.add(+b.dataset.drop);drop(+b.dataset.drop)});
  PADMAP.hidden=!sent.length}
 // the drawing (and its Configure buttons) outlives the list's redraws; it shows the first one sent
@@ -142,7 +142,7 @@ function ask(why){const d=document.createElement("div");d.className="dlg";
   catch(e){go.disabled=false;const p=d.querySelector("p");p.innerHTML=`<span class="crit">${esc(e.message)}</span>`}};
  go.onclick=join;nm.onkeydown=e=>{if(e.key==="Enter")join()}}
 
-function start(){shell();const j=ST.j;$("#sub").textContent=`On ${j.host}${j.label?" · "+j.label:""} · you are ${j.name}. The PC's own controller is player 1, guests come next.`;connect()}
+function start(){shell();const j=ST.j;$("#sub").textContent=`On ${j.host}${j.label?" · "+j.label:""} · you are ${j.name}. Press a button on your controller to take a place; the host can move you.`;connect()}
 
 // H.264 first, and two channels of sound (browsers decode Opus to mono unless their offer asks)
 const stereo=sdp=>sdp.replace(/a=fmtp:(\d+) (.*useinbandfec=1.*)/g,(m,pt,p)=>/stereo=1/.test(p)?m:`a=fmtp:${pt} ${p};stereo=1;sprop-stereo=1`);
@@ -152,7 +152,8 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;if(old)try{old.c
  const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onScreen;
  // the controller channel: unordered and never resent (lost = replaced by the next state)
  const pad=pc.createDataChannel("pad",{ordered:false,maxRetransmits:0});pad.binaryType="arraybuffer";ST.pad=pad;
- pad.onmessage=e=>{const d=new Uint8Array(e.data);if(d[0]===84&&d.length>=9){const t=new DataView(e.data).getFloat64(1,true);ST.rtt=performance.now()-t;showLat()}
+ pad.onmessage=e=>{const d=new Uint8Array(e.data);if(d[0]===84&&d.length>=9){const t=new DataView(e.data).getFloat64(1,true);ST.rtt=performance.now()-t;showLat();
+   send(new Uint8Array([81,Math.min(9999,ST.rtt)&255,Math.min(9999,ST.rtt)>>8]).buffer)} // the host window shows each ping
   else if(d[0]===82&&d.length>=4)rumble(d[1],d[2],d[3])};
  pad.onopen=()=>{for(const s of slots.values())s.last=""}; // everything goes out again
  try{const tr=pc.addTransceiver("video",{direction:"recvonly"});const caps=RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities("video");

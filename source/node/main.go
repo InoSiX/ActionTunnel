@@ -1113,6 +1113,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/rtc/drop/list", node("remote.desktop", a.hRTCDropList))
 	m.HandleFunc("POST /api/rtc/drop/end", node("remote.desktop", a.hRTCDropEnd))
 	m.HandleFunc("GET /api/play", node("remote.desktop", a.hPlay)) // after 1.0.2: Play Together links on this PC
+	m.HandleFunc("GET /api/play/host", node("remote.desktop", a.hPlayHost))
+	m.HandleFunc("POST /api/play/host", node("remote.desktop", a.hPlayHost))
 	m.HandleFunc("POST /api/play", node("remote.desktop", a.hPlay))
 	m.HandleFunc("DELETE /api/play", node("remote.desktop", a.hPlay))
 	m.HandleFunc("POST /api/rdp/enable", node("devices.config", a.hRDPEnable))

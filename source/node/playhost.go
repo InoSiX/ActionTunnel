@@ -1,0 +1,437 @@
+package main
+
+// ---------- Play Together: the host window ----------
+//
+// Making a link opens a window on the host's side: what is shared (a screen or one window), four
+// slots and the people in the room. The room lasts only while that window is open (it asks for
+// the room's state all the time; a while after it stops, the link ends and sharing stops).
+//
+// Slot 1 is the PC's own controller. Slots 2-4 are virtual Xbox controllers held by one capture
+// helper that shares no picture (the "pad host"), so a person can be moved from one slot to
+// another and the games keep their player numbers. A guest takes the next open slot with their
+// first button press.
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+)
+
+type playRoom struct {
+	URL, token string
+	Window     int64 // the window shared, 0 = the screen l.Monitor
+	ver        int64 // counts changes the host window has to show
+	hostSeen   time.Time
+	hostBusy   int
+	bye        bool // the window said it is closing
+	padHost    *rtcSession
+	plugged    [3]bool // the virtual controllers already there, in slot order
+	padSeq     uint16
+	padErr     string
+	sources    json.RawMessage
+	banned     map[string]bool
+}
+
+type playSeat struct {
+	slot    int  // 2-4, 0 = not placed
+	benched bool // moved out by the host: a button press does not place them again
+	state   [12]byte
+	padAt   time.Time
+	ping    int
+}
+
+const (
+	playHostLost  = 10 * time.Second // the host window stopped asking
+	playHostNever = 90 * time.Second // it never opened
+)
+
+// playHostGone: the room's host window is closed.
+func playHostGone(l *playLink, now time.Time) bool {
+	if l.hostSeen.IsZero() {
+		return l.Created > 0 && now.Sub(time.Unix(l.Created, 0)) > playHostNever
+	}
+	return (l.hostBusy == 0 || l.bye) && now.Sub(l.hostSeen) > playHostLost
+}
+
+// playEndLocked ends a room: its guests leave and the sharing stops.
+func playEndLocked(l *playLink, why string) {
+	delete(playHub.links, l.ID)
+	for _, g := range playPlayersLocked(l.ID) {
+		playDropGuestLocked(g.sid, why)
+	}
+	if p := l.padHost; p != nil {
+		l.padHost = nil
+		go p.close(why)
+	}
+}
+
+// playWatch ends the room when its host window goes, and lets go of the buttons of a controller
+// that stopped sending (a guest's page sends at least every 50 ms).
+func (a *App) playWatch(id string) {
+	for {
+		time.Sleep(200 * time.Millisecond)
+		playHub.Lock()
+		l := playHub.links[id]
+		if l == nil {
+			playHub.Unlock()
+			return
+		}
+		now := time.Now()
+		if playHostGone(l, now) || l.Exp <= now.Unix() {
+			logf("play together: link %s ended (the host window closed, or its time ran out)", id)
+			playEndLocked(l, "the host closed the room")
+			playHub.Unlock()
+			return
+		}
+		for _, g := range playPlayersLocked(id) {
+			if g.state != ([12]byte{}) && now.Sub(g.padAt) > 500*time.Millisecond {
+				playNeutralLocked(l, g)
+				l.ver++
+			}
+		}
+		playHub.Unlock()
+	}
+}
+
+// playNextSlotLocked: the lowest open slot, 0 when all are taken.
+func playNextSlotLocked(link string) int {
+	var used [5]bool
+	for _, g := range playPlayersLocked(link) {
+		used[g.slot] = true
+	}
+	for s := 2; s <= 4; s++ {
+		if !used[s] {
+			return s
+		}
+	}
+	return 0
+}
+
+// playSendLocked passes a slot's controller state to the pad host. The controllers up to that
+// slot are made first, in order, so that Windows numbers them as the slots are.
+func playSendLocked(l *playLink, slot int, state [12]byte) {
+	p := l.padHost
+	if p == nil || slot < 2 || slot > 4 {
+		return
+	}
+	select {
+	case <-p.ready:
+	default:
+		return // still starting: the next packet (at most 50 ms on) carries the state
+	}
+	send := func(i int, st [12]byte) {
+		l.padSeq++
+		b := make([]byte, 20)
+		b[0], b[1] = 'P', byte(i)
+		binary.LittleEndian.PutUint16(b[2:], l.padSeq)
+		copy(b[4:16], st[:])
+		select {
+		case p.pad <- b:
+		default:
+			select {
+			case <-p.pad:
+			default:
+			}
+			select {
+			case p.pad <- b:
+			default:
+			}
+		}
+	}
+	for i := 0; i < slot-2; i++ {
+		if !l.plugged[i] {
+			l.plugged[i] = true
+			send(i, [12]byte{})
+		}
+	}
+	l.plugged[slot-2] = true
+	send(slot-2, state)
+}
+
+func playNeutralLocked(l *playLink, g *playGuest) {
+	g.state = [12]byte{}
+	if g.slot != 0 && l.plugged[g.slot-2] {
+		playSendLocked(l, g.slot, g.state)
+	}
+}
+
+// playPad: one controller packet of a guest (only their first controller counts).
+func playPad(sid string, d []byte) {
+	if d[1] != 0 {
+		return
+	}
+	playHub.Lock()
+	defer playHub.Unlock()
+	g := playHub.guests[sid]
+	if g == nil {
+		return
+	}
+	l := playHub.links[g.link]
+	if l == nil {
+		return
+	}
+	var st [12]byte
+	if d[16]&1 == 0 {
+		copy(st[:], d[4:16])
+	}
+	pressed := binary.LittleEndian.Uint16(st[0:]) != 0 || st[2] > 40 || st[3] > 40
+	changed := st != g.state
+	g.state, g.padAt = st, time.Now()
+	if g.slot == 0 && pressed && !g.benched {
+		if g.slot = playNextSlotLocked(l.ID); g.slot != 0 {
+			changed = true
+		}
+	}
+	if changed {
+		l.ver++
+	}
+	if g.slot != 0 {
+		playSendLocked(l, g.slot, st)
+	}
+}
+
+func playPing(sid string, ms int) {
+	playHub.Lock()
+	defer playHub.Unlock()
+	if g := playHub.guests[sid]; g != nil && g.ping != ms {
+		g.ping = ms
+		if l := playHub.links[g.link]; l != nil {
+			l.ver++
+		}
+	}
+}
+
+// playPadHost starts (once) the helper that holds the room's virtual controllers and lists what
+// can be shared.
+func (a *App) playPadHost(id string) {
+	if !rtcOS || (!a.helper.connected() && a.rtcAgentSession() < 0) {
+		return
+	}
+	playHub.Lock()
+	l := playHub.links[id]
+	if l == nil {
+		playHub.Unlock()
+		return
+	}
+	if p := l.padHost; p != nil {
+		if _, ok := rtcSessions.Load(p.id); ok {
+			playHub.Unlock()
+			return
+		}
+	}
+	s := &rtcSession{id: randHex(8), user: "Play Together", input: make(chan string, 16), ready: make(chan struct{}),
+		started: time.Now(), play: "room", pad: make(chan []byte, 64)}
+	s.onNote = func(msg []byte) { playNote(id, msg) }
+	s.onRumble = func(msg []byte) { playRumble(id, msg) }
+	l.padHost, l.plugged = s, [3]bool{}
+	rtcSessions.Store(s.id, s)
+	playHub.Unlock()
+	s.input <- `{"t":"sources"}`
+	a.rtcStartCapture(s, map[string]any{"play": true, "soundOnly": true, "padsOnly": true}, "Play Together", "room")
+}
+
+func playNote(id string, msg []byte) {
+	var n struct {
+		Sources  json.RawMessage `json:"sources"`
+		PadError string          `json:"padError"`
+	}
+	if json.Unmarshal(msg, &n) != nil {
+		return
+	}
+	playHub.Lock()
+	defer playHub.Unlock()
+	if l := playHub.links[id]; l != nil {
+		if n.Sources != nil {
+			l.sources = n.Sources
+			l.ver++
+		}
+		if n.PadError != "" {
+			l.padErr = n.PadError
+			l.ver++
+		}
+	}
+}
+
+// playRumble: a game's rumble on a slot's controller goes to whoever sits there.
+func playRumble(id string, m []byte) {
+	playHub.Lock()
+	var s *rtcSession
+	for _, g := range playPlayersLocked(id) {
+		if g.slot == int(m[1])+2 {
+			if v, ok := rtcSessions.Load(g.rtc); ok && g.rtc != "" {
+				s = v.(*rtcSession)
+			}
+		}
+	}
+	playHub.Unlock()
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	dc := s.padDC
+	s.mu.Unlock()
+	if dc != nil {
+		dc.Send([]byte{'R', 0, m[2], m[3]})
+	}
+}
+
+// playMoveLocked puts a guest in a slot (2-4) or out of all (0); whoever sat there swaps places.
+func playMoveLocked(l *playLink, g *playGuest, slot int) {
+	if slot == g.slot {
+		g.benched = slot == 0
+		return
+	}
+	var other *playGuest
+	if slot != 0 {
+		for _, x := range playPlayersLocked(l.ID) {
+			if x != g && x.slot == slot {
+				other = x
+			}
+		}
+	}
+	was := g.slot
+	playNeutralLocked(l, g)
+	g.slot, g.benched = slot, slot == 0
+	if other != nil {
+		playNeutralLocked(l, other)
+		other.slot, other.benched = was, was == 0
+		if was != 0 {
+			playSendLocked(l, was, other.state)
+		}
+	}
+	if slot != 0 {
+		playSendLocked(l, slot, g.state)
+	}
+}
+
+// playStateLocked: what the host window shows.
+func playStateLocked(l *playLink) map[string]any {
+	gs := []map[string]any{}
+	for _, g := range playPlayersLocked(l.ID) {
+		_, live := rtcSessions.Load(g.rtc)
+		st := g.state
+		ax := func(i int) int { return int(int16(binary.LittleEndian.Uint16(st[i:]))) }
+		gs = append(gs, map[string]any{"sid": g.sid, "name": strings.TrimSuffix(g.name, " (guest)"), "slot": g.slot,
+			"connected": live && g.rtc != "", "ping": g.ping, "buttons": int(binary.LittleEndian.Uint16(st[0:])),
+			"lt": int(st[2]), "rt": int(st[3]), "axes": []int{ax(4), ax(6), ax(8), ax(10)}})
+	}
+	return map[string]any{"v": l.ver, "id": l.ID, "url": l.URL, "token": l.token, "label": l.Label, "exp": l.Exp,
+		"monitor": l.Monitor, "window": l.Window, "sources": l.sources, "padError": l.padErr, "guests": gs}
+}
+
+// /api/play/host (the link's maker, the master or an administrator):
+// GET ?link=&v= answers when the room differs from version v, or after 8 seconds (this is also
+// how the service knows the host window is open). POST {link, op}: "source" {monitor, window},
+// "sources" (list again), "move" {guest, slot}, "remove" {guest}, "bye" (the window closes).
+func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		Link, Op, Guest string
+		Slot, Monitor   int
+		Window          int64
+	}
+	if r.Method == http.MethodPost {
+		if !readJSON(w, r, &in) {
+			return
+		}
+	} else {
+		in.Link = r.URL.Query().Get("link")
+	}
+	mine := func() *playLink {
+		l := playHub.links[in.Link]
+		if !playLinkLive(l) || !(l.By == c.Name || c.U.Master || c.U.can("users.manage", "*")) {
+			return nil
+		}
+		return l
+	}
+	const ended = "This room has ended."
+	playHub.Lock()
+	l := mine()
+	if l == nil {
+		playHub.Unlock()
+		fail(w, 410, ended)
+		return
+	}
+	if r.Method == http.MethodGet {
+		l.hostSeen, l.bye = time.Now(), false
+		l.hostBusy++
+		playHub.Unlock()
+		a.playPadHost(in.Link)
+		defer func() {
+			playHub.Lock()
+			if l.hostBusy--; !l.bye {
+				l.hostSeen = time.Now()
+			}
+			playHub.Unlock()
+		}()
+		have := r.URL.Query().Get("v")
+		for end := time.Now().Add(8 * time.Second); ; {
+			// at most about 15 answers a second while buttons move
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(65 * time.Millisecond):
+			}
+			playHub.Lock()
+			if mine() == nil {
+				playHub.Unlock()
+				fail(w, 410, ended)
+				return
+			}
+			if have == "" || itoa(int(l.ver)) != have || time.Now().After(end) {
+				st := playStateLocked(l)
+				playHub.Unlock()
+				writeJSON(w, 200, st)
+				return
+			}
+			playHub.Unlock()
+		}
+	}
+	defer playHub.Unlock()
+	switch in.Op {
+	case "bye": // a reload asks again within seconds; a closed window does not
+		l.bye = true
+		l.hostSeen = time.Now().Add(3*time.Second - playHostLost)
+	case "sources":
+		if p := l.padHost; p != nil {
+			select {
+			case p.input <- `{"t":"sources"}`:
+			default:
+			}
+		}
+	case "source":
+		l.Monitor, l.Window = max(in.Monitor, 0), max(in.Window, 0)
+		msg, _ := json.Marshal(map[string]any{"t": "src", "mon": l.Monitor, "win": l.Window})
+		for _, g := range playPlayersLocked(l.ID) {
+			if v, ok := rtcSessions.Load(g.rtc); ok && g.rtc != "" {
+				select {
+				case v.(*rtcSession).input <- string(msg):
+				default:
+				}
+			}
+		}
+		l.ver++
+	case "move", "remove":
+		g := playHub.guests[in.Guest]
+		if g == nil || g.link != l.ID {
+			fail(w, 404, "they are no longer in the room")
+			return
+		}
+		if in.Op == "remove" {
+			if l.banned == nil {
+				l.banned = map[string]bool{}
+			}
+			l.banned[g.sid], l.banned[g.ip+"|"+g.name] = true, true
+			a.auditLog(c, "play together", "removed a guest", true)
+			playDropGuestLocked(g.sid, "the host removed you")
+		} else if in.Slot == 0 || in.Slot >= 2 && in.Slot <= 4 {
+			playMoveLocked(l, g, in.Slot)
+			l.ver++
+		}
+	default:
+		fail(w, 400, "no such call")
+		return
+	}
+	okJSON(w)
+}
