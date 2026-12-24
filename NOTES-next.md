@@ -7,3 +7,8 @@
 
 ## Cluster Masters update together
 - Updating the Primary or the Secondary Cluster Master updates both, one after the other, however the first was updated and even with automatic updates off. This starts with the first update after both run this version.
+
+## Pop-out windows
+- The tabs of the popped-out **Transfers** window (Active, Saved and scheduled, PC backups, Done) can be selected again.
+- **Details** on a transfer opens again, in the pop-out, on Home and in the main window.
+- Buttons in a pop-out that lead to another page (Open Files, Open File Drop) now open it in the main window.

@@ -656,6 +656,8 @@ class WebWindow(Gtk.ApplicationWindow):
             self.fit(msg[8:])
         elif msg.startswith("win:pop:"):
             app.open_pop(msg[8:])
+        elif msg.startswith("win:main:"):
+            app.open_main(msg[9:])
         elif msg.startswith("win:dsm:"):
             d = json.loads(msg[8:])
             app.open_site(d.get("url", ""), d.get("title") or "Web interface", d.get("key") or d.get("url", ""), bool(d.get("insecure")))
@@ -830,6 +832,7 @@ class MainWindow(WebWindow):
         self.web.connect("load-changed", self.on_load)
         self.web.load_html(busy_html("Looking for the Action Tunnel service…"), None)
         self.attempt = 0
+        self.page = ""  # asked for before the app's page was there
         GLib.timeout_add(300, self.open_or_explain)
 
     def on_delete(self, *a):
@@ -847,7 +850,8 @@ class MainWindow(WebWindow):
     def open_or_explain(self):
         st = service_state()
         if service_answers() and pinned_fp():
-            self.web.load_uri(BASE + "/")
+            self.web.load_uri(BASE + "/" + ("#/" + self.page if self.page else ""))
+            self.page = ""
             return False
         if st == "missing":
             self.web.load_html(explain_html("The Action Tunnel service is not installed",
@@ -976,6 +980,16 @@ class App(Gtk.Application):
             self.main = MainWindow(self)
         self.main.show_all()
         self.main.present()
+
+    def open_main(self, page):
+        # a page asked for by a pop-out (only our own routes)
+        if not re.fullmatch(r"[A-Za-z0-9/?=&%._-]+", page):
+            return
+        self.show_main()
+        if (self.main.web.get_uri() or "").startswith(BASE):
+            self.main.web.run_javascript("location.hash='#/%s'" % page, None, None, None)
+        else:
+            self.main.page = page
 
     def open_pop(self, route):
         w = self.pops.get(route)
