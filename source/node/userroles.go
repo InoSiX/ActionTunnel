@@ -139,14 +139,45 @@ func (u *UserRec) readOnlyFolder(node, folder string) bool {
 
 // ---------- whose backup is where ----------
 
+// An empty owner is the default PC backup location: nobody's own, but copying, moving or
+// deleting it (or a folder above it) takes everyone's backups along.
 type backupRoot struct{ owner, loc string }
+
+// pcBackupDirName is the folder PC backups go into. Each folder directly inside one belongs
+// to the account of that name, wherever the location is and whether or not its job still
+// exists, so changing the default location or deleting a job never opens old backups.
+const pcBackupDirName = "Action Tunnel PC Backups"
+
+// backupUserDir is the account's folder inside a PC backup location (the web UI's atUserDir).
+func backupUserDir(name string) string {
+	if s := strings.TrimRight(safeName(name), ". "); s != "" {
+		return strings.ToLower(s)
+	}
+	return "_"
+}
+
+// privateBackup: whose folder the lower-case location s is in, the location it belongs to,
+// and whether s is inside a PC backup location at all.
+func privateBackup(s string) (owner, base string, ok bool) {
+	p := strings.Split(s, "/")
+	for i := 2; i < len(p); i++ { // after "n/<device>" or "s/<storage>"
+		if p[i] == strings.ToLower(pcBackupDirName) {
+			base = strings.Join(p[:i+1], "/")
+			if i+1 < len(p) {
+				owner = p[i+1]
+			}
+			return owner, base, true
+		}
+	}
+	return "", "", false
+}
 
 // backupRootsLocked: the folders that hold somebody's phone or PC backup. Caller holds a.mu.
 // Every file request of a limited account asks, so each record is decoded once (a record is
 // never changed in place; a new version is a new pointer).
 func (a *App) backupRootsLocked() []backupRoot {
 	out := []backupRoot{}
-	for _, kind := range []string{"user", "savedjob"} {
+	for _, kind := range []string{"user", "savedjob", "settings"} {
 		for _, rr := range a.recList(kind) {
 			if v, ok := rootsCache.Load(kind + "/" + rr.ID); ok && v.(cachedRoots).rec == rr {
 				out = append(out, v.(cachedRoots).roots...)
@@ -181,8 +212,20 @@ func recBackupRoots(rr *Record) []backupRoot {
 				add(rr.ID, b.Dst)
 			}
 		}
+	case "settings":
+		if rr.ID == "site" {
+			if st := decode[SiteSettings](rr); st != nil && st.PCBackupDir != "" {
+				add("", st.PCBackupDir)
+			}
+		}
 	case "savedjob":
 		if j := decode[SavedJobRec](rr); j != nil && strings.HasPrefix(j.Name, "Backup: ") {
+			// the owner's folder in a PC backup location, so the folders above it are covered
+			if l, err := parseLoc(j.Dst); err == nil {
+				if o, base, ok := privateBackup(strings.ToLower(l.String())); ok && o == backupUserDir(j.Owner) {
+					add(j.Owner, base+"/"+o)
+				}
+			}
 			for _, s := range j.Src {
 				add(j.Owner, s)
 				if l, err := parseLoc(s); err == nil {
@@ -194,38 +237,16 @@ func recBackupRoots(rr *Record) []backupRoot {
 	return out
 }
 
-// hiddenRootsLocked: the backup folders whose files a listing across devices leaves out.
-func (a *App) hiddenRootsLocked(u *UserRec) []string {
+// hiddenBackupsLocked: which indexed entries (folder/path of a device) a listing across
+// devices leaves out for this account: other people's backups.
+func (a *App) hiddenBackupsLocked(u *UserRec) func(node, p string) bool {
 	if u.Master || u.backupAll() {
-		return nil
+		return func(string, string) bool { return false }
 	}
-	me, mine, out := strings.ToLower(u.Name), map[string]bool{}, []string{}
 	roots := a.backupRootsLocked()
-	for _, b := range roots {
-		if b.owner == me {
-			mine[b.loc] = true
-		}
+	return func(node, p string) bool {
+		return othersBackup(roots, u.Name, "n/"+node+"/"+p, false)
 	}
-	for _, b := range roots {
-		if b.owner != me && !mine[b.loc] {
-			out = append(out, b.loc)
-		}
-	}
-	return out
-}
-
-// underAny: whether the indexed entry p (folder/path) of a device is inside one of roots.
-func underAny(roots []string, node, p string) bool {
-	if len(roots) == 0 {
-		return false
-	}
-	s := strings.ToLower("n/" + node + "/" + p)
-	for _, r := range roots {
-		if locUnder(s, r) {
-			return true
-		}
-	}
-	return false
 }
 
 // ownCopyLocked: a saved website copy follows its website's owner. Caller holds a.mu.
@@ -245,9 +266,22 @@ func (a *App) othersBackupLocked(u *UserRec, l Loc, covers bool) bool {
 	if u.Master || u.backupAll() {
 		return false
 	}
-	me, s, hit := strings.ToLower(u.Name), strings.ToLower(strings.TrimRight(l.String(), "/")), false
-	for _, b := range a.backupRootsLocked() {
-		in := locUnder(s, b.loc)
+	return othersBackup(a.backupRootsLocked(), u.Name, l.String(), covers)
+}
+
+func othersBackup(roots []backupRoot, user, loc string, covers bool) bool {
+	me, s, hit := strings.ToLower(user), strings.ToLower(strings.TrimRight(loc, "/")), false
+	if o, _, ok := privateBackup(s); ok {
+		if o == "" { // the location itself: open to look in, not to take whole
+			if covers {
+				return true
+			}
+		} else {
+			return o != backupUserDir(user)
+		}
+	}
+	for _, b := range roots {
+		in := b.owner != "" && locUnder(s, b.loc)
 		if in && b.owner == me {
 			return false
 		}
@@ -256,6 +290,23 @@ func (a *App) othersBackupLocked(u *UserRec, l Loc, covers bool) bool {
 		}
 	}
 	return hit
+}
+
+// hideOthersBackups drops other people's backup folders from the listing of l.
+func (a *App) hideOthersBackups(c *Ctx, l Loc, ents []Entry) []Entry {
+	if c.U == nil || c.U.Master || c.U.backupAll() {
+		return ents
+	}
+	a.mu.Lock()
+	roots := a.backupRootsLocked()
+	a.mu.Unlock()
+	out := ents[:0:0]
+	for _, e := range ents {
+		if !e.Dir || !othersBackup(roots, c.U.Name, l.Join(e.Name).String(), false) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 var errOthersBackup = errors.New("that is someone else's backup")

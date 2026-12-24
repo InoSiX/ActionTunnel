@@ -289,6 +289,9 @@ type SiteSettings struct {
 	UpdateURL    string              `json:"updateUrl"`   // "" = the Action Tunnel GitHub project
 	UpdateToken  string              `json:"updateToken"` // read-only GitHub token, for a private repository
 	VPNOff       bool                `json:"vpnOff,omitempty"`
+	// PCBackupDir: where new PC backups go by default, a location ending in
+	// pcBackupDirName; each account gets its own folder in it (userroles.go).
+	PCBackupDir string `json:"pcBackupDir,omitempty"`
 	// LaptopMaster (0.8.6): laptops may be the Cluster Master like any other device. Off,
 	// they take the relay and the Cluster Master roles only when no other device is on.
 	LaptopMaster bool `json:"laptopMaster,omitempty"`
