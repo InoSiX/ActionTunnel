@@ -66,3 +66,7 @@
 - A published folder can hold 5 million files and folders (was 1.5 million).
 - When Disk usage has to read the disk, the web and desktop apps say why.
 - Changes are saved once a minute; **Measure again** saves them at once.
+
+## Remote screen keeps your codec choice (Windows app)
+- With **Graphics card decodes video** on, the codec, picture size, sound and other choices made in a screen window are now kept. Before, the next window put the old ones back, which also stopped it from opening in H.265.
+- A codec saved earlier is still used once: choose **H.265 · Smooth** one time and it stays.

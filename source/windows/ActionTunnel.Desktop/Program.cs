@@ -993,19 +993,23 @@ namespace ActionTunnel.Desktop
                 try
                 {
                     var mainCore = TrayContext.Current?.MainCore;
+                    var lsJson = "";
                     if (mainCore != null)
                     {
                         var origin = $"https://localhost:{Program.Port}";
                         var cookies = await mainCore.CookieManager.GetCookiesAsync(origin);
                         foreach (var ck in cookies)
                             web.CoreWebView2.CookieManager.AddOrUpdateCookie(web.CoreWebView2.CookieManager.CreateCookieWithSystemNetCookie(ck.ToSystemNetCookie()));
-                        var lsJson = await mainCore.ExecuteScriptAsync("JSON.stringify(localStorage)");
-                        if (!string.IsNullOrEmpty(lsJson) && lsJson != "null")
-                        {
-                            await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
-                                $"try{{if(!sessionStorage.getItem('at_hw_sync')){{sessionStorage.setItem('at_hw_sync','1');var d=JSON.parse({lsJson});for(var k in d)localStorage.setItem(k,d[k]);}}}}catch(e){{}}");
-                        }
+                        // what earlier pop-outs saved goes in first, so the copy has it
+                        await PopSettings.FlushAsync(mainCore);
+                        if (PopSettings.OnApp(mainCore))
+                            lsJson = await mainCore.ExecuteScriptAsync("JSON.stringify(localStorage)");
                     }
+                    var copy = string.IsNullOrEmpty(lsJson) || lsJson == "null" ? "" : $"var d=JSON.parse({lsJson});for(var k in d)localStorage.setItem(k,d[k]);";
+                    await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+                        $"try{{if(!sessionStorage.getItem('at_hw_sync')){{sessionStorage.setItem('at_hw_sync','1');{copy}{PopSettings.Overlay()}}}}}catch(e){{}}");
+                    // after the copy: from here on, what this window saves goes back to the main one
+                    await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(PopSettings.Report);
                 }
                 catch { }
             }
@@ -1027,6 +1031,8 @@ namespace ActionTunnel.Desktop
                     if (msg == null) return;
                     bool own = IsOwnPage(e.Source);
                     if (!own && !AllowLocalExplainMessage(e.Source, msg)) return;
+                    // a hardware-decoding pop-out saved a setting (see PopSettings)
+                    if (own && msg.StartsWith("win:ls:")) { _ = PopSettings.ChangedAsync(msg.Substring(7), TrayContext.Current?.MainCore); return; }
                     // 0.7.6: files dropped on Files: where they are on this computer (for Move)
                     if (own && msg.StartsWith("win:paths:"))
                     {
@@ -1746,6 +1752,8 @@ namespace ActionTunnel.Desktop
                     showingExplain = false;
             };
             web.CoreWebView2.NavigationCompleted += (s2, e2) => ShowPage();
+            // settings pop-outs saved while this window had no page yet
+            web.CoreWebView2.NavigationCompleted += (s2, e2) => _ = PopSettings.FlushAsync(web.CoreWebView2);
             showingExplain = false;
             web.CoreWebView2.NavigateToString(Busy("Looking for the Action Tunnel service…"));
             // The fingerprint comes from the running service; there is nothing to wait for
