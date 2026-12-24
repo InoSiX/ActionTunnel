@@ -123,6 +123,9 @@ type mirror struct {
 	videoIdx     map[string]int
 	refs         map[string]string
 	pieces       map[string]bool
+	claims    map[string]*videoClaim // videos by length and start: one address downloads each
+	same      map[string]*videoClaim // the local path another address would have had
+	pageFiles []string               // saved pages, as local paths
 	// 0.9.4: browser mode
 	br       *mirrorBrowser
 	brName   string
@@ -866,6 +869,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	close(next)
 	wg.Wait()
 	m.closeBrowser() // every page is captured: its tabs and the window go now, not after joining videos
+	m.linkSameVideos()
 	// 0.9.3: the videos found, on a page of their own, and streams joined into .mp4 files
 	nVideos := 0
 	if !q.isCanceled(j) {
@@ -938,6 +942,106 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		a.mu.Unlock()
 	}
 	finish("done", "")
+}
+
+// videoClaim: a video file being downloaded, or saved, that other addresses may turn out to be.
+type videoClaim struct {
+	done    chan struct{} // closed when the download ended
+	ok      bool          // it was saved (read after done)
+	url, lp string
+}
+
+// videoFingerprint: the length and the start of a video file, or "" when the answer is not one
+// that can be told apart so. The bytes read are put back.
+func (m *mirror) videoFingerprint(it mirrorItem, resp *http.Response) string {
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if it.page || resp.ContentLength < 1<<20 || (videoKind(it.u) != "file" && !strings.HasPrefix(ct, "video/")) || m.isVideoPiece(it.u) {
+		return ""
+	}
+	head := make([]byte, 256<<10)
+	n, err := io.ReadFull(resp.Body, head)
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head[:n]), resp.Body), resp.Body}
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d %x", resp.ContentLength, sha1.Sum(head))
+}
+
+func (m *mirror) claimVideo(key string) (*videoClaim, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c := m.claims[key]; c != nil {
+		return c, false
+	}
+	if m.claims == nil {
+		m.claims = map[string]*videoClaim{}
+	}
+	c := &videoClaim{done: make(chan struct{})}
+	m.claims[key] = c
+	return c, true
+}
+
+func (m *mirror) releaseVideo(key string, c *videoClaim) {
+	m.mu.Lock()
+	if !c.ok {
+		delete(m.claims, key)
+	}
+	m.mu.Unlock()
+	close(c.done)
+}
+
+// sameVideo notes that u is the video already saved.
+func (m *mirror) sameVideo(u *url.URL, c *videoClaim) {
+	alias := m.localPath(u, "")
+	m.mu.Lock()
+	if m.same == nil {
+		m.same = map[string]*videoClaim{}
+	}
+	m.same[alias] = c
+	for page, main := range m.mains {
+		if main == keyOf(u) {
+			m.mains[page] = c.url
+		}
+	}
+	m.mu.Unlock()
+	m.q.set(m.j, func() {
+		m.j.Files--
+		m.j.logf("%s is the same video as %s: downloaded once", path.Base(alias), path.Base(c.lp))
+	})
+}
+
+// linkSameVideos points the saved pages' links to a second address of a video at the one file.
+func (m *mirror) linkSameVideos() {
+	if len(m.same) == 0 {
+		return
+	}
+	for _, lp := range m.pageFiles {
+		r, err := m.dst.Open(m.base+"/"+lp, 0)
+		if err != nil {
+			continue
+		}
+		b, err := io.ReadAll(r)
+		r.Close()
+		if err != nil {
+			continue
+		}
+		out := string(b)
+		for alias, c := range m.same {
+			from, to := rel(lp, alias), rel(lp, c.lp)
+			for _, end := range []string{`"`, `#`} {
+				out = strings.ReplaceAll(out, `"`+html.EscapeString(from)+end, `"`+html.EscapeString(to)+end)
+			}
+		}
+		if out != string(b) {
+			if w, err := m.dst.Create(m.base+"/"+lp, 0); err == nil {
+				io.WriteString(w, out)
+				w.Close()
+			}
+		}
+	}
 }
 
 // pageCheck reads a direct answer's page and says whether it is a check instead (the body
@@ -1026,6 +1130,24 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		m.skip(it.u.String(), why)
 		return
 	}
+	// one video often has several addresses (two signed links and a plain one): it is downloaded once
+	var claim *videoClaim
+	if key := m.videoFingerprint(it, resp); key != "" {
+		c, mine := m.claimVideo(key)
+		if !mine {
+			resp.Body.Close()
+			m.endItem(xi, 0)
+			<-c.done
+			if !c.ok { // the other download failed: this address gets its own try
+				m.one(it, add)
+				return
+			}
+			m.sameVideo(it.u, c)
+			return
+		}
+		claim = c
+		defer m.releaseVideo(key, c)
+	}
 	if resp.ContentLength > 0 {
 		m.mu.Lock()
 		xi.total = resp.ContentLength
@@ -1102,6 +1224,11 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		}
 		if m.save(self, bytes.NewReader(body)) {
 			m.videoSaved(it.u, lp, ct)
+			if isHTML {
+				m.mu.Lock()
+				m.pageFiles = append(m.pageFiles, lp)
+				m.mu.Unlock()
+			}
 		}
 		return
 	}
@@ -1119,6 +1246,9 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 	}
 	if m.saveResume(self, in, resume) {
 		m.videoSaved(it.u, lp, ct)
+		if claim != nil {
+			claim.url, claim.lp, claim.ok = keyOf(it.u), lp, true
+		}
 	}
 }
 

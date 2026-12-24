@@ -376,7 +376,11 @@ ACT.wcDel=async a=>{const c=(S.webcopies||[]).find(x=>x.id===a);if(!c)return;
   fields:[{key:"files",label:`Also delete its files in ${locLabel(c.copy.loc)} (${c.copy.files} files, ${bytes(c.copy.bytes)}). This cannot be undone.`,type:"check",value:true}]});
  if(!r)return;
  if(r.files){try{await api("/api/fs/op","POST",{op:"delete",loc:c.copy.loc})}catch(e){if(!/not found|no such|cannot find/i.test(e.message)){toast("The files could not be deleted: "+e.message,8000);return}}}
- await api("/api/webcopies?id="+encodeURIComponent(a),"DELETE");toast(r.files?"Deleted, with its files":"Removed from the list; the files stay");route()};
+ await api("/api/webcopies?id="+encodeURIComponent(a),"DELETE");toast(r.files?"Deleted, with its files":"Removed from the list; the files stay");
+ // only that card goes: drawing the page again would reload every other copy's picture
+ S.webcopies=(S.webcopies||[]).filter(x=>x.id!==a);const card=document.querySelector(`.wc[data-wc="${CSS.escape(a)}"]`);
+ if(!card||!S.webcopies.length){route();return}
+ const host=document.getElementById("wcview");if(host&&host.dataset.id===a)ACT.wcClose();card.remove()};
 
 ACT.chatJP=(v,t)=>{CH.showJP=t&&t.type==="checkbox"?t.checked:!CH.showJP;try{localStorage.setItem("at_chatjp",CH.showJP?"1":"0")}catch(e){}const b=$("#chjp");if(b!==NOWHERE)b.checked=CH.showJP;chatDraw()};
 IC.clip='<path d="M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/>';
