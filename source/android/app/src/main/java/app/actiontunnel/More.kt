@@ -170,12 +170,13 @@ fun TasksScreen() {
     var showOS by remember { mutableStateOf(emptySet<String>()) }
     var osName by remember { mutableStateOf("Windows") }
     var paused by remember { mutableStateOf(false) }
+    var hasGPU by remember { mutableStateOf(false) }
     LaunchedEffect(AppState.node, tab) { paused = false }
     Every(if (tab == "processes") 3000 else 20000, AppState.node to tab) {
         if (paused && tab == "processes") return@Every
         try {
             val fresh = when (tab) {
-                "processes" -> AppState.nodeApi("GET", "/api/processes").a("procs").objs()
+                "processes" -> AppState.nodeApi("GET", "/api/processes?gpu=1").let { hasGPU = it.b("hasGPU"); it.a("procs").objs() }
                 "services" -> AppState.nodeApi("GET", "/api/services").a("services").objs()
                 else -> AppState.nodeApi("GET", "/api/startup?all=1").let { osName = it.s("os").ifEmpty { "Windows" }; it.a("items").objs() }
             }
@@ -214,7 +215,8 @@ fun TasksScreen() {
                             Text(p.s("name"), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${p.s("user")} · PID ${p.i("pid")}${if (p.b("protected")) " · protected" else ""}", color = muted(), fontSize = 12.sp)
                         }
-                        Column(horizontalAlignment = Alignment.End) { Text("%.1f%%".format(p.d("cpu")), fontWeight = FontWeight.SemiBold, color = if (p.d("cpu") > 50) warnC() else androidx.compose.ui.graphics.Color.Unspecified); Text(bytes(p.d("mem")), color = muted(), fontSize = 12.sp) }
+                        Column(horizontalAlignment = Alignment.End) { Text("%.1f%%".format(p.d("cpu")), fontWeight = FontWeight.SemiBold, color = if (p.d("cpu") > 50) warnC() else androidx.compose.ui.graphics.Color.Unspecified); Text(bytes(p.d("mem")), color = muted(), fontSize = 12.sp)
+                            if (hasGPU) Text("GPU %.1f%%".format(p.d("gpu")), color = if (p.d("gpu") > 50) warnC() else muted(), fontSize = 12.sp) }
                     }
                 }
                 "services" -> Card(Modifier.clickable { if (AppState.can("services.control")) target = "svc" to p }, padding = 12, row = i) {
