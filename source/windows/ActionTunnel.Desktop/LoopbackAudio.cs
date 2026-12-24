@@ -24,6 +24,19 @@ namespace ActionTunnel.Desktop
         volatile bool stopping;
         public string Error { get; private set; } = "";
         public int Bitrate = 128000;
+        /// <summary>A process whose sound, with its children's (the app's WebView2 pages), is left out; 0 for none.</summary>
+        public int LeaveOutApp;
+
+        /// <summary>The Action Tunnel app of this session: this process, or for the service's capture process the tray app.</summary>
+        public static int AppProcess(bool agent)
+        {
+            var me = Process.GetCurrentProcess();
+            if (agent)
+                foreach (var p in Process.GetProcessesByName(me.ProcessName))
+                    try { if (p.Id != me.Id && p.SessionId == me.SessionId) return p.Id; }
+                    catch { }
+            return me.Id;
+        }
 
         public LoopbackAudio(Action<byte[]> onFrame)
         {
@@ -76,7 +89,11 @@ namespace ActionTunnel.Desktop
                 Capture cap = null;
                 try
                 {
-                    cap = new Capture();
+                    // left out: everything the PC plays except that process tree (Windows 10 2004 or newer);
+                    // where Windows cannot, the whole speaker sound as before
+                    cap = null;
+                    if (LeaveOutApp != 0) try { cap = new Capture(LeaveOutApp); } catch { }
+                    if (cap == null) cap = new Capture();
                     Error = "";
                     while (!stopping)
                     {
@@ -132,8 +149,52 @@ namespace ActionTunnel.Desktop
             readonly bool isFloat; readonly int bits;
             double pos; // resampling position (in input frames)
             float lastL, lastR;
+            readonly AutoResetEvent ready;
             float[] outBuf = new float[Rate * 2];
             readonly Stopwatch since = Stopwatch.StartNew();
+
+            /// <summary>Everything played except by this process and its children (process loopback).</summary>
+            public Capture(int leaveOut)
+            {
+                ac = ActivateWithout(leaveOut);
+                ch = 2; rate = Rate; bits = 32; isFloat = true;
+                var fmt = Marshal.AllocCoTaskMem(18);
+                try
+                {
+                    Marshal.WriteInt16(fmt, 0, 3); Marshal.WriteInt16(fmt, 2, 2);
+                    Marshal.WriteInt32(fmt, 4, Rate); Marshal.WriteInt32(fmt, 8, Rate * 8);
+                    Marshal.WriteInt16(fmt, 12, 8); Marshal.WriteInt16(fmt, 14, 32); Marshal.WriteInt16(fmt, 16, 0);
+                    // LOOPBACK | EVENTCALLBACK | AUTOCONVERTPCM (the event is set but the packets are polled)
+                    Check(ac.Initialize(0, unchecked((int)0x80060000), 2_000_000, 0, fmt, IntPtr.Zero));
+                }
+                finally { Marshal.FreeCoTaskMem(fmt); }
+                ready = new AutoResetEvent(false);
+                Check(ac.SetEventHandle(ready.SafeWaitHandle.DangerousGetHandle()));
+                var ciid = typeof(IAudioCaptureClient).GUID;
+                Check(ac.GetService(ref ciid, out var c2));
+                cc = (IAudioCaptureClient)c2;
+                Check(ac.Start());
+            }
+
+            static IAudioClient ActivateWithout(int pid)
+            {
+                // AUDIOCLIENT_ACTIVATION_PARAMS: process loopback, pid, leave that process tree out
+                var prm = Marshal.AllocCoTaskMem(12);
+                var pv = Marshal.AllocCoTaskMem(Marshal.SizeOf<PropVariant>());
+                try
+                {
+                    Marshal.WriteInt32(prm, 0, 1); Marshal.WriteInt32(prm, 4, pid); Marshal.WriteInt32(prm, 8, 1);
+                    Marshal.StructureToPtr(new PropVariant { vt = 65 /* VT_BLOB */, p = (IntPtr)12, p2 = prm }, pv, false);
+                    var iid = typeof(IAudioClient).GUID;
+                    var done = new Activated();
+                    ActivateAudioInterfaceAsync("VAD\\Process_Loopback", ref iid, pv, done, out var op);
+                    if (!done.Set.Wait(3000)) throw new Exception("the sound capture did not start");
+                    Check(op.GetActivateResult(out var hr, out var o));
+                    Check(hr);
+                    return (IAudioClient)o;
+                }
+                finally { Marshal.FreeCoTaskMem(prm); Marshal.FreeCoTaskMem(pv); }
+            }
 
             public Capture(string device = null)
             {
@@ -176,7 +237,7 @@ namespace ActionTunnel.Desktop
 
             public bool DefaultChanged()
             {
-                if (since.ElapsedMilliseconds < 2000) return false;
+                if (en == null || since.ElapsedMilliseconds < 2000) return false; // process loopback has no device
                 since.Restart();
                 try
                 {
@@ -261,11 +322,34 @@ namespace ActionTunnel.Desktop
             public void Dispose()
             {
                 try { ac?.Stop(); } catch { }
+                ready?.Dispose();
                 foreach (var x in new object[] { cc, ac, dev, en }) if (x != null) try { Marshal.ReleaseComObject(x); } catch { }
             }
         }
 
         // ---------- Core Audio (WASAPI) ----------
+
+        [DllImport("Mmdevapi.dll", ExactSpelling = true, PreserveSig = false)]
+        static extern void ActivateAudioInterfaceAsync([MarshalAs(UnmanagedType.LPWStr)] string path, ref Guid iid,
+            IntPtr activationParams, IActivateDone handler, out IActivateOperation operation);
+
+        [ComImport, Guid("72A22D78-CDE4-431D-B8CC-843A71199B6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IActivateOperation
+        {
+            [PreserveSig] int GetActivateResult(out int result, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+        }
+
+        [ComImport, Guid("41D949AB-9862-444A-80F6-C261334DA5EB"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IActivateDone { void ActivateCompleted(IActivateOperation operation); }
+
+        [ComImport, Guid("94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IAgileObject { }
+
+        sealed class Activated : IActivateDone, IAgileObject
+        {
+            public readonly ManualResetEventSlim Set = new ManualResetEventSlim();
+            public void ActivateCompleted(IActivateOperation operation) => Set.Set();
+        }
 
         [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
         internal class MMDeviceEnumeratorCo { }

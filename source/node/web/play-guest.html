@@ -11,30 +11,42 @@
 :root{color-scheme:dark light;--bg:#0f1115;--card:#171a21;--raised:#1f232c;--line:#2a2f3a;--text:#e6e8ee;--muted:#9aa3b2;--accent:#5b8cff;--crit:#f05252;--good:#4ade80;--warn:#f59e0b}
 @media (prefers-color-scheme:light){:root{--bg:#f4f6fa;--card:#fff;--raised:#eef1f6;--line:#dde2ea;--text:#1b1f27;--muted:#5f6b7c}}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-main{max-width:1500px;margin:0 auto;padding:12px}
+main{margin:0 auto;padding:12px}
 h1{font-size:19px;margin:2px 0}.muted{color:var(--muted)}.small{font-size:13px}.xs{font-size:12px}.crit{color:var(--crit)}.good{color:var(--good)}.warn{color:var(--warn)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);border-radius:9px;height:38px;padding:0 14px;font:inherit;cursor:pointer;line-height:1;white-space:nowrap}
 .btn.pri{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}.btn.sm{height:32px;padding:0 10px;font-size:13px}.btn[disabled]{opacity:.5;cursor:default}
 input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:9px;height:38px;padding:0 11px;width:100%}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.grow{flex:1;min-width:0}
-.g{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:12px;align-items:start}
+.g{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:12px}
+.vw{position:relative;flex:0 0 auto;width:var(--w,min(1164px,calc(100vw - 336px)));max-width:100%}
 .stage{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}
-.stage video,.stage canvas{width:100%;height:100%;object-fit:contain;background:#000}
-.stage:fullscreen{border-radius:0}.stage.idle{cursor:none}
+.stage canvas{width:100%;height:100%;object-fit:contain;background:#000}
+/* the video element only feeds the canvas where the browser cannot hand out frames: no player is ever shown */
+.stage video{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+.stage:fullscreen{border-radius:0;width:100%;height:100%;aspect-ratio:auto!important}.stage.idle{cursor:none}
 .cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;background:rgba(0,0,0,.72);color:#fff;gap:10px}
-.hud{position:absolute;left:8px;top:8px;font-size:12px;background:rgba(0,0,0,.55);color:#fff;border-radius:7px;padding:3px 8px;font-variant-numeric:tabular-nums;pointer-events:none}
-.side{display:flex;flex-direction:column;gap:10px}
+.hud{position:absolute;z-index:4;font-size:12px;line-height:1.5;background:rgba(0,0,0,.6);color:#fff;border-radius:8px;padding:5px 9px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:move;touch-action:none;user-select:none;-webkit-user-select:none}
+.rs{position:absolute;z-index:3;touch-action:none}
+.rs[data-d=n],.rs[data-d=s]{left:14px;right:14px;height:10px;cursor:ns-resize}.rs[data-d=e],.rs[data-d=w]{top:14px;bottom:14px;width:10px;cursor:ew-resize}
+.rs[data-d=n]{top:-5px}.rs[data-d=s]{bottom:-5px}.rs[data-d=w]{left:-5px}.rs[data-d=e]{right:-5px}
+.rs[data-d=nw],.rs[data-d=ne],.rs[data-d=sw],.rs[data-d=se]{width:18px;height:18px;cursor:nwse-resize}.rs[data-d=ne],.rs[data-d=sw]{cursor:nesw-resize}
+.rs[data-d^=n][data-d$=w]{left:-5px;top:-5px}.rs[data-d=ne]{right:-5px;top:-5px}.rs[data-d=sw]{left:-5px;bottom:-5px}.rs[data-d=se]{right:-5px;bottom:-5px}
+.rs[data-d=se]::after{content:"";position:absolute;right:7px;bottom:7px;width:9px;height:9px;border-right:2px solid #fff;border-bottom:2px solid #fff;opacity:.6}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin-top:6px}.kv span:nth-child(odd){color:var(--muted)}
+.voice{padding:0;overflow:hidden}.voice .hd{padding:10px 14px 0}.voice iframe{width:100%;height:260px;border:0;display:block;background:transparent;color-scheme:dark light}.voice iframe.tall{height:min(560px,80vh)}
+.chk{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
+.side{display:flex;flex-direction:column;gap:10px;flex:0 0 300px;max-width:100%}
 .pad{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:7px 8px}
 .fsw{display:none;position:absolute;left:50%;top:0;transform:translateX(-50%);z-index:5;flex-direction:column;align-items:center}
 .stage:fullscreen>.fsw{display:flex}.stage:fullscreen .hud{top:8px}
-.fstab{width:56px;height:18px;padding:0;border:0;border-radius:0 0 10px 10px;background:rgba(0,0,0,.6);color:#fff;opacity:.45;cursor:pointer;display:grid;place-items:center}
-.fstab:hover,.fstab:focus-visible,.fsw.open>.fstab{opacity:.95}.fsw.open>.fstab svg{transform:rotate(180deg)}.stage.idle .fsw:not(.open){opacity:0}
+.fstab{width:104px;height:32px;padding:0;border:1px solid rgba(255,255,255,.25);border-top:0;border-radius:0 0 14px 14px;background:rgba(0,0,0,.75);color:#fff;opacity:.75;cursor:pointer;display:grid;place-items:center}
+.fstab:hover,.fstab:focus-visible,.fsw.open>.fstab{opacity:1}.fsw.open>.fstab svg{transform:rotate(180deg)}.stage.idle .fsw:not(.open){opacity:0}
 .fsd{display:flex;flex-direction:column;gap:10px;width:min(280px,90vw);padding:12px;background:var(--card);color:var(--text);border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
 .dlg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:1000;padding:16px}
 .dlg>div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;max-width:460px;width:100%;display:flex;flex-direction:column;gap:12px}
 .lat{font-variant-numeric:tabular-nums}
-@media (max-width:900px){.g{grid-template-columns:1fr}}
+@media (max-width:900px){.vw{width:var(--w,100%)}.side{flex:1 1 100%}}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}@keyframes sp{to{transform:rotate(360deg)}}
 </style>
 </head>
@@ -50,7 +62,6 @@ const NODE=new URLSearchParams(location.search).get("n")||"",TOKEN=decodeURIComp
 if(TOKEN){sessionStorage.setItem("at_play_tok",TOKEN);try{history.replaceState(null,"",location.pathname+location.search)}catch(_){}}
 const API=(op,body)=>fetch("/api/guest/play/"+op+"?n="+encodeURIComponent(NODE),{method:"POST",headers:{"Content-Type":"application/json","X-AT":"1"},body:JSON.stringify(body||{}),credentials:"omit"})
  .then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(j.error||("Error "+r.status)),{status:r.status});return j});
-const VID=()=>document.getElementById("vid")||{videoWidth:0,style:{},play:()=>Promise.resolve()};
 const ST={sid:sessionStorage.getItem("at_play_sid")||"",name:localStorage.getItem("at_play_name")||"",pc:null,pad:null,up:false};
 
 // ---------- controllers: the browser's standard layout → XInput's ----------
@@ -94,12 +105,18 @@ function rumble(slot,large,small){for(const s of slots.values())if(s.slot===slot
 // ---------- the page ----------
 function shell(){$("#app").innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:10px"><div><h1>Play Together</h1><div class="small muted" id="sub">Joining…</div></div>
  <div class="row"><button class="btn sm" id="bfs" type="button">Full screen</button><button class="btn sm" id="bmute" type="button">Sound on</button><button class="btn sm" id="bleave" type="button">Leave</button></div></div>
- <div class="g"><div><div class="stage" id="stage"><video id="vid" playsinline autoplay muted></video><canvas id="cv" style="display:none"></canvas><audio id="aud" autoplay></audio>
- <div class="hud" id="hud" hidden></div><div class="cover" id="cover"><span class="spin"></span><span>Connecting…</span></div>
- <div class="fsw" id="fsw"><div class="fsd" id="fsd" hidden role="dialog" aria-label="Full screen controls"><button class="btn pri" id="fsexit" type="button">Exit full screen</button><button class="btn" id="fsmute" type="button">Sound on</button><button class="btn" id="fsleave" type="button">Leave</button></div>
- <button class="fstab" id="fstab" type="button" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="16" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button></div></div></div>
+ <div class="g"><div class="vw" id="vw"><div class="stage" id="stage"><canvas id="cv"></canvas><audio id="aud" autoplay></audio>
+ <div class="hud" id="hud" title="Drag to move" hidden></div><div class="cover" id="cover"><span class="spin"></span><span>Connecting…</span></div>
+ <div class="fsw" id="fsw"><div class="fsd" id="fsd" hidden role="dialog" aria-label="Full screen controls"><button class="btn pri" id="fsexit" type="button">Exit full screen</button><button class="btn" id="fsmute" type="button">Sound on</button>
+ <label class="chk"><input type="checkbox" id="fshud"><span>Show quality metrics</span></label>
+ <label class="chk" data-voice hidden><input type="checkbox" id="fsmic"><span>Mute my microphone</span></label><label class="chk" data-voice hidden><input type="checkbox" id="fsopen"><span>Open microphone</span></label>
+ <button class="btn" id="fsleave" type="button">Leave</button></div>
+ <button class="fstab" id="fstab" type="button" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="28" height="16" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button></div></div>
+ ${["n","s","e","w","nw","ne","sw","se"].map(d=>`<div class="rs" data-d="${d}" title="Drag to resize, double-click to reset"></div>`).join("")}</div>
  <div class="side"><section class="card"><b>Your controllers</b><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="bg"><span>Keep sending when not focused</span></label><div class="xs warn" id="bgw" style="margin-top:4px" hidden></div></section>
+ <section class="card voice" id="voice"></section>
+ <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section>
  <section class="card small"><b>Delay</b><div class="lat" id="lat" style="margin-top:4px">—</div>
  <p class="xs muted" style="margin:8px 0 0">Your controller goes on its own channel that never resends or reorders packets, so a lost packet costs nothing: the next one (sent at once and at least every 50 ms) replaces it. It is encrypted, as everything in WebRTC is: that adds microseconds, not milliseconds. Your keyboard and mouse stay with you; only controllers reach the PC.</p></section></div></div>`;
  $("#bfs").onclick=()=>{const s=$("#stage");if(document.fullscreenElement)exitFs();else if(s.requestFullscreen)s.requestFullscreen().catch(()=>{})};
@@ -109,9 +126,10 @@ function shell(){$("#app").innerHTML=`<div class="row" style="justify-content:sp
  $("#fstab").onclick=()=>drawer($("#fsd").hidden);$("#fsexit").onclick=()=>{drawer(false);exitFs()};$("#fsleave").onclick=()=>{exitFs();leave()};
  document.addEventListener("fullscreenchange",()=>{if(!document.fullscreenElement)drawer(false)});
  $("#stage").addEventListener("pointerdown",e=>{if(!$("#fsw").contains(e.target))drawer(false)});
+ wireResize();wireHud();wireVoiceControls();
  $("#padmap").appendChild(PADMAP);
  const bg=$("#bg");bg.checked=BG;bg.onchange=()=>{BG=bg.checked;try{localStorage.setItem("at_padbg",BG?"1":"0")}catch(_){}focusNote()};focusNote();
- let idle;const st=$("#stage");st.addEventListener("pointermove",()=>{st.classList.remove("idle");clearTimeout(idle);idle=setTimeout(()=>st.classList.add("idle"),2500)});
+ let idle;const st=$("#stage");st.addEventListener("pointermove",()=>{placeHud();st.classList.remove("idle");clearTimeout(idle);idle=setTimeout(()=>st.classList.add("idle"),2500)});
  drawPads()}
 function drawPads(){const el=$("#pads");if(!el)return;const l=pads(),sent=[...slots.values()].sort((a,b)=>a.slot-b.slot);
  const name=g=>esc((g.id||"Controller").replace(/\s*\(.*\)\s*$/,"").slice(0,40));
@@ -142,12 +160,78 @@ function ask(why){const d=document.createElement("div");d.className="dlg";
   catch(e){go.disabled=false;const p=d.querySelector("p");p.innerHTML=`<span class="crit">${esc(e.message)}</span>`}};
  go.onclick=join;nm.onkeydown=e=>{if(e.key==="Enter")join()}}
 
-function start(){shell();const j=ST.j;$("#sub").textContent=`On ${j.host}${j.label?" · "+j.label:""} · you are ${j.name}. The PC's own controller is player 1, guests come next.`;connect()}
+function start(){shell();const j=ST.j;$("#sub").textContent=`On ${j.host}${j.label?" · "+j.label:""} · you are ${j.name}. The PC's own controller is player 1, guests come next.`;connect();voiceDraw();if(!VC.left)voiceJoin()}
+
+// ---------- the picture: drawn on a canvas, so no browser puts a video player on it ----------
+let view=null; // stops the picture that is being drawn
+function paint(src,w,h){const c=$("#cv");if(!c||!w||!h)return;
+ if(c.width!==w||c.height!==h){c.width=w;c.height=h;ST.res=w+" × "+h;ST.ar=w/h;$("#stage").style.aspectRatio=w+" / "+h}
+ (c.ctx||(c.ctx=c.getContext("2d",{alpha:false,desynchronized:true}))).drawImage(src,0,0,w,h);if(!ST.drawn){ST.drawn=true;cover("")}}
+function stopView(){if(view)view();view=null;ST.drawn=false}
+function showTrack(track){stopView();let stop=false;
+ // Chrome and Edge hand out each decoded frame at once: drawn the moment it arrives, only the newest kept
+ if(window.MediaStreamTrackProcessor){const rd=new MediaStreamTrackProcessor({track,maxBufferSize:1}).readable.getReader();
+  view=()=>{stop=true;rd.cancel().catch(()=>{})};
+  (async()=>{for(;;){const r=await rd.read().catch(()=>({done:true}));if(r.done)break;const f=r.value;if(!stop)paint(f,f.displayWidth,f.displayHeight);f.close()}})();return}
+ const v=document.createElement("video");v.muted=true;v.playsInline=true;v.disablePictureInPicture=true;v.setAttribute("aria-hidden","true");v.tabIndex=-1;v.srcObject=new MediaStream([track]);$("#stage").prepend(v);
+ const each=v.requestVideoFrameCallback?f=>v.requestVideoFrameCallback(f):f=>requestAnimationFrame(f);
+ const draw=()=>{if(stop)return;paint(v,v.videoWidth,v.videoHeight);each(draw)};
+ v.onpause=()=>{if(!stop)v.play().catch(()=>{})};v.play().catch(()=>{});each(draw);
+ view=()=>{stop=true;v.srcObject=null;v.remove()}}
+// no video element is playing to keep the screen on, and a controller is not "activity" to the system
+let lock=null;
+async function stayAwake(){try{if(navigator.wakeLock&&!document.hidden&&ST.up&&(!lock||lock.released))lock=await navigator.wakeLock.request("screen")}catch(_){}}
+document.addEventListener("visibilitychange",stayAwake);
+
+// ---------- the video's size: drag a side or a corner; the shape of the picture is kept ----------
+const fitW=w=>Math.round(Math.max(320,Math.min(document.documentElement.clientWidth-24,w)));
+function wireResize(){const vw=$("#vw"),st=$("#stage"),set=w=>{vw.style.setProperty("--w",fitW(w)+"px");placeHud()};
+ const saved=+localStorage.getItem("at_play_w");if(saved)set(saved);
+ vw.querySelectorAll(".rs").forEach(h=>{h.ondblclick=()=>{vw.style.removeProperty("--w");localStorage.removeItem("at_play_w");placeHud()};
+  h.onpointerdown=e=>{if(e.button>0)return;e.preventDefault();h.setPointerCapture(e.pointerId);const d=h.dataset.d,x=e.clientX,y=e.clientY,r=st.getBoundingClientRect(),ar=ST.ar||16/9;
+   h.onpointermove=m=>{const dx=m.clientX-x,dy=m.clientY-y,by=[];
+    // the video sits in the middle of the page, so a side follows the pointer when the width changes twice as much
+    if(d.includes("e"))by.push(2*dx);if(d.includes("w"))by.push(-2*dx);if(d.includes("s"))by.push(dy*ar);if(d.includes("n"))by.push(-dy*ar);
+    set(r.width+by.reduce((a,b)=>Math.abs(b)>Math.abs(a)?b:a,0))};
+   h.onpointerup=h.onpointercancel=()=>{h.onpointermove=null;localStorage.setItem("at_play_w",Math.round(st.getBoundingClientRect().width))}}})}
+
+// ---------- quality metrics over the picture in full screen: off by default, moved by dragging ----------
+let HUD=localStorage.getItem("at_play_hud")==="1",HP=[1,0]; // where: share of the free room, top right
+try{const p=JSON.parse(localStorage.getItem("at_play_hudpos"));if(p&&p.length===2)HP=p}catch(_){}
+function placeHud(){const h=$("#hud"),s=$("#stage");if(!h)return;h.hidden=!(HUD&&document.fullscreenElement===s&&ST.q);if(h.hidden)return;
+ h.style.left=8+HP[0]*Math.max(0,s.clientWidth-h.offsetWidth-16)+"px";h.style.top=8+HP[1]*Math.max(0,s.clientHeight-h.offsetHeight-16)+"px"}
+function wireHud(){const h=$("#hud"),s=$("#stage"),c=$("#fshud"),clamp=v=>Math.max(0,Math.min(1,v));c.checked=HUD;
+ c.onchange=()=>{HUD=c.checked;localStorage.setItem("at_play_hud",HUD?"1":"0");placeHud()};
+ h.onpointerdown=e=>{e.preventDefault();h.setPointerCapture(e.pointerId);const dx=e.clientX-h.offsetLeft,dy=e.clientY-h.offsetTop;
+  h.onpointermove=m=>{HP=[clamp((m.clientX-dx-8)/Math.max(1,s.clientWidth-h.offsetWidth-16)),clamp((m.clientY-dy-8)/Math.max(1,s.clientHeight-h.offsetHeight-16))];placeHud()};
+  h.onpointerup=h.onpointercancel=()=>{h.onpointermove=null;localStorage.setItem("at_play_hudpos",JSON.stringify(HP))}}}
+addEventListener("resize",placeHud);document.addEventListener("fullscreenchange",()=>setTimeout(placeHud,50));
+
+// ---------- voice: the game's channel, through the voice guest page in a frame (as Watch Together) ----------
+// Its sound plays in that frame, apart from the PC's sound, and the PC leaves its own voice out of what it shares.
+const VC={on:false,left:false};
+const toVoice=m=>{const f=$("#vframe");if(f&&f.contentWindow)f.contentWindow.postMessage(m,location.origin)};
+function voiceDraw(err){const el=$("#voice");if(!el)return;VC.on=false;document.querySelectorAll("[data-voice]").forEach(x=>x.hidden=true);
+ el.innerHTML=`<div style="padding:12px 14px;display:flex;flex-direction:column;gap:8px"><b>Voice</b><button class="btn sm pri" type="button" id="vj">Connect to voice</button><span class="xs muted">Talk with the people in this game. Your browser asks to use the microphone.</span>${err?`<span class="xs crit">${esc(err)}</span>`:""}</div>`;
+ $("#vj").onclick=()=>{VC.left=false;voiceJoin()}}
+async function voiceJoin(){const el=$("#voice");if(!el||VC.on)return;VC.on=true;
+ try{const t=await API("voice",{sid:ST.sid});
+  el.innerHTML=`<div class="hd row"><b class="grow">Voice</b><button class="btn sm" id="vset" type="button">Settings</button><button class="btn sm" id="vl" type="button">Leave voice</button></div><iframe id="vframe" allow="microphone; autoplay" title="Voice" src="/guest#${encodeURIComponent(t.ticket).replace(/%3A/gi,":")}&n=${encodeURIComponent(t.name)}&wt=1&own=1"></iframe>`;
+  document.querySelectorAll("[data-voice]").forEach(x=>x.hidden=false);
+  $("#vl").onclick=()=>{VC.left=true;voiceDraw()};$("#vset").onclick=()=>toVoice({t:"at-wt-open-settings"})}
+ catch(e){voiceDraw(e.message)}}
+function wireVoiceControls(){$("#fsmic").onchange=e=>toVoice({t:"at-voice-mute",on:e.target.checked});$("#fsopen").onchange=e=>toVoice({t:"at-voice-open",on:e.target.checked})}
+addEventListener("message",e=>{if(e.origin!==location.origin)return;const m=e.data||{};
+ if(m.t==="at-voice-state"){const a=$("#fsmic"),b=$("#fsopen");if(a){a.checked=!!m.muted;b.checked=!!m.open}}
+ else if(m.t==="at-voice-dlg"){const f=$("#vframe");if(f)f.classList.toggle("tall",!!m.open)}});
+// the talk key works while this page (not only the voice box) has the focus, full screen too
+const talkKey=down=>e=>{if(!e.repeat&&!/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName))toVoice({t:"at-voice-key",code:e.code,down})};
+addEventListener("keydown",talkKey(true));addEventListener("keyup",talkKey(false));
 
 // H.264 first, and two channels of sound (browsers decode Opus to mono unless their offer asks)
 const stereo=sdp=>sdp.replace(/a=fmtp:(\d+) (.*useinbandfec=1.*)/g,(m,pt,p)=>/stereo=1/.test(p)?m:`a=fmtp:${pt} ${p};stereo=1;sprop-stereo=1`);
-async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;if(old)try{old.close()}catch(_){}
- cover(`<span class="spin"></span><span>Connecting to ${esc(ST.j.host)}…</span>`);
+async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;ST.last=null;if(old)try{old.close()}catch(_){}
+ stopView();cover(`<span class="spin"></span><span>Connecting to ${esc(ST.j.host)}…</span>`);
  const pc=new RTCPeerConnection({iceServers:ST.j.ice||[]});ST.pc=pc;
  const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onScreen;
  // the controller channel: unordered and never resent (lost = replaced by the next state)
@@ -161,16 +245,15 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;if(old)try{old.c
  pc.ontrack=e=>{// as little waiting as the browser allows before showing a picture (a game, not a film)
   try{e.receiver.jitterBufferTarget=0}catch(_){}try{e.receiver.playoutDelayHint=0}catch(_){}
   if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);a.play().catch(()=>{a.muted=true;$("#bmute").textContent="Sound off"});return}
-  const v=VID();v.srcObject=new MediaStream([e.track]);v.play().catch(()=>{})};
- VID().onresize=()=>{if(VID().videoWidth){VID().style.display="";$("#cv").style.display="none";cover("")}};
+  ST.video=true;showTrack(e.track)};
  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(pc!==ST.pc)return;
-  if(s==="connected"){ST.up=true;clearTimeout(ST.giveUp);if(VID().videoWidth)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
+  if(s==="connected"){ST.up=true;clearTimeout(ST.giveUp);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
   if(s==="failed")cover(`<b>No path to ${esc(ST.j.host)} was found.</b><span class="small">The PC's network may block it. Ask the host to check that the Cluster Master's router forwards the relay's UDP port (UPnP does it when it is on).</span><button class="btn pri" data-retry type="button">Try again</button>`,true);
   if(s==="disconnected")cover(`<span class="spin"></span><span>Reconnecting…</span>`)};
  const o=await pc.createOffer();o.sdp=stereo(o.sdp);await pc.setLocalDescription(o);
  await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
  try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp});ST.rid=a.id;if(pc!==ST.pc)return;await pc.setRemoteDescription({type:"answer",sdp:a.sdp})}
- catch(e){if(e.status===410){sessionStorage.removeItem("at_play_sid");cover(`<b>${esc(e.message)}</b>`);return}
+ catch(e){if(e.status===410){sessionStorage.removeItem("at_play_sid");voiceDraw(e.message);cover(`<b>${esc(e.message)}</b>`);return}
   cover(`<b>${esc(e.message)}</b><button class="btn pri" data-retry type="button">Try again</button>`,true);return}
  clearTimeout(ST.giveUp);ST.giveUp=setTimeout(()=>{if(!ST.up&&pc===ST.pc)cover(`<b>${esc(ST.j.host)} did not connect within 25 seconds.</b><button class="btn pri" data-retry type="button">Try again</button>`,true)},25000)}
 
@@ -181,23 +264,29 @@ function onScreen(e){if(typeof e.data==="string"){let m;try{m=JSON.parse(e.data)
   if(m.padError){ST.padErr=m.padError;showLat()}
   if(m.perf)ST.perf=m.perf;return}
  const d=new Uint8Array(e.data);parts.push(d.subarray(1));if(d[0]===1)return;
- const blob=new Blob(parts,{type:"image/jpeg"});parts=[];createImageBitmap(blob).then(bm=>{const c=$("#cv");if(!c)return;if(VID().videoWidth)return;c.style.display="";VID().style.display="none";
-  if(c.width!==bm.width||c.height!==bm.height){c.width=bm.width;c.height=bm.height}c.getContext("2d").drawImage(bm,0,0);cover("")}).catch(()=>{})}
+ const blob=new Blob(parts,{type:"image/jpeg"});parts=[];ST.jpegs=(ST.jpegs||0)+1;ST.jpegBytes=(ST.jpegBytes||0)+blob.size;
+ createImageBitmap(blob).then(bm=>{if(!ST.video||!ST.drawn)paint(bm,bm.width,bm.height);bm.close()}).catch(()=>{})}
 
 // a ping on the controller's own channel every second: the delay a button press takes to the PC and back
 setInterval(()=>{const b=new ArrayBuffer(9),d=new DataView(b);d.setUint8(0,84);d.setFloat64(1,performance.now(),true);send(b)},1000);
-setInterval(async()=>{const pc=ST.pc;if(!pc||!ST.up)return;let fps=0,via="",jb=0;
- try{const s=await pc.getStats();s.forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video"){fps=r.framesPerSecond||0;if(r.jitterBufferEmittedCount)jb=1000*r.jitterBufferDelay/r.jitterBufferEmittedCount}
+setInterval(async()=>{const pc=ST.pc;if(!pc||!ST.up)return;let fps=0,via="",jb=0,bytes=0,codec="",lost=0,got=0;
+ try{const s=await pc.getStats();s.forEach(r=>{if(r.type==="inbound-rtp"){bytes+=r.bytesReceived||0;
+   if(r.kind==="video"&&r.bytesReceived){fps=r.framesPerSecond||0;lost=r.packetsLost||0;got=r.packetsReceived||0;const c=s.get(r.codecId);if(c)codec=c.mimeType.split("/")[1];if(r.jitterBufferEmittedCount)jb=1000*r.jitterBufferDelay/r.jitterBufferEmittedCount}}
   if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the host's relay":"direct"}})}catch(_){}
- ST.fps=Math.round(fps);ST.jb=jb;ST.via=via;showLat()},2000);
-function showLat(){const el=$("#lat");if(!el)return;const r=ST.rtt,c=r==null?"":r<40?"good":r<90?"warn":"crit";
+ const now=performance.now(),all=bytes+(ST.jpegBytes||0),was=ST.last;ST.last={now,all,lost,got,jpegs:ST.jpegs||0};if(!was)return;
+ const sec=(now-was.now)/1000,n=ST.last.jpegs-was.jpegs,dl=Math.max(0,lost-was.lost),dg=got-was.got;
+ if(!codec&&n){codec="JPEG";fps=n/sec}
+ ST.fps=Math.round(fps);ST.jb=jb;ST.via=via;ST.q={codec:codec||"—",res:ST.res||"—",fps:ST.fps,mbps:Math.max(0,(all-was.all)*8/sec/1e6),loss:dl+dg>0?100*dl/(dl+dg):0};showLat()},2000);
+function showQual(){const q=ST.q,el=$("#qual");if(!q||!el)return;const bw=(q.mbps<10?q.mbps.toFixed(1):Math.round(q.mbps))+" Mbit/s";
+ el.innerHTML=`<span>Codec</span><span>${esc(q.codec)}</span><span>Picture</span><span>${esc(q.res)}</span><span>Frame rate</span><span>${q.fps} fps</span><span>Bandwidth</span><span>${bw}</span><span>Lost</span><span>${q.loss.toFixed(1)} %</span>`;
+ const h=$("#hud");if(h)h.innerHTML=`${esc(q.codec)} · ${esc(q.res)}<br>${q.fps} fps · ${bw}${ST.rtt==null?"":`<br>${Math.round(ST.rtt/2)} ms to the PC`}`;placeHud()}
+function showLat(){showQual();const el=$("#lat");if(!el)return;const r=ST.rtt,c=r==null?"":r<40?"good":r<90?"warn":"crit";
  el.innerHTML=`${r==null?"Controller: measuring…":`Controller to the PC: <b class="${c}">${Math.round(r/2)} ms</b> <span class="xs muted">(${Math.round(r)} ms there and back)</span>`}
- ${ST.fps?`<br>Picture: ${ST.fps} fps${ST.jb?` · held ${Math.round(ST.jb)} ms before showing`:""}`:""}${ST.via?`<br><span class="xs muted">Connected ${esc(ST.via)}</span>`:""}
- ${ST.padErr?`<br><span class="crit small">${esc(ST.padErr)}</span>`:""}`;
- const h=$("#hud");if(h){h.hidden=r==null;h.textContent=r==null?"":`${Math.round(r/2)} ms · ${ST.fps||0} fps`}}
+ ${ST.jb?`<br>Picture held ${Math.round(ST.jb)} ms before showing`:""}${ST.via?`<br><span class="xs muted">Connected ${esc(ST.via)}</span>`:""}
+ ${ST.padErr?`<br><span class="crit small">${esc(ST.padErr)}</span>`:""}`}
 
 async function leave(){try{if(ST.pad&&ST.pad.readyState==="open")for(const s of slots.values())send(packet(s.slot,++s.seq,null,true))}catch(_){}
- try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";sessionStorage.removeItem("at_play_sid");
+ try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";stopView();if(lock)lock.release().catch(()=>{});sessionStorage.removeItem("at_play_sid");
  $("#app").innerHTML=`<div class="card" style="max-width:460px;margin:40px auto"><h1>You left the game</h1><p class="small muted">Open the link again to come back.</p></div>`}
 addEventListener("pagehide",()=>{if(ST.sid&&ST.pc)navigator.sendBeacon&&navigator.sendBeacon("/api/guest/play/leave?n="+encodeURIComponent(NODE),new Blob([JSON.stringify({sid:ST.sid})],{type:"application/json"}))});
 
