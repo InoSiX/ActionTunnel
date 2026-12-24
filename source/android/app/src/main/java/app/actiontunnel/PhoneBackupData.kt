@@ -123,14 +123,25 @@ object PhoneData {
     private fun android.database.Cursor.str(c: String) = getColumnIndex(c).let { if (it < 0 || isNull(it)) null else getString(it) }
     private fun android.database.Cursor.lng(c: String) = getColumnIndex(c).let { if (it < 0 || isNull(it)) 0L else getLong(it) }
 
-    /** SMS and MMS in the "SMS Backup & Restore" XML layout. Returns how many messages. */
-    fun messages(ctx: Context, f: File): Int {
+    /** What tells one message or call from another: a short hash, kept to know what is already backed up. */
+    private fun key(vararg p: Any?): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(p.joinToString("|").toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+
+    /**
+     * SMS and MMS in the "SMS Backup & Restore" XML layout, leaving out those whose key is in
+     * [have]; the keys of those written go to [added]. Returns how many messages.
+     */
+    fun messages(ctx: Context, f: File, have: Set<String>, added: MutableList<String>): Int {
         var n = 0
         BufferedOutputStream(f.outputStream(), 1 shl 16).use { out ->
             out.w("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<smses>\n")
             ctx.q(Telephony.Sms.CONTENT_URI, null, order = "date ASC")?.use { c ->
                 while (c.moveToNext()) {
                     val d = c.lng("date")
+                    // sent, waiting and failed are one direction: a text moving between them is not a new one
+                    val k = key("s", c.str("address"), d, c.lng("type") in setOf(2L, 4L, 5L, 6L), c.str("body"))
+                    if (k in have) continue
+                    added += k
                     out.w("  <sms " + attrs("protocol" to (c.str("protocol") ?: "0"), "address" to c.str("address"), "date" to d, "type" to c.lng("type"),
                         "subject" to c.str("subject"), "body" to c.str("body"), "toa" to null, "sc_toa" to null, "service_center" to c.str("service_center"),
                         "read" to c.lng("read"), "status" to (c.str("status") ?: "-1"), "locked" to c.lng("locked"), "date_sent" to c.lng("date_sent"),
@@ -141,6 +152,9 @@ object PhoneData {
             ctx.q(Telephony.Mms.CONTENT_URI, null, order = "date ASC")?.use { c ->
                 while (c.moveToNext()) {
                     val id = c.lng("_id"); val d = c.lng("date") * 1000
+                    val k = key("m", d, c.lng("msg_box"), c.str("m_id"), c.str("tr_id"))
+                    if (k in have) continue
+                    added += k
                     val addrs = mutableListOf<Triple<String?, Long, String?>>()
                     ctx.q(Uri.parse("content://mms/$id/addr"), arrayOf("address", "type", "charset"))?.use { a ->
                         while (a.moveToNext()) addrs += Triple(a.getString(0), a.getLong(1), a.getString(2))
@@ -198,12 +212,15 @@ object PhoneData {
     }
 
     /** The call log, in the same app's XML layout. */
-    fun calls(ctx: Context, f: File): Int {
+    fun calls(ctx: Context, f: File, have: Set<String>, added: MutableList<String>): Int {
         var n = 0
         val sb = StringBuilder()
         ctx.q(CallLog.Calls.CONTENT_URI, null, order = "date ASC")?.use { c ->
             while (c.moveToNext()) {
                 val d = c.lng(CallLog.Calls.DATE)
+                val k = key("c", c.str(CallLog.Calls.NUMBER), d, c.lng(CallLog.Calls.TYPE), c.lng(CallLog.Calls.DURATION))
+                if (k in have) continue
+                added += k
                 sb.append("  <call ").append(attrs("number" to c.str(CallLog.Calls.NUMBER), "duration" to c.lng(CallLog.Calls.DURATION), "date" to d,
                     "type" to c.lng(CallLog.Calls.TYPE), "presentation" to (c.str(CallLog.Calls.NUMBER_PRESENTATION) ?: "1"),
                     "subscription_id" to c.str(CallLog.Calls.PHONE_ACCOUNT_ID), "post_dial_digits" to (c.str("post_dial_digits") ?: ""),
