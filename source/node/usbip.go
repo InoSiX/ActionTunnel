@@ -590,8 +590,10 @@ type usbSess struct {
 	PeerName string `json:"peerName"`
 	By       string `json:"by"`
 	Since    int64  `json:"since"`
+	Pad      bool   `json:"pad,omitempty"` // sent as a virtual controller (usbip_padfwd.go)
 	st       *usbStream
 	stop     func()
+	seen     time.Time // Pad: when the app last said it is still sending
 }
 
 var usbSessions struct {
@@ -645,7 +647,7 @@ func usbSessList() []map[string]any {
 	out := []map[string]any{}
 	for _, s := range usbSessions.m {
 		out = append(out, map[string]any{"id": s.ID, "role": s.Role, "busid": s.BusID, "name": s.Name, "category": s.Category, "mode": s.Mode,
-			"peer": s.Peer, "peerName": s.PeerName, "by": s.By, "since": s.Since, "rx": s.st.rx.Load(), "tx": s.st.tx.Load(), "lastUsed": s.st.lastUsed.Load()})
+			"peer": s.Peer, "peerName": s.PeerName, "by": s.By, "since": s.Since, "pad": s.Pad, "rx": s.st.rx.Load(), "tx": s.st.tx.Load(), "lastUsed": s.st.lastUsed.Load()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["since"].(int64) < out[j]["since"].(int64) })
 	return out

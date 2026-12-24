@@ -39,7 +39,7 @@ function usbDraw(n){const box=$("#usbv");if(box===NOWHERE)return;const d=USB.dat
   ${sup.canUse?"":`<p class="small warn" style="margin-top:6px">Devices from elsewhere cannot be used on ${esc(n.name)}: ${esc(sup.useWhy||"")} ${sup.useDep?`<button class="btn sm" data-act="depsOpen" data-arg="${esc(n.id)}">Install…</button>`:""}</p>`}</section>
  <section class="card"><h3>In use now</h3>${sess.length||pads.length?`<div class="col">${sess.map(s=>`<div class="li trow" style="gap:10px;align-items:center"><span style="font-size:20px">${USB_ICON[s.category]||"🔌"}</span>
    <div class="col grow" style="min-width:0;gap:2px"><span class="ell"><b>${esc(s.name||s.busid)}</b> <span class="xs muted">${esc(s.role==="export"?"plugged in here, used on "+s.peerName:s.role==="import"?"from "+s.peerName+", used here":"from "+s.peerName+", used here")}</span></span>
-   <span class="xs muted">${esc(usbModeName(s.mode,d))} · since ${esc(when(s.since))} · ${esc(bytes(s.rx))} in, ${esc(bytes(s.tx))} out · by ${esc(s.by)}</span></div>
+   <span class="xs muted">${esc(usbModeName(s.mode,d))} · since ${esc(when(s.since))}${s.pad?" · sent as a virtual controller":` · ${esc(bytes(s.rx))} in, ${esc(bytes(s.tx))} out`} · by ${esc(s.by)}</span></div>
    <button class="btn sm ghost crit" data-act="usbStop" data-arg="${esc(s.id)}">Stop</button></div>`).join("")}
    ${pads.map(p=>`<div class="li trow" style="gap:10px;align-items:center"><span style="font-size:20px">🎮</span><div class="col grow"><span><b>${esc(p.label)}</b> <span class="xs muted">virtual Xbox 360 controller ${p.num}</span></span><span class="xs muted">since ${esc(when(p.since))} · ${p.inputs} inputs</span></div></div>`).join("")}</div>`:`<p class="small muted">Nothing is shared with or from ${esc(n.name)} right now.</p>`}</section>
  <section class="card"><h3>From a web browser</h3><p class="small muted">A link someone opens on their computer or phone to plug a game controller (any browser) or a USB device (Chrome or Edge) into a device here, without Action Tunnel or an account. Controllers arrive as an Xbox 360 controller; games see them as plugged in.</p>
@@ -112,7 +112,7 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
   // the device's node knows first (the computer's side follows a moment later)
   const ex=!c&&(s.d.sessions||[]).find(z=>z.role==="export"&&z.peer===G.target&&z.busid===x.busid);
   if(c)right=`<span class="pill xs" title="${esc(usbModeName(c.mode,tg))} · ${esc(bytes(c.rx))} in, ${esc(bytes(c.tx))} out">Plugged in</span><button class="btn sm ghost crit" data-upu="${esc(c.id)}" data-upk="${esc(k)}">Unplug</button>`;
-  else if(ex)right=`<span class="pill xs" title="${esc(usbModeName(ex.mode,tg))}">Plugged in</span><button class="btn sm ghost crit" data-upu="${esc(ex.id)}" data-upn="${esc(s.n.id)}" data-upk="${esc(k)}">Unplug</button>`;
+  else if(ex)right=`<span class="pill xs" title="${esc(ex.pad?"Sent as a virtual controller":usbModeName(ex.mode,tg))}">Plugged in</span><button class="btn sm ghost crit" data-upu="${esc(ex.id)}" data-upn="${esc(s.n.id)}" data-upk="${esc(k)}">Unplug</button>`;
   else if(x.inUse)right=`<span class="xs muted">in use on ${esc(x.inUse)}</span>`;
   else if(x.noBusId||!ss.canShare)right=`<span class="xs muted" title="${esc(x.noBusId?"usbipd-win is needed on "+s.n.name:ss.shareWhy||"")}">${x.noBusId?"needs usbipd-win":"can't share"}</span>`;
   else right=`${modeSel(k,m)}<button class="btn sm pri" data-upp="${esc(k)}" ${sup.canUse?"":"disabled"}>Plug in</button>`;
@@ -215,15 +215,18 @@ function padFromXInput(a){const [index,bits,lt,rt,lx,ly,rx,ry]=a,b=Array.from({l
 function padMessage(e){const m=e.data;if(typeof m!=="string"||!m.startsWith("xpad:")||!PF.on)return;
  if(m.startsWith("xpad:error:")){toast("This PC's controllers cannot be read: "+m.slice(11),8000);return}
  if(!(PF.on.mark>Date.now()-500)){PF.on.mark=Date.now();padMark(PF.on.target)}
+ if(Date.now()-PF.on.kept>2000)padKeep(PF.on);
  const had=PF.pads.length;try{PF.pads=JSON.parse(m.slice(5)).map(padFromXInput)}catch(_){return}
  PF.on.got=true;PF.on.link&&PF.on.link.pump();if(had!==PF.pads.length)padStatus()}
 async function padForward(target,dev){
  if(PF.on)await padStop();
- const made=await api("/api/usb/links","POST",{target,hours:24,label:dev.name,allowUsb:false,tunnel:false});
+ // listed on this PC as plugged in there (usbip_padfwd.go), so every device list shows it
+ const listed=await api("/api/usb/padfwd","POST",{busid:dev.busid,target}),unlist=()=>api("/api/usb/share?id="+listed.id,"DELETE").catch(()=>{});
+ let made;try{made=await api("/api/usb/links","POST",{target,hours:24,label:dev.name,allowUsb:false,tunnel:false})}catch(e){unlist();throw e}
  const call=async(op,body)=>{const r=await fetch("/api/guest/usb/"+op,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store"});
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||("HTTP "+r.status));return j};
- let j;try{j=await call("join",{token:made.token,name:(S.me&&S.me.name)||"This PC"})}catch(e){api("/api/usb/links?id="+made.id,"DELETE").catch(()=>{});throw e}
- const F=PF.on={id:made.id,target,dev,st:{},num:{}};
+ let j;try{j=await call("join",{token:made.token,name:(S.me&&S.me.name)||"This PC"})}catch(e){unlist();api("/api/usb/links?id="+made.id,"DELETE").catch(()=>{});throw e}
+ const F=PF.on={id:made.id,sess:listed.id,kept:Date.now(),target,dev,st:{},num:{}};
  window.chrome.webview.addEventListener("message",padMessage);window.chrome.webview.postMessage("win:pads:1");
  F.link=ATPad.connect({iceServers:j.iceServers,mode:"lowlag",
   wsUrl:(location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/guest/usb/ws?sid="+encodeURIComponent(j.sid)+"&kind=pad&mode=lowlag",
@@ -232,9 +235,14 @@ async function padForward(target,dev){
   rumble:(i,l,s)=>{window.chrome.webview.postMessage(`win:padrumble:${i}:${l}:${s}`);return true},
   onStatus:s=>{F.st=s;padStatus()},onPad:(i,x)=>{F.num[i]=x.num;padStatus()}});
  padPanel();toast(`${dev.name} is sent to ${nodeName(target)} as a virtual controller`)}
+// still sending; unplugged from another window or device: stop here too. Driven by the app's
+// controller messages (every 100 ms), which a hidden window does not slow down
+async function padKeep(F){F.kept=Date.now();
+ try{const r=await api("/api/usb/padfwd","POST",{id:F.sess});if(PF.on===F&&!r.ok){await padStop();toast(`${F.dev.name} was unplugged`)}}catch(e){}}
 async function padStop(){const F=PF.on;if(!F)return;PF.on=null;PF.pads=[];padMark("");
  try{window.chrome.webview.postMessage("win:pads:0");window.chrome.webview.removeEventListener("message",padMessage)}catch(e){}
- F.link&&F.link.close();F.el&&F.el.remove();try{await api("/api/usb/links?id="+encodeURIComponent(F.id),"DELETE")}catch(e){}}
+ F.link&&F.link.close();F.el&&F.el.remove();
+ try{await api("/api/usb/share?id="+encodeURIComponent(F.sess),"DELETE")}catch(e){}try{await api("/api/usb/links?id="+encodeURIComponent(F.id),"DELETE")}catch(e){}}
 function padPanel(){const F=PF.on,el=F.el=document.createElement("div");
  el.style.cssText="position:fixed;left:14px;bottom:14px;z-index:2147483646;width:min(420px,94vw);max-height:82vh;overflow:auto;background:var(--card,#171a21);border:1px solid var(--line,#2a2f3a);border-radius:12px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,.45)";
  el.innerHTML=`<div class="row nowrap" style="gap:8px"><b class="grow ell">🎮 ${esc(F.dev.name)} → ${esc(nodeName(F.target))}</b><button class="btn sm ghost" data-p="hide">Hide</button><button class="btn sm ghost crit" data-p="stop">Stop</button></div>
@@ -255,4 +263,4 @@ function padStatus(){const F=PF.on;if(!F||!F.el)return;const q=k=>F.el.querySele
  q("st").textContent=s.error||(!PF.pads.length?(F.got?"No Xbox controller found on this PC.":"Update the Windows app on this PC if the controller does not appear here."):`${s.via?"Sending over "+s.via:"Connecting…"}${s.lag?" · "+Math.round(s.lag)+" ms":""}`);
  w.hidden=PF.bg;w.textContent=document.hasFocus()?"⚠️ The controller stops as soon as this window is not focused.":"⚠️ Not sending: this window is not focused."}
 addEventListener("focus",padStatus);addEventListener("blur",padStatus);
-addEventListener("beforeunload",()=>{if(PF.on){try{fetch("/api/usb/links?id="+encodeURIComponent(PF.on.id),{method:"DELETE",headers:{"X-AT":"1"},credentials:"same-origin",keepalive:true})}catch(e){}padMark("")}});
+addEventListener("beforeunload",()=>{if(PF.on){for(const u of ["/api/usb/share?id="+PF.on.sess,"/api/usb/links?id="+PF.on.id])try{fetch(u,{method:"DELETE",headers:{"X-AT":"1"},credentials:"same-origin",keepalive:true})}catch(e){}padMark("")}});

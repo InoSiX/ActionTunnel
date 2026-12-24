@@ -1109,6 +1109,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/usb", node("remote.desktop", a.hUsb))               // after 1.0.2: USB over IP (usbip.go)
 	m.HandleFunc("POST /api/usb/share", node("remote.desktop", a.hUsbShare))   // share a device plugged in here
 	m.HandleFunc("DELETE /api/usb/share", node("remote.desktop", a.hUsbShare)) // stop
+	m.HandleFunc("POST /api/usb/padfwd", node("remote.desktop", a.hUsbPadFwd)) // a controller sent as a virtual one
 	m.HandleFunc("GET /api/usb/import", node("remote.desktop", a.hUsbImport))  // at-tunnel from the device's node
 	m.HandleFunc("GET /api/usb/links", site("", a.hUsbLinks))                  // guest links (usbip_guest.go)
 	m.HandleFunc("POST /api/usb/links", site("", a.hUsbLinks))
