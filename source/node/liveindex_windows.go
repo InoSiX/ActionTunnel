@@ -134,9 +134,7 @@ func (w *rdcWatch) read() {
 
 // stopWatching: notices are no longer coming; the tree is read again now and then instead.
 func (w *rdcWatch) stopWatching() {
-	w.t.mu.Lock()
-	w.t.watching = false
-	w.t.mu.Unlock()
+	w.t.watching.Store(false)
 	w.t.lost()
 	// wait for close so it can release the handles once
 	windows.WaitForSingleObject(w.quit, windows.INFINITE)

@@ -493,8 +493,8 @@ func (s *ixStore) apply(node string, ver, at int64, ops []ixOp) error {
 		// the run i..j-1: read it, change it, cut it again
 		var es []IndexEntry
 		for k := i; k < j && k < len(cs); k++ {
-			x, err := s.readChunk(node, cs[k])
-			if err != nil {
+			var x []IndexEntry // read past the cache: a change must not fill memory
+			if err := s.readSealed(filepath.Join(s.dir, node, cs[k].File), &x); err != nil {
 				return err
 			}
 			es = append(es, x...)

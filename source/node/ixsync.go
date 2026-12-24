@@ -36,7 +36,7 @@ import (
 	"time"
 )
 
-const ixJournalMax = 500000 // changes kept in the log
+const ixJournalMax = 50000 // changes kept in the log
 
 type ixBatch struct {
 	Ver int64  `json:"ver"`
@@ -50,7 +50,6 @@ var ownIx struct {
 	journal []ixBatch
 	nOps    int
 	loaded  bool
-	saved   map[string]int64 // each folder's tree version when it was last saved
 }
 
 func (a *App) journalFile() string {
@@ -129,100 +128,37 @@ func (a *App) appendJournalLocked(b ixBatch) {
 	}
 }
 
-// refreshOwnIndex brings this device's saved index in line with its folders and logs the
-// changes. A folder whose live tree is still on its first read keeps what was saved (or is
-// read here once when nothing was).
+// refreshOwnIndex brings this device's saved index in line with its published folders. The
+// folders' own loops keep it current (liveindex.go); here they are started and stopped, the
+// changes waiting are saved, and folders no longer published are removed.
 func (a *App) refreshOwnIndex() {
-	ownIx.Lock()
-	defer ownIx.Unlock()
 	a.mu.Lock()
 	folders := append([]Folder{}, a.node.Folders...)
-	id := a.node.NodeID
 	a.mu.Unlock()
-	live.sync(folders, a.cpuIdle)
-	ver := live.version()
-	m := a.ix.meta(id)
-	if m == nil || m.Base == "" {
-		// first time (or an index from before 0.9.4): a new base, written whole
-		base := ixNewBase()
-		var all []IndexEntry
-		for _, f := range folders {
-			es, ok := live.flattenFolder(f.Name, 2*time.Second)
-			if !ok {
-				es = nil
-				walkFolderIndex(&es, f)
-			}
-			all = append(all, es...)
-		}
-		if err := a.ix.replaceSlice(id, base, 1, time.Now().Unix(), all); err != nil {
-			logf("index: cannot save this device's index: %v", err)
-			return
-		}
-		os.Remove(a.journalFile())
-		ownIx.loaded = false
-		a.loadJournalLocked(base)
-		a.saveOwnFolders(folders)
-		liveFlatVer.Store(ver)
+	live.sync(a, folders, a.cpuIdle)
+	ownIx.Lock()
+	m, err := a.ownMetaLocked()
+	ownIx.Unlock()
+	if err != nil {
+		logf("index: cannot save this device's index: %v", err)
 		return
 	}
-	a.loadJournalLocked(m.Base)
-	var ops []ixOp
-	pending := false
 	published := map[string]bool{}
-	if ownIx.saved == nil {
-		ownIx.saved = map[string]int64{}
-	}
-	saved := map[string]int64{}
 	for _, f := range folders {
 		published[f.Name] = true
-		tv := live.treeVer(f.Name)
-		if v, ok := ownIx.saved[f.Name]; ok && v == tv && tv > 0 && contains(m.Folders, f.Name) {
-			saved[f.Name] = tv // unchanged since it was saved
-			continue
-		}
-		es, ok := live.flattenFolder(f.Name, 2*time.Second)
-		if ok {
-			saved[f.Name] = tv
-		}
-		if !ok {
-			if contains(m.Folders, f.Name) {
-				pending = true // keeps what was saved until its tree is read
-				continue
-			}
-			es = nil
-			walkFolderIndex(&es, f)
-		}
-		d, err := a.ix.ixDiff(id, f.Name, es)
-		if err != nil {
-			logf("index: cannot read the saved index of %s: %v", f.Name, err)
-			return
-		}
-		ops = append(ops, d...)
 	}
 	for _, f := range m.Folders {
 		if !published[f] {
-			ops = append(ops, ixOp{P: f, Del: true})
+			a.ixDropFolder(f)
 		}
 	}
-	if len(ops) > 0 {
-		nv := m.Ver + 1
-		if err := a.ix.apply(id, nv, time.Now().Unix(), ops); err != nil {
-			logf("index: cannot save the changes to this device's index: %v", err)
-			return
-		}
-		a.appendJournalLocked(ixBatch{Ver: nv, Ops: ops})
-	}
-	ownIx.saved = saved
 	a.saveOwnFolders(folders)
-	if pending {
-		liveFlatVer.Store(ver - 1) // again once the waiting trees are read
-	} else {
-		liveFlatVer.Store(ver)
-	}
 }
 
 // saveOwnFolders records which folders this device's index holds.
 func (a *App) saveOwnFolders(folders []Folder) {
+	ownIx.Lock()
+	defer ownIx.Unlock()
 	m := a.ix.meta(a.node.NodeID)
 	if m == nil {
 		return
@@ -285,9 +221,7 @@ func (a *App) indexLoop() {
 				migrated = true
 			}
 			indexDirty.Store(false)
-			if m := a.ix.meta(a.node.NodeID); m == nil || live.version() != liveFlatVer.Load() {
-				a.refreshOwnIndex()
-			}
+			a.refreshOwnIndex()
 			if keeper {
 				peers := a.onlinePeers()
 				for _, p := range peers {
@@ -310,9 +244,6 @@ func (a *App) indexLoop() {
 
 // indexDirty is set when files change through the app, so the index is rebuilt soon.
 var indexDirty atomic.Bool
-
-// liveFlatVer: the live index's version when this device's saved index was last written.
-var liveFlatVer atomic.Int64
 
 // fetchIndex brings the copy of id up to date, asking id itself (via "" ) or, for a
 // sleeping device, another keeper (via = that keeper). It reports whether it got an answer.
@@ -472,7 +403,7 @@ func (a *App) hPeerIndex(w http.ResponseWriter, r *http.Request) {
 	own := node == "" || node == a.node.NodeID
 	if own {
 		node = a.node.NodeID
-		if a.ix.meta(node) == nil || live.version() != liveFlatVer.Load() {
+		if a.ix.meta(node) == nil {
 			a.refreshOwnIndex()
 		}
 	}
@@ -600,48 +531,6 @@ func fromCopy(r *http.Request, c *Ctx) bool {
 }
 
 var errNoIndex = errors.New("that device is asleep and no saved index exists yet; wake it to browse")
-
-// walkFolderIndex reads one shared folder into out, in order (used until its live tree is
-// ready, when nothing of it was saved yet).
-func walkFolderIndex(out *[]IndexEntry, f Folder) {
-	base := f.Path
-	n := int64(0)
-	filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
-		if err != nil || n >= liveMaxNodes {
-			if d != nil && d.IsDir() && p != base {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if p == base {
-			return nil
-		}
-		if d.IsDir() && (f.NoSub || housekeepingDir(d.Name())) {
-			return filepath.SkipDir
-		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return nil
-		}
-		rel, _ := filepath.Rel(base, p)
-		if excludedPath(f.Exclude, filepath.ToSlash(rel)) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		fi, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		e := IndexEntry{P: f.Name + "/" + filepath.ToSlash(rel), S: fi.Size(), M: fi.ModTime().Unix(), D: d.IsDir()}
-		if e.D {
-			e.S = 0
-		}
-		*out = append(*out, e)
-		n++
-		return nil
-	})
-}
 
 // cpuIdle: the processor has been under 25% for the last sample.
 func (a *App) cpuIdle() bool {

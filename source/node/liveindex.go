@@ -1,86 +1,47 @@
 package main
 
-// ---------- live folder index (0.9.1) ----------
+// ---------- live folder index (0.9.1; kept on disk since 1.0.8) ----------
 //
-// Every published folder is read once, at low priority, into a tree that keeps the total
-// size of every folder in it. After that the system's change notices keep it current
-// (Windows: one recursive ReadDirectoryChangesW; Linux: inotify on each folder); changed
-// paths are collected and applied every few seconds, and only the changed items are read
-// again. If notices were lost (a burst overflowed the buffer) or cannot be had (too many
-// folders for inotify, other systems), the folder is read again in full: at once after an
-// overflow, otherwise when the processor is quiet (daily with notices, half-hourly without).
+// Every published folder is read at low priority into this device's saved index
+// (ixstore.go: small sealed pieces under <data>/ix/<device>/), with the total size, file and
+// folder count on each folder. Nothing of the tree stays in memory. The read pauses while
+// the device is busy and goes on where it was. After that the system's change notices keep
+// the saved index current (Windows: one recursive ReadDirectoryChangesW; Linux: inotify on
+// each folder): changed paths are collected and applied once a minute, and only the changed
+// items are read again. If notices were lost or cannot be had, the folder is read again in
+// full, when the processor is quiet (daily with notices, half-hourly without).
 //
-// So "how big is this folder" is an instant lookup: Disk usage of a published folder and
-// the folder sizes in the file list answer from here. Sizes are the space used on disk
+// So "how big is this folder" reads a few pieces from disk: Disk usage of a published folder
+// and the folder sizes in the file list answer from here. Sizes are the space used on disk
 // (allocated blocks on Linux, so sparse files count what they really take) and a file with
 // several hard links is counted once.
 
 import (
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// liveMaxNodes caps one folder's tree (about 150 bytes each in memory); past it the folder
-// is marked partial and sizes fall back to reading the disk on demand.
-var liveMaxNodes int64 = 1500000
+// liveMaxNodes caps one folder's index; past it the folder is marked partial and sizes fall
+// back to reading the disk on demand.
+var liveMaxNodes int64 = 5000000
+
+// liveApplyEvery: how often collected changes are written to the saved index.
+var liveApplyEvery = time.Minute
+
+// liveMaxBranch: a new or moved-in folder with more items than this is left to a full read.
+const liveMaxBranch = 100000
 
 type fileID struct{ dev, ino uint64 }
-
-type tnode struct {
-	name   string
-	parent *tnode
-	kids   map[string]*tnode // folders only
-	dir    bool
-	gone   bool
-	size   int64 // a file's own (logical) size
-	disk   int64 // what it takes on disk; 0 for a further link to a file already counted
-	mod    int64
-	id     fileID // set for files with more than one hard link
-	// a folder's totals: everything below it (a file: itself)
-	tSize, tDisk, tFiles, tDirs int64
-}
-
-func (n *tnode) addTotals(c *tnode, sign int64) {
-	d := int64(0)
-	if c.dir {
-		d = 1
-	}
-	for p := n; p != nil; p = p.parent {
-		p.tSize += sign * c.tSize
-		p.tDisk += sign * c.tDisk
-		p.tFiles += sign * c.tFiles
-		p.tDirs += sign * (c.tDirs + d)
-	}
-}
-
-type liveTree struct {
-	mu      sync.RWMutex
-	f       Folder
-	root    *tnode
-	links   map[fileID]*tnode
-	nodes   int64
-	at      int64 // when the last full read finished
-	ver     int64 // bumped on every change
-	partial bool
-	ready   chan struct{}
-	readyOK bool
-
-	pmu      sync.Mutex
-	pending  map[string]struct{}
-	overflow bool
-
-	watching bool      // change notices are coming in
-	tried    time.Time // the last full read that stopped because the device got busy
-	w        treeWatcher
-	stop     chan struct{}
-	rescan   chan bool // true: wait-free request from "Update index"
-	idle     func() bool
-}
 
 // treeWatcher is a system change-notice source for one tree.
 type treeWatcher interface {
@@ -88,13 +49,48 @@ type treeWatcher interface {
 	close()
 }
 
-func newLiveTree(f Folder, idle func() bool) *liveTree {
-	return &liveTree{f: f, ready: make(chan struct{}), pending: map[string]struct{}{}, stop: make(chan struct{}), rescan: make(chan bool, 1), idle: idle}
+type liveTree struct {
+	a    *App
+	f    Folder
+	sig  string
+	idle func() bool
+
+	pmu      sync.Mutex
+	pending  map[string]struct{}
+	overflow bool
+
+	wmu      sync.Mutex  // one read or apply at a time
+	watching atomic.Bool // change notices are coming in
+	w        treeWatcher
+	stop     chan struct{}
+	rescan   chan bool // "Update index"
+	hurry    atomic.Bool
+	ver      atomic.Int64 // bumped on every saved change
+	lastRead atomic.Int64 // when the last full read finished, in this run
+	reading  atomic.Bool
+	paused   atomic.Bool
+	seen     atomic.Int64 // items met by the read in progress
 }
 
-// queue records a changed path (slash-separated, relative to the folder).
+func newLiveTree(a *App, f Folder, idle func() bool) *liveTree {
+	return &liveTree{a: a, f: f, sig: ixHash(folderSig(f)), pending: map[string]struct{}{}, stop: make(chan struct{}), rescan: make(chan bool, 1), idle: idle}
+}
+
+func ixHash(s string) string {
+	h := uint64(14695981039346656037)
+	for i := 0; i < len(s); i++ {
+		h = (h ^ uint64(s[i])) * 1099511628211
+	}
+	return strconv.FormatUint(h, 36)
+}
+
+// queue records a changed path (slash-separated, relative to the folder). Changes to the
+// index's own files are left out: saving the index must not change the index.
 func (t *liveTree) queue(rel string) {
 	rel = strings.Trim(filepath.ToSlash(rel), "/")
+	if t.ownFiles(filepath.Join(t.f.Path, filepath.FromSlash(rel))) {
+		return
+	}
 	t.pmu.Lock()
 	if len(t.pending) > 50000 {
 		t.overflow = true // a burst this large is cheaper to read again in full
@@ -104,6 +100,11 @@ func (t *liveTree) queue(rel string) {
 	t.pmu.Unlock()
 }
 
+func (t *liveTree) ownFiles(abs string) bool {
+	rel, err := filepath.Rel(t.a.ix.dir, abs)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // lost: the system dropped notices; read the whole folder again.
 func (t *liveTree) lost() {
 	t.pmu.Lock()
@@ -111,25 +112,9 @@ func (t *liveTree) lost() {
 	t.pmu.Unlock()
 }
 
-// ---------- reading ----------
-
-type treeScanner struct {
-	t       *liveTree
-	f       Folder
-	n       int64
-	max     int64
-	partial bool
-	owners  map[fileID]*tnode // hard links first met in this read
-	known   map[fileID]*tnode // the tree's, for a partial read (read under its lock)
-	watch   treeWatcher
-	noWatch bool
-	gate    func() bool // false: stop, the device is busy
-	aborted bool
-}
-
 // idleGate lets a long read go on only while the device is quiet: every so many items it
 // checks the processor; while it is busy the read waits, and after two busy minutes it
-// stops (to be tried again later), so the index never competes with real work.
+// stops (to be tried again later). Used by the whole-disk index; the folder index waits.
 func idleGate(idle func() bool, every int) func() bool {
 	if idle == nil {
 		return func() bool { return true }
@@ -152,156 +137,266 @@ func idleGate(idle func() bool, every int) func() bool {
 	}
 }
 
-func (s *treeScanner) dir(abs, rel string, nd *tnode) {
-	if s.watch != nil && !s.noWatch && !s.watch.addDir(rel, abs) {
+// gate pauses the folder read while the device is busy. It keeps its place, and goes on
+// when the device is quiet again. False only when the folder is no longer published.
+func (t *liveTree) gate() bool {
+	if n := t.seen.Add(1); n%2000 != 0 {
+		return true
+	}
+	for {
+		select {
+		case <-t.stop:
+			return false
+		default:
+		}
+		if t.idle == nil || t.hurry.Load() || t.idle() {
+			t.paused.Store(false)
+			return true
+		}
+		t.paused.Store(true)
+		select {
+		case <-t.stop:
+			return false
+		case <-t.rescan: // "Update index": go on now
+			t.hurry.Store(true)
+			t.rescan <- true
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+// ---------- reading ----------
+
+var errReadStopped = errors.New("stopped")
+
+type treeScanner struct {
+	t       *liveTree
+	max     int64
+	n       int64
+	partial bool
+	gate    func() bool
+	emit    func(IndexEntry) error // items in index order; folders before what is in them
+	links   map[fileID]bool
+	noWatch bool
+	err     error
+}
+
+type dirTot struct{ disk, files, dirs int64 }
+
+// item reads one item (a folder with everything in it) and returns what it adds to the
+// folder it is in; ok is false when it is not indexed: links, devices, excluded or
+// unpublished subfolders, kernel file systems. hidden: inside a NAS or Windows housekeeping
+// folder, which is measured but not listed. at: the folder's place in tots.
+func (s *treeScanner) item(abs, rel string, fi fs.FileInfo, hidden bool, tots *[]dirTot) (tot dirTot, ok bool) {
+	if s.err != nil || fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular|fs.ModeDevice|fs.ModeNamedPipe|fs.ModeSocket|fs.ModeCharDevice) != 0 {
+		return tot, false
+	}
+	t := s.t
+	name := fi.Name()
+	if !fi.IsDir() && (isThumbFile(name) || isMarksFile(name)) {
+		return tot, false
+	}
+	if fi.IsDir() && (t.f.NoSub || excludedPath(t.f.Exclude, rel) || virtualFS(abs)) {
+		return tot, false
+	}
+	if s.n >= s.max {
+		s.partial = true
+		return tot, false
+	}
+	s.n++
+	p := t.f.Name + "/" + rel
+	if !fi.IsDir() {
+		disk, id, multi := statExtra(fi)
+		if multi && s.links != nil {
+			if s.links[id] {
+				disk = 0
+			}
+			s.links[id] = true
+		}
+		if !hidden {
+			s.send(IndexEntry{P: p, S: fi.Size(), K: disk - fi.Size(), M: fi.ModTime().Unix()})
+		}
+		return dirTot{disk: disk, files: 1}, true
+	}
+	hk := !hidden && housekeepingDir(name)
+	at := -1
+	if !hidden {
+		if tots != nil {
+			at = len(*tots)
+			*tots = append(*tots, dirTot{})
+		}
+		s.send(IndexEntry{P: p, D: true, H: hk, M: fi.ModTime().Unix()})
+	}
+	tot = s.dir(abs, rel, hidden || hk, tots)
+	if at >= 0 {
+		(*tots)[at] = tot
+	}
+	tot.dirs++
+	return tot, true
+}
+
+// dir reads what is in a folder, in index order.
+func (s *treeScanner) dir(abs, rel string, hidden bool, tots *[]dirTot) (tot dirTot) {
+	t := s.t
+	if t.w != nil && !s.noWatch && !t.w.addDir(rel, abs) {
 		s.noWatch = true
 	}
-	ents, err := os.ReadDir(abs)
+	ents, err := os.ReadDir(abs) // sorted by name: the index's order
 	if err != nil {
 		return
 	}
 	for _, e := range ents {
-		if s.aborted {
+		if s.err != nil {
 			return
 		}
 		if s.gate != nil && !s.gate() {
-			s.aborted = true
-			return
-		}
-		if s.n >= s.max {
-			s.partial = true
+			s.err = errReadStopped
 			return
 		}
 		fi, err := e.Info() // Windows: from the folder listing itself, no extra call
 		if err != nil {
 			continue
 		}
-		if c := s.entry(abs, rel, e.Name(), fi); c != nil {
-			c.parent = nd
-			nd.kids[c.name] = c
-			nd.tSize += c.tSize
-			nd.tDisk += c.tDisk
-			nd.tFiles += c.tFiles
-			nd.tDirs += c.tDirs
-			if c.dir {
-				nd.tDirs++
-			}
+		crel := e.Name()
+		if rel != "" {
+			crel = rel + "/" + e.Name()
 		}
+		cabs := filepath.Join(abs, e.Name())
+		if t.ownFiles(cabs) {
+			continue
+		}
+		if c, ok := s.item(cabs, crel, fi, hidden, tots); ok {
+			tot.disk += c.disk
+			tot.files += c.files
+			tot.dirs += c.dirs
+		}
+	}
+	return
+}
+
+func (s *treeScanner) send(e IndexEntry) {
+	if s.err == nil {
+		s.err = s.emit(e)
 	}
 }
 
-// entry makes the node for one item (a folder with everything in it), or nil when it is not
-// indexed: links, devices, excluded or unpublished subfolders, kernel file systems.
-func (s *treeScanner) entry(parentAbs, parentRel, name string, fi fs.FileInfo) *tnode {
-	if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular|fs.ModeDevice|fs.ModeNamedPipe|fs.ModeSocket|fs.ModeCharDevice) != 0 {
-		return nil
-	}
-	rel := name
-	if parentRel != "" {
-		rel = parentRel + "/" + name
-	}
-	abs := filepath.Join(parentAbs, name)
-	if !fi.IsDir() && (isThumbFile(name) || isMarksFile(name)) {
-		return nil
-	}
-	s.n++
-	if fi.IsDir() {
-		if s.f.NoSub || excludedPath(s.f.Exclude, rel) || virtualFS(abs) {
-			s.n--
-			return nil
-		}
-		nd := &tnode{name: name, dir: true, kids: map[string]*tnode{}, mod: fi.ModTime().Unix()}
-		s.dir(abs, rel, nd)
-		return nd
-	}
-	disk, id, multi := statExtra(fi)
-	nd := &tnode{name: name, size: fi.Size(), disk: disk, mod: fi.ModTime().Unix()}
-	if multi {
-		nd.id = id
-		if o := s.owners[id]; o != nil && !o.gone {
-			nd.disk = 0
-		} else if o := s.known[id]; o != nil && !o.gone {
-			nd.disk = 0
-		} else {
-			s.owners[id] = nd
-		}
-	}
-	nd.tSize, nd.tDisk, nd.tFiles = nd.size, nd.disk, 1
-	return nd
-}
-
-// full reads the whole folder into a new tree and puts it in place. gated: only while the
-// device is quiet (false for "Update index", which was asked for). It reports false when it
-// stopped because the device got busy; the old tree then stays.
-func (t *liveTree) full(gated bool) bool {
+// full reads the whole folder into the saved index. It reports false when it did not finish
+// (the folder is no longer published, or the index could not be written); what was saved
+// before then stays. Only what one piece holds is in memory, and three numbers per folder.
+func (t *liveTree) full() bool {
+	t.wmu.Lock()
+	defer t.wmu.Unlock()
 	// notices that arrive while reading are applied after it, so nothing is missed
 	t.pmu.Lock()
 	wasOverflow := t.overflow
 	t.overflow = false
 	t.pmu.Unlock()
-	s := &treeScanner{t: t, f: t.f, max: liveMaxNodes, owners: map[fileID]*tnode{}, watch: t.w}
-	if gated {
-		s.gate = idleGate(t.idle, 2000)
-	}
-	root := &tnode{dir: true, kids: map[string]*tnode{}}
-	if fi, err := os.Stat(t.f.Path); err == nil && fi.IsDir() {
-		root.mod = fi.ModTime().Unix()
-		runLowPriority(func() { s.dir(t.f.Path, "", root) })
-	}
-	if s.aborted {
-		t.mu.Lock()
-		t.tried = time.Now()
-		t.mu.Unlock()
+	t.seen.Store(0)
+	t.reading.Store(true)
+	defer t.reading.Store(false)
+	defer t.hurry.Store(false)
+	started := time.Now()
+	logf("index: reading %s", t.f.Name)
+	var err error
+	runLowPriority(func() { err = t.read() })
+	if err != nil {
+		if err != errReadStopped {
+			logf("index: cannot save the index of %s: %v", t.f.Name, err)
+		}
 		if wasOverflow {
 			t.lost()
 		}
 		return false
 	}
-	t.mu.Lock()
-	prevNodes := t.nodes
-	if t.root != nil {
-		markGone(t.root)
-	}
-	t.root, t.links, t.nodes, t.partial = root, s.owners, s.n, s.partial
-	t.at = time.Now().Unix()
-	t.ver++
-	if s.noWatch && t.watching {
-		t.watching = false
-		logf("index: %s has more folders than the system lets one program watch; its index is updated by reading it again when the processor is quiet (expected on very large drives)", t.f.Name)
-	}
-	first := !t.readyOK
-	t.readyOK = true
-	t.mu.Unlock()
-	if first {
-		close(t.ready)
-	}
-	maybeFreeOSMemory(int(prevNodes), 100000)
+	t.lastRead.Store(time.Now().UnixNano())
+	t.ver.Add(1)
+	logf("index: read %s: %d items in %s", t.f.Name, t.seen.Load(), time.Since(started).Round(time.Second))
+	debug.FreeOSMemory()
 	return true
 }
 
-func markGone(n *tnode) {
-	n.gone = true
-	for _, c := range n.kids {
-		markGone(c)
+func (t *liveTree) read() error {
+	st := t.a.ix
+	self := t.a.selfID()
+	raw, err := st.newSpool(self, t.f.Name)
+	if err != nil {
+		return err
 	}
-}
-
-func (t *liveTree) find(rel string) *tnode {
-	n := t.root
-	if rel == "" {
-		return n
+	defer raw.remove()
+	var tots []dirTot
+	s := &treeScanner{t: t, max: liveMaxNodes, gate: t.gate, emit: raw.add, links: map[fileID]bool{}}
+	var root dirTot
+	mod := int64(0)
+	if fi, err := os.Stat(t.f.Path); err == nil && fi.IsDir() {
+		mod = fi.ModTime().Unix()
+		root = s.dir(t.f.Path, "", false, &tots)
+	} else {
+		return fmt.Errorf("the folder %s cannot be opened", t.f.Path)
 	}
-	for _, part := range strings.Split(rel, "/") {
-		if n == nil || n.kids == nil {
-			return nil
+	if s.err == nil {
+		s.err = raw.close()
+	}
+	if s.err != nil {
+		return s.err
+	}
+	if s.noWatch && t.watching.Swap(false) {
+		logf("index: %s has more folders than the system lets one program watch; its index is updated by reading it again when the processor is quiet (expected on very large drives)", t.f.Name)
+	}
+	if s.partial {
+		logf("index: %s has more than %d items; Disk usage of it reads the disk", t.f.Name, liveMaxNodes)
+	}
+	// second pass: the folders' totals go on their entries, and the whole takes the place of
+	// what was saved of this folder
+	head := IndexEntry{P: t.f.Name, D: true, H: true, M: mod, T: root.disk, F: root.files, N: root.dirs, Q: t.sig, X: s.partial}
+	next, fail := raw.reader()
+	k := 0
+	first := true
+	select {
+	case <-t.stop:
+		return errReadStopped
+	default:
+	}
+	return t.a.ixReplaceFolder(t.f.Name, func() (IndexEntry, bool, error) {
+		if first {
+			first = false
+			return head, true, nil
 		}
-		n = n.kids[part]
-	}
-	return n
+		e, ok := next()
+		if !ok {
+			return e, false, fail()
+		}
+		if e.D {
+			if k < len(tots) {
+				e.T, e.F, e.N = tots[k].disk, tots[k].files, tots[k].dirs
+			}
+			k++
+		}
+		return e, true, nil
+	})
 }
 
-// apply reads the changed paths again.
+// apply reads the changed paths again and saves what changed, with the totals of the
+// folders above.
 func (t *liveTree) apply() {
+	t.wmu.Lock()
+	defer t.wmu.Unlock()
+	t.applyLocked()
+}
+
+// flush saves the changes waiting now, unless a read is under way (which may be paused).
+func (t *liveTree) flush() {
+	if t.wmu.TryLock() {
+		defer t.wmu.Unlock()
+		t.applyLocked()
+	}
+}
+
+func (t *liveTree) applyLocked() {
+	st, self := t.a.ix, t.a.selfID()
+	head, ok := st.get(self, t.f.Name)
+	if !ok || head.Q != t.sig {
+		return // not read yet: the changes wait
+	}
 	t.pmu.Lock()
 	paths := make([]string, 0, len(t.pending))
 	for p := range t.pending {
@@ -312,192 +407,259 @@ func (t *liveTree) apply() {
 	if len(paths) == 0 {
 		return
 	}
-	sort.Strings(paths) // parents first: a new folder is read once, with what is in it
+	sort.Slice(paths, func(i, j int) bool { return ixCmp(paths[i], paths[j]) < 0 }) // parents first
+	c := &changes{t: t, st: st, node: self, set: map[string]*IndexEntry{}, dels: map[string]bool{}}
 	runLowPriority(func() {
 		for _, p := range paths {
-			t.refresh(p, 0)
+			c.refresh(p, 0)
 		}
 	})
+	if ops := c.ops(); len(ops) > 0 {
+		if err := t.a.ixCommit(ops); err != nil {
+			logf("index: cannot save the changes to %s: %v", t.f.Name, err)
+			t.lost()
+			return
+		}
+		t.ver.Add(1)
+	}
+}
+
+// changes collects one round of edits on top of the saved index.
+type changes struct {
+	t    *liveTree
+	st   *ixStore
+	node string
+	set  map[string]*IndexEntry // new or changed items
+	dels map[string]bool        // removed, with everything below
+	done []string               // folders read whole in this round
+}
+
+// get: an item as it is after the changes so far.
+func (c *changes) get(p string) (IndexEntry, bool) {
+	if e := c.set[p]; e != nil {
+		return *e, true
+	}
+	if ixDeleted(p, c.dels) {
+		return IndexEntry{}, false
+	}
+	return c.st.get(c.node, p)
+}
+
+// add puts a difference on every folder above p, up to the published folder itself.
+func (c *changes) add(p string, d dirTot) {
+	for {
+		k := strings.LastIndexByte(p, '/')
+		if k < 0 {
+			return
+		}
+		p = p[:k]
+		if e, ok := c.get(p); ok {
+			e.T, e.F, e.N = e.T+d.disk, e.F+d.files, e.N+d.dirs
+			c.set[p] = &e
+		}
+	}
 }
 
 // refresh brings one item (and, for a new folder, everything in it) up to date.
-func (t *liveTree) refresh(rel string, depth int) {
-	if rel == "" || depth > 64 {
+func (c *changes) refresh(rel string, depth int) {
+	t := c.t
+	if rel == "" || depth > 64 || excludedPath(t.f.Exclude, rel) {
 		return
+	}
+	for _, d := range c.done {
+		if ixUnder(rel, d) {
+			return
+		}
+	}
+	parts := strings.Split(rel, "/")
+	if t.f.NoSub && len(parts) > 1 {
+		return
+	}
+	// inside a housekeeping folder: it is measured again as a whole
+	for i := 0; i < len(parts)-1; i++ {
+		if housekeepingDir(parts[i]) {
+			rel, parts = strings.Join(parts[:i+1], "/"), parts[:i+1]
+			break
+		}
 	}
 	parentRel, name := "", rel
 	if i := strings.LastIndexByte(rel, '/'); i >= 0 {
 		parentRel, name = rel[:i], rel[i+1:]
 	}
-	if t.f.NoSub && parentRel != "" {
-		return
-	}
-	if excludedPath(t.f.Exclude, rel) {
-		return
-	}
-	t.mu.RLock()
-	parent := t.find(parentRel)
-	var old *tnode
-	if parent != nil {
-		old = parent.kids[name]
-	}
-	t.mu.RUnlock()
-	if parent == nil || !parent.dir {
-		// inside a folder the tree does not have yet: read that folder instead
-		if parentRel != "" {
-			t.refresh(parentRel, depth+1)
+	p := t.f.Name + "/" + rel
+	if parentRel != "" {
+		if par, ok := c.get(t.f.Name + "/" + parentRel); !ok || !par.D {
+			c.refresh(parentRel, depth+1) // a folder the index does not have yet
+			return
 		}
-		return
 	}
-	parentAbs := filepath.Join(t.f.Path, filepath.FromSlash(parentRel))
-	fi, err := os.Lstat(filepath.Join(parentAbs, name))
-	if err == nil && old != nil && old.dir && fi.IsDir() {
+	abs := filepath.Join(t.f.Path, filepath.FromSlash(rel))
+	fi, err := os.Lstat(abs)
+	old, had := c.get(p)
+	if err == nil && had && old.D && fi.IsDir() && !old.H {
 		// a folder already known: only its date; what is inside reports its own changes
-		t.mu.Lock()
-		if !old.gone {
-			old.mod = fi.ModTime().Unix()
-			t.ver++
+		if m := fi.ModTime().Unix(); m != old.M {
+			old.M = m
+			c.set[p] = &old
 		}
-		t.mu.Unlock()
 		return
 	}
-	var nd *tnode
-	var s *treeScanner
-	if err == nil {
-		// read under the read lock: the tree's hard links are looked up while reading, and
-		// the folder sizes stay answerable meanwhile
-		t.mu.RLock()
-		s = &treeScanner{t: t, f: t.f, max: liveMaxNodes - t.nodes, owners: map[fileID]*tnode{}, known: t.links, watch: t.w}
-		nd = s.entry(parentAbs, parentRel, name, fi)
-		t.mu.RUnlock()
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if parent.gone {
-		return
-	}
-	if cur := parent.kids[name]; cur != nil {
-		parent.addTotals(cur, -1)
-		delete(parent.kids, name)
-		markGone(cur)
-		t.nodes -= cur.tFiles + cur.tDirs
-		if cur.dir {
-			t.nodes-- // the folder itself
+	var diff dirTot
+	if had {
+		if old.D {
+			diff = dirTot{-old.T, -old.F, -old.N - 1}
+		} else {
+			diff = dirTot{disk: -(old.S + old.K), files: -1}
 		}
 	}
-	if nd != nil {
-		nd.parent = parent
-		parent.kids[name] = nd
-		parent.addTotals(nd, 1)
-		t.nodes += nd.tFiles + nd.tDirs
-		if nd.dir {
-			t.nodes++
+	var add []IndexEntry
+	var tots []dirTot
+	if err == nil && fi.Name() == name {
+		s := &treeScanner{t: t, max: liveMaxBranch, emit: func(e IndexEntry) error { add = append(add, e); return nil }}
+		got, ok := s.item(abs, rel, fi, false, &tots)
+		if s.partial {
+			t.lost()
+			return
 		}
-		for id, o := range s.owners {
-			if cur := t.links[id]; cur == nil || cur.gone {
-				t.links[id] = o
+		if ok {
+			diff.disk, diff.files, diff.dirs = diff.disk+got.disk, diff.files+got.files, diff.dirs+got.dirs
+		}
+	}
+	if had && len(add) == 1 && !add[0].D && !old.D {
+		if old.S+old.K == 0 && old.S == add[0].S && old.S > 0 {
+			add[0].K, diff.disk = old.K, 0 // a further link to a file already counted
+		}
+		if add[0] == old {
+			return
+		}
+	}
+	if had && old.D {
+		c.dels[p] = true
+		for q := range c.set {
+			if ixUnder(q, p) {
+				delete(c.set, q)
 			}
 		}
-		if s.partial {
-			t.partial = true
-		}
+	} else if had && len(add) == 0 {
+		c.dels[p] = true
+		delete(c.set, p)
 	}
-	t.ver++
+	k := 0
+	for i := range add {
+		e := add[i]
+		if e.D && k < len(tots) {
+			e.T, e.F, e.N = tots[k].disk, tots[k].files, tots[k].dirs
+			k++
+		}
+		c.set[e.P] = &e
+	}
+	if len(add) > 0 && add[0].D {
+		c.done = append(c.done, rel)
+	}
+	if diff != (dirTot{}) {
+		c.add(p, diff)
+	}
+}
+
+func (c *changes) ops() []ixOp {
+	ops := make([]ixOp, 0, len(c.dels)+len(c.set))
+	for p := range c.dels {
+		ops = append(ops, ixOp{P: p, Del: true})
+	}
+	for p, e := range c.set {
+		ops = append(ops, ixOp{P: p, E: e})
+	}
+	return ops
 }
 
 // ---------- the loop of one folder ----------
 
 func (t *liveTree) run() {
 	w := startTreeWatch(t)
-	t.mu.Lock()
-	t.w, t.watching = w, w != nil
-	t.mu.Unlock()
-	t.full(true)
-	tick := time.NewTicker(3 * time.Second)
+	t.wmu.Lock()
+	t.w = w
+	t.watching.Store(w != nil)
+	t.wmu.Unlock()
+	defer func() {
+		if t.w != nil {
+			t.w.close()
+		}
+	}()
+	// what was saved of another path or other exclusions must not be shown
+	if e, ok := t.a.ix.get(t.a.selfID(), t.f.Name); ok && e.Q != "" && e.Q != t.sig {
+		t.a.ixDropFolder(t.f.Name)
+	}
+	t.full()
+	tick := time.NewTicker(min(3*time.Second, liveApplyEvery))
 	defer tick.Stop()
+	var tried, applied time.Time
 	for {
 		select {
 		case <-t.stop:
-			if t.w != nil {
-				t.w.close()
-			}
 			return
 		case <-t.rescan:
-			t.full(false)
+			t.hurry.Store(true)
+			tried = time.Now()
+			t.full()
 		case <-tick.C:
-			t.mu.RLock()
-			age, watching, ready := time.Since(time.Unix(t.at, 0)), t.watching, t.readyOK
-			cool := time.Since(t.tried) < 10*time.Minute // a read stopped for a busy device lately
-			t.mu.RUnlock()
+			last := t.lastRead.Load()
+			age := time.Since(time.Unix(0, last))
 			t.pmu.Lock()
 			ov, pend := t.overflow, len(t.pending) > 0
 			t.pmu.Unlock()
-			if !ready || ov {
-				if !cool {
-					t.full(true)
-				}
-				continue
-			}
-			if pend {
-				t.apply() // a few items: read at once, at low priority
-				continue
-			}
 			// the safety net: changes notices cannot see (a file that grew without being
-			// closed, changes while Action Tunnel was not running are caught by the first read)
-			due, must := 24*time.Hour, 26*time.Hour
-			if !watching {
-				due, must = 30*time.Minute, 2*time.Hour
+			// closed; changes while Action Tunnel was not running are caught by the first read)
+			due := 24 * time.Hour
+			if !t.watching.Load() {
+				due = 30 * time.Minute
 			}
-			if !cool && (age > must || (age > due && (t.idle == nil || t.idle()))) {
-				t.full(true)
+			again := last == 0 || (ov && age > time.Hour) || (age > due && (t.idle == nil || t.idle()))
+			if again && time.Since(tried) > 10*time.Minute {
+				tried = time.Now()
+				t.full()
+				continue
+			}
+			if pend && time.Since(applied) >= liveApplyEvery {
+				applied = time.Now()
+				t.apply()
 			}
 		}
 	}
-}
-
-// flush applies the changes waiting now (after a delete through the app, say).
-func (t *liveTree) flush() {
-	select {
-	case <-t.ready:
-	default:
-		return
-	}
-	t.apply()
 }
 
 // ---------- all published folders ----------
 
 type liveIndexes struct {
 	mu    sync.Mutex
+	a     *App
 	trees map[string]*liveTree // by folder name
-	sigs  map[string]string
 }
 
-var live = &liveIndexes{trees: map[string]*liveTree{}, sigs: map[string]string{}}
+var live = &liveIndexes{trees: map[string]*liveTree{}}
 
 func folderSig(f Folder) string {
 	return f.Path + "\x00" + strings.Join(f.Exclude, "\x00") + "\x00" + map[bool]string{true: "1", false: "0"}[f.NoSub]
 }
 
 // sync starts a tree for every published folder and ends those no longer published.
-func (l *liveIndexes) sync(folders []Folder, idle func() bool) {
+func (l *liveIndexes) sync(a *App, folders []Folder, idle func() bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.a = a
 	want := map[string]Folder{}
 	for _, f := range folders {
 		want[f.Name] = f
 	}
 	for name, t := range l.trees {
-		if f, ok := want[name]; !ok || folderSig(f) != l.sigs[name] {
+		if f, ok := want[name]; !ok || ixHash(folderSig(f)) != t.sig || t.a != a {
 			close(t.stop)
 			delete(l.trees, name)
-			delete(l.sigs, name)
 		}
 	}
 	for name, f := range want {
 		if l.trees[name] == nil {
-			t := newLiveTree(f, idle)
-			l.trees[name], l.sigs[name] = t, folderSig(f)
+			t := newLiveTree(a, f, idle)
+			l.trees[name] = t
 			go t.run()
 		}
 	}
@@ -520,52 +682,22 @@ func (l *liveIndexes) all() []*liveTree {
 	return out
 }
 
-// treeVer: the version of one folder's tree (0 when there is none or it is not read yet).
-func (l *liveIndexes) treeVer(name string) int64 {
-	t := l.get(name)
-	if t == nil {
-		return 0
-	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	if !t.readyOK {
-		return 0
-	}
-	return t.ver
-}
-
-// version changes whenever any tree changes.
-func (l *liveIndexes) version() int64 {
-	v := int64(0)
-	for _, t := range l.all() {
-		t.mu.RLock()
-		v += t.ver
-		t.mu.RUnlock()
-	}
-	return v
-}
-
 // rescanAll reads every folder again and waits (the "Update index" button).
 func (l *liveIndexes) rescanAll() {
-	ts := l.all()
 	var wg sync.WaitGroup
-	for _, t := range ts {
+	for _, t := range l.all() {
 		wg.Add(1)
 		go func(t *liveTree) {
 			defer wg.Done()
-			<-t.ready
-			t.mu.RLock()
-			before := t.at
-			t.mu.RUnlock()
+			// a read already under way is hurried along, then one more is made
+			before := time.Now().UnixNano()
+			t.hurry.Store(true)
 			select {
 			case t.rescan <- true:
 			default:
 			}
-			for i := 0; i < 3600; i++ {
-				t.mu.RLock()
-				done := t.at != before
-				t.mu.RUnlock()
-				if done {
+			for i := 0; i < 7200; i++ {
+				if t.lastRead.Load() > before && !t.reading.Load() {
 					return
 				}
 				select {
@@ -579,103 +711,76 @@ func (l *liveIndexes) rescanAll() {
 	wg.Wait()
 }
 
-// usage answers Disk usage for a folder (rel) of a published folder from its tree; nil when
-// the tree is not ready or not complete.
-func (l *liveIndexes) usage(folder, rel string, fresh bool) *usageResult {
+// saved gives the tree and the folder's own entry when it has a complete saved index.
+func (l *liveIndexes) saved(folder string) (*liveTree, IndexEntry, bool) {
 	t := l.get(folder)
 	if t == nil {
+		return nil, IndexEntry{}, false
+	}
+	e, ok := t.a.ix.get(t.a.selfID(), folder)
+	return t, e, ok && e.Q == t.sig && !e.X
+}
+
+// why says, in a sentence for Disk usage, why a folder is measured by reading the disk.
+func (l *liveIndexes) why(folder string) string {
+	t := l.get(folder)
+	if t == nil {
+		return ""
+	}
+	if e, ok := t.a.ix.get(t.a.selfID(), folder); ok && e.Q == t.sig && e.X {
+		return fmt.Sprintf("it has more than %d files and folders, too many to index", liveMaxNodes)
+	}
+	switch {
+	case t.paused.Load():
+		return fmt.Sprintf("its index is still being built (%d items so far) and is paused while the device is busy", t.seen.Load())
+	case t.reading.Load():
+		return fmt.Sprintf("its index is still being built (%d items so far)", t.seen.Load())
+	}
+	return "its index has not been built yet"
+}
+
+// usage answers Disk usage for a folder (rel) of a published folder from the saved index;
+// nil when that is not complete.
+func (l *liveIndexes) usage(folder, rel string, fresh bool) *usageResult {
+	t, _, ok := l.saved(folder)
+	if !ok {
 		return nil
 	}
 	if fresh {
 		t.flush()
 	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	if !t.readyOK || t.partial {
+	p := folder
+	if rel = cleanRel(rel); rel != "" {
+		p += "/" + rel
+	}
+	res, ok := t.a.ix.usageOf(t.a.selfID(), p)
+	if !ok {
 		return nil
 	}
-	n := t.find(cleanRel(rel))
-	if n == nil || !n.dir {
-		return nil
+	res.At = time.Now().Unix()
+	if m := t.a.ix.meta(t.a.selfID()); m != nil {
+		res.IndexAt = m.At
 	}
-	res := &usageResult{Items: make([]usageItem, 0, len(n.kids)), At: time.Now().Unix(), Total: n.tDisk, Files: n.tFiles, Dirs: n.tDirs, Indexed: true, IndexAt: t.at}
-	for _, c := range n.kids {
-		res.Items = append(res.Items, usageItem{Name: c.name, Dir: c.dir, Size: c.tDisk, Files: c.tFiles, Mod: c.mod})
-	}
-	sort.Slice(res.Items, func(i, j int) bool { return res.Items[i].Size > res.Items[j].Size })
 	return res
 }
 
 // dirSizes gives the total size of each folder directly in rel (for the file list).
 func (l *liveIndexes) dirSizes(folder, rel string) map[string]int64 {
-	t := l.get(folder)
-	if t == nil {
+	t, _, ok := l.saved(folder)
+	if !ok {
 		return nil
 	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	if !t.readyOK || t.partial {
-		return nil
-	}
-	n := t.find(cleanRel(rel))
-	if n == nil || !n.dir {
-		return nil
+	p := folder
+	if rel = cleanRel(rel); rel != "" {
+		p += "/" + rel
 	}
 	out := map[string]int64{}
-	for _, c := range n.kids {
-		if c.dir {
-			out[c.name] = c.tDisk
+	t.a.ix.children(t.a.selfID(), p, func(name string, e IndexEntry) {
+		if e.D {
+			out[name] = e.T
 		}
-	}
+	})
 	return out
-}
-
-// flattenFolder gives the items of one shared folder's tree as the saved index holds them
-// (in order, NAS housekeeping folders left out). ok is false when the tree is not ready
-// within wait.
-func (l *liveIndexes) flattenFolder(name string, wait time.Duration) (out []IndexEntry, ok bool) {
-	t := l.get(name)
-	if t == nil {
-		return nil, false
-	}
-	select {
-	case <-t.ready:
-	case <-time.After(wait):
-		return nil, false
-	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	out = make([]IndexEntry, 0, t.nodes)
-	var walk func(n *tnode, rel string)
-	walk = func(n *tnode, rel string) {
-		names := make([]string, 0, len(n.kids))
-		for k := range n.kids {
-			names = append(names, k)
-		}
-		sort.Strings(names)
-		for _, k := range names {
-			c := n.kids[k]
-			if c.dir && housekeepingDir(c.name) {
-				continue
-			}
-			p := rel + "/" + c.name
-			e := IndexEntry{P: p, S: c.size, M: c.mod, D: c.dir}
-			if c.dir {
-				e.S, e.T = 0, c.tDisk
-				if t.partial {
-					e.T = 0
-				}
-			}
-			out = append(out, e)
-			if c.dir {
-				walk(c, p)
-			}
-		}
-	}
-	if t.root != nil {
-		walk(t.root, t.f.Name)
-	}
-	return out, true
 }
 
 // housekeepingDir: folders a NAS or Windows keeps for itself in shared folders (Synology's

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,58 +19,128 @@ func writeN(t *testing.T, p string, n int) {
 	}
 }
 
+func testTree(t *testing.T, f Folder) *liveTree {
+	t.Helper()
+	a := newTestApp(t)
+	a.ix = newIxStore(a.dir, make([]byte, 32))
+	ownIx.loaded = false
+	return newLiveTree(a, f, nil)
+}
+
+// treeTotals: the space and files at rel, from the saved index.
 func treeTotals(tr *liveTree, rel string) (int64, int64) {
-	tr.mu.RLock()
-	defer tr.mu.RUnlock()
-	n := tr.find(rel)
-	if n == nil {
+	p := tr.f.Name
+	if rel != "" {
+		p += "/" + rel
+	}
+	e, ok := tr.a.ix.get(tr.a.selfID(), p)
+	if !ok {
 		return -1, -1
 	}
-	return n.tSize, n.tFiles
+	return e.T, e.F
+}
+
+// blocks: what files take on disk, as the index counts it.
+func blocks(t *testing.T, root string) (size, files int64) {
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || (d.IsDir() && d.Name() == "skip") {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() {
+			fi, _ := d.Info()
+			disk, _, _ := statExtra(fi)
+			size += disk
+			files++
+		}
+		return nil
+	})
+	return
 }
 
 func TestLiveTreeFullAndRefresh(t *testing.T) {
 	d := t.TempDir()
 	writeN(t, filepath.Join(d, "a", "one"), 100)
 	writeN(t, filepath.Join(d, "a", "b", "two"), 200)
+	writeN(t, filepath.Join(d, "a-b", "x"), 9)
+	writeN(t, filepath.Join(d, "@eaDir", "t", "thumb"), 30)
 	writeN(t, filepath.Join(d, "skip", "x"), 5000)
 	writeN(t, filepath.Join(d, "top"), 7)
-	tr := newLiveTree(Folder{Name: "F", Path: d, Exclude: []string{"skip"}}, nil)
-	if !tr.full(true) {
+	tr := testTree(t, Folder{Name: "F", Path: d, Exclude: []string{"skip"}})
+	if !tr.full() {
 		t.Fatal("full stopped")
 	}
-	if s, f := treeTotals(tr, ""); s != 307 || f != 3 {
-		t.Fatalf("root %d %d", s, f)
+	check := func(when, rel string) {
+		t.Helper()
+		ws, wf := blocks(t, filepath.Join(d, rel))
+		if s, f := treeTotals(tr, rel); s != ws || f != wf {
+			t.Fatalf("%s %q: %d %d, want %d %d", when, rel, s, f, ws, wf)
+		}
 	}
-	if s, _ := treeTotals(tr, "a"); s != 300 {
-		t.Fatalf("a %d", s)
+	for _, rel := range []string{"", "a", "a/b", "a-b", "@eaDir"} {
+		check("read", rel)
+	}
+	res, ok := tr.a.ix.usageOf(tr.a.selfID(), "F")
+	ws, wf := blocks(t, d)
+	if !ok || len(res.Items) != 4 || res.Total != ws || res.Files != wf || res.Dirs != 5 {
+		t.Fatalf("usage %v %+v", ok, res)
 	}
 	// a file grows, one is deleted, a folder with files appears
-	writeN(t, filepath.Join(d, "a", "b", "two"), 250)
+	writeN(t, filepath.Join(d, "a", "b", "two"), 25000)
 	os.Remove(filepath.Join(d, "a", "one"))
 	writeN(t, filepath.Join(d, "new", "deep", "z"), 40)
+	writeN(t, filepath.Join(d, "@eaDir", "t", "more"), 30)
 	tr.queue("a/b/two")
 	tr.queue("a/one")
 	tr.queue("new/deep/z") // parent unknown: the new folder is read whole
+	tr.queue("new")
+	tr.queue("@eaDir/t/more")
 	tr.apply()
-	if s, f := treeTotals(tr, ""); s != 297 || f != 3 {
-		t.Fatalf("after: root %d %d", s, f)
-	}
-	if s, _ := treeTotals(tr, "new"); s != 40 {
-		t.Fatalf("new %d", s)
+	for _, rel := range []string{"", "a", "a/b", "new", "new/deep", "@eaDir"} {
+		check("changed", rel)
 	}
 	// excluded paths are ignored
 	tr.queue("skip/x")
 	tr.apply()
-	if s, _ := treeTotals(tr, ""); s != 297 {
-		t.Fatalf("excluded counted: %d", s)
-	}
+	check("excluded", "")
 	// a whole folder removed
 	os.RemoveAll(filepath.Join(d, "a"))
 	tr.queue("a")
 	tr.apply()
-	if s, f := treeTotals(tr, ""); s != 47 || f != 2 {
-		t.Fatalf("after rm: %d %d", s, f)
+	check("removed", "")
+	if s, _ := treeTotals(tr, "a/b"); s != -1 {
+		t.Fatal("removed folder still saved")
+	}
+	// reading again changes nothing
+	v := tr.a.ix.meta("n1").Ver
+	if !tr.full() || tr.a.ix.meta("n1").Ver != v {
+		t.Fatalf("second read: version %d to %d", v, tr.a.ix.meta("n1").Ver)
+	}
+}
+
+// many items over several pieces, a second folder beside it, and a change in between
+func TestLiveTreeBigAndNeighbours(t *testing.T) {
+	d, other := t.TempDir(), t.TempDir()
+	for i := 0; i < 9000; i++ {
+		writeN(t, filepath.Join(d, fmt.Sprintf("d%02d", i%30), fmt.Sprintf("f%05d", i)), 0)
+	}
+	writeN(t, filepath.Join(other, "keep"), 1)
+	tr := testTree(t, Folder{Name: "M", Path: d})
+	before := newLiveTree(tr.a, Folder{Name: "A", Path: other}, nil)
+	after := newLiveTree(tr.a, Folder{Name: "Z", Path: other}, nil)
+	before.full()
+	after.full()
+	tr.full()
+	os.RemoveAll(filepath.Join(d, "d07"))
+	writeN(t, filepath.Join(d, "d08", "added"), 1)
+	tr.full()
+	res, ok := tr.a.ix.usageOf("n1", "M")
+	if !ok || len(res.Items) != 29 || res.Files != 8701 {
+		t.Fatalf("%v %d %d", ok, len(res.Items), res.Files)
+	}
+	n := 0
+	tr.a.ix.scan("n1", "", func(IndexEntry) bool { n++; return true })
+	if m := tr.a.ix.meta("n1"); int64(n) != m.Count || n != 8701+29+1+4 {
+		t.Fatalf("count %d %d", n, m.Count)
 	}
 }
 
@@ -76,34 +148,23 @@ func TestLiveTreeWatches(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		t.Skip("no change notices here")
 	}
+	old := liveApplyEvery
+	liveApplyEvery = 200 * time.Millisecond
+	defer func() { liveApplyEvery = old }()
 	d := t.TempDir()
 	writeN(t, filepath.Join(d, "a", "one"), 100)
-	tr := newLiveTree(Folder{Name: "W", Path: d}, nil)
-	go tr.run()
-	defer close(tr.stop)
-	<-tr.ready
+	tr := testTree(t, Folder{Name: "W", Path: d})
+	done := make(chan struct{})
+	go func() { tr.run(); close(done) }()
+	defer func() { close(tr.stop); <-done }()
+	waitFor(t, func() bool { return tr.lastRead.Load() > 0 })
 	writeN(t, filepath.Join(d, "a", "two"), 50)
 	writeN(t, filepath.Join(d, "b", "c", "three"), 25)
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		if s, f := treeTotals(tr, ""); s == 175 && f == 3 {
-			break
-		}
-		if time.Now().After(deadline) {
-			s, f := treeTotals(tr, "")
-			t.Fatalf("not caught up: %d %d", s, f)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	es, ok := (&liveIndexes{trees: map[string]*liveTree{"W": tr}}).flattenFolder("W", time.Second)
-	if !ok {
-		t.Fatal("flatten")
-	}
-	ix := &FolderIndex{Node: "n1", Entries: es}
-	u := ix.usage("W", "")
-	if len(u.Items) != 2 || u.Items[0].Name != "a" || u.Items[0].Files != 2 || u.Items[1].Files != 1 || u.Total == 0 {
-		t.Fatalf("flat usage %+v", u)
-	}
+	waitFor(t, func() bool {
+		ws, wf := blocks(t, d)
+		s, f := treeTotals(tr, "")
+		return s == ws && f == wf && wf == 3
+	})
 }
 
 func TestIdleGateStops(t *testing.T) {

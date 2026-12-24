@@ -125,12 +125,17 @@ func TestIxPeerDelta(t *testing.T) {
 		writeN(t, filepath.Join(dir, "sub", fmt.Sprintf("f%02d", i)), 1)
 	}
 	src.node.Folders = []Folder{{Name: "W", Path: dir}}
-	live = &liveIndexes{trees: map[string]*liveTree{}, sigs: map[string]string{}}
+	live = &liveIndexes{trees: map[string]*liveTree{}}
+	defer func() {
+		tr := live.get("W")
+		live.sync(src, nil, nil)
+		tr.wmu.Lock() // wait for it to be done with the files
+		tr.wmu.Unlock()
+	}()
 	src.refreshOwnIndex()
-	<-live.get("W").ready
-	src.refreshOwnIndex() // folder sizes from the tree
+	waitFor(t, func() bool { return live.get("W").lastRead.Load() > 0 })
 	m := src.ix.meta("n1")
-	if m == nil || m.Count != 51 || m.Base == "" {
+	if m == nil || m.Count != 52 || m.Base == "" {
 		t.Fatalf("own index %+v", m)
 	}
 	ask := func(q string) *httptest.ResponseRecorder {
@@ -143,14 +148,10 @@ func TestIxPeerDelta(t *testing.T) {
 	}
 	// a change: one file added
 	writeN(t, filepath.Join(dir, "new.txt"), 3)
-	waitFor(t, func() bool {
-		live.get("W").queue("new.txt")
-		live.get("W").apply()
-		return live.version() != liveFlatVer.Load()
-	})
-	src.refreshOwnIndex()
+	live.get("W").queue("new.txt")
+	live.get("W").apply()
 	m2 := src.ix.meta("n1")
-	if m2.Ver != m.Ver+1 || m2.Count != 52 {
+	if m2.Ver <= m.Ver || m2.Count != 53 {
 		t.Fatalf("after change %+v", m2)
 	}
 	w := ask(fmt.Sprintf("v=2&base=%s&ver=%d", m.Base, m.Ver))
