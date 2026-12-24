@@ -3,7 +3,8 @@
 ## Play Together: the room window
 - Making a link opens the room's window: pick a screen or a single window to share, and see four places. You are player 1; friends take the next open place with their first button press. **Edit** moves them (also to Unassigned), right-click removes them, and each shows the buttons pressed and their ping. Closing the window ends the link and stops the sharing.
 - The room window has the voice controls of the game's channel (join, hold to talk or open mic, mute).
-- A single window is shared as the part of the screen it covers, so anything on top of it shows too.
+- A single window is captured by itself (Windows 10 1903 or newer), also while other windows cover it, and only its program's sound goes with it.
+- New links default to full resolution (up to 4K). "Who it's for" is now the room's name, shown as **Play Together - name**.
 - **PC that shares** is always shown, also with one Windows PC.
 - Voice, Watch Together and Play Together list the live guest links, with **Copy**.
 
