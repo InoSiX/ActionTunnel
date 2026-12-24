@@ -318,7 +318,7 @@ func playStateLocked(l *playLink) map[string]any {
 			"lt": int(st[2]), "rt": int(st[3]), "axes": []int{ax(4), ax(6), ax(8), ax(10)}})
 	}
 	return map[string]any{"v": l.ver, "id": l.ID, "url": l.URL, "token": l.token, "label": l.Label, "exp": l.Exp,
-		"monitor": l.Monitor, "window": l.Window, "sources": l.sources, "padError": l.padErr, "guests": gs}
+		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "sources": l.sources, "padError": l.padErr, "guests": gs}
 }
 
 // /api/play/host (the link's maker, the master or an administrator):

@@ -48,6 +48,7 @@ type playLink struct {
 	Tunnel              bool
 	TunnelProvider      string
 	playRoom            // the host window's state (playhost.go)
+	Voice               string // the voice channel of this game: the guests and the host talk there
 }
 
 type playGuest struct {
@@ -55,6 +56,13 @@ type playGuest struct {
 	joined, seen        int64
 	rtc                 string // the screen session while connected
 	playSeat                   // the slot and controller (playhost.go)
+	voiceEnd            func() // set once the guest was let into voice: takes them out again
+}
+
+func (g *playGuest) endVoice() {
+	if g.voiceEnd != nil {
+		go g.voiceEnd()
+	}
 }
 
 var playHub = struct {
@@ -87,6 +95,7 @@ func playPruneLocked() {
 			g.rtc = ""
 		}
 		if now-g.seen > 600 {
+			g.endVoice()
 			delete(playHub.guests, sid)
 		}
 	}
@@ -102,6 +111,7 @@ func playDropGuestLocked(sid, why string) {
 		playNeutralLocked(l, g)
 		l.ver++
 	}
+	g.endVoice()
 	if g.rtc != "" {
 		if v, ok := rtcSessions.Load(g.rtc); ok {
 			go v.(*rtcSession).close(why)
@@ -195,7 +205,7 @@ func (a *App) hPlay(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			url = ""
 		}
 		links = append(links, map[string]any{"url": url, "token": l.token, "id": l.ID, "label": l.Label, "by": l.By, "exp": l.Exp, "created": l.Created,
-			"players": l.Players, "uses": l.Uses, "tunnel": l.Tunnel, "monitor": l.Monitor, "width": l.Width, "fps": l.FPS, "guests": gs})
+			"players": l.Players, "uses": l.Uses, "voice": l.Voice, "tunnel": l.Tunnel, "monitor": l.Monitor, "width": l.Width, "fps": l.FPS, "guests": gs})
 	}
 	playHub.Unlock()
 	sort.Slice(links, func(i, j int) bool { return links[i]["created"].(int64) > links[j]["created"].(int64) })
@@ -258,6 +268,16 @@ func (a *App) playCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	l.token, l.URL = tok, a.playLinkURL(base, tok)
+	of := l.Label
+	if of == "" {
+		a.mu.Lock()
+		of = a.node.Name
+		a.mu.Unlock()
+	}
+	if rl := []rune(of); len(rl) > 40 {
+		of = string(rl[:40])
+	}
+	l.Voice = "Play: " + of + " " + l.ID[:4]
 	playHub.links[l.ID] = l
 	playHub.Unlock()
 	go a.playWatch(l.ID)
@@ -269,7 +289,7 @@ func (a *App) playCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	} else if viaTun {
 		warn += "This link goes through a free zero-account tunnel, so no router port is needed for the page. Its address changes when this PC restarts: make a new link then."
 	}
-	writeJSON(w, 200, map[string]any{"id": l.ID, "url": l.URL, "token": tok, "exp": l.Exp, "tunnel": viaTun,
+	writeJSON(w, 200, map[string]any{"id": l.ID, "url": l.URL, "token": tok, "exp": l.Exp, "tunnel": viaTun, "voice": l.Voice,
 		"warn": strings.TrimSpace(warn)})
 }
 
@@ -409,6 +429,34 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		}
 		playHub.Unlock()
 		writeJSON(w, 200, res)
+	case "voice":
+		// the game's voice channel, with the ticket Watch Together rooms use (watch_guest.go)
+		a.mu.Lock()
+		key := a.node.SiteKey
+		off := a.settings().MumbleOff
+		a.mu.Unlock()
+		if off {
+			fail(w, 400, "voice chat is switched off in this cluster")
+			return
+		}
+		playHub.Lock()
+		playPruneLocked()
+		g := playHub.guests[in.SID]
+		var l *playLink
+		if g != nil {
+			l = playHub.links[g.link]
+		}
+		if g == nil || !playLinkLive(l) {
+			playHub.Unlock()
+			fail(w, 410, "You are no longer in this game: the link ended or the host removed you.")
+			return
+		}
+		sid := g.sid
+		g.voiceEnd = func() { a.wgVoiceEnd(sid) }
+		name, ch := g.name, l.Voice
+		exp := min(l.Exp, time.Now().Add(12*time.Hour).Unix())
+		playHub.Unlock()
+		writeJSON(w, 200, map[string]any{"ticket": watchVoiceTicket(key, sid, ch, exp), "name": name, "chan": ch})
 	case "leave":
 		playHub.Lock()
 		if g := playHub.guests[in.SID]; g != nil {

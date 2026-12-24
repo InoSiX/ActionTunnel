@@ -190,6 +190,8 @@ namespace ActionTunnel.Desktop
                 finally { sendLock.Release(); }
                 if (!told && audio != null && audio.Error != "") { told = true; _ = Note(new Dictionary<string, object> { { "sound", "off" }, { "why", audio.Error } }); }
             });
+            // Play Together: the game's voice chat plays in this app and must not go to the guests again
+            if (play) audio.LeaveOutApp = LoopbackAudio.AppProcess(Agent);
             audio.Start();
             _ = Note(new Dictionary<string, object> { { "sound", "on" } });
         }

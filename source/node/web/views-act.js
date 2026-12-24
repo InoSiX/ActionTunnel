@@ -633,7 +633,7 @@ function mbMicOff(){MB.sending=false;MB.tx=false;try{MB.mic&&MB.mic.disconnect()
 // src "open": the open microphone switched on (sends by voice level); otherwise a key or button is held
 async function mbTalk(on,src){if(on){if(MB.muted){toast("You are muted");return}if(!await mbMicOn())return;MB.stopAfter=0;MB.last=false;MB.sending=true;MB.tx=true;MB.held=src!=="open"}
  else{const was=MB.held;MB.held=false;if(!MB.open){MB.stopAfter=2;MB.tx=false}else if(was)MB.vadOn=true /* the level decides again, and ends the speech when quiet */}mbPtt()}
-const mbHere=()=>$("#mbc")!==NOWHERE||$("#wtvoice")!==NOWHERE;
+const mbHere=()=>$("#mbc")!==NOWHERE||$("#wtvoice")!==NOWHERE||$("#plvoicebox")!==NOWHERE;
 // 0.9.5: your own name lights up too while you are heard
 function mbSelfLight(){const r=document.querySelector(`#mbtree .mbu[data-sess="${MB.me}"]`);if(r)r.classList.toggle("talk",mbTalking(MB.users[MB.me]||{session:MB.me}))}
 function mbPtt(){mbSelfLight();mbDock();if(typeof WT!=="undefined"&&WT.w&&!WT.w.closed){wtVoicePeople();wtPeople(WT.w)}const wb=$("#wtptt");if(wb!==NOWHERE){const tk=MB.open?!!MB.vadOn||MB.held:MB.tx;wb.classList.toggle("on",tk);wb.innerHTML=svg("mic",14)+(MB.open?(tk?"Speaking…":"Open mic"):MB.tx?"Talking…":"Hold to talk")}

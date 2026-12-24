@@ -225,3 +225,36 @@ func TestPlayRoomSlots(t *testing.T) {
 		t.Fatal("the room did not empty")
 	}
 }
+
+// A guest gets into their link's voice channel only, and leaving the game ends that too.
+func TestPlayGuestVoice(t *testing.T) {
+	a := newTestApp(t)
+	playHub.Lock()
+	playHub.links, playHub.guests = map[string]*playLink{}, map[string]*playGuest{}
+	sum := sha256.Sum256([]byte("tok2"))
+	playHub.links["L2"] = &playLink{ID: "L2", Hash: hex.EncodeToString(sum[:]), Exp: time.Now().Add(time.Hour).Unix(), Players: 2, Voice: "Play: Den abcd"}
+	playHub.Unlock()
+	_, m := playCall(t, a, "join", map[string]string{"token": "tok2", "name": "Sam"})
+	sid := m["sid"].(string)
+	c, v := playCall(t, a, "voice", map[string]string{"sid": sid})
+	if c != 200 {
+		t.Fatalf("voice: %d %v", c, v)
+	}
+	tk := v["ticket"].(string)
+	if s, ch, err := a.watchVoiceTicketOK(tk); err != nil || s != sid || ch != "Play: Den abcd" {
+		t.Fatalf("ticket: %q %q %v", s, ch, err)
+	}
+	playCall(t, a, "leave", map[string]string{"sid": sid})
+	for i := 0; ; i++ {
+		if _, _, err := a.watchVoiceTicketOK(tk); err != nil {
+			break
+		}
+		if i > 200 {
+			t.Fatal("the voice ticket still works after leaving")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if c, _ := playCall(t, a, "voice", map[string]string{"sid": sid}); c != 410 {
+		t.Fatalf("voice after leaving: %d", c)
+	}
+}

@@ -33,8 +33,8 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
  const R={st:null,v:"",tab:"",edit:false,pick:"",key:"",srcKey:"",me:0,over:false};
  try{R.me=+localStorage.getItem("at_playme")||0}catch(e){}
  V.innerHTML=`<style>${PLAY_CSS}</style><div class="col" style="gap:12px" id="plr">
-  <section class="card"><div class="row between"><h3 class="ell">Play Together on ${esc(pc)}</h3><span id="plvoice"></span></div><div id="pllink"><p class="small muted"><span class="spin"></span> Opening the room…</p></div>
-   <p class="xs muted">This window is the room: closing it ends the link and stops the sharing.</p><p class="small warn hide" id="plwarn"></p></section>
+  <section class="card"><div class="row between"><h3 class="ell">Play Together on ${esc(pc)}</h3></div><div id="pllink"><p class="small muted"><span class="spin"></span> Opening the room…</p></div>
+   <p class="xs muted">This window is the room: closing it ends the link and stops the sharing.</p><p class="small warn hide" id="plwarn"></p><div id="plvoicebox"></div></section>
   <section class="card"><div class="row between"><h3>Shared with the room</h3><div class="row" style="gap:6px"><button class="btn sm" type="button" data-pltab="screen">Screens</button><button class="btn sm" type="button" data-pltab="window">Windows</button><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div></div><div class="plsrc" id="plsrc"></div></section>
   <section class="card"><div class="row between"><h3>Players</h3><button class="btn sm" type="button" id="pledit">Edit</button></div><p class="xs muted" id="plhint"></p><div id="plpeople"></div></section></div>`;
  const q=s=>V.querySelector(s),root=q("#plr");
@@ -43,9 +43,20 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
  const guest=sid=>(R.st.guests||[]).find(g=>g.sid===sid);
  const url=()=>liveUrl(R.st,"/guest/play?n="+encodeURIComponent(node));
  function drawLink(){const u=url();q("#pllink").innerHTML=u?copyField("Link",u,u):'<p class="small crit">No internet address is known for the cluster.</p>';
-  // the room's voice channel, when the service names one
-  q("#plvoice").innerHTML=R.st.voice&&canAny("voice.use")?`<button class="btn sm" type="button" id="pljoin">${svg("mic",14)}Voice</button>`:"";
-  const j=q("#pljoin");if(j)j.onclick=()=>{if(MB.me){mbSend({t:"bye"});try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();VK.reset();j.classList.remove("pri");return}MB.wantChan=R.st.voice;mbConnect({server:""});j.classList.add("pri")}}
+  drawVoice()}
+ // the room's voice channel: the same one the guests' page joins
+function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||!canAny("voice.use"))return;
+  const on=MB.wantChan===ch&&MB.ws&&MB.ws.readyState<2,me=on&&MB.me?MB.users[MB.me]||{}:null,talking=MB.open?!!MB.vadOn||MB.held:MB.tx;
+  const there=me?Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)&&u.session!==MB.me):[];
+  const k=JSON.stringify([on,!!me,MB.open,MB.muted,talking,there.map(u=>[u.name,mbTalking(u)])]);if(k===R.vk&&el.firstChild)return;
+  if(R.talk)return; R.vk=k; // never rebuilt under a held talk button
+  el.innerHTML=!on?`<div class="row" style="gap:8px"><button class="btn sm pri" type="button" data-pv="join">${svg("mic",14)}Join voice</button><span class="xs muted">Talk with the people in this room.</span></div>`
+   :`<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm${talking?" pri":""}" type="button" data-pv="talk"${MB.open?" disabled":""}>${svg("mic",14)}${MB.open?(talking?"Speaking…":"Open mic"):talking?"Talking…":"Hold to talk"}</button><button class="btn sm${MB.open?" pri":""}" type="button" data-pv="open">Open mic</button><button class="btn sm${MB.muted?" pri":""}" type="button" data-pv="mute">${MB.muted?"Unmute":"Mute"}</button><button class="btn sm" type="button" data-pv="set">Settings</button><button class="btn sm ghost" type="button" data-pv="leave">Leave voice</button></div>
+     <p class="xs muted" style="margin:6px 0 0">${me?(there.length?there.map(u=>mbTalking(u)?`<b class="good">${esc(u.name)}</b>`:esc(u.name)).join(", "):"Nobody else is in voice yet."):"Connecting…"}</p>`;
+  if(on&&!WV)el.insertAdjacentHTML("beforeend",'<p class="xs warn" style="margin:4px 0 0">In a browser on the sharing PC, voices are part of the PC\'s sound and the guests hear themselves. Use the Windows app to keep them out.</p>');
+  el.querySelectorAll("[data-pv]").forEach(b=>{const a=b.dataset.pv;
+   if(a==="talk"){b.onpointerdown=e=>{e.preventDefault();R.talk=true;b.setPointerCapture(e.pointerId);mbTalk(true)};b.onpointerup=b.onpointercancel=()=>{R.talk=false;mbTalk(false)};return}
+   b.onclick=()=>{if(a==="join"){MB.wantChan=ch;mbConnect({server:""})}else if(a==="open")ACT.mbOpen(null,{checked:!MB.open});else if(a==="mute")ACT.mbMute();else if(a==="set")ACT.mbAudio();else{MB.wantChan="";ACT.mbBye()}R.vk="";drawVoice()}})}
  function drawSources(){const s=R.st.sources,win=R.st.window||0;if(!R.tab)R.tab=win?"window":"screen";
   V.querySelectorAll("[data-pltab]").forEach(b=>b.classList.toggle("pri",b.dataset.pltab===R.tab));
   const el=q("#plsrc");if(!s){el.innerHTML=`<p class="small muted"><span class="spin"></span> Asking ${esc(pc)} what can be shared…</p>`;return}
@@ -95,7 +106,7 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
  V.querySelectorAll("[data-pltab]").forEach(b=>b.onclick=()=>{R.tab=b.dataset.pltab;R.srcKey="";if(R.st)apply(R.st)});
  q("#plsrcref").onclick=()=>post({op:"sources"});
  q("#pledit").onclick=()=>{R.edit=!R.edit;R.pick="";R.over=false;q("#pledit").textContent=R.edit?"Done":"Edit";q("#pledit").classList.toggle("pri",R.edit);people();lights()};
- const tick=setInterval(()=>{if(!root.isConnected){clearInterval(tick);return}people();lights()},50);
+ const tick=setInterval(()=>{if(!root.isConnected){clearInterval(tick);return}people();lights();drawVoice()},50);
  // closing the window ends the room at once (a reload asks again within seconds and keeps it)
  addEventListener("pagehide",()=>{if(!root.isConnected)return;const h={"X-AT":"1","Content-Type":"application/json"};if(S.me&&node!==S.me.node)h["X-AT-Node"]=node;
   fetch("/api/play/host",{method:"POST",headers:h,credentials:"same-origin",keepalive:true,body:JSON.stringify({link,op:"bye"})}).catch(()=>{})});
