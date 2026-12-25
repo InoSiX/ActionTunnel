@@ -7,7 +7,8 @@
 # It uses the system's GTK and WebKitGTK, as the Windows app uses WebView2. When WebKitGTK
 # is missing it offers to install it, and meanwhile opens the web interface in the browser.
 #
-# Usage: actiontunnel-desktop [--tray] [--port N]
+# Usage: actiontunnel-desktop [--tray] [--port N] [--shortcut ID]
+#   --shortcut ID  open the remote screen of a saved shortcut (desktop icons)
 #   --tray  started at sign-in: stay in the tray when "Start minimised" is on
 import hashlib
 import http.client
@@ -85,6 +86,52 @@ for _name in ("AyatanaAppIndicator3", "AppIndicator3"):
         break
     except (ImportError, ValueError, AttributeError):
         Indicator = None
+
+
+# ---------- desktop icons for shortcuts into remote screens ----------
+# An icon runs this app with "--shortcut ID"; the settings stay in the account, so editing a
+# shortcut never changes its icon. A running copy gets the arguments from GTK itself.
+SHORTCUT_ID = re.compile(r"[a-z0-9]{8,32}")
+
+
+def shortcut_arg(argv):
+    if "--shortcut" in argv:
+        i = argv.index("--shortcut") + 1
+        if i < len(argv) and SHORTCUT_ID.fullmatch(argv[i]):
+            return argv[i]
+    return None
+
+
+def desktop_dir():
+    return GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP) or os.path.expanduser("~/Desktop")
+
+
+def desktop_shortcuts(action, sid, name):
+    """add, remove, rename or list; returns the IDs that have an icon on the desktop."""
+    folder = desktop_dir()
+    path = os.path.join(folder, "actiontunnel-%s.desktop" % sid)
+    if action != "list":
+        if not SHORTCUT_ID.fullmatch(sid or ""):
+            raise ValueError("unknown shortcut")
+        if action == "remove":
+            if os.path.exists(path):
+                os.remove(path)
+        elif action == "add" or (action == "rename" and os.path.exists(path)):
+            label = "".join(c for c in (name or "") if c.isprintable()).replace("\\", "\\\\").strip() or "Action Tunnel screen"
+            port = "" if PORT == 47110 else " --port %d" % PORT
+            os.makedirs(folder, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("[Desktop Entry]\nType=Application\nName=%s\nExec=actiontunnel-desktop --shortcut %s%s\nIcon=%s\nTerminal=false\n" % (label, sid, port, ICON))
+            os.chmod(path, 0o755)
+            # GNOME runs a desktop icon only once it is marked trusted
+            subprocess.run(["gio", "set", path, "metadata::trusted", "true"], capture_output=True)
+    ids = []
+    if os.path.isdir(folder):
+        for f in os.listdir(folder):
+            m = re.fullmatch(r"actiontunnel-([a-z0-9]{8,32})\.desktop", f)
+            if m:
+                ids.append(m.group(1))
+    return ids
 
 
 # ---------- settings (~/.config/actiontunnel-desktop/settings.json) ----------
@@ -654,6 +701,21 @@ class WebWindow(Gtk.ApplicationWindow):
                 pass
         elif msg.startswith("win:fit:"):
             self.fit(msg[8:])
+        elif msg.startswith("win:shortcut:"):
+            try:
+                d = json.loads(msg[13:])
+                self.reply("shortcuts:" + json.dumps(desktop_shortcuts(d.get("a"), d.get("id"), d.get("name"))))
+            except (OSError, ValueError) as e:
+                self.reply("shortcuterr:%s" % e)
+        elif msg.startswith("win:gesture:"):
+            # full screen ("f") and game mode ("g") want a click: press the window's own button
+            for flag, button in (("f", "full"), ("g", "game")):
+                if flag in msg[12:]:
+                    js = "document.querySelector('[data-rw=%s]')?.click()" % button
+                    if hasattr(self.web, "evaluate_javascript"):
+                        self.web.evaluate_javascript(js, -1, None, None, None, None, None)
+                    else:
+                        self.web.run_javascript(js, None, None, None)
         elif msg.startswith("win:pop:"):
             app.open_pop(msg[8:])
         elif msg.startswith("win:main:"):
@@ -902,6 +964,10 @@ class App(Gtk.Application):
     def do_command_line(self, cl):
         argv = cl.get_arguments()[1:]
         tray = "--tray" in argv
+        sid = shortcut_arg(argv)
+        if sid:  # a desktop icon: that screen only, not the main window
+            self.open_pop("shortcut/" + sid)
+            return 0
         if tray and self.main is None and self.tray_ok and Settings.get("startMinimised", True):
             return 0  # started at sign-in: stay in the tray
         self.show_main()
@@ -1010,7 +1076,7 @@ class App(Gtk.Application):
 
     def save_pops(self):
         # viewers are not reopened at the next start (as on Windows)
-        keep = [k for k in self.pops if not k.startswith(("media/", "site/", "screen/", "shell/", "watch/")) and k != "dupes"]
+        keep = [k for k in self.pops if not k.startswith(("media/", "site/", "screen/", "shortcut/", "shell/", "watch/")) and k != "dupes"]
         Settings.set("pops", keep)
 
     def open_site(self, url, title, key, insecure):
@@ -1064,7 +1130,7 @@ class App(Gtk.Application):
     def quit_all(self, keep_pops=False):
         PlayerRelay.stop()
         if keep_pops:
-            Settings.set("pops", [k for k in self.pops if not k.startswith(("media/", "site/", "screen/", "shell/", "watch/", "site:"))])
+            Settings.set("pops", [k for k in self.pops if not k.startswith(("media/", "site/", "screen/", "shortcut/", "shell/", "watch/", "site:"))])
         for w in list(self.get_windows()):
             w.destroy()
         self.release()

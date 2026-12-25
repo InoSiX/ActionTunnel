@@ -168,10 +168,12 @@ namespace ActionTunnel.Desktop
             // its browser to end, so the new one starts a fresh browser that reads the new setting
             var rl = Array.IndexOf(args, "--relaunch");
             if (rl >= 0 && rl < args.Length - 1 && int.TryParse(args[rl + 1], out var oldPid)) Relaunch.WaitFor(oldPid);
+            var shortcut = DeskShortcuts.FromArgs(args); // a desktop icon: open that screen only
             using (var m = new Mutex(true, @"Local\ActionTunnelDesktop", out bool first))
             {
                 if (!first)
                 {
+                    if (shortcut != null) { DeskShortcuts.Hand(shortcut); return; }
                     // already running in this session: ask it to show its window
                     using (var ev = EventWaitHandle.OpenExisting(@"Local\ActionTunnelDesktopShow")) ev.Set();
                     return;
@@ -196,7 +198,14 @@ namespace ActionTunnel.Desktop
                 WebViewDiag.Log("tray app started");
                 // the default output back, if the app ended while a viewer listened through VB-CABLE
                 System.Threading.Tasks.Task.Run(() => VirtualSpeaker.RestoreLeftover());
-                try { using (var ctx = new TrayContext(tray && Settings.Get("StartMinimised", true))) Application.Run(ctx); }
+                try
+                {
+                    using (var ctx = new TrayContext(shortcut != null || tray && Settings.Get("StartMinimised", true)))
+                    {
+                        if (shortcut != null) ctx.OpenPop(DeskShortcuts.Route(shortcut));
+                        Application.Run(ctx);
+                    }
+                }
                 finally { LocalPlayer.Stop(); }
                 WebViewDiag.Log("tray app exiting");
             }
@@ -288,6 +297,7 @@ namespace ActionTunnel.Desktop
         readonly Helper helper;
         ClipWindow clip;
         readonly EventWaitHandle showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ActionTunnelDesktopShow");
+        readonly EventWaitHandle openEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DeskShortcuts.OpenEvent);
         public static Icon AppIcon;
         public static TrayContext Current;
         ToolStripMenuItem stopShare;
@@ -409,7 +419,21 @@ namespace ActionTunnel.Desktop
                 finally { viewing = false; }
             };
             viewerTimer.Start();
-            new Thread(() => { try { while (!Quitting) { showEvent.WaitOne(); if (!Quitting) Ui(ShowWindow); } } catch { } }) { IsBackground = true }.Start();
+            new Thread(() =>
+            {
+                try
+                {
+                    var waits = new WaitHandle[] { showEvent, openEvent };
+                    while (!Quitting)
+                    {
+                        var which = WaitHandle.WaitAny(waits);
+                        if (Quitting) break;
+                        if (which == 0) Ui(ShowWindow);
+                        else foreach (var id in DeskShortcuts.Take()) OpenPop(DeskShortcuts.Route(id));
+                    }
+                }
+                catch { }
+            }) { IsBackground = true }.Start();
             StartUpdateWatch();
             if (!startHidden) ShowWindow();
             // pop-out windows that were open when the app last closed
@@ -482,7 +506,7 @@ namespace ActionTunnel.Desktop
             if (pops.TryGetValue(route, out var cur) && cur != form) return;
             pops.Remove(route); SavePops();
         }
-        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/") && !k.StartsWith("screen/") && !k.StartsWith("shell/") && !k.StartsWith("watch/") && !k.StartsWith("usbpad/") && k != "dupes"))); // viewers are not reopened at the next start
+        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/") && !k.StartsWith("screen/") && !k.StartsWith("shortcut/") && !k.StartsWith("shell/") && !k.StartsWith("watch/") && !k.StartsWith("usbpad/") && k != "dupes"))); // viewers are not reopened at the next start
 
         /// <summary>The page asks for a DSM window: {"url":…,"title":…,"node":…}.</summary>
         public void OpenDsm(string payload)
@@ -705,7 +729,7 @@ namespace ActionTunnel.Desktop
                 try { helper?.Dispose(); } catch { }
                 try { icon.Visible = false; icon.ContextMenuStrip?.Dispose(); icon.Dispose(); } catch { }
                 try { boldMenuFont?.Dispose(); } catch { }
-                try { showEvent?.Dispose(); } catch { }
+                try { showEvent?.Dispose(); openEvent?.Dispose(); } catch { }
                 try { marshal?.Dispose(); } catch { }
             }
             base.Dispose(disposing);
@@ -1725,6 +1749,8 @@ namespace ActionTunnel.Desktop
             // 0.7.7: the page asks for the size its controls need ("win:fit:W:H", in page pixels)
             if (msg.StartsWith("win:fit:")) { FitTo(msg.Substring(8)); return true; }
             if (msg.StartsWith("win:mini:")) { SetMini(msg.Substring(9)); return true; }
+            if (msg.StartsWith("win:shortcut:")) { DeskShortcut(msg.Substring(13)); return true; }
+            if (msg.StartsWith("win:gesture:")) { Gesture(msg.Substring(12)); return true; }
             if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8)); return true; }
             if (msg.StartsWith("win:main:")) { TrayContext.Current?.OpenMain(msg.Substring(9)); return true; }
             if (msg.StartsWith("win:dsm:")) { TrayContext.Current?.OpenDsm(msg.Substring(8)); return true; }
@@ -1817,6 +1843,37 @@ namespace ActionTunnel.Desktop
             if (msg.StartsWith("win:openwith:")) { OpenWith(msg.Substring(13)); return true; }
             if (msg == "win:relaunch") { BeginInvoke((Action)(() => TrayContext.Current?.Restart())); return true; }
             return false;
+        }
+
+        /// <summary>The page asks about this computer's desktop icons: {"a":…,"id":…,"name":…}.</summary>
+        void DeskShortcut(string payload)
+        {
+            try
+            {
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(payload);
+                string V(string k) => d.TryGetValue(k, out var v) ? v : "";
+                Reply("shortcuts:" + new JavaScriptSerializer().Serialize(DeskShortcuts.Do(V("a"), V("id"), V("name"))));
+            }
+            catch (Exception e) { Reply("shortcuterr:" + e.Message); }
+        }
+
+        /// <summary>
+        /// A shortcut that opens in full screen or game mode: both need a click, so the window's
+        /// own button is pressed as the person ("f" full screen, "g" game mode).
+        /// </summary>
+        async void Gesture(string what)
+        {
+            try
+            {
+                foreach (var button in new[] { what.Contains("f") ? "full" : null, what.Contains("g") ? "game" : null })
+                {
+                    if (button == null || IsDisposed || web.CoreWebView2 == null) continue;
+                    var script = "document.querySelector('[data-rw=" + button + "]')?.click()";
+                    await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                        new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "expression", script }, { "userGesture", true } }));
+                }
+            }
+            catch { }
         }
 
         void Reply(string m) { try { web.CoreWebView2?.PostWebMessageAsString(m); } catch { } }
@@ -2271,7 +2328,7 @@ namespace ActionTunnel.Desktop
     internal sealed class PopForm : WebForm
     {
         readonly string route;
-        static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("phone/") || r.StartsWith("media/") || r.StartsWith("watch/");
+        static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("shortcut/") || r.StartsWith("phone/") || r.StartsWith("media/") || r.StartsWith("watch/");
         protected override void ReopenSelf() => TrayContext.Current?.ReopenPop(route);
         public PopForm(string route) : base(true)
         {

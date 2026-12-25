@@ -17,7 +17,7 @@ function popMain(page){if(WV){WV.postMessage("win:main:"+page);return}
  const o=window.opener;try{if(o&&!o.closed){o.location.hash="#/"+page;o.focus();return}}catch(e){}
  window.open(location.href.split("#")[0]+"#/"+page,"atmain")}
 
-const POPKINDS={folder:["Files","folder"],monitor:["Monitor","monitor"],tile:["Tile","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],share:["Screen","pc"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],xfer:["File transfer","transfers"],dupes:["Duplicate copies","copy"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"],playhost:["Play Together","play"],usbpad:["Controller","usb"]};
+const POPKINDS={folder:["Files","folder"],monitor:["Monitor","monitor"],tile:["Tile","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],shortcut:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],share:["Screen","pc"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],xfer:["File transfer","transfers"],dupes:["Duplicate copies","copy"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"],playhost:["Play Together","play"],usbpad:["Controller","usb"]};
 // plain windows (0.7.1): minimise, maximise, close and the theme; no transparency or keep-on-top
 const popPlain=()=>POP&&/^(media|site|dupes|playhost)$/.test(POP.kind);
 function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),"window"];
@@ -36,6 +36,7 @@ function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),
  if(POP.kind==="addon"){const c=((S.conns2||{}).connectors||[]).find(x=>x.id===POP.arg);return c?c.name:"Addon"}
  if(POP.kind==="phone"){const d=(S.site.devices||[]).find(x=>x.id===POP.arg);return "Screen · "+(d?d.name.split(" (")[0]:"phone")}
  if(POP.kind==="shell"){const n=nodeById(POP.arg);return "Shell"+(n?" · "+n.name:"")}
+ if(POP.kind==="shortcut")return POP.title||"Shortcut";
  if(POP.kind==="screen"){const [nid,mon]=POP.arg.split("/"),n=nodeById(nid);return (+mon===-1?"All screens":"Screen "+((+mon||0)+1))+(n?" · "+n.name:"")}
  if(POP.kind==="tile"){const [nid]=POP.arg.split("/"),n=nid.startsWith("p:")?(S.site.devices||[]).find(x=>x.id===nid.slice(2)):nodeById(nid);return (POP.tileTitle||"Tile")+(n?" · "+n.name.split(" (")[0]:"")}
  const n=nodeById(POP.arg);return k[0]+(n?" · "+n.name:"")}

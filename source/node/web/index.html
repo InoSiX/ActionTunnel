@@ -635,6 +635,10 @@ tr.fdover td{background:color-mix(in srgb,var(--accent) 18%,transparent)!importa
 .ftext{max-height:62vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 ui-monospace,Consolas,monospace;background:var(--raised);border-radius:10px;padding:12px;margin:0}
 #fthumb{position:fixed;z-index:85;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.35);pointer-events:none;min-width:40px;min-height:40px;display:grid;place-items:center}#fthumb img{display:block;max-width:320px;max-height:240px;border-radius:6px}
 body.popwin .awin.popfill.nohead .awb{height:100%}body.popwin #popbar .rtcctl{display:flex;align-items:center;gap:4px;flex:none}
+.scform{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.scform .f{margin:0;min-width:0}.scacts{gap:4px;justify-content:flex-end}
+.sctile{gap:6px;border-top:1px solid var(--line);padding-top:8px;margin-top:8px}.sclaunch{justify-content:flex-start;min-width:0}
+.scmenu{position:fixed;z-index:95;display:flex;flex-direction:column;min-width:200px;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.scmenu button{background:none;border:0;color:var(--text);text-align:left;padding:9px 12px;border-radius:6px;font:inherit;font-size:13px;cursor:pointer}.scmenu button:hover,.scmenu button:focus-visible{background:var(--raised)}.scmenu button.crit{color:var(--crit)}
 .rtcdrop{position:fixed;z-index:60;width:300px;display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.35)}.rtcdrop[hidden]{display:none}.rtcdrop.rtcusb{width:400px;max-width:calc(100vw - 16px);overflow:auto;gap:2px}.rtcusb .li{border-bottom:1px solid var(--line)}.rtcusb .li:last-child{border-bottom:0}.rtcdrop label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);flex:none}body.popwin #popbar .rtcctl button{white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
 body.popwin #popbar .rtcscr button[aria-pressed=true]{background:var(--raised);color:var(--accent)}
 body.popwin #popbar .rtcctl button{width:auto;min-width:32px;padding:0 8px}body.popwin #popbar .rtcctl select{min-height:26px}body.popwin #popbar span.rtcctl{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
@@ -1018,6 +1022,7 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/views-play.js"></script>
 <script src="/assets/views-xfer.js"></script>
 <script src="/assets/views-rtc.js"></script>
+<script src="/assets/views-shortcuts.js"></script>
 <script src="/assets/views-rtcdrop.js"></script>
 <script src="/assets/views-octo.js"></script>
 <script src="/assets/opus-shim.js"></script>

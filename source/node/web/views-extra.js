@@ -350,7 +350,7 @@ VIEWS.remote=async V=>{
     `<a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${esc(n.id)}" title="Open in a browser tab" aria-label="Browser tab">${svg("link",14)}</a>`));
    if(can("scripts.run",n.id)&&on)rows.push(rr("Shell","code",`<button class="btn sm rdb" data-act="rdShell" data-arg="${esc(n.id)}">Open</button>`));
    if(!on)rows.push(`<div class="rdrow"><span class="rdk muted">${esc(offLabel(n))}${n.lastSeen?" · "+ago(n.lastSeen):""}</span>${can("power.wake",n.id)?`<span class="rdbs"><span class="rdside"></span><button class="btn sm pri rdb" data-act="wake" data-arg="${esc(n.id)}">${svg("bolt",14)} Wake</button></span>`:""}</div>`);
-   return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${on?"on":""}"></span>${svg(devIcon(n),18)}<b class="ell grow">${esc(n.name)}</b>${n.relay?`<span class="pill xs">Cluster Master</span>`:""}</div><div class="col" style="gap:6px;margin-top:8px">${rows.join("")}</div></section>`};
+   return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${on?"on":""}"></span>${svg(devIcon(n),18)}<b class="ell grow">${esc(n.name)}</b>${n.relay?`<span class="pill xs">Cluster Master</span>`:""}</div><div class="col" style="gap:6px;margin-top:8px">${rows.join("")}</div>${scTile(n)}</section>`};
   const ptile=d=>{const nm=esc(d.name.split(" (")[0]);return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${d.online?"on":""}"></span>${svg("phone",18)}<b class="ell grow">${nm}</b></div><div class="col" style="gap:6px;margin-top:8px">
    <div class="rdrow"><span class="rdk">${svg("pc",15)} Screen</span><span class="rdbs"><span class="rdside"></span><button class="btn sm pri rdb" data-act="phoneScreen" data-arg="${esc(d.id)}" title="Screen and control">Open</button></span></div>
    <p class="xs muted">${d.online?"App open now":d.lastSeen?"App last open "+ago(d.lastSeen):"Not seen lately"} · the Action Tunnel app must be open on the phone, which confirms once.</p></div></section>`};
@@ -359,6 +359,7 @@ VIEWS.remote=async V=>{
  const rdSig=()=>JSON.stringify([S.site.nodes.map(n=>[n.id,n.online,n.webUi,n.os,S.rdMon[n.id]||1,n.vnc||null]),(S.site.devices||[]).map(d=>[d.id,d.online])]);
  V.innerHTML=head("Remote Desktop","Each device with every way in: WebRTC (its screen inside Action Tunnel, nothing to install), Windows Remote Desktop, VNC, its web page and its shell.",`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)+`<div id="rdv"></div>`;
  draw();
+ scLoad().then(()=>{if(S.view==="remote"){draw();scAsk("list")}}).catch(()=>{});
  // how many screens each PC has (known once it has shared its screen)
  await Promise.all(ns.filter(n=>n.online&&n.os==="windows"&&canRemote(n)).map(async n=>{try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}));if(S.view==="remote")draw();
  const mons=async()=>{for(const n of S.site.nodes.filter(n=>n.online&&n.os==="windows"&&canRemote(n)&&!S.rdMon[n.id])){try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}};
