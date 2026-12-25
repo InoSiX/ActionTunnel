@@ -133,15 +133,21 @@ function rtcFitApply(box,el,pw,ph){const mode=rtcFitGet(),st=el.style,bw=box.cli
  st.maxWidth=st.maxHeight="none";st.flex="none";st.objectFit="fill";st.width=Math.round(w)+"px";st.height=Math.round(h)+"px"}
 // full screen: a small tab at the top centre opens a drawer to leave full screen, size the picture
 // and unplug the USB over IP devices in use on the PC. It replaces the faint side button.
+// also the VNC viewer's drawer (views-vnc.js): no picture size there, Ctrl+Alt+Del instead
 function rtcFsDrawer(w,n,R,phone,onFit,focus){
  const el=document.createElement("div");el.className="rtcfs";
  el.innerHTML=`<div class="rtcfsd" hidden role="dialog" aria-label="Full screen controls"><button type="button" class="btn sm pri" data-fs="exit">Exit full screen</button>
+  <div data-fs="screens" hidden><div class="rtcfsmons" role="group" aria-label="Screen"></div><p class="xs muted rtcfskey"></p></div>
   <button type="button" class="btn sm" data-fs="clip">${svg("clipboard",14)} Universal clipboard</button>
-  <label class="f">Picture size<select data-fs="fit">${rtcFitOptions()}</select></label>
+  ${onFit?`<label class="f">Picture size<select data-fs="fit">${rtcFitOptions()}</select></label>`:`<button type="button" class="btn sm" data-fs="cad">Ctrl+Alt+Del</button>`}
   ${phone?"":`<div><b class="small">USB devices in use here</b><div data-fs="usb"></div></div>
   <button type="button" class="btn sm" data-fs="add" aria-expanded="false">${svg("usb",14)} Connect a device</button><div data-fs="pick" class="rtcusb" hidden></div>`}</div>
   <button type="button" class="rtcfstab" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="28" height="18" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button>`;
  const d=el.querySelector(".rtcfsd"),tab=el.querySelector(".rtcfstab"),box=el.querySelector("[data-fs=usb]"),sel=el.querySelector("[data-fs=fit]");let t=0;
+ // the same screen buttons as the title bar (out of sight in full screen), and the key that steps through them
+ const screens=()=>{const sec=el.querySelector("[data-fs=screens]"),to=sec.firstElementChild,from=R.scr?[...R.scr.querySelectorAll(R.monSel||".mons button")]:[];sec.hidden=from.length<2;
+  to.replaceChildren(...from.map(b=>{const c=b.cloneNode(true);c.onclick=()=>{open(false);b.click()};return c}));
+  sec.lastElementChild.textContent=rtcKeyHint(!onFit||!!RTC_TABS[n.id])};
  const draw=async()=>{if(!box)return;let r;try{r=await api("/api/usb",undefined,undefined,n.id)}catch(e){box.innerHTML=`<p class="xs crit">${esc(e.message)}</p>`;return}
   const l=(r.sessions||[]).filter(s=>s.role!=="export");
   // controllers arriving as virtual ones have no session here (usbip_vpad.go)
@@ -157,8 +163,9 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
   if(on){usbPanel(pick,n.id,R.usb);pt=setInterval(()=>{if(!pick.isConnected){clearInterval(pt);return}if(!pick.querySelector("select:focus"))usbPanel(pick,n.id,R.usb)},8000)}};
  if(add)add.onclick=()=>picking(pick.hidden);
  const open=on=>{if(!on)picking(false);d.hidden=!on;el.classList.toggle("open",on);tab.setAttribute("aria-expanded",on);clearInterval(t);
-  if(on){sel.value=rtcFitGet();if(box){box.innerHTML='<p class="xs muted"><span class="spin"></span> Looking…</p>';draw();t=setInterval(()=>{el.isConnected?draw():clearInterval(t)},5000)}}else focus()};
- tab.onclick=()=>open(d.hidden);sel.onchange=()=>onFit(sel.value);
+  if(on){screens();if(sel)sel.value=rtcFitGet();if(box){box.innerHTML='<p class="xs muted"><span class="spin"></span> Looking…</p>';draw();t=setInterval(()=>{el.isConnected?draw():clearInterval(t)},5000)}}else focus()};
+ tab.onclick=()=>open(d.hidden);if(sel)sel.onchange=()=>onFit(sel.value);
+ const cad=el.querySelector("[data-fs=cad]");if(cad)cad.onclick=()=>{open(false);R.send({t:"cad"})};
  // this device's own clipboard window: only what is inside the full screen element shows, so it
  // moves in here, and back to the page on leaving full screen or closing the remote screen
  // copies made in it go to the clipboard of the PC being viewed (views-clip.js)
@@ -213,6 +220,8 @@ const RTC_TABS={};
 const rtcCombo=e=>[e.ctrlKey&&"Ctrl",e.altKey&&"Alt",e.shiftKey&&"Shift",e.metaKey&&"Win",e.code].filter(Boolean).join("+");
 const rtcNextKey=()=>{let v=null;try{v=localStorage.getItem("at_rtcnext")}catch(e){}return v==null?"Ctrl+Alt+ArrowRight":v};
 const rtcKeyName=v=>v?v.replace(/Arrow|Key(?=.$)|Digit/,""):"Off";
+// "Ctrl+Alt+Right switches to the next screen", for the full screen roll-up tabs
+const rtcKeyHint=works=>{const k=rtcNextKey();return !works?"":k?`Keyboard: ${rtcKeyName(k)} switches to the next screen.`:"The next screen shortcut is off (turn it on in the gear menu)."};
 function rtcTabs(n,cfg,first){let kept={};try{kept=JSON.parse(sessionStorage.getItem("at_rtctabs")||"{}")}catch(e){}
  const T=RTC_TABS[n.id]={map:{},wins:kept.wins||[],mons:cfg.monitors||1,cur:kept.cur!=null?kept.cur:String(first),warmed:false};
  const keep=()=>{try{sessionStorage.setItem("at_rtctabs",JSON.stringify({cur:T.cur,wins:T.wins}))}catch(e){}};
@@ -223,11 +232,11 @@ function rtcTabs(n,cfg,first){let kept={};try{kept=JSON.parse(sessionStorage.get
  T.shut=k=>{T.wins=T.wins.filter(x=>"w"+x.win!==k);if(T.cur===k)T.to("0");const R=T.map[k];delete T.map[k];if(R)R.shut();keep();T.draw()};
  T.draw=()=>Object.entries(T.map).forEach(([mine,R])=>{const box=R.scr;if(!box)return;
   const b=(k,label,title,extra)=>`<button class="btn sm ghost" type="button" data-tab="${k}" aria-pressed="${k===T.cur}" title="${esc(title)}" aria-label="${esc(title)}" ${extra||""}>${label}</button>`;
-  box.innerHTML=(T.mons>1||T.wins.length?Array.from({length:T.mons},(_,i)=>b(String(i),rtcMonIcon(i+1),"Screen "+(i+1))).join(""):"")
+  box.innerHTML=`<span></span><span class="mons">`+(T.mons>1||T.wins.length?Array.from({length:T.mons},(_,i)=>b(String(i),rtcMonIcon(i+1),"Screen "+(i+1))).join(""):"")
    +(T.mons>1?b("-1","All","Every screen at once"):"")
-   +T.wins.map(x=>b("w"+x.win,`<span class="ell" style="max-width:110px">${esc(x.title)}</span><span data-shut="w${x.win}" title="Close this tab">×</span>`,x.title,'style="gap:4px"')).join("")
+   +`</span><span class="extras">`+T.wins.map(x=>b("w"+x.win,`<span class="ell" style="max-width:110px">${esc(x.title)}</span><span data-shut="w${x.win}" title="Close this tab">×</span>`,x.title,'style="gap:4px"')).join("")
    +`<button class="btn sm ghost" type="button" data-tabadd title="Add a tab with one of the PC's windows" aria-label="Add a window">+</button>`
-   +(T.mons>1&&/^\d/.test(T.cur)?`<button class="btn sm ghost icon" type="button" data-apart title="Open this screen in a window of its own as well" aria-label="Open in its own window">${svg("window",16)}</button>`:"");
+   +(T.mons>1&&/^\d/.test(T.cur)?`<button class="btn sm ghost icon" type="button" data-apart title="Open this screen in a window of its own as well" aria-label="Open in its own window">${svg("window",16)}</button>`:"")+`</span>`;
   box.querySelectorAll("[data-tab]").forEach(x=>x.onclick=e=>{const shut=e.target.closest("[data-shut]");if(shut){T.shut(shut.dataset.shut);return}T.to(x.dataset.tab)});
   const add=box.querySelector("[data-tabadd]");if(add)add.onclick=()=>{T.asking=true;if(!R.send({t:"sources"})){T.asking=false;toast("The screen is still connecting")}};
   const apart=box.querySelector("[data-apart]");if(apart)apart.onclick=()=>ACT.popOut("screen/"+n.id+"/"+T.cur+"/solo")});
@@ -341,7 +350,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
  const scr=w.querySelector(".rtcscr");
  R.scr=scr;
  const drawScreens=m=>{if(tabs){if(m>0)tabs.mons=m;tabs.draw();if(R.up&&!R.held)tabs.warm();return}if(phone||!(m>1)){scr.innerHTML="";return}const cur=fixed==null?0:fixed;
-  scr.innerHTML=Array.from({length:m},(_,i)=>`<button class="btn sm ghost" data-scr="${i}" aria-pressed="${i===cur}" title="${i===cur?"This window shows screen "+(i+1):"Open screen "+(i+1)+" (or bring its window to the front)"}" aria-label="Screen ${i+1}">${rtcMonIcon(i+1)}</button>`).join("")+`<button class="btn sm ghost" data-scr="-1" aria-pressed="${cur===-1}" title="Every screen at once">All</button>`;
+  scr.innerHTML=`<span></span><span class="mons">`+Array.from({length:m},(_,i)=>`<button class="btn sm ghost" data-scr="${i}" aria-pressed="${i===cur}" title="${i===cur?"This window shows screen "+(i+1):"Open screen "+(i+1)+" (or bring its window to the front)"}" aria-label="Screen ${i+1}">${rtcMonIcon(i+1)}</button>`).join("")+`<button class="btn sm ghost" data-scr="-1" aria-pressed="${cur===-1}" title="Every screen at once">All</button></span><span></span>`;
   scr.querySelectorAll("[data-scr]").forEach(b=>b.onclick=()=>{const i=+b.dataset.scr;if(i!==cur)ACT.popOut("screen/"+n.id+"/"+i)})};
  drawScreens(cfg.monitors||0);let parts=[],frames=0,bytesIn=0,lastT=Date.now(),drawing=false,pending=null,closed=false;
  const say=(t,crit)=>{msg.style.display="";msg.innerHTML=`<p class="small ${crit?"crit":""}">${t}</p>`};
@@ -389,11 +398,23 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
  w.querySelectorAll("[data-pwh]").forEach(b=>rtcHold(b,async()=>{const act=b.dataset.pwh,body={action:act};
   if(act==="sleep"){const g=await sleepGuard(n.id,"sleep");if(g===null)return;if(g&&g.close.length){body.close=g.close;body.force=true}}
   await sendPower(n.id,body);toast((act==="sleep"?"Sleep":"Shut down")+" sent to "+n.name)}));
- // a pop-out has the window's own title bar (0.7.0): the controls go there, not in a second bar
- if(pop){const hd=w.querySelector(".awh"),ctl=hd.querySelector(":scope > .row"),stx=hd.querySelector(".rtcst");ctl.classList.add("rtcctl");stx.classList.add("rtcctl");
-  const place=()=>{const pb=$("#popbar");if(pb===NOWHERE||R.held)return;const g=pb.querySelector("[data-pw=gear]");if(!pb.contains(ctl)){const at=g&&g.parentNode===pb?g:pb.querySelector(":scope>.pbmore,:scope>[data-pw=close]");pb.insertBefore(stx,pb.querySelector(":scope>.pbfill")||at);pb.insertBefore(ctl,at)}if(g)g.style.display="none"};
-  hd.remove();w.classList.add("nohead");place();R.place=place;R.unplace=()=>{const pb=$("#popbar");if(pb!==NOWHERE)popUnroll(pb); // rolled-up items go home first
-   ctl.remove();stx.remove()}}
+ // The title bar's places are fixed, the same in every window, so nothing moves under the pointer:
+ // this window's tools beside the title, the screens in the middle, then full screen, sound,
+ // settings and the window's own buttons at the right. The controller button appears late, so it
+ // is last of the tools.
+ {const hd=w.querySelector(".awh"),ctl=hd.querySelector(":scope > .rtcbtns"),stx=hd.querySelector(".rtcst"),q1=s=>ctl.querySelector(s);
+  const snd=q1(".rtcsnd"),popB=q1("[data-rw=pop]"),full=q1("[data-rw=full]"),set=q1("[data-rw=set]"),shut=q1("[data-rw=close]"),pad=q1("[data-rw=pad]");
+  if(pad)ctl.append(pad);scr.classList.add("pbmid");
+  if(!pop){const l=document.createElement("span"),rt=document.createElement("span");l.className="rtchl";rt.className="row nowrap rtchr";
+   l.append(hd.querySelector(".awt"),ctl);rt.append(...[stx,popB,full,snd,set,shut].filter(Boolean));hd.append(l,scr,rt)}
+  else{ctl.classList.add("rtcctl");stx.classList.add("rtcctl");scr.classList.add("rtcctl");snd.classList.add("rtcctl");
+   const mine=[ctl,stx,scr,full,snd,set];
+   const place=()=>{const pb=$("#popbar");if(pb===NOWHERE||R.held)return;const g=pb.querySelector("[data-pw=gear]");if(g&&g.style.display!=="none")g.style.display="none";
+    if(mine.every(x=>pb.contains(x)))return;popUnroll(pb);
+    const here=s=>pb.querySelector(":scope>"+s),fill=here(".pbfill"),end=here("[data-pw=gear]")||here("[data-pw=close]"),right=here(".pslide")||here("[data-pw=top]")||end;
+    pb.insertBefore(ctl,fill);pb.insertBefore(stx,fill);pb.insertBefore(scr,right);pb.insertBefore(full,right);pb.insertBefore(snd,right);pb.insertBefore(set,end)};
+   hd.remove();w.classList.add("nohead");place();R.place=place;R.unplace=()=>{const pb=$("#popbar");if(pb!==NOWHERE)popUnroll(pb); // rolled-up items go home first
+    mine.forEach(x=>x.remove())}}}
  if(tabs){
   R.hold=on=>{if(!!R.held===on&&!on){R.place&&R.place();R.active=true;R.sndTake&&R.sndTake();return}R.held=on;w.classList.toggle("rtchide",on);send({t:"hold",on:on?1:0});
    if(on){R.active=false;try{if(locked())document.exitPointerLock()}catch(e){}drop.hidden=true;usbD.hidden=true;R.unplace&&R.unplace();return}

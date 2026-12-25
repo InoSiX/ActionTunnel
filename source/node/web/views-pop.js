@@ -106,7 +106,7 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
 // moves into a drop-down behind an arrow, stacked, and comes back when there is room. The items
 // themselves move (not copies), so their values and handlers keep working. A comment holds each
 // one's place on the bar.
-const PR_NOTUNIT=".pbicon,b,input.wtren,.mpnav,.pbfill,.pbmenu,.pbmore,[data-pw=close]";
+const PR_NOTUNIT=".pbicon,b,input.wtren,.mpnav,.pbmid,.pbfill,.pbmenu,.pbmore,[data-pw=close]";
 function popUnits(b){const out=[],walk=p=>{for(const n of p.childNodes){
   if(n.nodeType===8){if(n._u)out.push(n._u);continue}
   if(n.nodeType!==1||n.matches(PR_NOTUNIT))continue;
@@ -114,7 +114,7 @@ function popUnits(b){const out=[],walk=p=>{for(const n of p.childNodes){
   if(n.matches(".rtcbtns"))walk(n);else out.push(n)}};
  walk(b);return out}
 // the lowest number rolls up first
-const popRank=u=>u.matches(".rtcst")?0:u.matches(".pslide")?1:u.matches("[data-pw=top]")?3:u.matches("[data-pw=gear],[data-pw=rename]")?4:u.matches(".pbtools")?5:u.matches("[data-pw=min]")?6:u.matches("[data-pw=max]")?7:2;
+const popRank=u=>u.matches(".rtcst")?0:u.matches(".pslide")?1:u.matches("[data-pw=top]")?3:u.matches("[data-pw=gear],[data-pw=rename]")?4:u.matches(".pbtools,[data-rw=full],[data-rw=set]")?5:u.matches("[data-pw=min]")?6:u.matches("[data-pw=max]")?7:2;
 function popUnroll(b){popUnits(b).forEach(u=>{if(u._home){u._home.replaceWith(u);u._home=null}});
  b.querySelectorAll(":scope>.pbmenu,:scope>.pbmore").forEach(x=>x.remove())}
 function popRollOpen(b,on){const m=b.querySelector(":scope>.pbmenu"),a=b.querySelector(":scope>.pbmore");if(!m||!a)return;
@@ -126,16 +126,25 @@ function popRoll(b){const close=b.querySelector(":scope>[data-pw=close]"),title=
  let more=b.querySelector(":scope>.pbmore"),menu=b.querySelector(":scope>.pbmenu");
  if(!more){more=document.createElement("button");more.type="button";more.className="pbmore";more.hidden=true;more.title="More";more.setAttribute("aria-label","More");more.setAttribute("aria-expanded","false");
   more.innerHTML='<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
-  menu=document.createElement("div");menu.className="pbmenu";menu.hidden=true;close.before(more,menu)}
+  menu=document.createElement("div");menu.className="pbmenu";menu.hidden=true;close.before(menu);
+  // the arrow goes left of the window's buttons, so they never move
+  (b.querySelector(":scope>[data-pw=top]")||b.querySelector(":scope>[data-pw=gear]")||b.querySelector(":scope>[data-pw=min]")||close).before(more)}
  const units=popUnits(b),gap=6;
  // an item in the drop-down keeps the width it had on the bar; the status text keeps its widest
  units.forEach(u=>{if(u._home)return;const w=u.offsetWidth;u._w=w&&u.matches(".rtcst")?Math.max(w,u._w||0):w});
  const width=u=>u._w?u._w+gap:0;
- let room=b.clientWidth-16-(icon?icon.offsetWidth+gap:0)-Math.min(90,title&&title.offsetWidth?title.scrollWidth:90)-gap*2-close.offsetWidth;
- const nav=b.querySelector(":scope>.mpnav");if(nav)room-=nav.offsetWidth+gap;
- let need=units.reduce((s,u)=>s+width(u),0);const roll=new Set();
- if(need>room){room-=36+gap;
-  units.map((u,i)=>[popRank(u),-i,u]).sort((a,c)=>a[0]-c[0]||a[1]-c[1]).forEach(([,,u])=>{if(need>room&&u._w){roll.add(u);need-=width(u)}})}
+ const lead=b.clientWidth?16+(icon?icon.offsetWidth+gap:0)+Math.min(90,title&&title.offsetWidth?title.scrollWidth:90)+gap:0;
+ const roll=new Set();
+ // roll up the lowest ranked until what is left fits in room
+ const fitIn=(list,room)=>{let need=list.reduce((s,u)=>s+width(u),0);if(need<=room)return;room-=36+gap;
+  list.map((u,i)=>[popRank(u),-i,u]).sort((a,c)=>a[0]-c[0]||a[1]-c[1]).forEach(([,,u])=>{if(need>room&&u._w){roll.add(u);need-=width(u)}})};
+ // a remote screen's screen buttons stay in the middle: each side fits in its own half
+ const mid=b.querySelector(":scope>.pbmid"),mw=mid?mid.offsetWidth:0,half=(b.clientWidth-mw)/2,centred=mw>0&&half>=240;
+ if(mid)mid.classList.toggle("flow",!centred);
+ if(centred){const left=u=>!!((u._home||u).compareDocumentPosition(mid)&Node.DOCUMENT_POSITION_FOLLOWING);
+  fitIn(units.filter(left),half-lead-gap);fitIn(units.filter(u=>!left(u)),half-close.offsetWidth-gap*2)}
+ else{const nav=b.querySelector(":scope>.mpnav");
+  fitIn(units,b.clientWidth-lead-gap-close.offsetWidth-(nav?nav.offsetWidth+gap:0)-(mw?mw+gap:0))}
  units.forEach(u=>{if(roll.has(u)&&!u._home){const h=document.createComment("rolled");h._u=u;u.before(h);u._home=h;menu.append(u)}
   else if(!roll.has(u)&&u._home){u._home.replaceWith(u);u._home=null}});
  // the drop-down lists them in the bar's order (moved only when that changed: a slider may be in use)
@@ -476,7 +485,8 @@ function popHoist(V){const slot=$("#pbtools");if(slot===NOWHERE)return;
  if(!POP||POP.kind!=="monitor"){slot.innerHTML="";return}
  document.body.classList.add("popmon");
  const ph=V.querySelector(":scope>.ph"),pw=V.querySelector(":scope>#pawnb");
- const bs=[...V.querySelectorAll(":scope>.ph .row [data-act], :scope>#pawnb [data-act]")];
+ // the PawnIO warning comes and goes: it goes first, so the other buttons stay where they are
+ const bs=[...V.querySelectorAll(":scope>#pawnb [data-act]"),...V.querySelectorAll(":scope>.ph .row [data-act]")];
  slot.innerHTML=(MG.edit?`<span class="pbsub">Editing</span>`:"")+bs.map(b=>{const a=b.dataset.act,ic=a==="monEdit"&&MG.edit?"check":HOIST_IC[a]||"more",l=b.textContent.trim(),t=b.getAttribute("title")||l;
   return `<button data-act="${esc(a)}"${b.dataset.arg!=null?` data-arg="${esc(b.dataset.arg)}"`:""} title="${esc(t)}" aria-label="${esc(l||t)}"${a==="pawnInfo"?' class="pbwarn"':""}>${svg(ic,16)}</button>`}).join("");
  if(ph)ph.remove();if(pw)pw.remove()}

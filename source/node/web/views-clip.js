@@ -56,7 +56,7 @@ ACT.clipSend=async()=>{const t=$("#clipin");const v=t.value;if(!v.trim()){t.focu
 ACT.clipSendCb=async()=>{let v="";try{v=await clipRead()}catch(e){toast("This browser does not let the page read the clipboard. Paste into the box with Ctrl+V instead.",6000);$("#clipin").focus();return}
  if(!v.trim()){toast("The clipboard holds no text");return}await api("/api/clip","POST",{text:v,from:clipFrom(),fromId:S.me.node},clipHost());toast("Clipboard sent to your devices")};
 // opened over a remote screen, the window copies to that PC's clipboard, not this device's
-const clipScreen=()=>{const c=document.getElementById("clipwin"),w=c&&c.closest(".rtcw");return w&&w.atClip?w:null};
+const clipScreen=()=>{const c=document.getElementById("clipwin"),w=c&&c.closest(".rtcw,.vncw");return w&&w.atClip?w:null};
 const clipSaid=t=>{const c=$("#clipcount");if(c!==NOWHERE)c.textContent=t};
 ACT.clipCopy=a=>{const i=clipItem(a);if(!i)return;const t=i.kind==="code"?i.text.trim():i.text,w=clipScreen();if(!w){copyText(t);return}
  clipSaid(w.atClip(t)?"On the remote PC's clipboard: press Ctrl+V there":"Not connected to the remote PC")};
