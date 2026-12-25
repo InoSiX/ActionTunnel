@@ -151,3 +151,14 @@ func TestPlainResendLeavesRTXUnused(t *testing.T) {
 		t.Fatal("RTX still used")
 	}
 }
+
+// The viewer's report about its picture is logged here and not passed to the capture helper.
+func TestViewerSaid(t *testing.T) {
+	s := &rtcSession{}
+	if !s.viewerSaid([]byte(`{"t":"viewer","saw":"first","ms":1200}`)) || !s.viewerSaid([]byte(`{"t":"viewer","saw":"none"}`)) {
+		t.Fatal("a report was not taken")
+	}
+	if s.viewerSaid([]byte(`{"t":"kf"}`)) || s.viewerSaid([]byte(`x`)) {
+		t.Fatal("something else was taken for a report")
+	}
+}

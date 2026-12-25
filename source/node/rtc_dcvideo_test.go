@@ -95,3 +95,25 @@ func TestDCVideo(t *testing.T) {
 		}
 	}
 }
+
+func TestDCVideoStuck(t *testing.T) {
+	v := &dcVideo{}
+	t0 := time.Now()
+	if v.stuck(false, t0.Add(time.Minute)) != "" {
+		t.Fatal("before the viewer is connected nothing is wrong")
+	}
+	if v.stuck(true, t0) != "" || v.stuck(true, t0.Add(dcVideoStuck-time.Second)) != "" {
+		t.Fatal("too early")
+	}
+	if v.stuck(true, t0.Add(dcVideoStuck)) == "" {
+		t.Fatal("a connected viewer with no frames is stuck")
+	}
+	if v.stuck(true, t0.Add(2*dcVideoStuck)) != "" {
+		t.Fatal("told twice")
+	}
+	v.restart()
+	v.sent = true
+	if v.stuck(true, t0) != "" || v.stuck(true, t0.Add(dcVideoStuck)) != "" {
+		t.Fatal("frames went out")
+	}
+}

@@ -491,7 +491,8 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
         if (j.has("sound")) { soundWhy = if (j.s("sound") == "off") j.s("why").ifEmpty { "the PC could not capture its sound" } else ""; if (soundWhy.isNotEmpty()) RtcNotice.say("No sound from $name: $soundWhy"); return }
         if (j.s("switch").isNotEmpty()) { // the PC changed codec on this connection
             val c = j.s("switch"); asked = c; inUse = c; encoder = ""; onDc = dc != null && c == "h265"; lastPic = System.currentTimeMillis()
-            if (j.s("why").isNotEmpty()) RtcNotice.say("$name could not change to H.265 (${j.s("why")}); staying on ${RtcCodecs.name(c)}")
+            if (j.b("stalled")) RtcNotice.say("$name sent no H.265 picture (${j.s("why")}); changed to ${RtcCodecs.name(c)}")
+            else if (j.s("why").isNotEmpty()) RtcNotice.say("$name could not change to H.265 (${j.s("why")}); staying on ${RtcCodecs.name(c)}")
             return
         }
         if (j.has("noswitch")) { RtcNotice.say("$name cannot change to ${RtcCodecs.name(j.s("noswitch"))} now: close and open the screen again"); return }

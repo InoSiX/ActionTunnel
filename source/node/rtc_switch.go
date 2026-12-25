@@ -223,6 +223,55 @@ func (s *rtcSession) switched(note []byte) {
 	}
 }
 
+// age is how long ago the viewer asked, for the log's timeline.
+func (s *rtcSession) age() time.Duration {
+	return time.Since(s.started).Round(100 * time.Millisecond)
+}
+
+// passed counts a picture handed to the viewer's connection and logs the first one.
+func (s *rtcSession) passed(n int) {
+	s.bytes.Add(int64(n))
+	if s.frames.Add(1) == 1 {
+		logf("remote screen: session %s: first picture sent to the viewer after %s (%s)", s.id, s.age(), s.videoState())
+	}
+}
+
+// viewerSaid logs what the viewer reports about its picture: {"t":"viewer","saw":"first"|"none"}.
+// It is true for such a message, which goes no further.
+func (s *rtcSession) viewerSaid(msg []byte) bool {
+	var m struct {
+		T, Saw string
+		MS     int
+	}
+	if json.Unmarshal(msg, &m) != nil || m.T != "viewer" {
+		return false
+	}
+	if s.saw.Add(1) > 20 { // a line or two is expected
+		return true
+	}
+	switch m.Saw {
+	case "first":
+		logf("remote screen: session %s: the viewer shows a picture, %.1f s after connecting (%s after asking, %d pictures sent)", s.id, float64(m.MS)/1000, s.age(), s.frames.Load())
+	case "none":
+		logf("remote screen: session %s: the viewer has shown nothing for 12 s (%d pictures sent, %s)", s.id, s.frames.Load(), s.videoState())
+	}
+	return true
+}
+
+// videoState is the codec and how its picture travels, for the log.
+func (s *rtcSession) videoState() string {
+	s.mu.Lock()
+	codec := s.codec
+	s.mu.Unlock()
+	if codec == "" {
+		return "codec jpeg"
+	}
+	if s.vdc != nil && codec == "h265" {
+		return "codec h265, " + s.vdc.state()
+	}
+	return "codec " + codec + " on the video track"
+}
+
 // viewerSwitch: a signed-in viewer asked for another codec on its input channel.
 func (a *App) viewerSwitch(s *rtcSession, msg string) {
 	var m struct{ C, M string }

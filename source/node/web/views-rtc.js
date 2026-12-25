@@ -346,6 +346,8 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
  drawScreens(cfg.monitors||0);let parts=[],frames=0,bytesIn=0,lastT=Date.now(),drawing=false,pending=null,closed=false;
  const say=(t,crit)=>{msg.style.display="";msg.innerHTML=`<p class="small ${crit?"crit":""}">${t}</p>`};
  // 0.7.4: a phone without its accessibility service can only be watched: say so when someone tries to control it
+ // the PC's log gets when the picture first showed here, or that none did
+ const sawPic=()=>{R.lastPic=Date.now();if(!R.sawTold&&!phone){R.sawTold=true;send({t:"viewer",saw:"first",ms:R.upAt?R.lastPic-R.upAt:0})}};
  let voTold=0;const send=o=>{if(phone&&R.viewOnly&&o&&o.t!=="q"&&o.t!=="bye"){if(o.t!=="m"&&Date.now()-voTold>8000){voTold=Date.now();toast("View only: taps and typing do not reach this phone. On the phone, turn on Action Tunnel in Settings › Accessibility to allow control.",8000)}return}
   try{if(R.inp&&R.inp.readyState==="open"){R.inp.send(JSON.stringify(o));return true}}catch(e){}return false};R.send=send;
  const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);send({t:"bye"});
@@ -399,7 +401,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
   R.shut=()=>{R.reopening=true;usbWinKeep(R.usb);close()}}
  // the picture: frames come in pieces of up to 60 KB (first byte 1 = more follows)
  const draw=async b=>{if(drawing){pending=b;return}drawing=true;
-  try{const bmp=await createImageBitmap(new Blob([b],{type:"image/jpeg"}));if(cv.width!==bmp.width||cv.height!==bmp.height){cv.width=bmp.width;cv.height=bmp.height;fit()}ctx.drawImage(bmp,0,0);bmp.close&&bmp.close();R.lastPic=Date.now();
+  try{const bmp=await createImageBitmap(new Blob([b],{type:"image/jpeg"}));if(cv.width!==bmp.width||cv.height!==bmp.height){cv.width=bmp.width;cv.height=bmp.height;fit()}ctx.drawImage(bmp,0,0);bmp.close&&bmp.close();sawPic();
    if(cv.style.display==="none"&&!R.video){cv.style.display="";msg.style.display="none";cv.focus()}}catch(e){}
   drawing=false;if(pending){const p=pending;pending=null;draw(p)}};
  const onData=e=>{if(typeof e.data==="string"){note(e.data);return}const a=new Uint8Array(e.data);bytesIn+=a.length;parts.push(a.subarray(1));if(a[0]===1)return;
@@ -414,7 +416,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
   // the PC changed codec while connected: the Windows app takes H.265 from its own decoder and
   // H.264 from the video track; a browser gets both on the track
   if(j.switch){R.vcodec=R.asked=R.inUse=R.vcodecOn=j.switch;R.dcOn=!!R.dc&&j.switch==="h265";const ms=R.dcOn?R.dcMs:R.trackMs;if(ms&&vid.srcObject!==ms){vid.srcObject=ms;vid.play().catch(()=>{})}
-   R.dcf=R.dc?R.dc.frames:0;R.lastPic=Date.now();if(j.why)toast(`${n.name} could not change to H.265 (${j.why}); staying on ${RTC_CN[j.switch]}.`,8000);return}
+   R.dcf=R.dc?R.dc.frames:0;R.lastPic=Date.now();if(j.stalled)toast(`${n.name} sent no H.265 picture (${j.why}); changed to ${RTC_CN[j.switch]}.`,10000);else if(j.why)toast(`${n.name} could not change to H.265 (${j.why}); staying on ${RTC_CN[j.switch]}.`,8000);return}
   if(j.noswitch){reopen();return}
   if(j.video&&j.video!=="jpeg"){R.video=true;R.vcodecOn=R.inUse=j.video;R.venc=j.encoder||"";if(vid.videoWidth){vid.style.display="";cv.style.display="none"}if(R.asked!==j.video)toast(`Asked for ${RTC_CN[R.asked]}; ${n.name} sends ${RTC_CN[j.video]||j.video} instead.`,6000);return}
   if(j.video==="jpeg"){R.video=false;R.inUse="jpeg";R.venc="";vid.style.display="none";if(j.why)toast(j.why,8000);return}
@@ -487,7 +489,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
  if(!phone){addEventListener("gamepadconnected",onPadConn);addEventListener("gamepaddisconnected",onPadDisc);padStart()}
  R.cleanup=()=>{fitObs.disconnect();padStop();removeEventListener("gamepadconnected",onPadConn);removeEventListener("gamepaddisconnected",onPadDisc);document.removeEventListener("keydown",kd,true);document.removeEventListener("keyup",ku,true);document.removeEventListener("pointerdown",actOff,true);removeEventListener("blur",releaseAll);document.removeEventListener("pointerlockchange",plc);document.removeEventListener("fullscreenchange",kl);if(locked())document.exitPointerLock()};
  // the H.264 picture
- vid.addEventListener("timeupdate",()=>{R.lastPic=Date.now()});
+ vid.addEventListener("timeupdate",()=>{sawPic()});
  vid.addEventListener("resize",()=>{fit();if(R.video&&vid.videoWidth){vid.style.display="";cv.style.display="none";msg.style.display="none"}});
  // connect
  (async()=>{try{
@@ -554,7 +556,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   R.t=setInterval(async()=>{if(closed){clearInterval(R.t);return}if(R.place)R.place();
    if(R.held){R.lastPic=Date.now();bytesIn=0;frames=0;return}
    // 0.7.9: connected but no picture: say so and offer pictures instead of video
-   if(R.up&&!R.stallTold&&!R.asking&&Date.now()-(R.lastPic||R.upAt||Date.now())>12000){R.stallTold=true;
+   if(R.up&&!R.stallTold&&!R.asking&&Date.now()-(R.lastPic||R.upAt||Date.now())>12000){R.stallTold=true;if(!phone)send({t:"viewer",saw:"none"});
     say(`No picture from ${esc(n.name)} for 12 seconds. ${R.video?`<button class="btn sm" type="button" data-rtcjpeg="1">Retry with pictures (JPEG)</button>`:""} <button class="btn sm" type="button" data-rtcalt3="1">Use Remote Desktop or VNC</button>`,true);
     const bj=w.querySelector("[data-rtcjpeg]");if(bj)bj.onclick=()=>{if(phone){try{localStorage.setItem("at_rtcphone","p")}catch(e){}reopen();return}try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec="p";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}reopen()};
     const ba=w.querySelector("[data-rtcalt3]");if(ba)ba.onclick=()=>{close();ACT.rdp(n.id)}}
