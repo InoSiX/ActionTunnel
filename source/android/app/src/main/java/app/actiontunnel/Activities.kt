@@ -261,6 +261,14 @@ fun WebsitesScreen() {
     var copies by remember { mutableStateOf(listOf<JSONObject>()) }
     var err by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    // shown once, before the first website download from this phone; nothing is blocked
+    val notice = remember { AppState.ctx.getSharedPreferences("at_web", android.content.Context.MODE_PRIVATE) }
+    var ask by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
+    ask?.let { start ->
+        ConfirmDialog("Before you download from websites",
+            "Action Tunnel is a tool that saves what you point it at. You choose what to download, and you are responsible for having the right to do it, including under copyright law and the website's own terms.\n\nDownloading some content may be against those terms or illegal where you are. The makers of Action Tunnel accept no liability for how it is used.",
+            "I understand", onDismiss = { ask = null }) { notice.edit().putBoolean("notice", true).apply(); scope.launch { start() } }
+    }
     Every(4000) {
         try {
             sites = AppState.api("GET", "/api/websites").a("websites").objs()
@@ -281,14 +289,15 @@ fun WebsitesScreen() {
                     Column(Modifier.weight(1f)) { Text(x.s("name"), fontWeight = FontWeight.SemiBold); Text(x.s("url"), fontSize = 12.sp, color = muted(), maxLines = 1) }
                     val running = j != null && j.l("finished") == 0L
                     if (AppState.canAny("files.transfer")) OutlinedButton({
-                        scope.launch {
+                        val start: suspend () -> Unit = {
                             try {
                                 AppState.api("POST", "/api/jobs", jobj("mode" to "website", "src" to org.json.JSONArray(listOf(x.s("url"))), "dst" to x.s("dst"), "depth" to x.optInt("depth", 3),
-                                    "maxPages" to x.optInt("maxPages", 500), "maxMb" to x.optInt("maxMb", 4096), "subs" to x.optBoolean("subs"), "noVideos" to x.optBoolean("noVideos"), "allQualities" to x.optBoolean("allQualities"), "direct" to x.optBoolean("direct"), "noAdblock" to x.optBoolean("noAdblock"), "website" to w.s("id"), "exec" to x.s("exec"), "wake" to true,
+                                    "maxPages" to x.optInt("maxPages", 500), "maxMb" to x.optInt("maxMb", 4096), "subs" to x.optBoolean("subs"), "noVideos" to x.optBoolean("noVideos"), "allQualities" to x.optBoolean("allQualities"), "allComments" to x.optBoolean("allComments"), "direct" to x.optBoolean("direct"), "noAdblock" to x.optBoolean("noAdblock"), "website" to w.s("id"), "exec" to x.s("exec"), "wake" to true,
                                     "name" to "Website " + x.s("name")))
                                 AppState.toast("Saving ${x.s("name")}…")
                             } catch (e: Exception) { AppState.toast(e.message ?: "") }
                         }
+                        if (notice.getBoolean("notice", false)) scope.launch { start() } else ask = start
                     }, enabled = !running) { Text(if (running) "Saving…" else "Save now") }
                 }
                 if (j != null) {
