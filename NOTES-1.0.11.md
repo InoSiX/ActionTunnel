@@ -12,3 +12,6 @@
 ## New full screen, exit full screen and pop out icons
 - The new icons are used on the web page and the Windows, Linux and DSM windows, the Voice and Watch Together pages, and Android. Android's "open web interface / in browser / in another app" buttons use the new pop out icon too.
 - Buttons that popped out with a window icon (remote screen, USB over IP) now use the pop out icon, and the remote screen's Full screen button, which showed the pop out icon, now shows full screen.
+
+- Remote screen and VNC: the screen buttons sit in the middle of the title bar and no longer move as things load; sound, pop out, settings and full screen are in the same order in the remote screen, VNC and video players.
+- VNC full screen hides the title bar and has the remote screen's drop-down (screens, clipboard, Ctrl+Alt+Del, USB). Ctrl+Alt+Right switches screen there too, and both drop-downs say so.
