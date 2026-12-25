@@ -373,14 +373,16 @@ async function dropSend({ cfg, items, browse, done }) {
     if (e.drive) return `<span class="xdev">${svg("nas", Math.round(sz * .62))}</span>`;
     if (e.dir) return xfFolder(sz, e.share ? (e.sys ? "#8a93a0" : "#4a9eef") : undefined);
     const vid = vthumbs && DS_VIDEO.test(e.name);
-    if (inFolder() && !cached && sz >= 48 && (vid || xfThumbable(e.name))) {
+    const failed = stream && stream.loc === loc && stream.errs.has(e.name);
+    if (inFolder() && !cached && !failed && sz >= 48 && (vid || xfThumbable(e.name))) {
       const cur = stream && stream.loc === loc ? stream.map.get(e.name) : "";
       return `<span class="xthumb${vid ? " vid" : ""}" style="height:${sz}px"><img decoding="async" alt="" data-thumb="${esc(e.name)}"${cur ? ` src="${cur}"` : ""}>${vid ? `<i class="xplay">${svg("play", Math.max(12, Math.round(sz * .18)))}</i>` : ""}</span>`;
     }
     return xfPage(sz, e);
   }
   function syncThumbs() {
-    if (!inFolder() || cached || view === "list" || zoom < 48) { stopThumbs(); return; }
+    // not before the listing is in: it says whether this folder can have video pictures
+    if (!inFolder() || loading || cached || view === "list" || zoom < 48) { stopThumbs(); return; }
     if (stream && stream.loc === loc) return;
     stopThumbs();
     const at = loc;
