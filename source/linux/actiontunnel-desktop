@@ -36,6 +36,7 @@ DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.lo
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "actiontunnel-desktop")
 AUTOSTART_USER = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "autostart", "actiontunnel-desktop.desktop")
 ICON = "actiontunnel"
+SHORTCUT_ICON = "actiontunnel-shortcut"  # a monitor with the app icon, for desktop icons
 WEBKIT_PKGS = ["gir1.2-webkit2-4.1"]
 
 PORT = 47110
@@ -109,6 +110,18 @@ def desktop_dir():
 def desktop_shortcuts(action, sid, name):
     """add, remove, rename or list; returns the IDs that have an icon on the desktop."""
     folder = desktop_dir()
+    if action == "list" and os.path.isdir(folder):
+        for f in os.listdir(folder):  # icons made before get the current picture
+            if re.fullmatch(r"actiontunnel-[a-z0-9]{8,32}\.desktop", f):
+                try:
+                    p = os.path.join(folder, f)
+                    with open(p, encoding="utf-8") as h:
+                        text = h.read()
+                    if "\nIcon=%s\n" % ICON in text:
+                        with open(p, "w", encoding="utf-8") as h:
+                            h.write(text.replace("\nIcon=%s\n" % ICON, "\nIcon=%s\n" % SHORTCUT_ICON))
+                except OSError:
+                    pass
     path = os.path.join(folder, "actiontunnel-%s.desktop" % sid)
     if action != "list":
         if not SHORTCUT_ID.fullmatch(sid or ""):
@@ -121,7 +134,7 @@ def desktop_shortcuts(action, sid, name):
             port = "" if PORT == 47110 else " --port %d" % PORT
             os.makedirs(folder, exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
-                f.write("[Desktop Entry]\nType=Application\nName=%s\nExec=actiontunnel-desktop --shortcut %s%s\nIcon=%s\nTerminal=false\n" % (label, sid, port, ICON))
+                f.write("[Desktop Entry]\nType=Application\nName=%s\nExec=actiontunnel-desktop --shortcut %s%s\nIcon=%s\nTerminal=false\n" % (label, sid, port, SHORTCUT_ICON))
             os.chmod(path, 0o755)
             # GNOME runs a desktop icon only once it is marked trusted
             subprocess.run(["gio", "set", path, "metadata::trusted", "true"], capture_output=True)

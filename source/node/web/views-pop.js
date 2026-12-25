@@ -6,6 +6,8 @@
 // them (and the Windows app its place on the screen).
 
 ACT.popOut=a=>{if(!a)return;$("#dlg").open&&$("#dlg").close();
+ // the window can take a few seconds to appear: say the press was taken
+ if(/^(screen|shortcut)\//.test(a))toast("Opening the screen…",4000);
  if(WV){WV.postMessage("win:pop:"+a);return}
  const base=location.href.split("#")[0];
  const w=window.open(base+"#/pop/"+a,"atpop_"+a.replace(/\W/g,"_"),a==="xfer"||a==="dupes"?"popup,width=1240,height=780":a==="folder"?"popup,width=980,height=700":a.startsWith("tile/")?"popup,width=380,height=320":"popup,width=760,height=640");

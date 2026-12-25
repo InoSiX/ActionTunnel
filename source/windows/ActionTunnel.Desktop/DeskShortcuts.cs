@@ -64,6 +64,53 @@ namespace ActionTunnel.Desktop
             return ids;
         }
 
+        /// <summary>The monitor icon, written out of the app once so a desktop icon can point at it.</summary>
+        static string IconFile()
+        {
+            try
+            {
+                var path = Path.Combine(Path.GetDirectoryName(Inbox), "shortcut.ico");
+                using (var s = typeof(DeskShortcuts).Assembly.GetManifestResourceStream("ActionTunnel.Desktop.shortcut.ico"))
+                using (var m = new MemoryStream())
+                {
+                    s.CopyTo(m);
+                    var bytes = m.ToArray();
+                    if (!File.Exists(path) || !File.ReadAllBytes(path).SequenceEqual(bytes))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(path));
+                        File.WriteAllBytes(path, bytes);
+                    }
+                }
+                return path + ",0";
+            }
+            catch { return Application.ExecutablePath + ",0"; }
+        }
+
+        /// <summary>Icons put on the desktop before get the current picture.</summary>
+        public static void Refresh()
+        {
+            try
+            {
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                List<KeyValuePair<string, string>> mine = Icons(shell);
+                if (mine.Count == 0) return;
+                string want = IconFile();
+                foreach (var x in mine)
+                {
+                    try
+                    {
+                        var link = shell.CreateShortcut(x.Key);
+                        string now = link.IconLocation;
+                        if (string.Equals(now, want, StringComparison.OrdinalIgnoreCase)) continue;
+                        link.IconLocation = want;
+                        link.Save();
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
         static string Desktop => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
         /// <summary>This app's icons on the desktop: file path and shortcut ID.</summary>
@@ -113,7 +160,7 @@ namespace ActionTunnel.Desktop
                     link.TargetPath = Application.ExecutablePath;
                     link.Arguments = "--shortcut " + id + (Program.Port == 47110 ? "" : " --port " + Program.Port);
                     link.WorkingDirectory = Path.GetDirectoryName(Application.ExecutablePath);
-                    link.IconLocation = Application.ExecutablePath + ",0";
+                    link.IconLocation = IconFile();
                     link.Description = "Open this screen in Action Tunnel";
                     link.Save();
                 }

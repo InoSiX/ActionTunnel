@@ -435,6 +435,7 @@ namespace ActionTunnel.Desktop
                 catch { }
             }) { IsBackground = true }.Start();
             StartUpdateWatch();
+            System.Threading.Tasks.Task.Run(() => DeskShortcuts.Refresh());
             if (!startHidden) ShowWindow();
             // pop-out windows that were open when the app last closed
             foreach (var r in WinStore.Get("pops", "open").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)) OpenPop(r);
@@ -2340,8 +2341,23 @@ namespace ActionTunnel.Desktop
             // voice opens at the size its controls need (0.7.7), the others at a fixed default
             if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else PlaceWindow(760, 620);
             ShowInTaskbar = true;
-            Load += async (o, e) =>
+            // Shown at once: starting the embedded browser can take seconds, and a blank window
+            // looks like nothing happened.
+            if (IsVideoRoute(route))
             {
+                splashFont = new Font("Segoe UI", 12f);
+                splash = new Label
+                {
+                    Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.FromArgb(169, 182, 194),
+                    BackColor = BackColor, Font = splashFont, Text = "Opening…",
+                };
+                splash.MouseDown += (o, e) => { if (e.Button == MouseButtons.Left) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } };
+                web.Visible = false;
+                Controls.Add(splash);
+            }
+            Shown += async (o, e) =>
+            {
+                Refresh(); // paint before the browser work starts
                 try
                 {
                     var useHw = IsVideoRoute(route) && WinStore.Get("app", "hwdecode") == "1";
@@ -2350,12 +2366,24 @@ namespace ActionTunnel.Desktop
                     web.CoreWebView2.DocumentTitleChanged += (s, a) => { if (!IsDisposed) Text = web.CoreWebView2.DocumentTitle; };
                     // a page that loads again hears the pointer and focus again
                     web.CoreWebView2.NavigationCompleted += (s, a) => { lastHover = -1; lastFocus = -1; SetMini("0"); };
+                    web.CoreWebView2.NavigationCompleted += (s, a) => Reveal();
                     web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/#/pop/{route}");
                     hover.Tick += (s, a) => SendHover();
                     hover.Start();
                 }
-                catch { }
+                catch { Reveal(); }
             };
+        }
+
+        readonly Label splash;
+        readonly Font splashFont;
+        void Reveal()
+        {
+            if (splash == null || splash.IsDisposed || IsDisposed || web.IsDisposed) return;
+            web.Visible = true;
+            Controls.Remove(splash);
+            splash.Dispose();
+            splashFont.Dispose();
         }
 
         readonly bool saved;

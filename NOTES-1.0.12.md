@@ -3,3 +3,7 @@
 ## H.265 in New shortcut
 - New shortcut and Edit no longer show H.265 as "unsupported here" for a PC that can send it. The codec list now shows what the PC can send.
 - A shortcut set to H.265 keeps it when edited, and opens as H.264 on a computer that cannot play H.265.
+
+## Shortcut feedback and icon
+- Pressing Open shows "Opening the screen…" at once, and a new Windows screen window says "Opening…" while its browser starts.
+- Desktop icons for shortcuts are a monitor with the app icon in the bottom right. Icons already on the desktop change when the app next starts (Windows) or the Shortcuts page is opened (Linux).
