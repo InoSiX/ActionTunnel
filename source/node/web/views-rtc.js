@@ -207,6 +207,10 @@ function rtcStereo(sdp){const m=sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);if(!
 // after 1.0.7: the tabs of a screen window. Each keeps a connection of its own, so changing is
 // near instant; the PC holds the hidden ones (captures and sends nothing for them).
 const RTC_TABS={};
+// the keyboard shortcut to the next screen (this window has the focus); "" turns it off
+const rtcCombo=e=>[e.ctrlKey&&"Ctrl",e.altKey&&"Alt",e.shiftKey&&"Shift",e.metaKey&&"Win",e.code].filter(Boolean).join("+");
+const rtcNextKey=()=>{let v=null;try{v=localStorage.getItem("at_rtcnext")}catch(e){}return v==null?"Ctrl+Alt+ArrowRight":v};
+const rtcKeyName=v=>v?v.replace(/Arrow|Key(?=.$)|Digit/,""):"Off";
 function rtcTabs(n,cfg,first){let kept={};try{kept=JSON.parse(sessionStorage.getItem("at_rtctabs")||"{}")}catch(e){}
  const T=RTC_TABS[n.id]={map:{},wins:kept.wins||[],mons:cfg.monitors||1,cur:kept.cur!=null?kept.cur:String(first),warmed:false};
  const keep=()=>{try{sessionStorage.setItem("at_rtctabs",JSON.stringify({cur:T.cur,wins:T.wins}))}catch(e){}};
@@ -308,6 +312,14 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
   l.querySelector("input").onchange=e=>{SND.off=!e.target.checked;sndSave();reopen()};drop.appendChild(l)}
  if(WV&&!RTC_DC265&&(phone?cfg.phoneH265!==false:(cfg.codecs||[]).includes("h265"))){const sel=phone?pcap:cdc;if(sel&&sel.parentNode){const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.textContent="(?) Why is H.265 greyed out?";b.title="What H.265 gains and how to turn it on";
   b.onclick=()=>{drop.hidden=true;rtcHevcHelp(()=>{const c=drop.querySelector('input[type=checkbox][data-hwdec]');if(c){c.checked=true;c.onchange({target:c})}})};sel.parentNode.insertAdjacentElement("afterend",b)}}
+ if(tabs&&!phone){const l=document.createElement("div");l.className="row small";l.style.gap="8px";l.innerHTML=`<span class="grow">Next screen shortcut</span><button type="button" class="btn sm" data-nk title="Change it: click, then press the keys"></button><button type="button" class="btn sm ghost" data-nkoff title="No shortcut">Off</button>`;
+  const b=l.querySelector("[data-nk]"),show=()=>{b.textContent=rtcKeyName(rtcNextKey())};show();let grab=null;
+  const stop=()=>{if(grab)removeEventListener("keydown",grab,true);grab=null;show()};
+  const set=v=>{try{localStorage.setItem("at_rtcnext",v)}catch(e){}stop()};
+  b.onclick=()=>{stop();b.textContent="Press keys…";grab=e=>{if(!l.isConnected||drop.hidden){stop();return}e.preventDefault();e.stopImmediatePropagation();
+    if(e.code==="Escape"){stop();return}if(/^(Control|Alt|Shift|Meta)/.test(e.code))return;
+    if(!e.ctrlKey&&!e.altKey&&!e.metaKey&&!/^F\d+$/.test(e.code)){b.textContent="Use Ctrl, Alt or Win…";return}set(rtcCombo(e))};addEventListener("keydown",grab,true)};
+  b.onblur=stop;l.querySelector("[data-nkoff]").onclick=()=>set("");drop.appendChild(l)}
  const perfEl=document.createElement("p");perfEl.className="xs muted";perfEl.style.margin="0";drop.appendChild(perfEl);
  document.body.appendChild(drop);
  fitSel.addEventListener("pointerdown",()=>{fitSel.value=rtcFitGet()});
@@ -429,9 +441,13 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
  R.active=!R.held;if(!R.held)document.querySelectorAll(".rtcw").forEach(x=>{const o=Object.values(RTC).find(r=>r.w===x);if(o&&o!==R)o.active=false});
  const actOff=e=>{if(!w.contains(e.target))R.active=false;else if(e.target.closest("#clipwin"))R.active=false;else if(!e.target.closest(".awh,select,button,input"))R.active=true};document.addEventListener("pointerdown",actOff,true);
  const held=new Set();
- const key=down=>e=>{if(closed||!R.active||!R.up)return; // 0.7.8: only once the screen is connected (keys were swallowed app-wide while it tried)
+ const key=down=>e=>{if(closed||!R.active)return;
 if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))return;
   const t=e.target;if(t&&t.closest&&t.closest("input,textarea,select,[contenteditable=true]")&&!w.querySelector(".rtcb").contains(t))return;
+  // the next screen's shortcut stays here: it changes tabs (not to "All")
+  if(down&&tabs&&tabs.mons>1&&rtcCombo(e)===rtcNextKey()){e.preventDefault();e.stopImmediatePropagation();
+   if(!e.repeat){releaseAll();const c=/^\d+$/.test(tabs.cur)?+tabs.cur:-1;tabs.to(String((c+1)%tabs.mons))}return}
+  if(!R.up)return; // 0.7.8: only once the screen is connected (keys were swallowed app-wide while it tried)
   e.preventDefault();e.stopPropagation();if(down)held.add(e.code);else held.delete(e.code);send({t:"k",code:e.code,key:e.key,down})};
  const kd=key(true),ku=key(false);document.addEventListener("keydown",kd,true);document.addEventListener("keyup",ku,true);
  const releaseAll=()=>{held.forEach(c=>send({t:"k",code:c,key:"",down:false}));held.clear();["ShiftLeft","ShiftRight","ControlLeft","ControlRight","AltLeft","AltRight","MetaLeft"].forEach(c=>send({t:"k",code:c,key:"",down:false}))};

@@ -81,6 +81,11 @@ class DcVideo(private val askKeyFrame: () -> Unit) {
         needKey = true
     }
 
+    /** The screen is off show: give the hardware decoder back until a key frame arrives again. */
+    fun pause() {
+        try { exec.execute { release() } } catch (_: java.util.concurrent.RejectedExecutionException) {}
+    }
+
     fun close() {
         if (closed) return
         closed = true

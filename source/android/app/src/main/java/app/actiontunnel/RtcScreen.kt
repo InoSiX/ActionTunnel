@@ -237,7 +237,7 @@ object RtcPrefs {
     }
 }
 
-class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean = false) {
+class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean = false, startHeld: Boolean = false) {
     /** The screen being shown (-1: all of them). */
     var monitor by mutableIntStateOf(monitor)
         private set
@@ -280,6 +280,10 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
     fun toggleMute() { muted = !muted; if (!muted && vol == 0) vol = 50; RtcPrefs.mute = muted; RtcPrefs.vol = vol; applySound() }
     fun setVolume(v: Int) { vol = v; muted = false; RtcPrefs.vol = v; RtcPrefs.mute = false; applySound() }
 
+    /** The PC can hold a connection that is not on show (it captures and sends nothing for it). */
+    var tabs by mutableStateOf(false)
+    @Volatile private var held = startHeld
+
     private var pc: PeerConnection? = null
     private var inp: DataChannel? = null
     private var id = ""
@@ -308,6 +312,7 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
         val cfg = AppState.api("GET", "/api/rtc/config", null, node)
         if (!cfg.b("ok")) { fail(cfg.s("why").ifEmpty { "This PC cannot share its screen." }); return }
         monitors = cfg.i("monitors")
+        tabs = cfg.b("tabs")
         cfg.a("codecs").strs().takeIf { it.isNotEmpty() }?.let { pcCodecs = it }
         pcFfmpeg = cfg.optBoolean("ffmpeg", false)
         cfg.optJSONObject("codecWhy")?.let { o -> codecWhy = o.keys().asSequence().associateWith { o.optString(it) } }
@@ -338,7 +343,7 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             override fun onRenegotiationNeeded() {}
             override fun onAddTrack(r: RtpReceiver?, s: Array<out MediaStream>?) {
                 (r?.track() as? VideoTrack)?.let { t -> ui { track = t } }
-                (r?.track() as? org.webrtc.AudioTrack)?.let { t -> audio = t; t.setEnabled(true); applySound() }
+                (r?.track() as? org.webrtc.AudioTrack)?.let { t -> audio = t; t.setEnabled(!held); applySound() }
             }
             override fun onConnectionChange(s: PeerConnection.PeerConnectionState?) { ui { changed(s) } }
         }) ?: throw Exception("WebRTC could not start on this phone.")
@@ -354,6 +359,12 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             }
         })
         inp = p.createDataChannel("input", DataChannel.Init().apply { ordered = true })
+        // a connection made ahead of time says it is not on show as soon as it can
+        inp?.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(l: Long) {}
+            override fun onStateChange() { if (held) try { send(jobj("t" to "hold", "on" to 1)) } catch (_: Throwable) {} }
+            override fun onMessage(b: DataChannel.Buffer) {}
+        })
         if (askedVideo && want == "h265") {
             val v = DcVideo { send(jobj("t" to "kf")) }
             p.createDataChannel("video", DataChannel.Init().apply { ordered = true }).registerObserver(object : DataChannel.Observer {
@@ -510,6 +521,7 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             }
             val now = System.currentTimeMillis()
             val dt = (now - lastT) / 1000.0; lastT = now
+            if (held) { frames = 0; bytesIn = 0; continue }
             if (decoded > lastDecoded) { lastDecoded = decoded; lastPic = now }
             dc?.let { v -> val (n, size) = v.take(); vfps = n / dt; bytesIn += size; if (n > 0) lastPic = now }
             val video = videoShown && vfps != null
@@ -598,6 +610,17 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
         send(jobj("t" to "mon", "i" to i))
         return true
     }
+    /** Takes this screen off show, keeping its connection, or brings it back. */
+    fun hold(on: Boolean) {
+        if (on) releaseMods()
+        held = on
+        send(jobj("t" to "hold", "on" to if (on) 1 else 0))
+        try { audio?.setEnabled(!on) } catch (_: Exception) {}
+        if (on) { dc?.pause(); return }
+        muted = RtcPrefs.mute; vol = RtcPrefs.vol; fit = RtcPrefs.fit; applySound()
+        lastPic = System.currentTimeMillis(); pcSent = -1.0; stalled = false
+        send(jobj("t" to "kf"))
+    }
     fun quality() = send(RtcPrefs.preset(jobj("t" to "q")))
     fun clip(text: String) = send(jobj("t" to "clip", "text" to text.take(60_000)))
     fun clipGet() { wantClip = true; send(jobj("t" to "clipget")) }
@@ -673,17 +696,37 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
     // for pictures instead, once, without making the viewer find the setting
     var jpeg by remember(node) { mutableStateOf(false) }
     var mon by rememberSaveable(node, monitor) { mutableIntStateOf(monitor) }
-    val s = remember(node, monitor, gen) { RtcSession(node, mon, name, jpeg).also { it.start() } }
+    // as the Windows app's tabs: a connection for each screen, made ahead of time and held, so
+    // changing screens is near instant
+    val sessions = remember(node, monitor, gen) { HashMap<Int, RtcSession>() }
+    fun open(i: Int, held: Boolean) = RtcSession(node, i, name, jpeg, held).also { it.start() }
+    val s = remember(sessions, mon) { sessions.getOrPut(mon) { open(mon, false) } }
+    var warm by remember { mutableIntStateOf(0) }
     // the screen count is kept over a new connection, so the selector does not blink away
     var screens by remember(node) { mutableIntStateOf(0) }
     LaunchedEffect(s.monitors) { if (s.monitors > 0) screens = s.monitors }
-    val pick = { i: Int -> if (i != mon) { mon = i; if (!s.switchTo(i)) gen++ } }
+    val pick = { i: Int ->
+        if (i != mon) {
+            if (s.tabs) {
+                s.hold(true)
+                sessions[i]?.let { if (it.error.isNotEmpty()) { it.close(); sessions.remove(i) } else it.hold(false) }
+            } else if (s.switchTo(i)) { sessions.remove(mon); sessions[i] = s } // an older PC: the one connection
+            else gen++
+            mon = i
+        }
+    }
+    // the other screens connect in the background once this one is up (four at most)
+    LaunchedEffect(sessions, s.up, screens, warm) {
+        if (!s.up || !s.tabs || screens < 2) return@LaunchedEffect
+        delay(1200)
+        for (i in 0 until min(screens, 4)) if (sessions[i] == null) { sessions[i] = open(i, true); delay(300) }
+    }
     LaunchedEffect(s, s.error) {
         if (s.error.isNotEmpty() && s.askedVideo && s.frame == null && !s.videoShown && !jpeg) {
             jpeg = true; RtcNotice.say("$name stopped when asked for video: showing pictures (JPEG) instead"); gen++
         }
     }
-    DisposableEffect(s) { onDispose { s.close() } }
+    DisposableEffect(sessions) { onDispose { sessions.values.forEach { it.close() }; sessions.clear() } }
     var bars by remember { mutableStateOf(true) }
     var kb by remember { mutableStateOf(false) }
     var keysMenu by remember { mutableStateOf(false) }
@@ -802,7 +845,8 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                 confirmButton = { TextButton({ s.clip(text); clip = null; RtcNotice.say("On $name's clipboard: press Ctrl+V there") }) { Text("Send") } },
                 dismissButton = { TextButton({ s.clipGet(); clip = null; RtcNotice.say("Asking $name for its clipboard…") }) { Text("Get the PC's") } })
         }
-        if (settings) RtcSettings(s, { settings = false }) { gen++ }
+        // the held screens are connected again with the new choices
+        if (settings) RtcSettings(s, { settings = false; sessions.keys.filter { it != mon }.forEach { sessions.remove(it)?.close() }; warm++ }) { gen++ }
         if (usb) UsbPicker(node, { usb = false }) { RtcNotice.say(it) }
     }
 }
@@ -924,7 +968,7 @@ private fun RtcPicture(s: RtcSession) {
                         if (v != null) v.sink = this else t?.addSink(this)
                     }
                 }, onRelease = { view ->
-                    try { t?.removeSink(view); s.dc?.sink = null } catch (_: Exception) {}
+                    try { t?.removeSink(view); v?.sink = null } catch (_: Exception) {}
                 })
             }
             val f = s.frame
