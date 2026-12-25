@@ -230,6 +230,9 @@ object RtcPrefs {
     /** How the picture fills the phone's screen, scaled here: "fit" (default), "stretch" or "fill" (crops). */
     var fit: String get() = p.getString("fit", "fit") ?: "fit"; set(v) { p.edit().putString("fit", v).apply() }
 
+    /** How touch drives the PC's mouse: "pointer" (default: it jumps to the finger) or "pad" (a trackpad). */
+    var mouse: String get() = p.getString("mouse", "pointer") ?: "pointer"; set(v) { p.edit().putString("mouse", v).apply() }
+
     fun preset(o: JSONObject): JSONObject {
         val (f, w, q) = when (q) { "l" -> Triple(10, 1280, 45); "h" -> Triple(30, 2560, 75); "x" -> Triple(30, 3840, 90); else -> Triple(24, 1600, 60) }
         val fps = when (rate) { "60" -> 60; "eco", "saver" -> 30; else -> f }
@@ -260,6 +263,9 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
     var picW by mutableIntStateOf(0)
     var picH by mutableIntStateOf(0)
     var monitors by mutableIntStateOf(0)
+    /** The screen on show is a phone's: touched directly, never with a trackpad. */
+    var isPhone = false
+        private set
     var stalled by mutableStateOf(false)
     var perf by mutableStateOf("")
     /** After 1.0.3: the network path (direct, through the Cluster Master) and the PC's capture path. */
@@ -491,7 +497,7 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             } + " · sent ${p.s("sent")} of ${p.s("want")} a second"
             return
         }
-        j.optJSONObject("screen")?.let { monitors = it.i("monitors", 1) }
+        j.optJSONObject("screen")?.let { monitors = it.i("monitors", 1); isPhone = it.b("phone") }
     }
 
     private suspend fun stats(p: PeerConnection) {
@@ -573,6 +579,10 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
     fun down(p: Offset, b: Int = 0) = at("d", p, b)
     fun up(p: Offset, b: Int = 0) = at("u", p, b)
     fun click(p: Offset, b: Int = 0) { move(p); down(p, b); up(p, b) }
+    /** A trackpad's move and buttons: from wherever the PC's pointer is. */
+    fun moveBy(dx: Int, dy: Int) = send(jobj("t" to "r", "dx" to dx, "dy" to dy))
+    fun button(down: Boolean, b: Int = 0) = send(jobj("t" to if (down) "d" else "u", "b" to b, "rel" to 1))
+    fun clickHere(b: Int = 0) { button(true, b); button(false, b) }
     /** Positive scrolls down, as the browser's wheel does. */
     fun wheel(dy: Int) = send(jobj("t" to "w", "dy" to dy, "dx" to 0))
 
@@ -884,10 +894,15 @@ private fun RtcPicture(s: RtcSession) {
             var two = false; var twoMode = 0 // 0 not yet decided, 1 scroll, 2 pinch
             var span0 = 0f; var cent0 = Offset.Zero; var lastCent = Offset.Zero; var zoom0 = 1f; var pan0 = Offset.Zero
             var acc = 0f; var lastMove = 0L; var twoUpAt = 0L
+            // trackpad: the finger moves the pointer from where it is; a tap clicks there, holding
+            // and then moving drags, holding and letting go is a right click
+            val pad = RtcPrefs.mouse == "pad" && !s.isPhone
+            var last = first.position; var moved = false; var owed = Offset.Zero
+            val step = 1.6f / density.density // PC pixels for each pixel of the phone
             while (true) {
                 val ev = if (!dragging && !two && !longFired) withTimeoutOrNull(maxOf(1L, 500L - ((currentEvent.changes.firstOrNull()?.uptimeMillis ?: t0) - t0))) { awaitPointerEvent() } else awaitPointerEvent()
                 if (ev == null) { // held without moving: a right click
-                    longFired = true; haptic.performHapticFeedback(HapticFeedbackType.LongPress); s.click(norm(pos), 2); continue
+                    longFired = true; haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!pad) s.click(norm(pos), 2); continue
                 }
                 ev.changes.forEach { it.consume() }
                 val pressed = ev.changes.filter { it.pressed }
@@ -896,7 +911,7 @@ private fun RtcPicture(s: RtcSession) {
                     val cent = (a + b) / 2f; val span = (a - b).getDistance()
                     if (!two) {
                         two = true
-                        if (dragging) { s.up(norm(pos)); dragging = false }
+                        if (dragging) { if (pad) s.button(false) else s.up(norm(pos)); dragging = false }
                         span0 = span; cent0 = cent; lastCent = cent; zoom0 = zoom; pan0 = pan; twoUpAt = ev.changes.first().uptimeMillis
                     }
                     if (twoMode == 0) {
@@ -918,14 +933,30 @@ private fun RtcPicture(s: RtcSession) {
                 if (pressed.isEmpty()) {
                     val c = ev.changes.first()
                     when {
-                        two -> if (twoMode == 0 && c.uptimeMillis - twoUpAt < 350) s.click(norm(lastCent), 2) // a two-finger tap: a right click
-                        dragging -> s.up(norm(c.position))
+                        two -> if (twoMode == 0 && c.uptimeMillis - twoUpAt < 350) { if (pad) s.clickHere(2) else s.click(norm(lastCent), 2) } // a two-finger tap: a right click
+                        dragging -> if (pad) s.button(false) else s.up(norm(c.position))
+                        pad -> if (!moved) s.clickHere(if (longFired) 2 else 0)
                         !longFired -> s.click(norm(pos))
                     }
                     break
                 }
                 if (two) continue // one finger left after two: wait for it to lift
                 val c = pressed.first()
+                if (pad) {
+                    if (!moved && (c.position - first.position).getDistance() > slop) {
+                        moved = true
+                        if (longFired) { s.button(true); dragging = true }
+                        longFired = true // no right click for a finger that moved
+                    }
+                    if (moved) {
+                        owed += (c.position - last) * step
+                        last = c.position
+                        val t = c.uptimeMillis
+                        val dx = owed.x.toInt(); val dy = owed.y.toInt()
+                        if (t - lastMove >= 16 && (dx != 0 || dy != 0)) { lastMove = t; s.moveBy(dx, dy); owed -= Offset(dx.toFloat(), dy.toFloat()) }
+                    }
+                    continue
+                }
                 if (!dragging && !longFired && (c.position - first.position).getDistance() > slop) {
                     dragging = true; s.move(norm(first.position)); s.down(norm(first.position))
                 }
@@ -1049,6 +1080,7 @@ private fun RtcSettings(s: RtcSession, dismiss: () -> Unit, reconnect: () -> Uni
     var codec by remember { mutableStateOf(RtcPrefs.vcodec) }
     var direct by remember { mutableStateOf(RtcPrefs.direct) }
     var sound by remember { mutableStateOf(RtcPrefs.sound) }
+    var mouse by remember { mutableStateOf(RtcPrefs.mouse) }
     val again = codec != RtcPrefs.vcodec || direct != RtcPrefs.direct || sound != s.soundOn
     // after 1.0.3: drop-downs instead of rows of pills; what the PC or this phone cannot do stays listed, greyed, with why
     fun why(k: String): String? {
@@ -1077,6 +1109,10 @@ private fun RtcSettings(s: RtcSession, dismiss: () -> Unit, reconnect: () -> Uni
                 RtcOpt("l", "Low (slow connection)"), RtcOpt("m", "Medium"), RtcOpt("h", "High"), RtcOpt("x", "Very high (full size)")), q) { q = it; RtcPrefs.q = it; s.quality() }
             RtcDrop("Picture size", listOf(RtcOpt("fit", "Fit the screen"), RtcOpt("stretch", "Stretch to fill"), RtcOpt("fill", "Zoom to fill", "Crops the edges")),
                 s.fit) { s.fit = it; RtcPrefs.fit = it }
+            if (!s.isPhone) RtcDrop("Mouse", listOf(
+                RtcOpt("pointer", "Pointer", "The mouse jumps to where you touch"),
+                RtcOpt("pad", "Trackpad", "Drag to move, tap to click, hold then drag to drag, two fingers for right click and scroll")),
+                mouse) { mouse = it; RtcPrefs.mouse = it }
             // 1.0.2: the PC's sound (what its speakers play; they keep playing)
             RtcDrop("Sound", listOf(RtcOpt("on", "Play the PC's sound"), RtcOpt("off", "Off")), if (sound) "on" else "off") { sound = it == "on" }
             if (sound && s.soundOn) {
