@@ -821,13 +821,20 @@ private fun RoomBar(s: RoomSession, r: JSONObject, full: Boolean, modifier: Modi
                 disabledThumbColor = Color(0xCCFFFFFF), disabledActiveTrackColor = Color(0xCCFFFFFF), disabledInactiveTrackColor = Color(0x44FFFFFF)),
             modifier = Modifier.heightIn(max = 28.dp))
         // A phone held upright cannot fit the time and the volume slider beside the buttons (the time
-        // was squeezed to one character per line): there the time has its own line, and volume is
-        // the phone's own keys plus Mute.
+        // was squeezed to one character per line): there they share a line above the buttons.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wide = maxWidth >= 600.dp
             val time = "${Rooms.fmt((drag?.times(dur) ?: s.posMs.toFloat()) / 1000.0)} / ${Rooms.fmt(s.durMs / 1000.0)}"
             Column {
-                if (!wide) Text(time, color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                val volume: @Composable (Modifier) -> Unit = { m ->
+                    Slider(if (s.muted) 0f else s.vol, { s.setVolume(it); onTouch() },
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x55FFFFFF)),
+                        modifier = m.heightIn(max = 28.dp))
+                }
+                if (!wide) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(time, color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                    volume(Modifier.width(140.dp).padding(end = 8.dp))
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (host) {
                         IconButton({ s.skip(-10.0); onTouch() }) { Icon(Icons.Outlined.Replay10, "Back 10 seconds", tint = Color.White) }
@@ -844,9 +851,7 @@ private fun RoomBar(s: RoomSession, r: JSONObject, full: Boolean, modifier: Modi
                         }
                     } else if (rt != 1.0) Text("$rt×", color = Color.White, fontSize = 12.sp)
                     IconButton({ s.toggleMute(); onTouch() }) { Icon(if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, if (s.muted) "Unmute (only for you)" else "Mute (only for you)", tint = Color.White) }
-                    if (wide) Slider(if (s.muted) 0f else s.vol, { s.setVolume(it); onTouch() },
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x55FFFFFF)),
-                        modifier = Modifier.width(120.dp).heightIn(max = 28.dp))
+                    if (wide) volume(Modifier.width(120.dp))
                     IconButton(onFull) { Icon(if (full) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, if (full) "Leave full screen" else "Full screen", tint = Color.White) }
                 }
             }

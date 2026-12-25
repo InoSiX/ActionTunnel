@@ -72,6 +72,14 @@ namespace ActionTunnel.Desktop
             return new Dictionary<string, object> { { "screens", screens }, { "windows", windows } };
         }
 
+        /// <summary>The programs with a window, one each, for choosing whose sound to share.</summary>
+        public static object SoundApps()
+        {
+            var windows = (List<Dictionary<string, object>>)((Dictionary<string, object>)List())["windows"];
+            return windows.Where(w => { var a = (string)w["app"]; return a != "" && a != "ApplicationFrameHost" && a != "ActionTunnel.Desktop"; })
+                .GroupBy(w => (string)w["app"]).Select(g => g.First()).OrderBy(w => (string)w["app"]).ToList();
+        }
+
         [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int cmd);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);

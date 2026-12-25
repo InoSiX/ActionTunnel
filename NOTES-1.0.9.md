@@ -32,6 +32,15 @@
 - A controller the Windows app sends as a virtual Xbox 360 controller now shows as **Plugged in** in every device list (remote screen windows, Tools, phones), with **Unplug**. Before, the list still offered to plug it in.
 - The full screen drawer lists virtual controllers in use on the PC.
 
+## Watch Together and Play Together guest pages
+- The two pages opened from an invite link now put shared things in the same place: **Leave** top right; **Mute** and **Full screen** under the picture; **Voice** at the top of the side column (same width, same buttons); the join and "you left" cards look and sit the same.
+- Play Together: there is now a volume slider like Watch Together's, "Sound on/off" now reads **Mute/Unmute**, and the "you left" card has **Join again**.
+- Android app, Watch Together room: a phone held upright now has the volume slider too (on the line with the time).
+- Play Together room window: a **Sound** list picks what guests hear: automatic, everything on the PC, one program only, or nothing. It can be changed while people play.
+- Voice screen share in the Windows app: the app now captures the sound itself and leaves Action Tunnel out, so viewers' voices no longer come back to them. A **Sound** list (at the start and while sharing) can send one program only, or nothing. The Native GPU share now has sound too. Sound played inside Action Tunnel is not part of a share.
+- Remote screen sound also leaves Action Tunnel's own sound (the voice chat) out.
+- Android app, Files video and music player: a mute button and a volume slider.
+
 ## Window tabs
 - A tab of one window that drew nothing ("No picture") now shows that part of the screen instead, and a minimized or closed window is named as such.
 

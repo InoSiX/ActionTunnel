@@ -1740,6 +1740,56 @@ namespace ActionTunnel.Desktop
         readonly Label splash;
         bool showingExplain;
         VoiceNativeShare voiceShare;
+        LoopbackAudio voiceSound;
+
+        void StopVoiceSound()
+        {
+            var a = voiceSound; voiceSound = null;
+            if (a != null) _ = Task.Run(() => a.Dispose());
+        }
+
+        void PostPage(string s)
+        {
+            if (IsDisposed || web == null || web.IsDisposed) return;
+            try { BeginInvoke((Action)(() => { if (!IsDisposed && web != null && !web.IsDisposed) try { web.CoreWebView2?.PostWebMessageAsString(s); } catch { } })); }
+            catch { }
+        }
+
+        /// <summary>
+        /// The sound of a Voice screen share, captured here and not by the browser, so the voice chat
+        /// (which plays in this app's own pages) is never part of it. "vsound:start:0" is everything
+        /// but this app; a window handle instead is that program alone.
+        /// </summary>
+        void VoiceSound(string msg)
+        {
+            if (msg == "vsound:list")
+            {
+                PostPage("vsound:list:" + new JavaScriptSerializer().Serialize(PlaySources.SoundApps()));
+                return;
+            }
+            StopVoiceSound();
+            if (!msg.StartsWith("vsound:start:") || !long.TryParse(msg.Substring(13), out var hwnd)) return;
+            LoopbackAudio a = null;
+            int pending = 0; bool told = false;
+            a = new LoopbackAudio(pkt =>
+            {
+                if (voiceSound != a) return;
+                if (!told && a.Error != "") { told = true; PostPage("vsound:err:" + a.Error); }
+                // at most 200 ms waiting for the UI thread: sound is dropped rather than late
+                if (Interlocked.Increment(ref pending) > 10) { Interlocked.Decrement(ref pending); return; }
+                var s = "vsound:f:" + Convert.ToBase64String(pkt);
+                try { BeginInvoke((Action)(() => { Interlocked.Decrement(ref pending); if (voiceSound == a) try { web.CoreWebView2?.PostWebMessageAsString(s); } catch { } })); }
+                catch { Interlocked.Decrement(ref pending); }
+            }) { Strict = true, KeepSpeakers = true, Bitrate = 96000 };
+            if (hwnd > 0)
+            {
+                a.OnlyProcess = PlaySources.SoundProcess(hwnd);
+                if (a.OnlyProcess == 0) { PostPage("vsound:err:that program has closed"); return; }
+            }
+            else a.LeaveOutApp = Process.GetCurrentProcess().Id;
+            voiceSound = a;
+            a.Start();
+        }
         void Step(string text) { if (!splash.IsDisposed) splash.Text = "Action Tunnel\n\n" + text; }
 
         protected override bool AllowLocalExplainMessage(string source, string msg) =>
@@ -1927,6 +1977,7 @@ namespace ActionTunnel.Desktop
                 }
                 return;
             }
+            if (msg != null && msg.StartsWith("vsound:")) { VoiceSound(msg); return; }
             if (msg != null && msg.StartsWith("vshare:"))
             {
                 if (msg == "vshare:stop")
@@ -2042,7 +2093,7 @@ namespace ActionTunnel.Desktop
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { try { voiceShare?.Dispose(); } catch { } voiceShare = null; }
+            if (disposing) { try { voiceShare?.Dispose(); } catch { } voiceShare = null; try { voiceSound?.Dispose(); } catch { } voiceSound = null; }
             base.Dispose(disposing);
             if (disposing) { splashFont?.Dispose(); }
         }

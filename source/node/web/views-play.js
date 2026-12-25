@@ -35,7 +35,7 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
  V.innerHTML=`<style>${PLAY_CSS}</style><div class="col" style="gap:12px" id="plr">
   <section class="card"><div class="row between"><h3 class="ell" id="pltitle">Play Together on ${esc(pc)}</h3></div><div id="pllink"><p class="small muted"><span class="spin"></span> Opening the room…</p></div>
    <p class="xs muted">This window is the room: closing it ends the link and stops the sharing.</p><p class="small warn hide" id="plwarn"></p><div id="plvoicebox"></div></section>
-  <section class="card"><div class="row between"><h3>Shared with the room</h3><div class="row" style="gap:6px"><button class="btn sm" type="button" data-pltab="screen">Screens</button><button class="btn sm" type="button" data-pltab="window">Windows</button><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div></div><div class="plsrc" id="plsrc"></div></section>
+  <section class="card"><div class="row between"><h3>Shared with the room</h3><div class="row" style="gap:6px"><button class="btn sm" type="button" data-pltab="screen">Screens</button><button class="btn sm" type="button" data-pltab="window">Windows</button><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div></div><div class="plsrc" id="plsrc"></div><label class="f" style="margin-top:10px">Sound<select id="plsnd"></select></label><p class="xs muted" style="margin:4px 0 0">What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer).</p></section>
   <section class="card"><div class="row between"><h3>Players</h3><button class="btn sm" type="button" id="pledit">Edit</button></div><p class="xs muted" id="plhint"></p><div id="plpeople"></div></section></div>`;
  const q=s=>V.querySelector(s),root=q("#plr");
  const post=async body=>{try{await api("/api/play/host","POST",{link,...body},node)}catch(e){toast(e.message,6000)}};
@@ -66,6 +66,14 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
   el.innerHTML=R.tab==="screen"?s.screens.map(x=>row(!win&&x.i===R.st.monitor,`data-mon="${x.i}"`,"Screen "+(x.i+1)+(x.primary?" (main)":""),x.w+" × "+x.h)).join("")
    :(s.windows.map(x=>row(win===x.h,`data-win="${x.h}"`,x.title,x.app+(x.min?" · minimised":""))).join("")||'<p class="small muted">No window is open.</p>')+'<p class="xs muted">Only the window and its own sound are shared, also while other windows cover it. Minimised or closed, the picture stands still.</p>';
   el.querySelectorAll("input").forEach(i=>i.onchange=()=>post(i.dataset.win?{op:"source",window:+i.dataset.win}:{op:"source",monitor:+i.dataset.mon}))}
+// what the guests hear. Action Tunnel's own sound (the voice chat) is never part of it
+ function drawSound(){const el=q("#plsnd"),s=R.st.sources;if(!el||!s)return;const cur=R.st.sound||0;
+  const apps=new Map();for(const x of s.windows){if(!x.app||/^(ApplicationFrameHost|ActionTunnel\.Desktop)$/i.test(x.app))continue;if(!apps.has(x.app)||x.h===cur)apps.set(x.app,x)}
+  const opts=[[0,"Automatic: "+(R.st.window?"only the shared window's program":"everything on this PC")],[-1,"Everything on this PC"],
+   ...[...apps.values()].sort((a,b)=>a.app.localeCompare(b.app)).map(x=>[x.h,"Only "+x.app+" · "+x.title]),[-2,"No sound"]];
+  if(!opts.some(o=>o[0]===cur))opts.splice(-1,0,[cur,"A program that has closed"]);
+  el.innerHTML=opts.map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("");
+  el.onchange=()=>post({op:"sound",sound:+el.value})}
  // the players are only rebuilt when who sits where changes; buttons and pings update in place
  function drawPeople(){const gs=R.st.guests||[],mine=locals();
   if(!mine.some(g=>g.index===R.me)&&mine.length)R.me=mine[0].index;
@@ -101,7 +109,7 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
   if(st.label){const n="Play Together - "+st.label;if(document.title!==n)document.title=n;if(q("#pltitle").textContent!==n)q("#pltitle").textContent=n}
   const w=q("#plwarn");w.classList.toggle("hide",!st.padError);w.textContent=st.padError||"";
   const lk=[url(),st.voice].join();if(lk!==R.lk){R.lk=lk;drawLink()}
-  const sk=JSON.stringify([st.sources,st.monitor,st.window,R.tab]);if(sk!==R.srcKey){R.srcKey=sk;drawSources()}
+  const sk=JSON.stringify([st.sources,st.monitor,st.window,st.sound,R.tab]);if(sk!==R.srcKey){R.srcKey=sk;drawSources();drawSound()}
   people();lights()}
  function people(){if(!R.st||R.over)return;
   const k=JSON.stringify([R.edit,R.pick,(R.st.guests||[]).map(g=>[g.sid,g.name,g.slot,g.connected]),locals().map(g=>g.index)]);
