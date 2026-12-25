@@ -205,14 +205,15 @@ function popGlass(){if(!POP)return;const solid=popSolid(),a=solid?1:1-popBgT()/1
 // (even to off) lifted the window over the others each time the pointer crossed it.
 const popSolid=()=>PW.hover&&PW.focus&&Date.now()-PW.preview>1500;
 function popSend(k,v){PW.sent=PW.sent||{};if(PW.sent[k]===v)return;PW.sent[k]=v;WV.postMessage("win:"+k+":"+v)}
-function popApply(){if(!WV)return;if(popPlain()){popSend("opacity",1);
-  // after 0.9.9: the Copies window (Duplicate files) is a plain window too, but without a frame, like
-  // the file transfer window it looks like: with one, Windows drew a second title bar above ours
-  if(POP.kind==="dupes"&&popPixel())popSend("frame",0);return}const solid=popSolid(),px=popPixel();
+// Every pop-out of the Windows app is borderless, whatever its kind: a window that keeps Windows'
+// frame shows a strip above the page's own title bar, which looks like a second title bar. Keep
+// "frame" above every early return, so a new kind of pop-out cannot miss it (popframe_test.go).
+function popFrameless(){if(!popPixel())return;popSend("frame",0);document.body.classList.add("popbare")}
+function popApply(){if(!WV)return;popFrameless();
+ if(popPlain()){popSend("opacity",1);return}
+ const solid=popSolid(),px=popPixel();
  if(popBgT()>0||popTileT()>0||(px&&popFgT()>0))popSend("glass",1);
  popSend("opacity",solid||px?1:+(1-popFgT()/100).toFixed(2));popSend("top",POP.cfg.top?1:0);
- // 0.9.3: no frame at all (no Windows 11 frame line, no shadow), solid or not: only the page shows
- if(px)popSend("frame",0);
  popGlass();
  // after a slider preview, become solid again if the mouse is still over the window
  if(PW.hover&&PW.focus&&!solid){clearTimeout(PW.st);PW.st=setTimeout(popApply,1600)}}

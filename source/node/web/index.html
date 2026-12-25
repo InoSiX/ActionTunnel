@@ -662,6 +662,8 @@ body.mediapop .mainwrap:has(.mpop,.wtpop,.chatpop){overflow:hidden}
 .mpbody iframe{width:100%;height:100%;border:0;background:#fff}
 .mpbody pre.ftext{align-self:stretch;width:100%;margin:0;max-height:none;background:var(--bg);color:var(--text)}
 .mpbody audio{min-width:280px}
+/* a borderless pop-out resizes from its edges, but a frame (saved website, PDF, addon) keeps the pointer to itself: leave the edges to the window */
+body.popbare #app :has(>iframe){box-sizing:border-box;padding:0 5px 5px}body.popbare .mpbody:has(>iframe){background:var(--bg)!important}
 .wcv{gap:10px;margin-bottom:12px}.wcvframe{height:min(72vh,900px);min-height:320px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff}.wcvframe iframe{width:100%;height:100%;border:0;display:block}
 .mpbar{display:flex;align-items:center;gap:6px;padding:6px 8px;border-top:1px solid var(--line);background:var(--surface)}
 
