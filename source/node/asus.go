@@ -43,6 +43,7 @@ type asusConn struct {
 	cpuPrev          map[string][2]float64
 	online           map[string]bool
 	bk               asusBackupState // 0.9.2: settings and port forwarding backups
+	use              asusUsageCache
 }
 
 func newAsus(s map[string]string) *asusConn {
@@ -317,6 +318,7 @@ func (r *asusConn) View() (*ConnView, error) {
 	type client struct {
 		Name, Nick, IP, MAC, IsOnline, IsWL, RSSI, Vendor string
 	}
+	use := r.usage()
 	items := []map[string]any{}
 	onlineN := 0
 	for mac, raw := range cl {
@@ -351,9 +353,13 @@ func (r *asusConn) View() (*ConnView, error) {
 		if on {
 			state = "Online"
 		}
-		items = append(items, map[string]any{"id": mac, "actions": []string{},
-			"raw":   map[string]any{"online": on, "rssi": s("rssi")},
-			"cells": map[string]any{"name": name, "ip": ip, "mac": mac, "conn": conn, "state": state}})
+		raw := map[string]any{"online": on, "rssi": s("rssi")}
+		cells := map[string]any{"name": name, "ip": ip, "mac": mac, "conn": conn, "state": state}
+		if u, ok := use[strings.ToUpper(mac)]; ok {
+			raw["down"], raw["up"] = u.Down, u.Up
+			cells["usage"] = "↓ " + humanBytes(int64(u.Down)) + "  ↑ " + humanBytes(int64(u.Up))
+		}
+		items = append(items, map[string]any{"id": mac, "actions": []string{}, "raw": raw, "cells": cells})
 	}
 	sort.Slice(items, func(i, j int) bool {
 		oi, oj := items[i]["raw"].(map[string]any)["online"].(bool), items[j]["raw"].(map[string]any)["online"].(bool)
@@ -370,9 +376,13 @@ func (r *asusConn) View() (*ConnView, error) {
 		{"label": "Download", "value": humanBytes(int64(down)) + "/s"}, {"label": "Upload", "value": humanBytes(int64(upr)) + "/s"},
 		{"label": "CPU", "value": fmt.Sprintf("%.0f%%", cpuPct)}, {"label": "Memory", "value": fmt.Sprintf("%.0f%%", memPct)},
 		{"label": "Devices online", "value": strconv.Itoa(onlineN)}, {"label": "Up for", "value": humanDur(up)}}
+	columns := []map[string]any{{"key": "name", "label": "Device"}, {"key": "ip", "label": "IP address"}, {"key": "mac", "label": "MAC"}, {"key": "conn", "label": "Connection"}, {"key": "state", "label": "State"}}
+	if len(use) > 0 {
+		columns = append(columns, map[string]any{"key": "usage", "label": "Used in 24 h"})
+	}
 	return &ConnView{Status: "connected", Version: strings.TrimSpace(model + " · firmware " + fw), Tiles: tiles,
 		Raw:     map[string]any{"kind": "asus", "model": model, "firmware": fw, "wan": wan, "lan": rawStr(m, "lan_ipaddr"), "rx": down, "tx": upr, "cpu": cpuPct, "mem": memPct, "uptime": up, "webui": true},
-		Columns: []map[string]any{{"key": "name", "label": "Device"}, {"key": "ip", "label": "IP address"}, {"key": "mac", "label": "MAC"}, {"key": "conn", "label": "Connection"}, {"key": "state", "label": "State"}},
+		Columns: columns,
 		Items:   items,
 		Actions: []map[string]any{{"id": "webui", "label": "Open router page"}, {"id": "backups", "label": "Backups"},
 			{"id": "restartWifi", "label": "Restart Wi-Fi", "confirm": "Restart the router's Wi-Fi? Wireless devices drop off for a minute."},

@@ -664,10 +664,11 @@ fun setCollapsed(k: String, v: Boolean) {
 
 /** A section with a small header that folds it away; remembered with the account. */
 @Composable
-fun Fold(key: String, title: String, right: String = "", sub: Boolean = false, content: @Composable () -> Unit) {
-    val c = collapsed(key)
+fun Fold(key: String, title: String, right: String = "", sub: Boolean = false, closed: Boolean = false, content: @Composable () -> Unit) {
+    // [closed]: starts rolled up, and the stored flag then means it was opened
+    val c = collapsed(key) != closed
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { setCollapsed(key, !c) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { setCollapsed(key, !collapsed(key)) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (sub) Text(title, fontSize = 12.sp, color = muted(), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             else Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             if (right.isNotEmpty()) Text(right, fontSize = if (sub) 12.sp else 14.sp, fontWeight = FontWeight.SemiBold)
