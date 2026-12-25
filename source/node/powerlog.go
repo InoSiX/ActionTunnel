@@ -20,6 +20,7 @@ type PowerLogEntry struct {
 	By      string        `json:"by,omitempty"`
 	Msg     string        `json:"msg,omitempty"`
 	Holders []SleepHolder `json:"holders,omitempty"`
+	Win     string        `json:"win,omitempty"` // what "powercfg /lastwake" said about a wake-up
 }
 
 type powerLogRec struct {
@@ -43,7 +44,7 @@ func (a *App) logPower(e PowerLogEntry) {
 	if e.T == 0 {
 		e.T = time.Now().Unix()
 	}
-	e.Msg, e.By = cut(e.Msg, 400), cut(e.By, 80)
+	e.Msg, e.By, e.Win = cut(e.Msg, 400), cut(e.By, 80), cut(e.Win, 500)
 	hs := []SleepHolder{}
 	for _, h := range e.Holders {
 		if len(hs) < 6 {

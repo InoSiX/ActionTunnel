@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -387,7 +388,21 @@ object AppState {
         if (onWifi() && targets.map { sendMagic(it.first, it.second) }.any { it }) senders += "this phone"
         if (ok != null) senders += ok.a("senders").strs()
         else if (senders.isEmpty()) throw err ?: ApiError(0, "Could not send the wake")
+        else reportSent(id)
         return senders.joinToString(", ")
+    }
+
+    /**
+     * The phone sent the packet and no device confirmed the wake: tell the site as soon as one
+     * answers (the woken PC itself, perhaps), or that PC warns that it woke up by itself.
+     */
+    private fun reportSent(id: String) = scope.launch {
+        val start = android.os.SystemClock.elapsedRealtime()
+        repeat(24) {
+            delay(5000)
+            val ago = (android.os.SystemClock.elapsedRealtime() - start) / 1000
+            if (runCatching { api("POST", "/api/wake/sent", jobj("id" to id, "ago" to ago)) }.isSuccess) return@launch
+        }
     }
 
     /** By the account on screen, or the one saved at the last refresh; true when neither is known. */

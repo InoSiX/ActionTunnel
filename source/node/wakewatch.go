@@ -25,11 +25,15 @@ var wakesSent = struct {
 	m map[string]time.Time
 }{m: map[string]time.Time{}}
 
-func noteWakeSent(macs ...string) {
+func noteWakeSent(macs ...string) { noteWakeSentAt(time.Now(), macs...) }
+
+func noteWakeSentAt(at time.Time, macs ...string) {
 	wakesSent.Lock()
 	defer wakesSent.Unlock()
 	for _, m := range macs {
-		wakesSent.m[normMACKey(m)] = time.Now()
+		if k := normMACKey(m); at.After(wakesSent.m[k]) {
+			wakesSent.m[k] = at
+		}
 	}
 }
 
@@ -46,6 +50,36 @@ func wakeSentWithin(macs []string, d time.Duration) bool {
 		}
 	}
 	return false
+}
+
+// hWakeSent (POST /api/wake/sent {id, ago}): a phone sent the wake packet itself, because no
+// device answered when it was pressed. It says so once one does, so the woken PC does not
+// call it a wake-up nobody asked for.
+func (a *App) hWakeSent(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		ID  string `json:"id"`
+		Ago int    `json:"ago"` // seconds since the packet went out
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	ok := c.U.can("power.wake", in.ID) && (len(c.Scope) == 0 || scopeHas(c.Scope, "power:"+in.ID))
+	t := a.wakeTargetOf(in.ID)
+	a.mu.Unlock()
+	if !ok {
+		fail(w, 403, "your account may not wake this device")
+		return
+	}
+	if t == nil {
+		fail(w, 404, "device not found")
+		return
+	}
+	if in.Ago >= 0 && in.Ago <= 600 {
+		noteWakeSentAt(time.Now().Add(-time.Duration(in.Ago)*time.Second), t.MACs...)
+		a.auditLog(c, "power.wake", t.Name+" (packet sent by the phone)", true)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 type wakeSentQuery struct {
@@ -89,7 +123,7 @@ func unexpectedWake(lw *LastWake, askedByAT bool) string {
 		if askedByAT {
 			return ""
 		}
-		return "A network packet that Action Tunnel did not send woke it (" + orText(lw.Detail, "network adapter") + ")."
+		return "A network packet woke it (" + orText(lw.Detail, "network adapter") + "), and no device of the cluster reports sending a wake packet. It may be a phone that could not report back, another Wake-on-LAN app or the router, or other network traffic if the adapter also wakes on pattern match."
 	case "device":
 		low := strings.ToLower(lw.Source + " " + lw.Detail)
 		for _, k := range []string{"keyboard", "mouse", "power button", "lid ", "touchpad", "hid", "xhci", "usb root hub", "host controller"} {
@@ -135,6 +169,27 @@ func parseWakeEvent(out string, now time.Time) *LastWake {
 	return nil
 }
 
+// wakeWin boils "powercfg /lastwake" down to the lines that say something.
+func wakeWin(raw string) string {
+	var keep []string
+	for _, l := range strings.Split(raw, "\n") {
+		l = strings.TrimSpace(l)
+		k, v, ok := strings.Cut(l, ":")
+		if !ok || strings.TrimSpace(v) == "" || strings.HasPrefix(k, "Instance Path") {
+			continue
+		}
+		keep = append(keep, l)
+	}
+	if len(keep) == 0 && strings.Contains(raw, "Wake History Count - 0") {
+		return "Wake History Count - 0 (Windows recorded no wake source)"
+	}
+	return strings.Join(keep, "\n")
+}
+
+// reportWait: how often, and how far apart, a woken PC asks again about a wake packet. A
+// phone that sent it itself can only say so once a device answers it, which may be this one.
+const reportTries, reportWait = 6, 20 * time.Second
+
 // noteWake runs after a resume. It waits for the network, then decides what to say.
 func (a *App) noteWake(gap time.Duration) {
 	if gap < time.Minute {
@@ -148,27 +203,34 @@ func (a *App) noteWake(gap time.Duration) {
 	}
 	asked := false
 	if lw.Kind == "wol" {
-		asked = a.askedToWake(int(time.Since(start).Seconds()) + 120)
+		for i := 0; !asked && i < reportTries; i++ {
+			if i > 0 {
+				time.Sleep(reportWait)
+			}
+			asked = a.askedToWake(int(time.Since(start).Seconds()) + 120)
+		}
 	}
 	why := unexpectedWake(lw, asked)
 	if why == "" {
 		return
 	}
-	a.logPower(PowerLogEntry{T: start.Unix(), Action: "wake", Result: "woke", Msg: why})
+	win := wakeWin(lw.Raw)
+	a.logPower(PowerLogEntry{T: start.Unix(), Action: "wake", Result: "woke", Msg: why, Win: win})
 	a.mu.Lock()
 	name := a.node.Name
 	a.mu.Unlock()
-	a.raise("unexpected_wake", "", name+" woke up by itself", why, "warning")
+	body := why
+	if win != "" {
+		body += " powercfg /lastwake: " + strings.ReplaceAll(win, "\n", "; ")
+	}
+	a.raise("unexpected_wake", "", name+" woke up by itself", body, "warning")
 	// whoever sits down at it finds the message in Windows' notification list; clicking it
-	// after a scheduled task opens where that task is changed or disabled
+	// opens the list of what can wake this PC
 	if a.helper.connected() {
-		text, page := "This PC woke up by itself. "+why, ""
-		if lw.Kind == "timer" {
-			a.mu.Lock()
-			page = "tools/wol?node=" + url.QueryEscape(a.node.NodeID) + "&at=wake"
-			a.mu.Unlock()
-			text = cut(text, 190) + " Click to change or disable it."
-		}
+		a.mu.Lock()
+		page := "tools/wol?node=" + url.QueryEscape(a.node.NodeID) + "&at=wake"
+		a.mu.Unlock()
+		text := cut("This PC woke up by itself. "+why, 180) + " Click to see what can wake it."
 		a.helper.add(HelperCmd{Type: "toast", Text: text, Action: page})
 	}
 }

@@ -93,3 +93,27 @@ func TestWakeSentAndPrompts(t *testing.T) {
 	}
 	delete(prompts.m, "peer1")
 }
+
+func TestWakeWin(t *testing.T) {
+	out := "Wake History Count - 1\r\nWake History [0]\r\n  Wake Source Count - 1\r\n  Wake Source [0]\r\n    Type: Device\r\n    Instance Path: PCI\\VEN_10EC\r\n    Friendly Name: Realtek PCIe GbE\r\n    Manufacturer: \r\n"
+	if got := wakeWin(out); got != "Type: Device\nFriendly Name: Realtek PCIe GbE" {
+		t.Fatalf("%q", got)
+	}
+	if got := wakeWin("Wake History Count - 0\r\n"); !strings.Contains(got, "no wake source") {
+		t.Fatalf("%q", got)
+	}
+}
+
+// a late report from a phone never moves a newer send back in time
+func TestWakeSentAt(t *testing.T) {
+	mac := "02:00:00:00:00:77"
+	noteWakeSentAt(time.Now().Add(-5*time.Minute), mac)
+	if wakeSentWithin([]string{mac}, time.Minute) || !wakeSentWithin([]string{mac}, 6*time.Minute) {
+		t.Fatal("old report")
+	}
+	noteWakeSent(mac)
+	noteWakeSentAt(time.Now().Add(-5*time.Minute), mac)
+	if !wakeSentWithin([]string{mac}, time.Minute) {
+		t.Fatal("newer send was replaced")
+	}
+}

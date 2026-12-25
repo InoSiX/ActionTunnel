@@ -41,11 +41,14 @@ func osSleepHolders() []SleepHolder {
 
 // osWakeCause: what woke the PC last (powercfg, else the system event log).
 func osWakeCause() *LastWake {
-	lw := parseLastWake(runSys("powercfg.exe", "/lastwake"), nil)
+	out := runSys("powercfg.exe", "/lastwake")
+	lw := parseLastWake(out, nil)
+	lw.Raw = out
 	if lw.Kind == "unknown" {
 		ev := runSys("wevtutil.exe", "qe", "System",
 			"/q:*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and (EventID=1)]]", "/c:1", "/rd:true", "/f:xml")
 		if e := parseWakeEvent(ev, time.Now()); e != nil {
+			e.Raw = out
 			return e
 		}
 	}
