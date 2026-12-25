@@ -25,6 +25,8 @@ type PowerLogEntry struct {
 
 type powerLogRec struct {
 	Entries []PowerLogEntry `json:"entries"` // newest first
+	// Last: the latest wake from sleep, asked for or not (Wake on LAN page)
+	Last *PowerLogEntry `json:"last,omitempty"`
 }
 
 const (
@@ -78,6 +80,46 @@ func (a *App) logPower(e PowerLogEntry) {
 	if err := a.recPut("powerlog", id, rec, false, "", nil); err != nil {
 		logf("power history not saved: %v", err)
 	}
+}
+
+// setLastWake keeps what ended this device's latest sleep. The caller does not hold a.mu.
+func (a *App) setLastWake(e PowerLogEntry) {
+	e.Action, e.Msg, e.Win = "wake", cut(e.Msg, 400), cut(e.Win, 500)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	id := a.node.NodeID
+	if !a.inSite() || a.vault == nil {
+		return
+	}
+	rec := decode[powerLogRec](a.recGet("powerlog", id))
+	if rec == nil {
+		rec = &powerLogRec{Entries: []PowerLogEntry{}}
+	}
+	rec.Last = &e
+	for len(rec.Entries) > 1 && jsonLen(rec) > powerLogMax {
+		rec.Entries = rec.Entries[:len(rec.Entries)-1]
+	}
+	if err := a.recPut("powerlog", id, rec, false, "", nil); err != nil {
+		logf("last wake not saved: %v", err)
+	}
+}
+
+// lastWakeLocked: the latest wake of a device; before it kept one, the latest wake-up
+// nobody asked for. Caller holds a.mu.
+func (a *App) lastWakeLocked(id string) *PowerLogEntry {
+	rec := decode[powerLogRec](a.recGet("powerlog", id))
+	if rec == nil {
+		return nil
+	}
+	if rec.Last != nil {
+		return rec.Last
+	}
+	for _, e := range rec.Entries {
+		if e.Result == "woke" {
+			return &e
+		}
+	}
+	return nil
 }
 
 // validPowerLog: a device writes its own history only, and it stays small.

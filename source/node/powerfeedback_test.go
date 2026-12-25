@@ -117,3 +117,22 @@ func TestWakeSentAt(t *testing.T) {
 		t.Fatal("newer send was replaced")
 	}
 }
+
+func TestLastWake(t *testing.T) {
+	a := newTestApp(t)
+	v, err := openVault(a.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.vault = v
+	putTestRec(t, a, "node", "n1", NodeRec{Name: "node1", Port: 8443})
+	a.node.NodeID = "n1"
+	a.setLastWake(PowerLogEntry{T: 100, Msg: expectedWake(&LastWake{Kind: "button", Source: "Power button"}, false), Win: "Type: Fixed Feature"})
+	a.mu.Lock()
+	got := a.lastWakeLocked("n1")
+	woke := a.lastWokeLocked("n1")
+	a.mu.Unlock()
+	if got == nil || got.Msg != "The power button woke it." || got.Win == "" || woke != nil {
+		t.Fatalf("%+v %+v", got, woke)
+	}
+}

@@ -1,5 +1,8 @@
 package app.actiontunnel
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
@@ -90,6 +93,48 @@ fun WakeTasksLink(n: JSONObject) {
 @Composable
 fun WakeWinText(win: String) {
     if (win.isNotEmpty()) Text("powercfg /lastwake\n$win", fontSize = 11.sp, color = muted())
+}
+
+/** Wake on LAN: every device, what last woke it and the tasks that can. */
+@Composable
+fun WakeScreen() {
+    val nodes = AppState.nodes()
+    val others = AppState.site.a("wakeDevices").objs()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(nodes) { n ->
+            TileBox {
+                WakeHead(n.s("id"), n.s("name"), n.b("online"))
+                val w = n.optJSONObject("lastWake")
+                if (n.s("os") == "synology") Text("No wake tasks or wake history on a Synology.", fontSize = 12.sp, color = muted())
+                else {
+                    if (w != null) {
+                        Text("Last wake ${ago(w.l("t"))}: ${w.s("msg")}", fontSize = 13.sp)
+                        WakeWinText(w.s("win"))
+                    } else Text(if (n.s("os") == "windows") "No wake from sleep recorded yet." else "What woke it is only recorded on Windows.", fontSize = 12.sp, color = muted())
+                    if (n.b("online")) WakeTasksLink(n)
+                    else if (AppState.can("metrics.view", n.s("id"))) Text("Wake it to see the tasks that can wake it.", fontSize = 12.sp, color = muted())
+                }
+            }
+        }
+        items(others) { d ->
+            TileBox {
+                WakeHead(d.s("id"), d.s("name"), false, known = false)
+                Text("Without Action Tunnel, so it can't say what woke it.", fontSize = 12.sp, color = muted())
+            }
+        }
+    }
+}
+
+@Composable
+private fun WakeHead(id: String, name: String, online: Boolean, known: Boolean = true) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        if (online) Pill("Awake", good())
+        else {
+            if (known) Text("Asleep", fontSize = 12.sp, color = muted())
+            if (AppState.can("power.wake", id)) TextButton({ wakeNow(id, name) }) { Text("Wake") }
+        }
+    }
 }
 
 /** The services and tasks that can wake a PC, as under Tools › Wake-on-LAN. */
