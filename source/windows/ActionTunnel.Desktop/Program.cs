@@ -421,13 +421,19 @@ namespace ActionTunnel.Desktop
             });
         }
 
+        public void PadChannel(WebForm from, string json) => Ui(() =>
+        {
+            foreach (var f in Application.OpenForms.OfType<WebForm>().ToList())
+                if (f != from && (f is MainForm || f is PopForm)) f.PostPage("padch:" + json);
+        });
+
         public void PopClosed(string route, PopForm form)
         {
             // a window still blanking its page can close after a new one for the same route opened
             if (pops.TryGetValue(route, out var cur) && cur != form) return;
             pops.Remove(route); SavePops();
         }
-        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/") && !k.StartsWith("screen/") && !k.StartsWith("shell/") && !k.StartsWith("watch/") && k != "dupes"))); // viewers are not reopened at the next start
+        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/") && !k.StartsWith("screen/") && !k.StartsWith("shell/") && !k.StartsWith("watch/") && !k.StartsWith("usbpad/") && k != "dupes"))); // viewers are not reopened at the next start
 
         /// <summary>The page asks for a DSM window: {"url":…,"title":…,"node":…}.</summary>
         public void OpenDsm(string payload)
@@ -1008,6 +1014,11 @@ namespace ActionTunnel.Desktop
         }
 
         /// <summary>Makes the browser; video pop-outs can use the isolated hardware-decoding environment.</summary>
+        public void PostPage(string m)
+        {
+            try { if (!IsDisposed && !web.IsDisposed) web.CoreWebView2?.PostWebMessageAsString(m); } catch { }
+        }
+
         protected async Task<bool> InitWebAsync(bool hwDecode = false)
         {
             try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
@@ -1060,6 +1071,8 @@ namespace ActionTunnel.Desktop
                     bool own = IsOwnPage(e.Source);
                     if (!own && !AllowLocalExplainMessage(e.Source, msg)) return;
                     // a hardware-decoding pop-out saved a setting (see PopSettings)
+                    // the controller popup in another window talks to the window that sends the controller
+                    if (own && msg.StartsWith("win:padch:")) { TrayContext.Current?.PadChannel(this, msg.Substring(10)); return; }
                     if (own && msg.StartsWith("win:ls:")) { _ = PopSettings.ChangedAsync(msg.Substring(7), TrayContext.Current?.MainCore); return; }
                     // 0.7.6: files dropped on Files: where they are on this computer (for Move)
                     if (own && msg.StartsWith("win:paths:"))
@@ -2053,7 +2066,7 @@ namespace ActionTunnel.Desktop
             MinimumSize = new Size(300, 220);
             saved = WinStore.Get(Key, "bounds") != "";
             // voice opens at the size its controls need (0.7.7), the others at a fixed default
-            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else PlaceWindow(760, 620);
+            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else PlaceWindow(760, 620);
             ShowInTaskbar = true;
             Load += async (o, e) =>
             {

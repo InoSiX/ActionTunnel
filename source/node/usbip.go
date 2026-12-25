@@ -673,6 +673,12 @@ func (a *App) hUsb(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		"modes": modes, "categories": cats})
 }
 
+// GET /api/usb/sessions: only what is connected, for the USB dock and title bar button, which ask
+// often: listing the devices (hUsb) is too slow for that.
+func (a *App) hUsbSessions(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	writeJSON(w, 200, map[string]any{"sessions": usbSessList(), "pads": padList()})
+}
+
 // POST /api/usb/share {busid, target, mode}: the device plugged in here is used on target.
 // DELETE /api/usb/share?id=: stops one (on either end).
 func (a *App) hUsbShare(w http.ResponseWriter, r *http.Request, c *Ctx) {

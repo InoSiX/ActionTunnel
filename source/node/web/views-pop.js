@@ -17,7 +17,7 @@ function popMain(page){if(WV){WV.postMessage("win:main:"+page);return}
  const o=window.opener;try{if(o&&!o.closed){o.location.hash="#/"+page;o.focus();return}}catch(e){}
  window.open(location.href.split("#")[0]+"#/"+page,"atmain")}
 
-const POPKINDS={folder:["Files","folder"],monitor:["Monitor","monitor"],tile:["Tile","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],share:["Screen","pc"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],xfer:["File transfer","transfers"],dupes:["Duplicate copies","copy"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"],playhost:["Play Together","play"]};
+const POPKINDS={folder:["Files","folder"],monitor:["Monitor","monitor"],tile:["Tile","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],share:["Screen","pc"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],xfer:["File transfer","transfers"],dupes:["Duplicate copies","copy"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"],playhost:["Play Together","play"],usbpad:["Controller","usb"]};
 // plain windows (0.7.1): minimise, maximise, close and the theme; no transparency or keep-on-top
 const popPlain=()=>POP&&/^(media|site|dupes|playhost)$/.test(POP.kind);
 function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),"window"];

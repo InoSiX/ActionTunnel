@@ -774,6 +774,7 @@ fun MainScaffold() {
             // three-button navigation the icons were squeezed and hard to press.
             if (!wide) Column {
                 AppFooter() // 0.7.5: the apps the person chose, above the navigation
+                UsbDockBar()
                 VoiceDockBar()
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
                     modifier = Modifier.background(MaterialTheme.colorScheme.surface).navigationBarsPadding().height(64.dp)) {
@@ -806,6 +807,7 @@ fun MainScaffold() {
                 // shortcuts to addons, behind a tab on the right edge (0.6.5)
                 ShortcutEdge(Modifier.align(Alignment.CenterEnd))
                 }
+                if (wide) UsbDockBar()
                 if (wide) VoiceDockBar()
                 if (wide) AppFooter()
             }

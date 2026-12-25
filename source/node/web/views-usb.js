@@ -11,6 +11,7 @@ const USB_COMMON=["securitykey","gamepad","storage","smartcard","dongle","keyboa
 const usbCommon=x=>USB_COMMON.includes(x.category),USB_OPEN=new Set();
 const usbMore=(key,rows)=>rows.length?`<details data-usbmore="${esc(key)}" ${USB_OPEN.has(key)?"open":""} style="margin-top:6px"><summary class="small muted" style="cursor:pointer">More devices (${rows.length})</summary><div class="col">${rows.join("")}</div></details>`:"";
 const usbMoreWire=box=>box.querySelectorAll("[data-usbmore]").forEach(d=>d.ontoggle=()=>{d.open?USB_OPEN.add(d.dataset.usbmore):USB_OPEN.delete(d.dataset.usbmore)});
+IC.pad='<rect x="2" y="6" width="20" height="12" rx="6"/><path d="M7 10v4M5 12h4"/><path d="M15.5 11h.01M18 13.5h.01"/>';
 const USB={data:null,err:"",mode:{},target:{}};
 const usbModeName=(m,d)=>((d&&d.modes||[]).find(x=>x.id===m)||{name:m==="lossless"?"Lossless":"Low Lag"}).name;
 const usbHex=n=>(n||0).toString(16).padStart(4,"0");
@@ -58,7 +59,7 @@ function usbDraw(n){const box=$("#usbv");if(box===NOWHERE)return;const d=USB.dat
 ACT.usbRefresh=()=>usbLoad(nodeById(S.node));
 ACT.usbShare=async(busid,b)=>{const target=USB.target[busid],dv=(USB.data.devices||[]).find(x=>x.busid===busid);if(!target||!dv)return;b.disabled=true;b.textContent="Connecting…";
  if(padWanted(S.node,dv)){try{await padForward(target,dv)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node));return}
- try{const r=await nodeApi("/api/usb/share","POST",{busid,target,mode:USB.mode[busid]||dv.mode});usbHint(S.node,r.id,dv,target);toast(`${dv.name} is plugged in to ${nodeName(target)}`)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node))};
+ try{const r=await nodeApi("/api/usb/share","POST",{busid,target,mode:USB.mode[busid]||dv.mode});usbHint(S.node,r.id,dv,target);usbHubNote(S.node);toast(`${dv.name} is plugged in to ${nodeName(target)}`)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node))};
 ACT.usbStop=async id=>{try{await nodeApi("/api/usb/share?id="+encodeURIComponent(id),"DELETE")}catch(e){toast(e.message,6000)}usbLoad(nodeById(S.node))};
 async function usbLinks(){const box=$("#ullist");if(box===NOWHERE)return;let r;try{r=await api("/api/usb/links")}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
  const l=r.links||[];box.innerHTML=l.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:8px">${l.map(g=>`<div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"USB link")} → ${esc(g.targetName)}</span>
@@ -100,6 +101,7 @@ async function usbGather(target){const here=usbHereNode(),get=id=>api("/api/usb"
 async function usbPlug(src,dev,target,mode,W){if(padWanted(src,dev))return padForward(target,dev);
  const r=await api("/api/usb/share","POST",{busid:dev.busid,target,mode},src);
  if(W)W.mine.push({node:src,id:r.id,busid:dev.busid});
+ usbHubNote(src);
  usbHint(src,r.id,dev,target);
  if(usbWinPref().again)usbAutoPut(target,l=>l.filter(x=>!(x.src===src&&x.vid===dev.vid&&x.pid===dev.pid)).concat([{src,vid:dev.vid,pid:dev.pid,mode,name:dev.name}]));
  return r}
@@ -216,8 +218,8 @@ function padMessage(e){const m=e.data;if(typeof m!=="string"||!m.startsWith("xpa
  if(m.startsWith("xpad:error:")){toast("This PC's controllers cannot be read: "+m.slice(11),8000);return}
  if(!(PF.on.mark>Date.now()-500)){PF.on.mark=Date.now();padMark(PF.on.target)}
  if(Date.now()-PF.on.kept>2000)padKeep(PF.on);
- const had=PF.pads.length;try{PF.pads=JSON.parse(m.slice(5)).map(padFromXInput)}catch(_){return}
- PF.on.got=true;PF.on.link&&PF.on.link.pump();if(had!==PF.pads.length)padStatus()}
+ try{PF.pads=JSON.parse(m.slice(5)).map(padFromXInput)}catch(_){return}
+ PF.on.got=true;PF.on.link&&PF.on.link.pump();padStatus()}
 async function padForward(target,dev){
  if(PF.on)await padStop();
  // listed on this PC as plugged in there (usbip_padfwd.go), so every device list shows it
@@ -231,36 +233,119 @@ async function padForward(target,dev){
  F.link=ATPad.connect({iceServers:j.iceServers,mode:"lowlag",
   wsUrl:(location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/guest/usb/ws?sid="+encodeURIComponent(j.sid)+"&kind=pad&mode=lowlag",
   offer:sdp=>call("rtc",{sid:j.sid,sdp}).then(x=>x.sdp),
-  source:()=>PF.pads,map:ATMap.apply,allow:()=>(PF.bg||document.hasFocus())&&!ATMap.configuring(),
+  source:()=>PF.pads,map:ATMap.apply,allow:()=>(PF.bg||document.hasFocus())&&!ATMap.configuring()&&!(F.cfgUntil>Date.now()),
   rumble:(i,l,s)=>{window.chrome.webview.postMessage(`win:padrumble:${i}:${l}:${s}`);return true},
   onStatus:s=>{F.st=s;padStatus()},onPad:(i,x)=>{F.num[i]=x.num;padStatus()}});
- padPanel();toast(`${dev.name} is sent to ${nodeName(target)} as a virtual controller`)}
+ padShow(target);usbHubNote(usbHereNode());toast(`${dev.name} is sent to ${nodeName(target)} as a virtual controller`)}
 // still sending; unplugged from another window or device: stop here too. Driven by the app's
 // controller messages (every 100 ms), which a hidden window does not slow down
 async function padKeep(F){F.kept=Date.now();
  try{const r=await api("/api/usb/padfwd","POST",{id:F.sess});if(PF.on===F&&!r.ok){await padStop();toast(`${F.dev.name} was unplugged`)}}catch(e){}}
 async function padStop(){const F=PF.on;if(!F)return;PF.on=null;PF.pads=[];padMark("");
  try{window.chrome.webview.postMessage("win:pads:0");window.chrome.webview.removeEventListener("message",padMessage)}catch(e){}
- F.link&&F.link.close();F.el&&F.el.remove();
+ F.link&&F.link.close();padSend({t:"gone",target:F.target});if(PADP&&PADP.target===F.target)padHide();
  try{await api("/api/usb/share?id="+encodeURIComponent(F.sess),"DELETE")}catch(e){}try{await api("/api/usb/links?id="+encodeURIComponent(F.id),"DELETE")}catch(e){}}
-function padPanel(){const F=PF.on,el=F.el=document.createElement("div");
- el.style.cssText="position:fixed;left:14px;bottom:14px;z-index:2147483646;width:min(420px,94vw);max-height:82vh;overflow:auto;background:var(--card,#171a21);border:1px solid var(--line,#2a2f3a);border-radius:12px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,.45)";
- el.innerHTML=`<div class="row nowrap" style="gap:8px"><b class="grow ell">🎮 ${esc(F.dev.name)} → ${esc(nodeName(F.target))}</b><button class="btn sm ghost" data-p="hide">Hide</button><button class="btn sm ghost crit" data-p="stop">Stop</button></div>
-  <div data-p="more"><p class="small muted" data-p="st" style="margin:6px 0"></p>
-  <label class="chk small"><input type="checkbox" data-p="bg" ${PF.bg?"checked":""}><span>Keep sending when not focused</span></label>
-  <div data-p="warn" role="alert" style="margin:8px 0;padding:10px 12px;border:2px solid #f59e0b;border-radius:10px;background:rgba(245,158,11,.22);font-weight:600"></div>
+// The controller popup. It shows in the window that sends the controller, and in any other window
+// of the Windows app (the remote screen's title bar button, the USB dock, a window of its own),
+// which hears the state from the sending window through the app (Program.cs "win:padch:": pop-outs
+// that decode video on the graphics card share no storage or BroadcastChannel with the rest).
+const PV=new Map(); // target -> what the sending window said last
+const padSend=o=>{try{window.chrome.webview.postMessage("win:padch:"+JSON.stringify(o))}catch(e){}};
+const padMine=target=>!!PF.on&&PF.on.target===target;
+function padState(F){const s=F.st||{};
+ return{t:"state",target:F.target,name:F.dev.name,bg:PF.bg,pads:PF.pads,map:ATMap.get(),
+  st:s.error||(!PF.pads.length?(F.got?"No Xbox controller found on this PC.":"Update the Windows app on this PC if the controller does not appear here."):`${s.via?"Sending over "+s.via:"Connecting…"}${s.lag?" · "+Math.round(s.lag)+" ms":""}`),
+  warn:PF.bg?"":document.hasFocus()?"⚠️ The controller stops as soon as the window sending it is not focused.":"⚠️ Not sending: the window sending the controller is not focused."}}
+function padGet(target){if(padMine(target))return padState(PF.on);const v=PV.get(target);return v&&Date.now()-v.heard<3000?v:null}
+function padStatus(){if(!PF.on)return;padSend(padState(PF.on));if(PADP)PADP.ui.update()}
+async function padRun(c,v){const F=PF.on;if(!F)return;
+ if(c==="stop")await padStop();
+ else if(c==="bg"){PF.bg=!!v;try{localStorage.setItem("at_padbg",PF.bg?"1":"0")}catch(e){}padStatus()}
+ else if(c==="map")ATMap.set(v);
+ else if(c==="cfg")F.cfgUntil=Date.now()+1500; // another window is configuring: send nothing
+ else if(c==="raw"){const{dev,target}=F;await padStop();PF.raw=true;
+  try{await usbPlug(usbHereNode(),dev,target,dev.mode,null)}catch(e){toast(e.message,8000)}PF.raw=false}}
+const padCmd=(target,c,v)=>padMine(target)?padRun(c,v):padSend({t:"cmd",target,c,v});
+function padHear(m){if(m.t==="state"){m.heard=Date.now();PV.set(m.target,m)}
+ else if(m.t==="gone")PV.delete(m.target);
+ else if(m.t==="cmd"&&padMine(m.target))padRun(m.c,m.v)}
+if(window.chrome&&window.chrome.webview)window.chrome.webview.addEventListener("message",e=>{const d=e.data;if(typeof d==="string"&&d.startsWith("padch:"))try{padHear(JSON.parse(d.slice(6)))}catch(_){}});
+// draws the popup into el; pop: in a window of its own (no pop out or close button there)
+function padUI(el,target,pop){
+ el.innerHTML=`<div class="row nowrap" style="gap:8px"><b class="grow ell" data-p="name"></b>${pop?"":`<button type="button" class="btn sm ghost icon" data-p="pop" title="Open in a window of its own" aria-label="Pop out">${svg("window",14)}</button>`}<button type="button" class="btn sm ghost crit" data-p="stop">Stop</button>${pop?"":`<button type="button" class="btn sm ghost icon" data-p="x" title="Close (the controller keeps being sent)" aria-label="Close">${svg("x",14)}</button>`}</div>
+  <p class="small muted" data-p="st" style="margin:6px 0"></p><div data-p="more">
+  <label class="chk small"><input type="checkbox" data-p="bg"><span>Keep sending when not focused</span></label>
+  <div data-p="warn" role="alert" hidden style="margin:8px 0;padding:10px 12px;border:2px solid #f59e0b;border-radius:10px;background:rgba(245,158,11,.22);font-weight:600"></div>
   <div data-p="map"></div>
-  <p class="xs muted" style="margin:6px 0 0">Arrives as an Xbox 360 controller (no paddles). Closing this app window stops it. <button class="btn sm ghost" data-p="raw">Use raw USB instead</button></p></div>`;
- const q=k=>el.querySelector(`[data-p=${k}]`);
- q("stop").onclick=padStop;
- q("hide").onclick=()=>{const m=q("more");m.hidden=!m.hidden;q("hide").textContent=m.hidden?"Show":"Hide"};
- q("bg").onchange=e=>{PF.bg=e.target.checked;try{localStorage.setItem("at_padbg",PF.bg?"1":"0")}catch(_){}padStatus()};
- q("raw").onclick=async()=>{const{dev,target}=F;await padStop();PF.raw=true;
-  try{const src=usbHereNode();await usbPlug(src,dev,target,dev.mode,null)}catch(e){toast(e.message,8000)}PF.raw=false};
- ATMap.view(q("map"),()=>PF.pads);
- document.body.appendChild(el);padStatus()}
-function padStatus(){const F=PF.on;if(!F||!F.el)return;const q=k=>F.el.querySelector(`[data-p=${k}]`),s=F.st||{},w=q("warn");
- q("st").textContent=s.error||(!PF.pads.length?(F.got?"No Xbox controller found on this PC.":"Update the Windows app on this PC if the controller does not appear here."):`${s.via?"Sending over "+s.via:"Connecting…"}${s.lag?" · "+Math.round(s.lag)+" ms":""}`);
- w.hidden=PF.bg;w.textContent=document.hasFocus()?"⚠️ The controller stops as soon as this window is not focused.":"⚠️ Not sending: this window is not focused."}
+  <p class="xs muted" style="margin:6px 0 0">Arrives as an Xbox 360 controller (no paddles). Closing the app window that sends it stops it. <button type="button" class="btn sm ghost" data-p="raw">Use raw USB instead</button></p></div>`;
+ const q=k=>el.querySelector(`[data-p=${k}]`),put=(e,t)=>{if(e.textContent!==t)e.textContent=t};
+ let seen=null,hold=0;
+ q("stop").onclick=()=>padCmd(target,"stop");
+ q("bg").onchange=e=>padCmd(target,"bg",e.target.checked);
+ q("raw").onclick=()=>padCmd(target,"raw");
+ if(!pop){q("x").onclick=padHide;q("pop").onclick=()=>{padHide();ACT.popOut("usbpad/"+target)}}
+ ATMap.view(q("map"),()=>{const s=padGet(target);return s?s.pads:[]});
+ const update=()=>{const s=padGet(target);
+  q("more").hidden=q("stop").hidden=!s;
+  if(!s){put(q("st"),"No controller is being sent to this device now.");return false}
+  put(q("name"),`🎮 ${s.name} → ${nodeName(target)}`);put(q("st"),s.st);
+  q("bg").checked=s.bg;q("warn").hidden=!s.warn;put(q("warn"),s.warn);
+  // the button layout and "Configure" belong to the sending window
+  if(!padMine(target)){const mine=ATMap.get();
+   if(ATMap.configuring())padCmd(target,"cfg",1);
+   if(seen===null){ATMap.set(s.map);seen=s.map}
+   else if(mine!==seen){padCmd(target,"map",mine);seen=mine;hold=Date.now()+1500}
+   else if(s.map!==mine&&Date.now()>hold){ATMap.set(s.map);seen=s.map}}
+  return true};
+ const close=()=>{const c=el.querySelector("[data-m=cfg]");if(c&&c.textContent==="Done")c.click()};
+ update();return{update,close}}
+let PADP=null;
+function padShow(target){if(PADP&&PADP.target===target)return;padHide();
+ const el=document.createElement("div");el.className="padpop";
+ (document.fullscreenElement||document.body).appendChild(el);
+ const P=PADP={el,target,miss:0,ui:null};P.ui=padUI(el,target,false);
+ P.t=setInterval(()=>{if(PADP!==P)return;if(P.ui.update())P.miss=0;else if(++P.miss>20)padHide()},120)}
+function padHide(){const P=PADP;if(!P)return;PADP=null;clearInterval(P.t);P.ui&&P.ui.close();P.el.remove()}
+document.addEventListener("fullscreenchange",()=>{if(PADP)(document.fullscreenElement||document.body).appendChild(PADP.el)});
+VIEWS.usbpad=V=>{const target=POP?POP.arg:S.sub;V.innerHTML=`<div class="card" style="max-width:520px;margin:0 auto"></div>`;
+ const el=V.firstElementChild,ui=padUI(el,target,true),t=setInterval(()=>{if(!el.isConnected){clearInterval(t);return}ui.update()},120)};
+
+// The remote connection's title bar button: shown while a controller is connected to target over
+// USB over IP. It opens the controller popup; for a raw USB controller, the USB picker (picker()).
+function usbPadButton(btn,target,picker){if(!btn)return;let k=0,has=false,t=0;
+ const poll=async()=>{try{const r=await api("/api/usb/sessions",undefined,undefined,target);has=(r.sessions||[]).some(s=>s.category==="gamepad"&&s.role!=="export")||(r.pads||[]).length>0}catch(e){}};
+ const show=()=>{const d=has||padGet(target)||padForwarded(target)?"":"none";if(btn.style.display!==d)btn.style.display=d};
+ btn.style.display="none";
+ btn.onclick=e=>{e.stopPropagation();if(!padGet(target)){picker();return}PADP&&PADP.target===target?padHide():padShow(target)};
+ t=setInterval(()=>{if(!btn.isConnected){clearInterval(t);return}if(k++%5===0)poll();show()},1000)}
+
+// The USB dock: docked at the bottom of the main window while anything is connected over USB over
+// IP to or from the device this app runs on, or one this app plugged in from.
+const usbHubNote=id=>{if(!id)return;const l=usbLS("at_usbhub",[]);if(!l.includes(id))usbLSet("at_usbhub",l.concat(id).slice(-12));setTimeout(usbHubLoad,800)};
+const HUB={el:null,sig:"",busy:false,min:!!usbLS("at_usbhubmin",false)};
+async function usbHubLoad(){if(POP||HUB.busy)return;
+ if(!S.me||!S.site||!S.site.nodes){usbHubDraw([]);return}
+ HUB.busy=true;
+ try{const me=S.me.node,ids=[...new Set([me].concat(usbLS("at_usbhub",[])))].filter(id=>{const n=nodeById(id);return n&&(n.online||id===me)&&can("remote.desktop",id)});
+  const got=await Promise.all(ids.map(id=>api("/api/usb/sessions",undefined,undefined,id===me?undefined:id).then(r=>({id,r}),()=>null)));
+  const rows=new Map();
+  for(const g of got){if(!g)continue;for(const s of g.r.sessions||[]){const out=s.role==="export",from=out?g.id:s.peer,to=out?s.peer:g.id,key=[from,to,s.busid].join("|");
+    if(!rows.has(key))rows.set(key,{node:g.id,id:s.id,name:s.name||s.busid,category:s.category,pad:!!s.pad,target:to,from:out?nodeName(from):s.peerName,to:out?s.peerName:nodeName(to)})}}
+  for(const g of got){if(!g)continue;for(const p of g.r.pads||[]){if([...rows.values()].some(x=>x.pad&&x.target===g.id&&x.name===p.label))continue;
+    rows.set("pad|"+g.id+"|"+p.num,{node:g.id,id:"",name:p.label,category:"gamepad",target:g.id,from:"virtual controller "+p.num,to:nodeName(g.id)})}}
+  usbHubDraw([...rows.values()])}finally{HUB.busy=false}}
+function usbHubDraw(rows){if(!rows.length){HUB.el&&HUB.el.remove();HUB.el=null;HUB.sig="";return}
+ const pads=rows.map(r=>r.pad&&!!padGet(r.target)),sig=JSON.stringify([rows,pads,HUB.min]);
+ if(HUB.el&&HUB.el.isConnected&&sig===HUB.sig)return;HUB.sig=sig;
+ if(!HUB.el){HUB.el=document.createElement("div");HUB.el.className="adock uhub";HUB.el.setAttribute("role","region");HUB.el.setAttribute("aria-label","USB over IP")}
+ if(!HUB.el.isConnected){let dk=document.getElementById("adocks");if(!dk){dk=document.createElement("div");dk.id="adocks";document.body.appendChild(dk)}dk.appendChild(HUB.el)}
+ HUB.el.innerHTML=`<header class="awh"><span class="awt">${svg("usb",15)}<b>USB over IP · ${rows.length}</b></span><button type="button" class="btn sm ghost" data-h="min" aria-expanded="${!HUB.min}">${HUB.min?"Show":"Hide"}</button></header>
+  <div class="awb" ${HUB.min?"hidden":""}>${rows.map((r,i)=>`<div class="row nowrap" style="gap:8px;padding:4px 0"><span>${USB_ICON[r.category]||"🔌"}</span><div class="col grow" style="min-width:0"><span class="small ell" title="${esc(r.name)}"><b>${esc(r.name)}</b></span><span class="xs muted ell">${esc(r.from+" → "+r.to)}</span></div>${pads[i]?`<button type="button" class="btn sm ghost icon" data-h="pad" data-i="${i}" title="Controller" aria-label="Controller">${svg("pad",15)}</button>`:""}${r.id?`<button type="button" class="btn sm ghost crit" data-h="off" data-i="${i}">Unplug</button>`:""}</div>`).join("")}</div>`;
+ HUB.el.querySelector("[data-h=min]").onclick=()=>{HUB.min=!HUB.min;usbLSet("at_usbhubmin",HUB.min);usbHubDraw(rows)};
+ HUB.el.querySelectorAll("[data-h=pad]").forEach(b=>b.onclick=()=>padShow(rows[+b.dataset.i].target));
+ HUB.el.querySelectorAll("[data-h=off]").forEach(b=>b.onclick=async()=>{const r=rows[+b.dataset.i];b.disabled=true;
+  try{await api("/api/usb/share?id="+encodeURIComponent(r.id),"DELETE",undefined,r.node===S.me.node?undefined:r.node)}catch(e){toast(e.message,6000)}setTimeout(usbHubLoad,800)})}
+if(!POP){setInterval(()=>{if(!document.hidden)usbHubLoad()},4000);setTimeout(usbHubLoad,1500)}
+
 addEventListener("focus",padStatus);addEventListener("blur",padStatus);
 addEventListener("beforeunload",()=>{if(PF.on){for(const u of ["/api/usb/share?id="+PF.on.sess,"/api/usb/links?id="+PF.on.id])try{fetch(u,{method:"DELETE",headers:{"X-AT":"1"},credentials:"same-origin",keepalive:true})}catch(e){}padMark("")}});
