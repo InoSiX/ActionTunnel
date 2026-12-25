@@ -4,3 +4,4 @@
 - Android full screen: mute and the connection figures are in the top bar.
 - Android: the "Share your screen" choices scroll in landscape.
 - Android: the Voice page scrolls in landscape instead of squashing the buttons.
+- Voice: the 20-minute quiet cut-off no longer ends a screen or camera share that someone is watching.

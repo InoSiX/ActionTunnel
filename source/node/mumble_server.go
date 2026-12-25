@@ -55,7 +55,7 @@ const (
 	// The sharer's browser or phone leaves the voice chat's own sound out of it (no echo).
 	mShareAudio = 203
 	mVideoStats = 208 // a sharer's figures: [json] in, [session 4][json] out to its viewers
-	mVideoCodec = 209 // to a sharer: [1 byte] everyone watching plays H.265 (1) or not (0)
+	mVideoCodec = 209 // to a sharer: [1] everyone watching plays H.265, [1] nobody is watching
 	// chat messages carry an id (field usTextID) so an administrator can delete one.
 	// mTextIDs: from a client, empty: "I know ids"; to a sender: {1: id, 2: ref} for their own line.
 	// mTextDelete: {1: id}, from an administrator and on to everyone who knows ids.
@@ -109,6 +109,7 @@ type mumbleSess struct {
 	video      bool                 // 0.9.5: shows screen shares
 	hevc       bool                 // this session plays H.265 screen shares
 	toldHevc   bool                 // as a sharer: told that everyone watching does
+	toldIdle   bool                 // as a sharer: told that nobody watches
 	textIDs    bool                 // knows chat message ids (can be told one was deleted)
 	vwait      map[uint32]bool      // sharers whose frames are skipped until their next keyframe
 	vkeyAt     map[uint32]time.Time // when a keyframe was last asked of a sharer for this viewer
@@ -211,13 +212,13 @@ func (ms *mumbleServer) vqueueLocked(o, from *mumbleSess, key bool, b []byte) {
 	}
 }
 
-// videoCodecLocked tells each sharer whether H.265 will do: only while at least one person
-// watches and every one of them plays it. One stream goes to everyone, so one H.264-only viewer
+// videoCodecLocked tells each sharer whether anyone watches (with nobody, it stops coding) and
+// whether H.265 will do: only while at least one person watches and every one of them plays it. One stream goes to everyone, so one H.264-only viewer
 // makes it H.264 again; the sharer changes over in the stream, nobody reconnects.
 func (ms *mumbleServer) videoCodecLocked() {
 	for _, s := range ms.sess {
 		if s.share == "" {
-			s.toldHevc = false
+			s.toldHevc, s.toldIdle = false, false
 			continue
 		}
 		n, all := 0, true
@@ -227,9 +228,11 @@ func (ms *mumbleServer) videoCodecLocked() {
 				all = all && o.hevc
 			}
 		}
-		if want := n > 0 && all; want != s.toldHevc {
-			s.toldHevc = want
-			s.queue(mVideoCodec, []byte{map[bool]byte{true: 1}[want]})
+		want, idle := n > 0 && all, n == 0
+		if want != s.toldHevc || idle != s.toldIdle {
+			s.toldHevc, s.toldIdle = want, idle
+			flag := map[bool]byte{true: 1}
+			s.queue(mVideoCodec, []byte{flag[want], flag[idle]})
 		}
 	}
 }

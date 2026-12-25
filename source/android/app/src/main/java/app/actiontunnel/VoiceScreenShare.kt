@@ -146,6 +146,7 @@ object VoiceScreenShare {
             sendingHevc = false
             val label = ENGINES.firstOrNull { it.first == engine }?.second ?: engine
             main.post { active = true; err = ""; inUse = "$label · ${d.w}×${d.h}" + if (d.hardware) "" else " · software encoder" }
+            NativeVoice.shareUnwatched = false
             NativeVoice.send(jobj("t" to "share", "name" to codecName))
             startSound(ctx, mp)
             keepKeys()

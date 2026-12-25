@@ -408,7 +408,8 @@ function mbSoundNow(){MB.lastSoundAt=Date.now()}
 function mbIdleStart(){clearInterval(MB.idleT);MB.lastSoundAt=Date.now();
  MB.idleT=setInterval(()=>{
   if(!MB.me||!MB.ws||MB.ws.readyState>1){mbIdleStop();mbDock();return}
-  if(mbWatchPlaying()){MB.lastSoundAt=Date.now()}
+  // a share someone is watching is use of the channel too, however quiet it is
+  if(mbWatchPlaying()||(VK.share&&!VK.share.unwatched)){MB.lastSoundAt=Date.now()}
   else if(Date.now()-MB.lastSoundAt>=MB_IDLE_MS){
    mbIdleStop();
    if(typeof WT!=="undefined"&&WT.w)WT.w.voiceOn=false;
