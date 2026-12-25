@@ -118,6 +118,9 @@ type mirror struct {
 	title    string // the first page's <title>
 	// the browsing window's cookies, when yt-dlp may use this site's for a video
 	signIn []*browseCookie
+	// noSignIn: this download may not use a sign-in, so one that is needed can be offered.
+	// A download that did not come from the browsing window has none either.
+	noSignIn bool
 	// pages whose markup shows a video (videofetch.go)
 	videoSigns map[string]bool
 	// 0.9.3: videos found on pages, and the page each address was found on (its Referer)
@@ -669,7 +672,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 				}
 				return nil
 			}},
-		local: map[string]string{}, queued: map[string]bool{}}
+		local: map[string]string{}, queued: map[string]bool{}, noSignIn: true}
 	if !j.NoAdblock && q.a != nil {
 		m.openAdblock(q.a)
 	}
@@ -702,6 +705,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 			finish("failed", "the page is no longer held (Action Tunnel restarted); press Download on it again")
 			return
 		}
+		m.noSignIn = !captured.signIn
 		if captured.signIn {
 			m.signIn = captured.cooks
 		}

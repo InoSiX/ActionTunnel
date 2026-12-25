@@ -259,6 +259,13 @@ func siteCookies(page string, all []*browseCookie) string {
 	return b.String()
 }
 
+// noteSignIn marks the job when a video failed only for want of a sign-in.
+func (m *mirror) noteSignIn(err error) {
+	if m.noSignIn && strings.Contains(err.Error(), "a sign-in") {
+		m.q.set(m.j, func() { m.j.NeedSignIn = true })
+	}
+}
+
 // cancelContext ends when the job is canceled.
 func (m *mirror) cancelContext() (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -494,6 +501,7 @@ func (m *mirror) fallbackVideos(tmpBase, savedStart string) (start string, n int
 			if !m.q.isCanceled(m.j) {
 				note = "The video was not saved: " + err.Error() + "."
 				m.skip(p.String(), "video not saved: "+err.Error())
+				m.noteSignIn(err)
 			}
 			continue
 		}
@@ -549,6 +557,7 @@ func (m *mirror) youtube(t youtubeTools, tmpBase string, ids []string) (start st
 			}
 			err = ferr
 			m.skip(watch, ferr.Error())
+			m.noteSignIn(ferr)
 			continue
 		}
 		done += v.size

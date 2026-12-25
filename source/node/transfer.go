@@ -96,17 +96,19 @@ type Job struct {
 	Error     string         `json:"error,omitempty"`
 	Attention *Attn          `json:"attention,omitempty"`
 	Note      string         `json:"note,omitempty"` // done, but something is missing: why
-	Skip      []string       `json:"-"`
-	Created   int64          `json:"created"`
-	Started   int64          `json:"started,omitempty"`
-	Finished  int64          `json:"finished,omitempty"`
-	Order     int64          `json:"order"`
-	Woken     []string       `json:"woken,omitempty"`
-	Log       []string       `json:"log,omitempty"`
-	Source    string         `json:"source,omitempty"` // phone, schedule, connector
-	Node      string         `json:"node"`
-	NodeName  string         `json:"nodeName"`
-	Path      string         `json:"path,omitempty"` // how the data travels (0.7.6), filled in when listed
+	// NeedSignIn: a video is missing because the download had no sign-in
+	NeedSignIn bool     `json:"needSignIn,omitempty"`
+	Skip       []string `json:"-"`
+	Created    int64    `json:"created"`
+	Started    int64    `json:"started,omitempty"`
+	Finished   int64    `json:"finished,omitempty"`
+	Order      int64    `json:"order"`
+	Woken      []string `json:"woken,omitempty"`
+	Log        []string `json:"log,omitempty"`
+	Source     string   `json:"source,omitempty"` // phone, schedule, connector
+	Node       string   `json:"node"`
+	NodeName   string   `json:"nodeName"`
+	Path       string   `json:"path,omitempty"` // how the data travels (0.7.6), filled in when listed
 
 	pause, cancel bool
 	answer        chan [2]string
@@ -288,6 +290,23 @@ func (q *JobQueue) run() {
 			}(j)
 		}
 	}
+}
+
+// rerun queues a finished job again.
+func (q *JobQueue) rerun(j *Job) bool {
+	q.mu.Lock()
+	if j.Finished == 0 {
+		q.mu.Unlock()
+		return false
+	}
+	j.Status, j.Finished, j.Started, j.Error, j.cancel, j.pause, j.Done, j.FilesDone, j.Skipped = "queued", 0, 0, "", false, false, 0, 0, 0
+	j.Gate, j.TotalEst, j.Note, j.NeedSignIn = nil, false, "", false
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+	return true
 }
 
 func (j *Job) logf(f string, v ...any) {
@@ -1842,18 +1861,9 @@ func (a *App) hJobAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 	case "rerun":
-		q.mu.Lock()
-		if j.Finished == 0 {
-			q.mu.Unlock()
+		if !q.rerun(j) {
 			fail(w, 400, "the job is still running")
 			return
-		}
-		j.Status, j.Finished, j.Started, j.Error, j.cancel, j.pause, j.Done, j.FilesDone, j.Skipped = "queued", 0, 0, "", false, false, 0, 0, 0
-		j.Gate, j.TotalEst, j.Note = nil, false, ""
-		q.mu.Unlock()
-		select {
-		case q.wake <- struct{}{}:
-		default:
 		}
 	case "remove":
 		q.mu.Lock()

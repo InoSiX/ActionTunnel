@@ -50,6 +50,8 @@ type browseSession struct {
 	jobs []string
 	// noSignIn: the person unticked "use my sign-in for videos"
 	noSignIn bool
+	// retry: pages saved without the sign-in, by job, in case a video turns out to need it
+	retry map[string]*browseCapture
 }
 
 type browseTab struct {
@@ -418,6 +420,31 @@ func (t *browseTab) watch(method string, p json.RawMessage) {
 func (t *browseTab) pressed(what, id string, links []string) {
 	s := t.s
 	switch what {
+	case "signin": // the person allows the sign-in for this one download
+		s.mu.Lock()
+		c := s.retry[id]
+		s.mu.Unlock()
+		j := s.a.jobs.get(id)
+		if c == nil || j == nil {
+			break
+		}
+		s.a.jobs.mu.Lock()
+		capture, again := j.Capture, j.Finished != 0 && j.NeedSignIn
+		s.a.jobs.mu.Unlock()
+		if !again {
+			break
+		}
+		browseState.Lock()
+		c.signIn, c.at = true, time.Now()
+		if browseState.captures == nil {
+			browseState.captures = map[string]*browseCapture{}
+		}
+		browseState.captures[capture] = c
+		browseState.Unlock()
+		s.mu.Lock()
+		delete(s.retry, id)
+		s.mu.Unlock()
+		s.a.jobs.rerun(j)
 	case "skip", "install":
 		s.mu.Lock()
 		mine := false
@@ -570,6 +597,12 @@ vids:[...document.querySelectorAll("video")].filter(v=>!v.closest("a[href]")).ma
 	}
 	s.mu.Lock()
 	s.jobs = append(s.jobs, j.ID)
+	if !c.signIn {
+		if s.retry == nil {
+			s.retry = map[string]*browseCapture{}
+		}
+		s.retry[j.ID] = c
+	}
 	s.mu.Unlock()
 	return nil
 }
@@ -608,7 +641,7 @@ func (s *browseSession) show() {
 		}
 		j := s.a.jobs.snapshot(p)
 		jobs = append(jobs, map[string]any{"id": j.ID, "url": j.Src[0], "status": j.Status, "done": j.Done, "total": j.Total, "est": j.TotalEst,
-			"note": j.Note, "need": j.Attention != nil && j.Attention.Kind == "install", "files": j.Files, "filesDone": j.FilesDone, "skipped": j.Skipped, "speed": j.Speed, "error": j.Error, "phase": j.Phase, "finished": j.Finished > 0})
+			"note": j.Note, "needSignIn": j.NeedSignIn, "need": j.Attention != nil && j.Attention.Kind == "install", "files": j.Files, "filesDone": j.FilesDone, "skipped": j.Skipped, "speed": j.Speed, "error": j.Error, "phase": j.Phase, "finished": j.Finished > 0})
 	}
 	b, _ := json.Marshal(map[string]any{"dst": s.a.browseDstName(dst), "jobs": jobs})
 	for _, t := range tabs {

@@ -219,13 +219,19 @@ ACT.webAdd=async a=>{if(!a&&!await webNotice())return;const w=a?((S.websites||[]
 // this page is on; elsewhere (a phone, another device's page) the background download is used.
 const browseInfo=async()=>{try{return await api("/api/webbrowse")}catch(e){return {available:false,reason:e.message,browsers:[]}}};
 const wbLast=()=>{try{return JSON.parse(localStorage.getItem("at_webbrowse")||"{}")}catch(e){return {}}};
-// on unless the person unticks it (Browse and download); kept with their account
+// Offered once, before the first browsing window (ticked); the answer is kept with the account.
+// After that it comes up only when a video fails for want of a sign-in.
 const webSignIn=()=>!(S.prefs&&S.prefs.webSignIn===false);
+async function webAskSignIn(){if(S.prefs&&S.prefs.webSignIn!==undefined)return true;let on=true;
+ if(!await dialog({title:"Videos that need your sign-in",ok:"Continue",fields:[{key:"signIn",label:"Use my sign-in from the browsing window for videos (recommended). Only that site's cookies are used. A site may act against an account used for downloading.",type:"check",value:true}],onOk:async v=>{on=!!v.signIn;return true}}))return false;
+ S.prefs=S.prefs||{};S.prefs.webSignIn=on;savePrefs();return true}
 async function webBrowseGo(browser,dst,url){try{await api("/api/webbrowse","POST",{browser,dst,url,signIn:webSignIn()});toast("The browser is open. Press Download on any page you want to keep.",6000)}catch(e){toast(e.message,8000)}}
 ACT.webOpenRun=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w||!await webNotice())return;const i=await browseInfo();
+ if(i.available&&!await webAskSignIn())return;
  if(!i.available){toast("Downloading in the background: "+i.reason,6000);return webStart(a,w.site)}
  const last=wbLast().browser;await webBrowseGo(i.browsers.some(b=>b.id===last)?last:"",w.site.dst,w.site.url)};
 ACT.webBrowse=async()=>{if(!await webNotice())return;const i=await browseInfo();
+ if(i.available&&!await webAskSignIn())return;
  if(!i.available){await dialog({title:"Browse and download",cancel:"Close",body:`<p class="small">This opens a browser on the computer you are using: ${esc(i.reason)}.</p><p class="small muted">Open Action Tunnel on a Windows PC with Edge or Chrome, or use <b>Add a website</b> to download in the background.</p>`});return}
  if(!F.roots)try{F.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}
  // 1.0.7: it starts where the website backups already go (the list's folder), else the folder
@@ -236,16 +242,14 @@ ACT.webBrowse=async()=>{if(!await webNotice())return;const i=await browseInfo();
  const last=wbLast();let dst=def;
  await dialog({title:"Browse and download",ok:"Open browser",
   body:`<p class="small muted">Browse as usual and press <b>Download this page</b> on anything you want to keep. Each one is saved as you see it, as its own transfer, and you can browse on meanwhile.</p>`,
-  fields:[{key:"browser",label:"Browser",type:"select",value:last.browser||i.browsers[0].id,options:i.browsers.map(b=>[b.id,b.name])},{key:"url",label:"Start at (optional)",value:""},
-   {key:"signIn",label:"Use my sign-in from this window for videos (recommended). Only that site's cookies are used. A site may act against an account used for downloading.",type:"check",value:webSignIn()}],
+  fields:[{key:"browser",label:"Browser",type:"select",value:last.browser||i.browsers[0].id,options:i.browsers.map(b=>[b.id,b.name])},{key:"url",label:"Start at (optional)",value:""}],
   init:d=>{const f=document.createElement("label");f.className="f";f.style.marginTop="10px";
    f.innerHTML=`Saves in folder<span class="row nowrap" style="gap:6px"><input type="text" readonly class="grow" data-dst><button type="button" class="btn" data-pick>${svg("folder",14)} Browse…</button></span>`;
    d.querySelector("#dform").appendChild(f);const inp=f.querySelector("[data-dst]");
    const show=()=>{inp.value=xfLocText(F.roots,dst);inp.title=inp.value};show();
    f.querySelector("[data-pick]").onclick=async e=>{e.preventDefault();const v=await xfFolderDialog(F.roots,dst);if(v){dst=v;show()}}},
   onOk:async v=>{if(!dst)throw new Error("Choose the folder to save in with Browse");
-   await api("/api/webbrowse","POST",{browser:v.browser,dst,url:v.url.trim(),signIn:!!v.signIn});
-   if(!!v.signIn!==webSignIn()){S.prefs=S.prefs||{};S.prefs.webSignIn=!!v.signIn;savePrefs()}
+   await api("/api/webbrowse","POST",{browser:v.browser,dst,url:v.url.trim(),signIn:webSignIn()});
    try{localStorage.setItem("at_webbrowse",JSON.stringify({browser:v.browser}))}catch(e){}return true}})};
 ACT.webRun=a=>{const w=(S.websites||[]).find(x=>x.id===a);if(w)webStart(a,w.site)};
 // runs it; when the Cluster Master cannot get the site, offers to download from this device
@@ -278,7 +282,8 @@ function webJobLine(j,x){const st=j.status,run=!j.finished,rs=Object.entries(j.r
   `${esc(cap(st))} on ${esc(j.nodeName)} · ${j.filesDone} saved of ${j.files} found · ${xferNums(j)}${j.speed>0?` · <b>${fmtRate(j.speed)}</b>${xferLeft(j)}`:j.phase==="joining"?" · joining the video's pieces":run&&st==="running"?" · waiting for the site…":""}`;
  const hc=isHuman?`<div class="banner warn" style="margin-top:6px"><div class="grow"><b>${esc(j.attention.msg)}</b></div><button class="btn sm pri" data-act="webHuman" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}" data-url="${esc(j.attention.url||"")}" data-nodename="${esc(j.nodeName||"")}">${j.attention.gate==="assist"?"Show the page":"Open the page"}</button></div>`:"";
  const gt=!run&&j.gate&&canAny("files.transfer")?`<div class="banner warn" style="margin-top:6px"><div class="grow"><b>${esc(webGateText(j.gate).title)}</b>${j.gate.hard?"":`<p class="xs">The page was saved with that question over it. If something is missing from the copy, open the page yourself and save it from there.</p>`}</div><button class="btn sm ${j.gate.hard?"pri":""}" data-act="webAssist" data-arg="${esc(j.website||"")}">Open in a visible browser</button></div>`:"";
- return `<div class="small" style="margin-top:4px">${hc}${inst}${gt}<div class="row between"><span class="${st==="failed"?"crit":st==="done"?"good":isHuman?"warn":"acc"}">${head}</span><span class="row nowrap" style="gap:4px">${run?`<button class="btn sm ghost" data-act="jobact" data-arg="cancel" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}">Cancel</button>`:""}${st==="done"?`<button class="btn sm ghost" data-act="webOpen" data-arg="${esc(x.dst)}">Show in Files</button>`:""}</span></div>
+ const si=!run&&j.needSignIn&&canAny("files.transfer")?`<div class="banner warn" style="margin-top:6px"><div class="grow"><b>This video needs your sign-in.</b><p class="xs">Open the page in the browsing window, sign in there, then press Download.</p></div><button class="btn sm pri" data-act="webOpenRun" data-arg="${esc(j.website||"")}">Open the page</button></div>`:"";
+ return `<div class="small" style="margin-top:4px">${hc}${inst}${gt}${si}<div class="row between"><span class="${st==="failed"?"crit":st==="done"?"good":isHuman?"warn":"acc"}">${head}</span><span class="row nowrap" style="gap:4px">${run?`<button class="btn sm ghost" data-act="jobact" data-arg="cancel" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}">Cancel</button>`:""}${st==="done"?`<button class="btn sm ghost" data-act="webOpen" data-arg="${esc(x.dst)}">Show in Files</button>`:""}</span></div>
   ${run&&!isHuman?barHTML(xferPct(j),100,101):""}${run&&j.current&&!isHuman?`<p class="xs muted ell" title="${esc(j.current)}">${esc(j.current)}</p>`:""}${note}${why}</div>`}
 // yt-dlp is offered where a download waits for it: Install puts it on the downloading device
 const installBtns=j=>`<button class="btn sm pri" data-act="webToolInstall" data-node="${esc(j.node||"")}">Install yt-dlp</button><button class="btn sm" data-act="jobans" data-arg="skip" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}" data-item="">Skip the video</button>`;

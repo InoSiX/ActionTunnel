@@ -80,6 +80,7 @@ function draw(){
   if(!j.finished){var p=el("div","p"),i=el("i");i.style.width=(j.total>0?Math.min(100,100*j.done/j.total):3)+"%";p.appendChild(i);d.appendChild(p)}
   var w=words(j);d.appendChild(el("div",w[1],w[0]));
   if(j.need){var a=el("div","t"),ib=el("button","sel","Install yt-dlp"),sk=el("button","x","Skip the video");ib.style.position=sk.style.position="static";click(ib,function(){ib.disabled=true;ib.textContent="Installing…";send({a:"install",id:j.id})});click(sk,function(){send({a:"skip",id:j.id})});a.appendChild(ib);a.appendChild(sk);d.appendChild(a)}
+  if(j.needSignIn&&j.finished){var sb=el("button","sel","Use my sign-in and try again (recommended)");sb.style.position="static";sb.title="Only this site's cookies are used. A site may act against an account used for downloading.";click(sb,function(){sb.disabled=true;send({a:"signin",id:j.id})});d.appendChild(sb)}
   list.appendChild(d)});
  label();
 }

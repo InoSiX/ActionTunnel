@@ -92,7 +92,7 @@ func TestYouTubeBackup(t *testing.T) {
 	if files["Videos.html"] == "" || files["Open www.youtube.com.html"] == "" {
 		t.Errorf("no video list or opener: %v", files)
 	}
-	if j, _ := run("https://youtu.be/privatevide"); j.Status != "failed" || !strings.Contains(j.Error, "sign-in") {
+	if j, _ := run("https://youtu.be/privatevide"); j.Status != "failed" || !strings.Contains(j.Error, "sign-in") || !j.NeedSignIn {
 		t.Errorf("a private video: %s %s", j.Status, j.Error)
 	}
 	os.Remove(filepath.Join(a.dir, "bin", "deno"))
@@ -291,5 +291,20 @@ func TestSiteCookies(t *testing.T) {
 	}
 	if siteCookies("https://nothing.example.net/", all) != "" {
 		t.Error("cookies of another site")
+	}
+}
+
+// "Use my sign-in and try again" puts the saved page back with the sign-in and runs the job again.
+func TestSignInRetry(t *testing.T) {
+	a, _, _ := loginTestApp(t)
+	a.jobs = newJobQueue(a)
+	j := &Job{ID: "s1", Finished: 1, Status: "failed", NeedSignIn: true, JobSpec: JobSpec{Mode: "website", Src: []string{"https://example.com/v"}, Capture: "cap-x"}}
+	a.jobs.jobs = append(a.jobs.jobs, j)
+	c := &browseCapture{}
+	s := &browseSession{a: a, tabs: map[string]*browseTab{}, retry: map[string]*browseCapture{j.ID: c}, jobs: []string{j.ID}}
+	(&browseTab{s: s}).pressed("signin", j.ID, nil)
+	defer delete(browseState.captures, "cap-x")
+	if j.Status != "queued" || j.NeedSignIn || browseState.captures["cap-x"] != c || !c.signIn {
+		t.Errorf("%s %v %v", j.Status, j.NeedSignIn, c.signIn)
 	}
 }
