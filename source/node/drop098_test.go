@@ -160,7 +160,7 @@ func TestDrop098ActivityListsTransfers(t *testing.T) {
 	e.Title, e.Files, e.Total = "Movie", 1, 1000
 	e.Sizes["f1"] = 1000
 	dropLive.Unlock()
-	dropLiveSend("send:s1:x", "f1", "movie.mkv", 250)
+	dropLiveSend("send:s1:x", "f1", "movie.mkv", 0, 250)
 	js := a.dropActivityJobs()
 	if len(js) != 2 {
 		t.Fatalf("want 2 File Drop transfers, got %d", len(js))
