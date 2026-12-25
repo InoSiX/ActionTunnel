@@ -848,14 +848,14 @@ function verNewer(a,b){const x=(a||"").split(".").map(Number),y=(b||"").split(".
 function siteLatest(){if(!S.site)return"";let l=S.site.latest||"";(S.site.nodes||[]).forEach(n=>{if(n.version&&verNewer(n.version,l))l=n.version});return l}
 function updPending(){const l=siteLatest();if(!l)return[];return S.site.nodes.filter(n=>n.version&&verNewer(l,n.version)&&can("devices.config",n.id))}
 // 0.8.9: the item stays in the title bar when everything is up to date (a small refresh icon), so a
-// new release can be looked for by hand instead of waiting for the six-hourly check
+// new release can be looked for by hand instead of waiting for the hourly check
 function renderUpd(){const b=$("#updbtn");if(!b||!S.site)return;const p=updPending(),l=siteLatest();
  if(p.length){b.className="btn sm warn";b.innerHTML=svg("down",16)+`<span>Update${p.length>1?" ("+p.length+")":""}</span>`;b.title="Updates available";b.setAttribute("aria-label",b.title);return}
  const me=nodeById(S.me&&S.me.node)||{};b.className="btn icon ghost";b.innerHTML=svg("refresh",18);b.title=`Action Tunnel ${l||me.version||""} · up to date. Check for a new release`.replace("  "," ");b.setAttribute("aria-label",b.title)}
 let updChecked=0;
 ACT.updAll=()=>{const p=updPending(),l=siteLatest();dialog({title:p.length?"Action Tunnel "+l+" is available":"Action Tunnel updates",cancel:"Close",
  body:(p.map(n=>`<div class="row between trow"><div><b>${esc(n.name)}</b><p class="xs muted">${esc(n.version)} → ${esc(l)}${n.online?"":" · asleep"}</p></div><button class="btn sm" type="button" data-act="devUpdate" data-arg="${esc(n.id)}">Update…</button></div>`).join("")||`<p class="good">Everything is up to date${l?" (newest release "+esc(l)+")":""}.</p>`)+
-  `<p class="xs muted" id="updchk">${updChecked?"Checked "+ago(updChecked)+".":"New releases are looked for every six hours. Check now to look at once."}</p>`,
+  `<p class="xs muted" id="updchk">${updChecked?"Checked "+ago(updChecked)+".":"New releases are looked for every hour. Check now to look at once."}</p>`,
  extra:`<button class="btn" type="button" id="updnow" title="Ask the update source for the newest release now">${svg("refresh",16)}Check now</button>`,
  init:d=>{const b=d.querySelector("#updnow");b.onclick=async e=>{e.preventDefault();b.disabled=true;const t=d.querySelector("#updchk");t.innerHTML='<span class="spin"></span> Checking…';
   try{const u=await api("/api/update/check");updChecked=Math.floor(Date.now()/1000);await refreshSite();if(u.error){t.className="xs crit";t.textContent=u.error;b.disabled=false;return}if(d.open)ACT.updAll()}

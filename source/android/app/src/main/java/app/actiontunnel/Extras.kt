@@ -484,7 +484,7 @@ fun UpdateCard() {
             Text("App updates", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             OutlinedButton({
                 busy = true; err = ""; lastCheck = System.currentTimeMillis(); now = lastCheck
-                AppState.scope.launchSafe { try { res = AppUpdate.check() } catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false } }
+                AppState.scope.launchSafe { try { res = AppUpdate.check(); if (res?.s("error")?.isEmpty() == true) { AppState.refresh(); Updates.checked() } } catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false } }
             }, enabled = !busy && wait == 0L, modifier = Modifier.heightIn(min = 28.dp).height(28.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)) {
                 Text(when { busy -> "Checking…"; wait > 0 -> "Check again in ${wait}s"; else -> "Check for updates" }, fontSize = 12.sp)
