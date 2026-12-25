@@ -75,7 +75,10 @@ const slots=new Map(); // gamepad index → {slot,seq,last,sent,twice}: the cont
 // Only the first controller is sent by itself. Where this browser runs on the PC that shares, each
 // controller made there shows up here as a new one: sending those too would multiply them (up to 4).
 const off=new Set();let lostAt=0;
-const pads=()=>navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[];
+// the keyboard, played as one more controller (pad-map.js): only controller input leaves this page
+let KB=false;try{KB=localStorage.getItem("at_padkb")==="1"}catch(_){}
+ATMap.keyboard(KB);
+const pads=()=>(navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[]).concat(KB?[ATMap.kbPad]:[]);
 function use(g){const used=new Set([...slots.values()].map(x=>x.slot));let k=0;while(used.has(k))k++;if(k>3)return;
  off.delete(g.index);slots.set(g.index,{slot:k,seq:0,last:"",sent:0,twice:false,g});drawPads();poll()}
 function drop(i){const s=slots.get(i);if(!s)return;slots.delete(i);send(packet(s.slot,++s.seq,null,true));drawPads()}
@@ -114,11 +117,12 @@ function shell(){$("#app").innerHTML=`<div class="row" style="justify-content:sp
  <button class="fstab" id="fstab" type="button" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="28" height="16" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button></div></div>
  ${["n","s","e","w","nw","ne","sw","se"].map(d=>`<div class="rs" data-d="${d}" title="Drag to resize, double-click to reset"></div>`).join("")}</div>
  <div class="side"><section class="card"><b>Your controllers</b><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
+ <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="kb"><span>Play with the keyboard, as an Xbox controller</span></label><div id="padkeys" data-padkeys hidden></div>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="bg"><span>Keep sending when not focused</span></label><div class="xs warn" id="bgw" style="margin-top:4px" hidden></div></section>
  <section class="card voice" id="voice"></section>
  <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section>
  <section class="card small"><b>Delay</b><div class="lat" id="lat" style="margin-top:4px">—</div>
- <p class="xs muted" style="margin:8px 0 0">Your controller goes on its own channel that never resends or reorders packets, so a lost packet costs nothing: the next one (sent at once and at least every 50 ms) replaces it. It is encrypted, as everything in WebRTC is: that adds microseconds, not milliseconds. Your keyboard and mouse stay with you; only controllers reach the PC.</p></section></div></div>`;
+ <p class="xs muted" style="margin:8px 0 0">Your controller goes on its own channel that never resends or reorders packets, so a lost packet costs nothing: the next one (sent at once and at least every 50 ms) replaces it. It is encrypted, as everything in WebRTC is: that adds microseconds, not milliseconds. Your mouse stays with you, and only controller input reaches the PC: with the keyboard option on, your keys move a controller, they are not typed there.</p></section></div></div>`;
  $("#bfs").onclick=()=>{const s=$("#stage");if(document.fullscreenElement)exitFs();else if(s.requestFullscreen)s.requestFullscreen().catch(()=>{})};
  $("#bleave").onclick=leave;
  const a=$("#aud"),bm=$("#bmute");const snd=()=>{bm.textContent=$("#fsmute").textContent=a.muted?"Sound off":"Sound on"};bm.onclick=$("#fsmute").onclick=()=>{a.muted=!a.muted;if(!a.muted)a.play().catch(()=>{});snd()};a.onvolumechange=snd;snd();
@@ -128,6 +132,9 @@ function shell(){$("#app").innerHTML=`<div class="row" style="justify-content:sp
  $("#stage").addEventListener("pointerdown",e=>{if(!$("#fsw").contains(e.target))drawer(false)});
  wireResize();wireHud();wireVoiceControls();
  $("#padmap").appendChild(PADMAP);
+ const kb=$("#kb"),kl=$("#padkeys");kb.checked=KB;kl.hidden=!KB;ATMap.keysView(kl);
+ kb.onchange=()=>{KB=kb.checked;try{localStorage.setItem("at_padkb",KB?"1":"0")}catch(_){}ATMap.keyboard(KB);kl.hidden=!KB;kb.blur();
+  if(KB){for(const i of [...slots.keys()]){off.add(i);drop(i)}off.delete(-1);use(ATMap.kbPad)}else{drop(-1);off.clear()}drawPads()};
  const bg=$("#bg");bg.checked=BG;bg.onchange=()=>{BG=bg.checked;try{localStorage.setItem("at_padbg",BG?"1":"0")}catch(_){}focusNote()};focusNote();
  let idle;const st=$("#stage");st.addEventListener("pointermove",()=>{placeHud();st.classList.remove("idle");clearTimeout(idle);idle=setTimeout(()=>st.classList.add("idle"),2500)});
  drawPads()}
@@ -137,7 +144,7 @@ function drawPads(){const el=$("#pads");if(!el)return;const l=pads(),sent=[...sl
    ${s.g.mapping==="standard"?"":`<div class="xs warn">The browser does not know this controller's layout: set it with Configure buttons.</div>`}</div>
    ${l.length>1?`<button class="btn sm" type="button" data-drop="${s.g.index}">Stop</button>`:""}</div>`)
   .concat(l.filter(g=>!slots.has(g.index)).map(g=>`<div class="pad"><div class="grow"><div class="small muted">Not sent</div><div class="xs muted">${name(g)}</div></div><button class="btn sm" type="button" data-use="${g.index}">Use this one</button></div>`));
- el.innerHTML=rows.join("")||`<p class="small muted" style="margin:0">Plug in a controller (USB or Bluetooth) and press any button on it. Browsers only show a controller after a button press.</p>`;
+ el.innerHTML=rows.join("")||`<p class="small muted" style="margin:0">Plug in a controller (USB or Bluetooth) and press any button on it (browsers only show a controller after a button press), or turn on the keyboard below.</p>`;
  el.querySelectorAll("[data-use]").forEach(b=>b.onclick=()=>{const g=pads().find(x=>x.index===+b.dataset.use);if(!g)return;for(const i of [...slots.keys()]){off.add(i);drop(i)}use(g)}); // one person, one controller
  el.querySelectorAll("[data-drop]").forEach(b=>b.onclick=()=>{off.add(+b.dataset.drop);drop(+b.dataset.drop)});
  PADMAP.hidden=!sent.length}
@@ -154,7 +161,7 @@ function cover(html,err){const c=$("#cover");if(!c)return;if(!html){c.hidden=tru
 let ROOM="Play Together";
 function title(label){if(!label)return;ROOM="Play Together - "+label;document.title=ROOM;document.querySelectorAll("h1").forEach(h=>{if(h.textContent==="Play Together")h.textContent=ROOM})}
 function ask(why){const d=document.createElement("div");d.className="dlg";
- d.innerHTML=`<div><h1>Play Together</h1><p class="small muted" style="margin:0">${why?`<span class="crit">${esc(why)}</span><br>`:""}You are invited to play on someone's PC. You will see its screen and hear it, and your game controller works there as if it were plugged in. Nothing to install.</p>
+ d.innerHTML=`<div><h1>Play Together</h1><p class="small muted" style="margin:0">${why?`<span class="crit">${esc(why)}</span><br>`:""}You are invited to play on someone's PC. You will see its screen and hear it, and your game controller (or your keyboard, played as one) works there as if it were plugged in. Nothing to install.</p>
  <label class="small" style="display:flex;flex-direction:column;gap:4px"><span class="muted">Your name</span><input type="text" id="nm" maxlength="40" value="${esc(ST.name)}" autocomplete="nickname"></label>
  <div class="row" style="justify-content:flex-end"><button class="btn pri" id="go" type="button">Join</button></div></div>`;
  document.body.appendChild(d);const nm=d.querySelector("#nm"),go=d.querySelector("#go");nm.focus();

@@ -43,3 +43,7 @@
 - The remote screen and VNC title bars get a **Controller** button while a controller is connected to that PC. It opens the controller popup again (for a raw USB controller, the USB list).
 - The controller popup has a **Pop out** button that opens it in a window of its own (Windows app).
 - A **USB over IP** dock sits at the bottom of Action Tunnel while something is connected to or from this device, or that you plugged in from here, with **Unplug**. On phones it sits above the navigation.
+
+## Play Together: keyboard, and saved controller layouts
+- A guest can tick **Play with the keyboard, as an Xbox controller**. Their keys move their own virtual controller; no keystroke reaches the host PC. WASD is the left stick, IJKL the right stick, arrows the D-pad, Space A, C B, R X, F Y, Q/E the bumpers, U/O the triggers, Enter Menu, Backspace View. **Change the keys** remaps them.
+- The button layout and keys are remembered in the browser. **Export layout** and **Import layout** carry them to another browser or Action Tunnel address (also on the USB guest page and the controller popup).
