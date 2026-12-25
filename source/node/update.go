@@ -176,7 +176,7 @@ func (a *App) fetchManifest() (*manifest, updSource, error) {
 }
 
 // latestKnown: the newest release seen in the signed manifest, for the apps' update
-// button in the title bar (0.6.3). Checked every six hours.
+// button in the title bar (0.6.3). Checked every hour.
 var latestKnown atomic.Value
 
 func latestVersion() string { v, _ := latestKnown.Load().(string); return v }
@@ -184,9 +184,10 @@ func latestVersion() string { v, _ := latestKnown.Load().(string); return v }
 func (a *App) latestLoop() {
 	time.Sleep(time.Minute)
 	for {
-		wait := 6 * time.Hour
+		// hourly: at six hours a new release stayed unnoticed most of the day unless someone checked by hand
+		wait := time.Hour
 		if a.inSite() {
-			// 0.8.0: a failed check is tried again in 10 minutes, not 6 hours (the update button
+			// 0.8.0: a failed check is tried again in 10 minutes, not at the next round (the update button
 			// stayed away all day when the first check, a minute after start, found no network)
 			if _, _, err := a.fetchManifest(); err != nil {
 				wait = 10 * time.Minute

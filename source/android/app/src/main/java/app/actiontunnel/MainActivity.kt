@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.Folder
@@ -746,9 +747,12 @@ fun MainScaffold() {
                     }
                 },
                 actions = {
-                    // Update: only while this app or a device is behind the newest release (0.6.3)
-                    if (Updates.pending().isNotEmpty()) BarIcon(Updates.pending().size, { showUpdates = true }) {
-                        Icon(Icons.Outlined.SystemUpdate, "Updates available", tint = warnC())
+                    // Update: a count while this app or a device is behind the newest release (0.6.3),
+                    // otherwise a refresh icon to look for one by hand, as on the web
+                    val behind = Updates.pending().size
+                    BarIcon(behind, { showUpdates = true }) {
+                        if (behind > 0) Icon(Icons.Outlined.SystemUpdate, "Updates available", tint = warnC())
+                        else Icon(Icons.Outlined.Refresh, "Check for a new release")
                     }
                     // universal clipboard (0.7.5)
                     IconButton({ AppState.go("more", "clip") }) { Icon(Icons.Outlined.ContentPaste, "Universal clipboard") }
