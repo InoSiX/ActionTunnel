@@ -412,7 +412,9 @@ func cgiDiagText(dataDir string) string {
 	tail("crash-last.log", 120)
 	tail("crash.log", 120)
 	tail("console.log", 200)
-	tail("actiontunnel.log", 600)
+	if l := recentLogLines(dataDir, 600); len(l) > 0 {
+		fmt.Fprintf(&b, "\n===== service log (last %d lines) =====\n%s\n", len(l), strings.Join(l, "\n"))
+	}
 	return string(redactLog([]byte(b.String())))
 }
 

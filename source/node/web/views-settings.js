@@ -42,8 +42,9 @@ const FORMS={};ACT.formSave=async(a,b,e)=>{e.preventDefault();const f=$("#"+a);a
 
 async function setGeneral(el){const c=await nodeCfg(),n=c.node;
  FORMS.fclip=v=>saveNode({clipUser:v.clipUser||"",clipApply:!!v.clipApply,clipAuto:!!v.clipAuto});
- FORMS.fgen=v=>saveNode({name:v.name,desc:(v.desc||"").trim(),webUi:(v.webUi||"").trim(),notifyConnect:v.notifyConnect,sampleSec:+v.sampleSec||n.sampleSec,historyDays:+v.historyDays||n.historyDays,logLevel:v.logLevel||n.logLevel,kind:v.kind||n.kind});
+ FORMS.fgen=v=>saveNode({name:v.name,desc:(v.desc||"").trim(),webUi:(v.webUi||"").trim(),notifyConnect:v.notifyConnect,sampleSec:+v.sampleSec||n.sampleSec,historyDays:+v.historyDays||n.historyDays,logDays:+v.logDays||n.logDays,logLevel:v.logLevel||n.logLevel,kind:v.kind||n.kind});
  el.innerHTML=card("This device",form("fgen",[{key:"name",label:"Device name",value:n.name,required:true},{key:"desc",label:"Description (shown behind ⓘ)",value:n.desc||"",placeholder:"e.g. Office PC under the desk"},{key:"webUi",label:"Web interface address",value:n.webUi||"",placeholder:c.os==="synology"?"Found automatically (DSM)":"e.g. http://192.168.1.10:8080"},
+  {key:"logDays",label:"Keep logs (days)",type:"number",value:n.logDays||30},
   {key:"notifyConnect",label:"Show a notification on this PC when someone signs in",type:"check",value:n.notifyConnect},
   {key:"kind",label:"Role",type:"select",value:n.kind,options:[["node","Node (PC with power and process control)"],["agent","Always-on agent"]],adv:true},{key:"sampleSec",label:"Sampling every (seconds) while watched",type:"number",value:n.sampleSec,adv:true},{key:"historyDays",label:"Keep metric history (days)",type:"number",value:n.historyDays,adv:true},
   {key:"logLevel",label:"Logging",type:"select",value:n.logLevel||"normal",options:[["normal","Normal"],["debug","Detailed"]],adv:true}]),`Version ${esc(c.version)} · ${esc(c.os)} · data in ${esc(c.dataDir)}`)+(c.os!=="windows"?"":
@@ -642,7 +643,7 @@ ACT.profImport=async()=>{const f=await pickFile(".json,application/json");if(!f)
  if(!await confirmDo("Replace your theme, units and layouts with the ones in this file?","Import"))return;
  if(j.layout&&typeof j.layout==="object")S.prefs=j.layout;if(j.theme&&j.theme.pal){theme=Object.assign(theme,j.theme)}
  await api("/api/me/prefs","POST",{layout:S.prefs,theme});applyTheme();toast("Profile imported");route()};
-const CFG_KEYS=["mode","upnp","port","publicPort","ddnsProvider","ddnsDomain","ddnsUrl","publicIpUrl","homeNet","sampleSec","historyDays","keepAwake","keepAwakeOff","wakeTimersOff","warnSec","wakePort","wakeRepeat","chunkKb","bwLimitKb","rclonePath","autoUpdate","updateChannel","logLevel","notifyConnect","pushGateway","desc","webUi"];
+const CFG_KEYS=["mode","upnp","port","publicPort","ddnsProvider","ddnsDomain","ddnsUrl","publicIpUrl","homeNet","sampleSec","historyDays","logDays","keepAwake","keepAwakeOff","wakeTimersOff","warnSec","wakePort","wakeRepeat","chunkKb","bwLimitKb","rclonePath","autoUpdate","updateChannel","logLevel","notifyConnect","pushGateway","desc","webUi"];
 ACT.cfgExport=async()=>{const c=await nodeCfg(),n=c.node,o={};CFG_KEYS.forEach(k=>{if(n[k]!==undefined)o[k]=n[k]});o.keepAwake=!n.keepAwakeOff;o.keepAwakeOff=!!n.keepAwakeOff;downloadJSON(`ActionTunnel-settings-${n.name}.json`,{type:"actiontunnel-settings",version:1,from:n.name,os:c.os,exported:new Date().toISOString(),settings:o})};
 ACT.cfgImport=async()=>{const f=await pickFile(".json,application/json");if(!f)return;let j;try{j=JSON.parse(await f.text())}catch(e){toast("That file is not a settings export");return}
  if(!j||j.type!=="actiontunnel-settings"||typeof j.settings!=="object"){toast("That file is not an Action Tunnel settings export");return}

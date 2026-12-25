@@ -154,6 +154,7 @@ type NodeConf struct {
 
 	SampleSec     int                      `json:"sampleSec"`
 	HistoryDays   int                      `json:"historyDays"`
+	LogDays       int                      `json:"logDays"` // service log: days kept
 	KeepAwake     bool                     `json:"keepAwake"`
 	KeepAwakeOff  bool                     `json:"keepAwakeOff,omitempty"`
 	WarnSec       int                      `json:"warnSec"`
@@ -352,6 +353,10 @@ func (a *App) defaults() {
 	if n.HistoryDays == 0 {
 		n.HistoryDays = 30
 	}
+	if n.LogDays == 0 {
+		n.LogDays = logDaysDefault
+	}
+	serviceLog.setKeep(n.LogDays)
 	if n.WarnSec == 0 {
 		n.WarnSec = 30
 	}
@@ -481,15 +486,11 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	}
 	secureDataDir(dataDir)
 	crashed := captureCrashes(dataDir)
-	if f, err := os.OpenFile(filepath.Join(dataDir, "actiontunnel.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-		if st, _ := f.Stat(); st != nil && st.Size() > 5<<20 {
-			f.Truncate(0)
-		}
-		// 0.8.7: the file first, and the console only when there is one. A Windows service
-		// has no console: io.MultiWriter stopped at the failed console write, so nothing
-		// ever reached actiontunnel.log on Windows.
-		log.SetOutput(io.MultiWriter(f, bestEffort{os.Stdout}))
-	}
+	// 0.8.7: the file first, and the console only when there is one. A Windows service
+	// has no console: io.MultiWriter stopped at the failed console write, so nothing
+	// ever reached the log file on Windows.
+	serviceLog = newDayLog(dataDir) // one file a day (logfiles.go)
+	log.SetOutput(io.MultiWriter(serviceLog, bestEffort{os.Stdout}))
 	applyGoMemoryLimit()
 	exe := installedExe()
 	go cleanOldExes()
