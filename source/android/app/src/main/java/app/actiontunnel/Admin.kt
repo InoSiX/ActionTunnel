@@ -93,6 +93,18 @@ fun ConnectorsScreen() {
         }
         return
     }
+    // OctoPrint too has a screen of its own (Octo.kt)
+    if (c != null && c.s("type") == "octoprint") {
+        val again: () -> Unit = { AppState.scope.launchSafe { kotlinx.coroutines.delay(400); view = AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } }
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
+                OctoPower(c, view, again)
+            }
+            Box(Modifier.weight(1f)) { OctoScreen(c, view, again) }
+        }
+        return
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (list.isNotEmpty()) item { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
         if (c == null) { item { Empty("No addons yet. Add one (such as qBittorrent) from the Windows app or the web interface.") }; return@LazyColumn }
