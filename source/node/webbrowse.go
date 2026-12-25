@@ -411,6 +411,45 @@ func (t *browseTab) watch(method string, p json.RawMessage) {
 func (t *browseTab) pressed(what, id string, links []string) {
 	s := t.s
 	switch what {
+	case "skip", "install":
+		s.mu.Lock()
+		mine := false
+		for _, j := range s.jobs {
+			mine = mine || j == id
+		}
+		who := s.c
+		s.mu.Unlock()
+		j := s.a.jobs.get(id)
+		if !mine || j == nil {
+			break
+		}
+		s.a.jobs.mu.Lock()
+		need := j.Status == "attention" && j.Attention != nil && j.Attention.Kind == "install"
+		ans := j.answer
+		s.a.jobs.mu.Unlock()
+		if !need {
+			break
+		}
+		if what == "skip" {
+			select {
+			case ans <- [2]string{"skip", ""}:
+			default:
+			}
+			break
+		}
+		s.a.mu.Lock()
+		self := s.a.node.NodeID
+		s.a.mu.Unlock()
+		if who.U == nil || !who.U.can("devices.config", self) {
+			t.say("Your account may not install programs on this computer. Ask an administrator, or press Skip.")
+			break
+		}
+		t.say("Installing yt-dlp…")
+		_, err := s.a.installYtdlp()
+		s.a.auditLog(who, "deps.install", "ytdlp", err == nil)
+		if err != nil {
+			t.say("yt-dlp was not installed: " + err.Error())
+		}
 	case "download":
 		if err := t.download(links); err != nil {
 			t.say(err.Error())
@@ -561,7 +600,7 @@ func (s *browseSession) show() {
 		}
 		j := s.a.jobs.snapshot(p)
 		jobs = append(jobs, map[string]any{"id": j.ID, "url": j.Src[0], "status": j.Status, "done": j.Done, "total": j.Total, "est": j.TotalEst,
-			"files": j.Files, "filesDone": j.FilesDone, "skipped": j.Skipped, "speed": j.Speed, "error": j.Error, "phase": j.Phase, "finished": j.Finished > 0})
+			"note": j.Note, "need": j.Attention != nil && j.Attention.Kind == "install", "files": j.Files, "filesDone": j.FilesDone, "skipped": j.Skipped, "speed": j.Speed, "error": j.Error, "phase": j.Phase, "finished": j.Finished > 0})
 	}
 	b, _ := json.Marshal(map[string]any{"dst": s.a.browseDstName(dst), "jobs": jobs})
 	for _, t := range tabs {

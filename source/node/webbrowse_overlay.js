@@ -57,6 +57,8 @@ function build(){
  document.documentElement.appendChild(host);return true
 }
 function words(j){
+ if(j.need)return["This video is not a plain MP4. Saving it needs yt-dlp on this computer.","s"];
+ if(j.status==="done"&&j.note)return["Page saved. "+j.note,"s bad"];
  if(j.status==="done")return["Saved · "+j.filesDone+" files · "+size(j.done)+(j.skipped?" · "+j.skipped+" skipped":""),"s ok"];
  if(j.status==="failed")return["Failed: "+j.error,"s bad"];
  if(j.status==="canceled")return["Canceled","s"];
@@ -76,7 +78,9 @@ function draw(){
   if(!j.finished){var c=el("button","x","Cancel");click(c,function(){send({a:"cancel",id:j.id})});t.appendChild(c)}
   d.appendChild(t);
   if(!j.finished){var p=el("div","p"),i=el("i");i.style.width=(j.total>0?Math.min(100,100*j.done/j.total):3)+"%";p.appendChild(i);d.appendChild(p)}
-  var w=words(j);d.appendChild(el("div",w[1],w[0]));list.appendChild(d)});
+  var w=words(j);d.appendChild(el("div",w[1],w[0]));
+  if(j.need){var a=el("div","t"),ib=el("button","sel","Install yt-dlp"),sk=el("button","x","Skip the video");ib.style.position=sk.style.position="static";click(ib,function(){ib.disabled=true;ib.textContent="Installing…";send({a:"install",id:j.id})});click(sk,function(){send({a:"skip",id:j.id})});a.appendChild(ib);a.appendChild(sk);d.appendChild(a)}
+  list.appendChild(d)});
  label();
 }
 window.atShow=function(s){heard=Date.now();var same=JSON.stringify(s)===JSON.stringify(state)&&host&&host.isConnected;state=s;if(!same)draw()};

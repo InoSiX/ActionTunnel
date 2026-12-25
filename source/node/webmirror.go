@@ -116,6 +116,8 @@ type mirror struct {
 	failed   int
 	lastErr  string
 	title    string // the first page's <title>
+	// pages whose markup shows a video (videofetch.go)
+	videoSigns map[string]bool
 	// 0.9.3: videos found on pages, and the page each address was found on (its Referer)
 	noVideos     bool
 	allQualities bool
@@ -430,6 +432,14 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 	capVids, mainVid := append([]*url.URL(nil), m.captured[keyOf(base)]...), m.mains[keyOf(base)]
 	m.mu.Unlock()
 	if !m.noVideos {
+		if videoSign(doc) { // before the page is rewritten
+			m.mu.Lock()
+			if m.videoSigns == nil {
+				m.videoSigns = map[string]bool{}
+			}
+			m.videoSigns[keyOf(base)] = true
+			m.mu.Unlock()
+		}
 		placed = placeVideos(doc, capVids)
 	}
 	// 1.0.3: the original addresses, for Copy link in the saved copy
@@ -697,9 +707,14 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 			picked = captured.links
 		}
 		if yt = youtubeIDs(root, picked); len(yt) > 0 {
-			if tools = q.a.youtubeTools(); tools.ytdlp == "" || tools.deno == "" {
+			var ok bool
+			if tools, ok = m.videoTools(); !ok {
 				dstStore.Remove(m.base) // nothing goes in it
-				finish("failed", "saving a YouTube video needs yt-dlp on "+j.NodeName+": press Install next to yt-dlp in the programs of that device, then download again")
+				if q.isCanceled(j) {
+					finish("canceled", "")
+					return
+				}
+				finish("failed", "the video is not a plain MP4, and yt-dlp is not installed on "+j.NodeName+": install it in that device's programs, then download again")
 				return
 			}
 		}
@@ -918,6 +933,25 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	}
 	stopRate()
 	start := m.localPath(m.root, "text/html")
+	// a page with a video that was not offered as a plain file: yt-dlp is asked
+	if !q.isCanceled(j) && !m.noVideos && q.a != nil {
+		player, n, note := m.fallbackVideos(q.a.dir, start)
+		if player != "" {
+			start = player
+		}
+		if n > 0 {
+			nVideos = m.finishVideos("")
+		}
+		q.set(j, func() {
+			j.Note, j.Current, j.Speed, j.TotalEst = note, "", 0, false
+			if n > 0 {
+				m.mu.Lock()
+				j.Total, j.Done = m.bytes, m.bytes
+				m.mu.Unlock()
+				j.logf("%d videos saved with yt-dlp", n)
+			}
+		})
+	}
 	indexDirty.Store(true)
 	if q.isCanceled(j) {
 		finish("canceled", "")

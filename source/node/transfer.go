@@ -95,6 +95,7 @@ type Job struct {
 	Resumed   bool           `json:"resumed,omitempty"`
 	Error     string         `json:"error,omitempty"`
 	Attention *Attn          `json:"attention,omitempty"`
+	Note      string         `json:"note,omitempty"` // done, but something is missing: why
 	Skip      []string       `json:"-"`
 	Created   int64          `json:"created"`
 	Started   int64          `json:"started,omitempty"`
@@ -1848,7 +1849,7 @@ func (a *App) hJobAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 		j.Status, j.Finished, j.Started, j.Error, j.cancel, j.pause, j.Done, j.FilesDone, j.Skipped = "queued", 0, 0, "", false, false, 0, 0, 0
-		j.Gate, j.TotalEst = nil, false
+		j.Gate, j.TotalEst, j.Note = nil, false, ""
 		q.mu.Unlock()
 		select {
 		case q.wake <- struct{}{}:

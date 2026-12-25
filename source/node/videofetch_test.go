@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestYouTubeAddresses(t *testing.T) {
@@ -37,15 +38,15 @@ func TestYouTubeAddresses(t *testing.T) {
 
 // a stand-in for yt-dlp that writes what the real one would
 const fakeYtdlp = `#!/bin/sh
-for a; do case "$prev" in -o) out="$a";; esac; prev="$a"; url="$a"; done
+for a; do case "$a" in */video.*) out="$a";; esac; url="$a"; done
 [ "$1" = --version ] && { echo 2026.01.01; exit 0; }
-id="${url##*=}"
-[ "$id" = privatevide ] && { echo "ERROR: [youtube] x: Private video"; exit 1; }
+case "$url" in *unsupported*) echo "ERROR: Unsupported URL: $url"; exit 1;; esac
+[ "${url##*=}" = privatevide ] && { echo "ERROR: [youtube] x: Private video"; exit 1; }
 dir="$(dirname "$out")"
 echo "at-progress 5 10 100"
-printf 'the video' > "$dir/$id.mp4"
-printf 'jpg' > "$dir/$id.jpg"
-printf '{"title":"A <b> title","uploader":"Someone","upload_date":"20260102","description":"<script>x</script>","duration_string":"0:19"}' > "$dir/$id.info.json"
+printf 'the video' > "$dir/video.mp4"
+printf 'jpg' > "$dir/video.jpg"
+printf '{"title":"A <b> title","uploader":"Someone","upload_date":"20260102","description":"<script>x</script>","duration_string":"0:19"}' > "$dir/video.info.json"
 `
 
 func TestYouTubeBackup(t *testing.T) {
@@ -96,7 +97,9 @@ func TestYouTubeBackup(t *testing.T) {
 	}
 	os.Remove(filepath.Join(a.dir, "bin", "deno"))
 	t.Setenv("PATH", t.TempDir())
-	if j, _ := run("https://youtu.be/jNQXAC9IVRw"); j.Status != "failed" || !strings.Contains(j.Error, "Install") {
+	installWait = time.Second
+	defer func() { installWait = 15 * time.Minute }()
+	if j, _ := run("https://youtu.be/jNQXAC9IVRw"); j.Status != "failed" || !strings.Contains(j.Error, "install") {
 		t.Errorf("without the programs: %s %s", j.Status, j.Error)
 	}
 }
@@ -149,5 +152,127 @@ func TestYouTubeInstall(t *testing.T) {
 	}
 	if !fileExists(filepath.Join(a.dir, "bin", "yt-dlp")) || !fileExists(filepath.Join(a.dir, "bin", "deno")) {
 		t.Fatal("not installed")
+	}
+}
+
+// On any site: a plain MP4 is saved as it is, anything else goes to yt-dlp.
+func TestVideoFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as yt-dlp")
+	}
+	allowLoopbackDial(t)
+	a, _, _ := loginTestApp(t)
+	a.jobs = newJobQueue(a)
+	os.MkdirAll(filepath.Join(a.dir, "bin"), 0o755)
+	tools := func() {
+		for _, n := range []string{"yt-dlp", "deno"} {
+			os.WriteFile(filepath.Join(a.dir, "bin", n), []byte(fakeYtdlp), 0o755)
+		}
+	}
+	pages := map[string]string{
+		"/plain":       `<video src="/v.mp4"></video>`,
+		"/blob":        `<video src="blob:http://x/1"></video>`,
+		"/unsupported": `<video></video>`,
+		"/text":        `<p>no video here</p>`,
+	}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v.mp4" {
+			w.Header().Set("Content-Type", "video/mp4")
+			w.Write(bytes.Repeat([]byte("v"), 2000))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte("<!doctype html><title>T</title><body>" + pages[r.URL.Path] + "<p>" + longText + "</p>"))
+	}))
+	defer s.Close()
+	run := func(p string, during func(*Job)) (*Job, string) {
+		dir := t.TempDir()
+		j := &Job{ID: "f" + randHex(4), answer: make(chan [2]string, 1), JobSpec: JobSpec{Mode: "website", Direct: true, Src: []string{s.URL + p}, MaxMB: 100, MaxPages: 10}}
+		var status, why string
+		done := make(chan struct{})
+		go func() {
+			a.jobs.execWebsite(j, &localStore{base: dir}, Loc{}, func(st, w string) { status, why = st, w })
+			close(done)
+		}()
+		if during != nil {
+			during(j)
+		}
+		<-done
+		j.Status, j.Error = status, why
+		out := ""
+		filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+			if err == nil && !fi.IsDir() {
+				out += fi.Name() + "\n"
+			}
+			return nil
+		})
+		return j, out
+	}
+	tools()
+	for _, c := range []struct {
+		page, note string
+		player     bool
+	}{{"/plain", "", false}, {"/blob", "", true}, {"/unsupported", "does not know how", false}, {"/text", "", false}} {
+		j, files := run(c.page, nil)
+		if j.Status != "done" || (c.note == "") != (j.Note == "") || !strings.Contains(j.Note, c.note) || strings.Contains(files, "Video.html\n") != c.player {
+			t.Errorf("%s: %s %q %q\n%s", c.page, j.Status, j.Error, j.Note, files)
+		}
+	}
+	// without yt-dlp the job waits, and carries on once it is installed
+	waiting := func(j *Job) bool {
+		for i := 0; i < 100; i++ {
+			a.jobs.mu.Lock()
+			w := j.Status == "attention" && j.Attention != nil && j.Attention.Kind == "install"
+			a.jobs.mu.Unlock()
+			if w {
+				return true
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Error("no install offer")
+		return false
+	}
+	t.Setenv("PATH", "/bin:/usr/bin")
+	os.RemoveAll(filepath.Join(a.dir, "bin"))
+	os.MkdirAll(filepath.Join(a.dir, "bin"), 0o755)
+	if j, files := run("/blob", func(j *Job) {
+		if waiting(j) {
+			tools()
+		}
+	}); j.Note != "" || !strings.Contains(files, "Video.html") {
+		t.Errorf("after install: %q\n%s", j.Note, files)
+	}
+	os.RemoveAll(filepath.Join(a.dir, "bin"))
+	if j, _ := run("/blob", func(j *Job) {
+		if waiting(j) {
+			j.answer <- [2]string{"skip", ""}
+		}
+	}); j.Status != "done" || !strings.Contains(j.Note, "not installed") {
+		t.Errorf("skipped: %s %q", j.Status, j.Note)
+	}
+}
+
+// yt-dlp's proxy refuses this computer's own services.
+func TestGuardProxy(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("secret")) }))
+	defer s.Close()
+	p := httptest.NewServer(guardHandler("Basic x"))
+	defer p.Close()
+	get := func(auth string) int {
+		u := mustParseURL(t, p.URL)
+		req, _ := http.NewRequest("GET", s.URL, nil)
+		req.Header.Set("Proxy-Authorization", auth)
+		resp, err := (&http.Transport{Proxy: http.ProxyURL(u)}).RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if c := get("Basic y"); c != 407 {
+		t.Errorf("without the password: %d", c)
+	}
+	if c := get("Basic x"); c != 502 {
+		t.Errorf("this computer: %d", c)
 	}
 }
