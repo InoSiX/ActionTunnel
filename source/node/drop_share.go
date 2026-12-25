@@ -767,7 +767,7 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 	// after 1.0.1: the guest's Send job follows the download (runs after Busy drops again)
 	reachedEnd := false
 	defer func() {
-		a.dropSendJobSync(sh.ID, sid, reachedEnd, false)
+		a.dropSendJobSync(sh.ID, sid, reachedEnd, "")
 		a.dropArmSendClose(sh.ID, sid)
 	}()
 	defer dropLiveBusy(liveKey, -1)
@@ -855,8 +855,9 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Drop-Plain-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, sz))
 		w.Header().Set("Content-Length", strconv.Itoa(len(sealed)))
 		w.WriteHeader(http.StatusPartialContent)
-		_, _ = w.Write(sealed)
-		dropLiveSend(liveKey, target.ID, name, end+1)
+		if _, err := w.Write(sealed); err == nil {
+			dropLiveSend(liveKey, target.ID, name, start, end+1)
+		}
 		reachedEnd = end+1 >= sz
 		return
 	}
@@ -864,9 +865,9 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(name, `"`, "_")))
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Content-Type", "application/octet-stream") // never sniffed
-	cw := &dropCountingWriter{ResponseWriter: w, key: liveKey, fileID: target.ID, name: name, off: dropRangeStart(r)}
+	cw := &dropCountingWriter{ResponseWriter: w, key: liveKey, fileID: target.ID, name: name}
 	http.ServeContent(cw, r, name, modTime, f)
-	dropLiveSend(liveKey, target.ID, name, cw.off+cw.n)
+	dropLiveSend(liveKey, target.ID, name, cw.off, cw.off+cw.n)
 	reachedEnd = cw.off+cw.n >= size
 }
 
@@ -882,8 +883,10 @@ func (a *App) hDropShareStatus(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Token     string `json:"token"`
 		SessionID string `json:"sessionId"`
+		// what the page itself holds of each file (not sent for a Direct Save, which it cannot see)
+		Have map[string]int64 `json:"have"`
 	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in)
 	tok := strings.TrimSpace(in.Token)
 	if tok == "" {
 		tok = strings.TrimSpace(r.Header.Get("X-Drop-Token"))
@@ -916,6 +919,9 @@ func (a *App) hDropShareStatus(w http.ResponseWriter, r *http.Request) {
 	sh := shares[idx]
 	dropMu.Unlock()
 
+	if len(in.Have) > 0 {
+		a.dropSendJobHave(sh.ID, sid, in.Have)
+	}
 	liveKey := "send:" + sh.ID + ":" + sid
 	got, speed, busy, _ := dropLiveSendSnapshot(liveKey)
 	filesOut := make([]map[string]any, 0, len(sh.Files))
@@ -944,10 +950,12 @@ func (a *App) hDropShareStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// hDropShareComplete handles POST /api/drop/complete when the token belongs to a DropShare.
-// It clears this session's tunnel grace hold immediately, and retires the share when either
-// the recipient explicitly confirms closing the job (close=true) or all allowed uses are spent.
-func (a *App) hDropShareComplete(w http.ResponseWriter, r *http.Request, tok, shareID, sessionID string, closeShare bool) bool {
+// hDropShareComplete handles POST /api/drop/complete when the token belongs to a DropShare:
+// the guest page reporting that it has every file. proof "saved" means it wrote them to disk
+// itself, so the link may close at once. Anything else ("received": the page holds the bytes and
+// has handed them to the browser) leaves the link open for dropSendAckWait, so a save that
+// fails or is cancelled can be done again.
+func (a *App) hDropShareComplete(w http.ResponseWriter, r *http.Request, tok, shareID, sessionID, proof string) bool {
 	dropMu.Lock()
 	shares := a.dropSharesLocked()
 	idx := a.dropFindShareByTokenLocked(shares, tok)
@@ -967,27 +975,42 @@ func (a *App) hDropShareComplete(w http.ResponseWriter, r *http.Request, tok, sh
 			sid = strings.TrimSpace(ck.Value)
 		}
 	}
-	prov := dropTunOf(sh.Tunnel)
-	dropLiveClose("send:" + sh.ID + ":" + sid)
-
-	exhausted := sh.MaxUses > 0 && sh.Uses >= sh.MaxUses
-	// after 0.9.9: unless the link keeps its tunnel, a finished download closes it. Before,
-	// an unlimited-use link (the default) kept its tunnel for the whole 72 h unless the guest
-	// pressed "I'm Done".
-	if prov != "" && !sh.KeepOpen {
-		closeShare = true
+	if proof != dropProofSaved {
+		proof = dropProofReceived
 	}
+	prov := dropTunOf(sh.Tunnel)
+	key := "send:" + sh.ID + ":" + sid
+	exhausted := sh.MaxUses > 0 && sh.Uses >= sh.MaxUses
 	closedNow := false
-	if closeShare || exhausted {
-		dropRetireShare(sh)
-		closedNow = true
-		_ = a.dropSaveSharesLocked(shares)
+	if proof == dropProofSaved {
+		dropLiveClose(key)
+		if (prov != "" && !sh.KeepOpen) || exhausted {
+			dropRetireShare(sh)
+			closedNow = true
+			_ = a.dropSaveSharesLocked(shares)
+		}
+	} else {
+		// the page has it all, whatever this device still knows it sent: the wait starts now
+		dropLiveTouch(key, "send", sh.ID, prov)
+		for _, f := range sh.Files {
+			dropLiveSend(key, f.ID, f.RelPath, 0, f.Size)
+		}
+		dropLive.Lock()
+		if e := dropLive.m[key]; e != nil {
+			for _, f := range sh.Files {
+				e.Sizes[f.ID] = f.Size
+			}
+		}
+		dropLive.Unlock()
 	}
 	maxUses := sh.MaxUses
 	uses := sh.Uses
 	id := sh.ID
 	dropMu.Unlock()
-	a.dropSendJobSync(id, sid, true, true)
+	a.dropSendJobSync(id, sid, true, proof)
+	if !closedNow {
+		a.dropArmSendClose(id, sid)
+	}
 
 	usesRemaining := -1
 	if maxUses > 0 {
@@ -1005,9 +1028,9 @@ func (a *App) hDropShareComplete(w http.ResponseWriter, r *http.Request, tok, sh
 	}
 	tunnelClosing := prov != "" && !stillNeeded
 	if closedNow {
-		logf("drop: share %s confirmed complete and closed (tunnelClosing=%v)", id, tunnelClosing)
+		logf("drop: share %s saved by the guest and closed (tunnelClosing=%v)", id, tunnelClosing)
 	} else {
-		logf("drop: share %s session confirmed complete (usesRemaining=%d, tunnelClosing=%v)", id, usesRemaining, tunnelClosing)
+		logf("drop: share %s: guest has every file (%s, usesRemaining=%d)", id, proof, usesRemaining)
 	}
 	writeJSON(w, 200, map[string]any{
 		"ok":            true,
@@ -1128,11 +1151,12 @@ func dropRetireShare(sh *DropShare) {
 	dropLiveCloseRef("send", sh.ID)
 }
 
-// dropSendAckWait: how long a tunnel link stays open, after every byte went out, for the
-// guest page to say it has everything.
-var dropSendAckWait = 2 * time.Minute
+// dropSendAckWait: how long after the last byte a finished download is assumed to have arrived
+// when nothing can prove it (a Direct Save, a phone browser, a closed tab). The padding covers
+// bytes still on their way through a tunnel and a save that has to be done again.
+var dropSendAckWait = 15 * time.Minute
 
-var dropSendClosing sync.Map // live key -> a close is already waiting
+var dropSendClosing sync.Map // live key -> the wait is already running
 
 // dropSendAllOut reports whether this guest session has been sent every byte of the share and
 // has no download running, and when it last did anything.
@@ -1151,52 +1175,72 @@ func dropSendAllOut(sh *DropShare, key string) (bool, time.Time) {
 	return true, e.Last
 }
 
-// dropShareNeedsClose: a tunnel link that is not kept open, still open.
+// dropShareNeedsClose: a link to close once a download is done: a tunnel link that is not
+// kept open, or one with no uses left.
 func dropShareNeedsClose(sh *DropShare) bool {
-	return !sh.Closed && !sh.KeepOpen && dropTunOf(sh.Tunnel) != ""
+	exhausted := sh.MaxUses > 0 && sh.Uses >= sh.MaxUses
+	return !sh.Closed && ((!sh.KeepOpen && dropTunOf(sh.Tunnel) != "") || exhausted)
 }
 
-// dropArmSendClose closes a link whose guest page never confirms the download (tab closed, or
-// reloaded between files): without this it stayed open until it expired.
+// dropArmSendClose starts the padded wait once every byte went out: after it the download is
+// taken as arrived, and a link that only waited for that closes.
 func (a *App) dropArmSendClose(shareID, sid string) {
 	key := "send:" + shareID + ":" + sid
 	dropMu.Lock()
 	shares := a.dropSharesLocked()
 	dropMu.Unlock()
 	for i := range shares {
-		if shares[i].ID != shareID || !dropShareNeedsClose(&shares[i]) {
+		if shares[i].ID != shareID || shares[i].Closed {
 			continue
 		}
 		if all, _ := dropSendAllOut(&shares[i], key); !all {
 			return
 		}
-		if _, waiting := dropSendClosing.LoadOrStore(key, true); waiting {
-			return
-		}
-		wait := dropSendAckWait
-		time.AfterFunc(wait, func() {
-			dropSendClosing.Delete(key)
-			a.dropCloseUnacked(shareID, sid, wait)
-		})
+		a.dropSendWait(shareID, sid, dropSendAckWait)
 		return
 	}
+}
+
+func (a *App) dropSendWait(shareID, sid string, d time.Duration) {
+	key := "send:" + shareID + ":" + sid
+	if _, waiting := dropSendClosing.LoadOrStore(key, true); waiting {
+		return
+	}
+	wait := dropSendAckWait
+	dropLiveHold(key, time.Now().Add(d+time.Second))
+	time.AfterFunc(d, func() {
+		dropSendClosing.Delete(key)
+		a.dropCloseUnacked(shareID, sid, wait)
+	})
 }
 
 func (a *App) dropCloseUnacked(shareID, sid string, wait time.Duration) {
 	key := "send:" + shareID + ":" + sid
 	dropMu.Lock()
 	shares := a.dropSharesLocked()
-	closed := false
+	closed, assumed := false, false
+	var again time.Duration
 	for i := range shares {
 		sh := &shares[i]
-		if sh.ID != shareID || !dropShareNeedsClose(sh) {
+		if sh.ID != shareID || sh.Closed {
 			continue
 		}
 		all, last := dropSendAllOut(sh, key)
-		if !all || time.Since(last) < wait {
-			break // downloading again: the next finished request starts the wait over
+		if last.IsZero() {
+			break // downloading again: the finished request starts the wait over
 		}
-		// someone else on the same link is still downloading: their own end closes it
+		if !all {
+			break
+		}
+		if left := wait - time.Since(last); left > 0 {
+			again = left
+			break
+		}
+		assumed = true
+		if !dropShareNeedsClose(sh) {
+			break
+		}
+		// someone else on the same link is still downloading: look again later
 		dropLive.Lock()
 		others := false
 		for k, e := range dropLive.m {
@@ -1206,6 +1250,7 @@ func (a *App) dropCloseUnacked(shareID, sid string, wait time.Duration) {
 		}
 		dropLive.Unlock()
 		if others {
+			again = wait
 			break
 		}
 		dropRetireShare(sh)
@@ -1213,10 +1258,15 @@ func (a *App) dropCloseUnacked(shareID, sid string, wait time.Duration) {
 		closed = true
 	}
 	dropMu.Unlock()
+	if again > 0 {
+		a.dropSendWait(shareID, sid, again)
+	}
+	if assumed {
+		a.dropSendJobSync(shareID, sid, true, dropProofAssumed)
+	}
 	if !closed {
 		return
 	}
-	a.dropSendJobSync(shareID, sid, true, true)
 	logf("drop: share %s sent in full, no confirmation from the page: closed", shareID)
 	a.reconcileDropTunnels()
 }

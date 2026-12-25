@@ -23,6 +23,18 @@ import (
 
 const dropSendSyncEvery = 2 * time.Second
 
+// How sure a Send job's arrival is, weakest first. "sent": every byte left this device, nothing
+// more is known yet. "assumed": that, and dropSendAckWait went by. "received": the guest's page
+// says it holds every file. "saved": the page wrote every file to disk itself.
+const (
+	dropProofSent     = "sent"
+	dropProofAssumed  = "assumed"
+	dropProofReceived = "received"
+	dropProofSaved    = "saved"
+)
+
+var dropProofRank = map[string]int{dropProofSent: 1, dropProofAssumed: 2, dropProofReceived: 3, dropProofSaved: 4}
+
 func (a *App) dropSendJobsFile() string { return filepath.Join(a.dir, "drop-sendjobs.json") }
 
 // dropGuestIP: the address of the guest. A tunnel client (cloudflared, ssh for localhost.run) and
@@ -60,8 +72,13 @@ func (a *App) dropSendJobsLocked() []DropJob {
 				jobs[i].RateBps = 0
 				if jobs[i].TotalBytes > 0 && jobs[i].ReceivedBytes >= jobs[i].TotalBytes {
 					jobs[i].Status = "completed" // every byte went out; the guest page never said so
+					jobs[i].Proof = dropProofSent
 				}
 			}
+		}
+		// also after a restart, which forgets the running wait
+		if jobs[i].Proof == dropProofSent && now-jobs[i].UpdatedAt > int64(dropSendAckWait/time.Second)+60 {
+			jobs[i].Proof = dropProofAssumed
 		}
 	}
 	return jobs
@@ -154,8 +171,10 @@ var dropSendSynced = struct {
 }{m: map[string]time.Time{}}
 
 // dropSendJobSync copies a guest download's live progress into its Send job (at most every
-// couple of seconds unless final). done marks the guest's "finished" handshake.
-func (a *App) dropSendJobSync(shareID, sid string, final, done bool) {
+// couple of seconds unless final). proof is "" for plain progress, else what is now known about
+// the arrival; it only ever gets stronger.
+func (a *App) dropSendJobSync(shareID, sid string, final bool, proof string) {
+	done := proof == dropProofReceived || proof == dropProofSaved // the guest's page has it all
 	if shareID == "" || sid == "" {
 		return
 	}
@@ -183,6 +202,10 @@ func (a *App) dropSendJobSync(shareID, sid string, final, done bool) {
 			continue
 		}
 		if j.Status == "completed" {
+			if dropProofRank[proof] > dropProofRank[j.Proof] {
+				j.Proof = proof
+				_ = a.dropSaveSendJobsLocked(jobs)
+			}
 			return
 		}
 		now := time.Now().Unix()
@@ -192,6 +215,9 @@ func (a *App) dropSendJobSync(shareID, sid string, final, done bool) {
 			f := &j.Files[k]
 			if ok && got[f.Fingerprint] > f.Received {
 				f.Received = got[f.Fingerprint]
+			}
+			if done {
+				f.Received, f.Have = f.Size, f.Size
 			}
 			if f.Received > f.Size {
 				f.Received = f.Size
@@ -211,13 +237,56 @@ func (a *App) dropSendJobSync(shareID, sid string, final, done bool) {
 		}
 		j.ReceivedBytes = total
 		j.RateBps = int64(speed)
+		if done {
+			j.HaveBytes = total
+		}
 		switch {
 		case all && (busy == 0 || done):
 			j.Status = "completed"
+			j.Proof = dropProofSent
+			if dropProofRank[proof] > dropProofRank[j.Proof] {
+				j.Proof = proof
+			}
 			j.RateBps = 0
 			j.UpdatedAt = now
 		case total > 0 || busy > 0:
 			j.Status = "transferring"
+		}
+		_ = a.dropSaveSendJobsLocked(jobs)
+		return
+	}
+}
+
+// dropSendJobHave notes what the guest's page says it holds of each file (by file id).
+func (a *App) dropSendJobHave(shareID, sid string, have map[string]int64) {
+	if sid == "" {
+		return
+	}
+	dropMu.Lock()
+	defer dropMu.Unlock()
+	jobs := a.dropSendJobsLocked()
+	for i := range jobs {
+		j := &jobs[i]
+		if j.ShareID != shareID || j.Session != sid {
+			continue
+		}
+		var total int64
+		changed := false
+		for k := range j.Files {
+			f := &j.Files[k]
+			if v, ok := have[f.Fingerprint]; ok {
+				v = max(0, min(v, f.Size))
+				changed = changed || v != f.Have
+				f.Have = v
+			}
+			total += f.Have
+		}
+		if !changed {
+			return
+		}
+		j.HaveBytes = total
+		if j.Status != "completed" {
+			j.UpdatedAt = time.Now().Unix()
 		}
 		_ = a.dropSaveSendJobsLocked(jobs)
 		return

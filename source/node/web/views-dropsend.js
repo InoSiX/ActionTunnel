@@ -289,7 +289,7 @@ async function dropSend({ cfg, items, browse, done }) {
       </div>
       <label class="row small ${linkDefault(cfg) === "direct" ? "hide" : ""}" id="shKeepWrap" style="gap:8px;align-items:center">
         <input type="checkbox" id="shKeepTun">
-        <span>Keep the link and tunnel open until it expires <span class="muted">(otherwise both close once a guest has downloaded everything)</span></span>
+        <span>Keep the link and tunnel open until it expires <span class="muted">(otherwise both close once a guest has downloaded everything, after 15 minutes when their browser can't confirm it saved)</span></span>
       </label>
       ${linkWarnHTML(linkDefault(cfg) === "direct")}
     </div>

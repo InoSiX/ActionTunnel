@@ -67,6 +67,7 @@ type DropFile struct {
 	Status      string `json:"status"` // pending, uploading, completed, error
 	RateBps     int64  `json:"rateBps,omitempty"`
 	UpdatedAt   int64  `json:"updatedAt"`
+	Have        int64  `json:"have,omitempty"` // Send jobs: bytes the guest's page says it holds
 }
 
 type DropJob struct {
@@ -96,6 +97,9 @@ type DropJob struct {
 	Session  string `json:"session,omitempty"`
 	// OpenDir: the folder a Send job's files are in (their common parent)
 	OpenDir string `json:"openDir,omitempty"`
+	// Send jobs: how sure the arrival is (dropProof…), and the bytes the guest's page says it holds
+	Proof     string `json:"proof,omitempty"`
+	HaveBytes int64  `json:"haveBytes,omitempty"`
 }
 
 var (
@@ -1056,7 +1060,7 @@ func (a *App) hDropComplete(w http.ResponseWriter, r *http.Request) {
 		ShareID   string `json:"shareId"`
 		SessionID string `json:"sessionId"`
 		Ack       bool   `json:"ack"`
-		Close     bool   `json:"close"`
+		Proof     string `json:"proof"` // Send links: "saved" or "received" (see drop_jobs_send.go)
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 		fail(w, 400, "bad request")
@@ -1073,7 +1077,7 @@ func (a *App) hDropComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.ShareID != "" || in.JobID == "" {
-		if a.hDropShareComplete(w, r, tok, strings.TrimSpace(in.ShareID), strings.TrimSpace(in.SessionID), in.Close) {
+		if a.hDropShareComplete(w, r, tok, strings.TrimSpace(in.ShareID), strings.TrimSpace(in.SessionID), in.Proof) {
 			return
 		}
 		if in.JobID == "" {

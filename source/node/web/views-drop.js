@@ -15,9 +15,13 @@ VIEWS.drop = function (V) {
     ["localhostrun", "localhost.run (Not recommended — slow/throttled fallback)"]
   ];
 
+  // a Send job's progress is what the recipient's page holds; without that (Direct Save), what was sent
+  const fileGot = f => f.have || f.received || 0;
+  const jobGot = j => isSend(j) && j.haveBytes ? (j.files || []).reduce((a, f) => a + fileGot(f), 0) : (j.receivedBytes || 0);
+
   function jobBarHTML(j) {
     const tot = j.totalBytes || 0;
-    const rec = j.receivedBytes || 0;
+    const rec = jobGot(j);
     const p = j.status === "completed" ? 100 : (tot > 0 ? Math.min(100, Math.round((rec / tot) * 100)) : 0);
     const done = j.status === "completed";
     const meta = done
@@ -34,9 +38,20 @@ VIEWS.drop = function (V) {
       <div class="xs muted">${esc(meta)}</div>`;
   }
 
-  function statusPill(st, kind) {
+  // Send jobs: how sure the arrival is
+  const PROOF = {
+    sent: ["Sent", "Every byte left this device. Waiting to hear that it arrived."],
+    received: ["Received", "The recipient's page has every file. Their browser saves it from there."],
+    saved: ["Saved", "The recipient's browser wrote every file to disk."],
+    assumed: ["Assumed received", "Every byte was sent and nothing went wrong since, but the recipient's browser could not confirm it."]
+  };
+
+  function statusPill(st, kind, proof) {
     switch (st) {
-      case "completed": return `<span class="pill good">Completed</span>`;
+      case "completed": {
+        const p = PROOF[proof];
+        return p ? `<span class="pill ${proof === "sent" ? "acc" : "good"}" title="${esc(p[1])}">${p[0]}</span>` : `<span class="pill good">Completed</span>`;
+      }
       case "transferring": return `<span class="pill acc">${kind === "send" ? "Sending" : "Receiving"}</span>`;
       case "disconnected": return `<span class="pill warn">Disconnected${kind === "send" ? "" : " (Resumable)"}</span>`;
       case "expired": return `<span class="pill crit">Expired</span>`;
@@ -53,7 +68,7 @@ VIEWS.drop = function (V) {
 
   function jobPct(j) {
     const tot = j.totalBytes || 0;
-    return j.status === "completed" ? 100 : (tot > 0 ? Math.min(100, Math.round(((j.receivedBytes || 0) / tot) * 100)) : 0);
+    return j.status === "completed" ? 100 : (tot > 0 ? Math.min(100, Math.round((jobGot(j) / tot) * 100)) : 0);
   }
 
   // 0.9.8: jobs are small squares with the essentials; a double click opens the full details
@@ -64,10 +79,10 @@ VIEWS.drop = function (V) {
     const sub = done
       ? `${n} file${n === 1 ? "" : "s"} · ${bytes(j.totalBytes || 0)}`
       : j.status === "awaiting" ? (isSend(j) ? "Not started" : "Waiting for sender")
-        : `${bytes(j.receivedBytes || 0)} / ${bytes(j.totalBytes || 0)}`;
+        : `${bytes(jobGot(j))} / ${bytes(j.totalBytes || 0)}`;
     const rateTxt = j.status === "transferring" && j.rateBps > 0 ? " · " + rate(j.rateBps) : "";
     return `<div class="droptile${done ? " done" : ""}" tabindex="0" role="button" data-drop-tile="${esc(j.id)}" title="${esc(j.title || "File Drop")}${j.remoteIp ? " · " + esc(j.remoteIp) : ""}: double-click for details" aria-label="${isSend(j) ? "Send" : "Receive"}: ${esc(j.title || "File Drop")}, ${esc(j.status)}. Double-click for details">
-      <div>${statusPill(j.status, j.kind)}</div>
+      <div>${statusPill(j.status, j.kind, j.proof)}</div>
       <span class="xs dtk ell"><b>${svg(isSend(j) ? "up" : "down", 12)} ${isSend(j) ? "Send" : "Receive"}</b>${j.remoteIp ? ` <span class="muted">· ${esc(j.remoteIp)}</span>` : ""}</span>
       <b class="dtt">${esc(j.title || "File Drop")}</b>
       <div class="dtp">${p}%</div>
@@ -97,7 +112,7 @@ VIEWS.drop = function (V) {
     const tun = j.tunnelProvider ? tunnelName(j.tunnelProvider) + " tunnel" : "Direct link";
     const send = isSend(j);
     return `
-      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">${kindPill(j)}${statusPill(j.status, j.kind)}${j.comment ? `<span class="small">${esc(j.comment)}</span>` : ""}</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">${kindPill(j)}${statusPill(j.status, j.kind, j.proof)}${j.comment ? `<span class="small">${esc(j.comment)}</span>` : ""}</div>
       ${!done && !send ? expiryBannerHTML(j.expiresAt, j.tunnelProvider) : ""}
       ${jobBarHTML(j)}
       <dl class="kv">
@@ -109,16 +124,17 @@ VIEWS.drop = function (V) {
         <dt>${send ? "Opened" : "Created"}</dt><dd>${esc(when(j.createdAt))}</dd>
         <dt>Last activity</dt><dd>${esc(when(j.updatedAt))} (${esc(ago(j.updatedAt))})</dd>
         ${!done && j.expiresAt ? `<dt>Link expires</dt><dd>${esc(when(j.expiresAt))}</dd>` : ""}
-        <dt>${send ? "Sent" : "Received"}</dt><dd>${p}% · ${bytes(j.receivedBytes || 0)} of ${bytes(j.totalBytes || 0)}${j.rateBps > 0 && !done ? " · " + rate(j.rateBps) : ""}</dd>
+        <dt>${send ? "Progress" : "Received"}</dt><dd>${p}% · ${bytes(done ? j.receivedBytes || 0 : jobGot(j))} of ${bytes(j.totalBytes || 0)}${j.rateBps > 0 && !done ? " · " + rate(j.rateBps) : ""}</dd>
+        ${done && PROOF[j.proof] ? `<dt>Arrival</dt><dd>${esc(PROOF[j.proof][1])}</dd>` : ""}
         ${j.saveSubdir ? `<dt>Saved in</dt><dd class="mono small">${esc(((state && state.config && state.config.saveDir) || "") + "/" + j.saveSubdir)}</dd>` : ""}
       </dl>
       <h4 class="lbl" style="margin:6px 0 0">Files (${files.length})</h4>
       ${files.length ? `<div class="col" style="gap:6px;max-height:260px;overflow:auto">
         ${files.map(f => {
-          const fp = f.size > 0 ? Math.min(100, Math.round(((f.received || 0) / f.size) * 100)) : (f.status === "completed" ? 100 : 0);
+          const fp = f.size > 0 ? Math.min(100, Math.round((fileGot(f) / f.size) * 100)) : (f.status === "completed" ? 100 : 0);
           return `<div class="row xs" style="justify-content:space-between;gap:8px">
             <span class="ell grow">${esc(f.name)}</span>
-            <span class="muted">${fp}% · ${bytes(f.received || 0)} / ${bytes(f.size || 0)}${f.rateBps > 0 ? " · " + rate(f.rateBps) : ""}</span>
+            <span class="muted">${fp}% · ${bytes(fileGot(f))} / ${bytes(f.size || 0)}${f.rateBps > 0 ? " · " + rate(f.rateBps) : ""}</span>
           </div>`;
         }).join("")}
       </div>` : `<p class="small muted">No files yet.</p>`}`;
