@@ -296,7 +296,7 @@ function connect(){clearTimeout(G.retryT);G.err="";G.users={};G.chans={};G.me=0;
     if(st)G.log.push({sys:1,text:"Reconnected"});if(G.open&&!G.muted)setTimeout(()=>talk(true,"open"),300);break}
    case"state":m.users.forEach(u=>G.users[u.session]=u);m.channels.forEach(c=>G.chans[c.id]=c);break;
    case"user":{const old=G.users[m.session];if(G.me&&!old)G.log.push({sys:1,text:m.name+" connected"});G.users[m.session]=Object.assign(old||{},m);break}
-   case"userGone":{const u=G.users[m.session];if(m.session===G.me){G.err=VK.gone(m,"",true)||"You were removed from voice";G.joined=false;G.stay=null;G.me=0;micOff();VK.reset();break}if(u)G.log.push({sys:1,text:VK.gone(m,u.name)||u.name+" left"});delete G.users[m.session];break}
+   case"userGone":{const u=G.users[m.session];if(m.session===G.me){G.err=VK.gone(m,"",true)||"You were removed from voice";G.joined=false;G.stay=null;G.me=0;micOff();VK.reset();VK.kickVoice(m,open=>tell({t:"at-voice-dlg",open}));break}if(u)G.log.push({sys:1,text:VK.gone(m,u.name)||u.name+" left"});delete G.users[m.session];break}
    case"channel":G.chans[m.id]=Object.assign(G.chans[m.id]||{},m);break;case"channelGone":delete G.chans[m.id];break;
    case"text":if(m.welcome&&G.log.some(l=>l.welcome))break;G.log.push({from:m.welcome?"":m.from,text:plain(m.text),sys:m.welcome,welcome:m.welcome,id:m.id});break;
    case"textid":{const l=G.log.find(x=>x.ref===m.ref&&!x.id);if(l)l.id=m.id;break}

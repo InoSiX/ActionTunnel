@@ -526,7 +526,7 @@ function mbMenu(s,x,y){const u=MB.users[s];if(!u)return;const redraw=()=>{mbDraw
  if(MB.mod){it.push(null);Object.values(MB.chans).filter(c=>c.id!==(u.channel||0)).sort((a,b)=>(a.position-b.position)||String(a.name).localeCompare(b.name)).slice(0,15).forEach(c=>it.push({label:"Move to "+(c.name||"Root"),fn:()=>mbSend({t:"move",session:s,channel:c.id})}));
   if((u.channel||0)!==cur)it.push({label:"Move to my channel",fn:()=>mbSend({t:"move",session:s,channel:cur})});
   it.push({label:u.mute?"Let them talk again":"Mute for everyone",fn:()=>mbSend({t:"smute",session:s,on:!u.mute})},{label:u.deaf?"Undeafen for everyone":"Deafen for everyone",fn:()=>mbSend({t:"sdeaf",session:s,on:!u.deaf})})}
- if(MB.mod||mine)it.push(null,{label:u.guestBy?"Remove this guest from voice…":"Remove from voice…",cls:"crit",fn:async()=>{const r=await dialog({title:"Remove "+u.name+" from voice?",body:u.guestBy?`<p class="small muted">They came in by ${mine?"your":esc(u.guestBy)+"'s"} guest link. They can join again by it while it lasts: end the link under Invite to keep them out.</p>`:"",fields:[{key:"why",label:"Reason (everyone sees it; optional)"}],ok:"Remove",okDanger:true});if(r)mbSend({t:"kick",session:s,text:r.why||""})}});
+ if(MB.mod||mine)it.push(null,{label:u.guestBy?"Remove this guest from voice…":"Remove from voice…",cls:"crit",fn:async()=>{const r=await dialog({big:true,title:"Remove "+u.name+" from voice?",body:u.guestBy?`<p class="small muted">They came in by ${mine?"your":esc(u.guestBy)+"'s"} guest link. They can join again by it while it lasts: end the link under Invite to keep them out.</p>`:"",fields:[{key:"why",label:"Reason (everyone sees it; optional)"}],ok:"Remove",okDanger:true});if(r)mbSend({t:"kick",session:s,text:r.why||""})}});
  VK.menu(x,y,u.name,it)}
 ACT.mbShare=async()=>{if(mbInWatch()){toast("Screen sharing is not available in Watch Together");return}if(VK.share&&!VK.share.cam){VK.shareStop();mbDraw();return}
  if(!VK.canShare()&&!VK.canNativeShare()){toast(VK.noShareWhy(),8000);return}
@@ -622,7 +622,7 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
    if(hand){const hh=hand;hand=null;if(hh.channel)setTimeout(()=>mbSend({t:"join",channel:hh.channel}),150);if(hh.deaf){MB.deaf=true;MB.muted=true;mbSend({t:"deaf",on:true})}else if(hh.muted){MB.muted=true;mbSend({t:"mute",on:true})}if(hh.open&&!MB.muted){MB.open=true;mbTalk(true,"open")}}if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;delete MB.cfg.password;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
    case"state":m.users.forEach(u=>MB.users[u.session]=u);m.channels.forEach(c=>MB.chans[c.id]=c);break;
    case"user":{const old=MB.users[m.session];if(MB.me&&!old)MB.log.push({sys:1,text:m.name+" connected"});else if(old&&MB.me&&old.channel!==m.channel&&m.session!==MB.me&&(m.channel===(MB.users[MB.me]||{}).channel))MB.log.push({sys:1,text:m.name+" joined the channel"});MB.users[m.session]=Object.assign(old||{},m);break}
-   case"userGone":{const u=MB.users[m.session];if(m.session===MB.me){mbRemoved(VK.gone(m,"",true)||"You were removed from voice");break}
+   case"userGone":{const u=MB.users[m.session];if(m.session===MB.me){mbRemoved(VK.gone(m,"",true)||"You were removed from voice");VK.kickVoice(m);break}
     if(u){const why=VK.gone(m,u.name);MB.log.push({sys:1,text:why||u.name+" left"});if(why)toast(why,8000)}delete MB.users[m.session];break}
    case"channel":MB.chans[m.id]=Object.assign(MB.chans[m.id]||{},m);break;case"channelGone":delete MB.chans[m.id];break;
    case"text":MB.log.push({from:m.welcome?"":m.from,text:m.text,html:1,sys:m.welcome,id:m.id});break;
@@ -641,7 +641,7 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
  const el=$("#mberr");if(el!==NOWHERE)el.innerHTML='<span class="spin"></span> Connecting…'}
 // a moderator removed this person: say why, and do not join again by itself
 function mbRemoved(why){MB.rejoin=null;mbIdleStop();MB.wantChan="";MB.noRetry=true;MB.resume=null;if(typeof WT!=="undefined"&&WT.w){WT.w.voiceOn=false;WT.w.voiceLeft=true}
- try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false);VK.reset();MB.err=why;MB.log.push({sys:1,text:why});toast(why,10000);
+ try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false);VK.reset();MB.err=why;MB.log.push({sys:1,text:why});
  if(typeof WT!=="undefined"&&WT.w&&typeof wtPeople==="function")wtPeople(WT.w,true)}
 // voice in: [session 4 bytes][last 1 byte][opus]
 function mbVoice(b){if(b.length>=6)mbSoundNow();if(MB.deaf||!MB.ctx||typeof AudioDecoder==="undefined")return;const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(0);

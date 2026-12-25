@@ -294,7 +294,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   fwd:()=>{if(!W.room||!W.room.amHost)return hostOnly();ctl("seek",{pos:Math.min(vid.duration||1e9,vid.currentTime+10)})},
   // 0.8.2: the people overlay: the host hands the room on, or removes someone
   mkhost:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Make ${esc(m.nick.split("@")[0])} the host? They will play, pause and choose what plays for everyone; you will follow like the others.`,"Make host"))ctl("host",{nick:m.nick})},
-  kick:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Remove ${esc(m.nick.split("@")[0])} from the room? They leave its picture, chat and voice, and cannot come back to this room.`,"Remove",true))ctl("kick",{nick:m.nick})},
+  kick:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Remove ${esc(m.nick.split("@")[0])} from the room? They leave its picture, chat and voice, and cannot come back to this room.`,"Remove",true,true))ctl("kick",{nick:m.nick})},
   mute:()=>{vid.muted=!vid.muted;box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1},
   full:()=>wtFull(g),
   pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
@@ -638,7 +638,7 @@ async function wtRoomLoop(W){let first=true;
   try{r=await api(`/api/watch/room?id=${encodeURIComponent(W.id)}&device=${encodeURIComponent(S.me.node)}&ver=${first?0:W.ver}&wait=${first?0:1}`,undefined,undefined,wtHub())}
   catch(e){if(W.closed)return;
    // 0.8.2: the host removed this person: the room, its chat and its voice close for them
-   if(/removed you/.test(e.message)){wtEnded(W,e.message);wtLeave();return}
+   if(/removed you/.test(e.message)){wtEnded(W,e.message);wtLeave();VK.kickBox("You were removed from the room",e.message);return}
    if(/closed|404/.test(e.message)){wtEnded(W,e.message);return}await new Promise(ok=>setTimeout(ok,3000));continue}
   if(W.closed)return;if(!W.synced)W.off=r.now-Date.now();
   if(first){first=false;W.room=r;W.ver=r.ver;wtChatLoop(W);wtVoiceDraw();if(W.voiceOn){MB.wantChan=r.voice;if(MB.me)mbSend({t:"mkchan",name:r.voice})}else if(!W.voiceLeft){wtVoiceJoin()}W.room=null}
