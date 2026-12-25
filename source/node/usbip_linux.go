@@ -246,3 +246,5 @@ func usbAttachLocal(stream io.ReadWriteCloser, busid, mode string) (func(), erro
 
 // usbStartup: nothing to clean up here (the kernel driver is given back when a share ends).
 func usbStartup(dir string) {}
+
+func patchUsbipd() {} // usbipd-win is a Windows program

@@ -24,7 +24,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  usbipd: # the patched usbipd-win that the Windows installer carries
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/usbipd.yml
+
   release:
+    needs: usbipd
     runs-on: ubuntu-24.04
     if: github.ref == 'refs/heads/main'
     timeout-minutes: 60
@@ -119,6 +124,11 @@ jobs:
             CODE=$(sed -n -E 's/^ *versionCode = ([0-9]+).*/\1/p' "$G")
             sed -i -E "s/^( *versionCode =) [0-9]+/\1 $((CODE + 1))/; s/^( *versionName =) \"[^\"]*\"/\1 \"$VERSION\"/" "$G"
           fi
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: usbipd-patched
+          path: source/thirdparty/usbipd-win/bin
 
       - name: Build and sign
         env:

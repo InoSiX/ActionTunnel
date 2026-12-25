@@ -225,6 +225,7 @@ func usbStartup(dir string) {
 	usbBound.Lock()
 	usbBound.file = filepath.Join(dir, "usb-bound.json")
 	usbBound.Unlock()
+	defer patchUsbipd() // after the unbinding below
 	b, err := os.ReadFile(usbBound.file)
 	if err != nil {
 		return
@@ -247,6 +248,7 @@ func usbExportLocal(stream io.ReadWriteCloser, busid string) (func(), error) {
 	if p == "" {
 		return nil, errors.New("usbipd-win is not installed on this PC")
 	}
+	patchUsbipd() // usbipd-win may have been installed or repaired since this service started
 	devs, _ := usbEnumerate()
 	shared := false
 	for _, d := range devs {
@@ -341,4 +343,51 @@ func usbAttachLocal(stream io.ReadWriteCloser, busid, mode string) (func(), erro
 			}()
 		})
 	}, nil
+}
+
+var usbipdPatchMu sync.Mutex
+
+// patchUsbipd: see usbip_patch.go. Does nothing unless an unpatched 5.3.0 is installed, this
+// install carries the patched one, and no device is in use.
+func patchUsbipd() {
+	usbipdPatchMu.Lock()
+	defer usbipdPatchMu.Unlock()
+	p := usbipdPath()
+	self, err := os.Executable()
+	if p == "" || err != nil {
+		return
+	}
+	patched := filepath.Join(filepath.Dir(self), "usbipd-patch", "usbipd.exe")
+	if !fileExists(patched) || !usbipdReplaceable[fileSHA256(p)] {
+		return
+	}
+	c := exec.Command(p, "state")
+	hideWindow(c)
+	if out, err := c.Output(); err != nil || usbipdInUse(out) {
+		logf("usb: usbipd-win is not patched yet: one of its devices is in use")
+		return
+	}
+	service := func(verb string) func() error {
+		return func() error {
+			c := exec.Command("net", verb, "usbipd")
+			hideWindow(c)
+			if out, err := c.CombinedOutput(); err != nil {
+				return fmt.Errorf("net %s usbipd: %s", verb, strings.TrimSpace(string(out)))
+			}
+			return nil
+		}
+	}
+	if err := swapUsbipd(p, patched, service("stop"), service("start")); err != nil {
+		logf("usb: could not patch usbipd-win: %v", err)
+		return
+	}
+	// the service listens a moment after Windows says it has started
+	for i := 0; i < 20; i++ {
+		if conn, err := net.DialTimeout("tcp", "127.0.0.1:3240", time.Second); err == nil {
+			conn.Close()
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	logf("usb: patched usbipd-win 5.3.0 so webcams work (the original is beside it)")
 }

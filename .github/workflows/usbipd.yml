@@ -1,0 +1,66 @@
+# Builds the usbipd.exe that Action Tunnel ships: usbipd-win 5.3.0 plus one fix that no
+# usbipd-win release has yet (source/thirdparty/usbipd-win). The Release workflow calls it.
+name: usbipd
+
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - source/thirdparty/usbipd-win/**
+      - .github/workflows/usbipd.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      # the same bytes for every release while nothing here changes, so git stores one copy
+      - uses: actions/cache@v4
+        id: built
+        with:
+          path: out
+          key: usbipd-${{ hashFiles('source/thirdparty/usbipd-win/**', '.github/workflows/usbipd.yml') }}
+
+      - uses: actions/checkout@v5
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          repository: dorssel/usbipd-win
+          ref: v5.3.0
+          path: usbipd
+          fetch-depth: 0 # its version number comes from the history
+
+      - uses: actions/setup-dotnet@v5
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          global-json-file: usbipd/global.json
+
+      - name: Patch and build
+        if: steps.built.outputs.cache-hit != 'true'
+        shell: pwsh
+        working-directory: usbipd
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          git apply --verbose --ignore-whitespace ../source/thirdparty/usbipd-win/highspeed.patch
+          # the native linker is found through vswhere
+          $env:PATH += ";${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          dotnet tool restore
+          # its lock file names the compiler of one .NET patch release; the runner has a newer one
+          dotnet publish Usbipd/Usbipd.csproj -r win-x64 -c Release -p:RestoreLockedMode=false -p:PublishDir="$PWD/publish/"
+          New-Item -ItemType Directory -Force ../out | Out-Null
+          Copy-Item publish/usbipd.exe, COPYING.md, ../source/thirdparty/usbipd-win/SOURCE.txt, ../source/thirdparty/usbipd-win/highspeed.patch ../out/
+
+      - name: The program starts
+        shell: pwsh
+        run: ./out/usbipd.exe --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usbipd-patched
+          path: out
+          if-no-files-found: error
