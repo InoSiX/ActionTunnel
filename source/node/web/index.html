@@ -499,7 +499,7 @@ body.popwin #app{grid-template-columns:minmax(0,1fr)!important;grid-template-row
 html[data-popfocus="0"] body.popwin.popmon #app{border-color:transparent}
 html[data-popfocus="0"] body.popwin.popmon #popbar{background:transparent;border-bottom-color:transparent}
 html[data-popfocus="0"] body.popwin.popmon #popbar>:not([data-pw=close],.pbmenu){opacity:0;pointer-events:none}
-body.popwin .tb,body.popwin #nav,body.popwin #shortcuts,body.popwin #pendbar,body.popwin #relaybar,body.popwin #conflictbar,body.popwin #rejoinbar,body.popwin #winbar,body.popwin #adocks,body.popwin .awin{display:none!important}
+body.popwin .tb,body.popwin #nav,body.popwin #shortcuts,body.popwin #pendbar,body.popwin #relaybar,body.popwin #pairbar,body.popwin #conflictbar,body.popwin #rejoinbar,body.popwin #winbar,body.popwin #adocks,body.popwin .awin{display:none!important}
 body.popwin #popbar{display:flex;align-items:center;gap:6px;padding:0 4px 0 12px;background:var(--popbar,var(--surface));border-bottom:1px solid var(--line);user-select:none;min-width:0;position:relative;z-index:65}
 body.popwin #popbar>:not([data-pw=close],.pbmenu){opacity:var(--popbar-fg,1);transition:opacity .12s}
 html[data-glass] body.popwin #popbar>button.x,html[data-popfocus="0"] body.popwin.popmon #popbar>button.x{background:var(--popsolid,var(--surface))}
@@ -571,9 +571,16 @@ body.popwin .awin.popfill.rtchide,.awin.rtchide{display:none!important}.vncstat{
 .rtcfstab:hover,.rtcfstab:focus-visible,.rtcfs.open>.rtcfstab{opacity:.95}.rtcfs.open>.rtcfstab svg{transform:rotate(180deg)}
 .rtcfsd{display:flex;flex-direction:column;gap:10px;width:min(320px,90vw);max-height:80vh;overflow:auto;padding:12px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;box-shadow:0 10px 30px rgba(0,0,0,.45)}.rtcfsd[hidden]{display:none}.rtcfsd>*,.rtcfsd>label.f{flex:none}
 /* 0.9.4: the connection status sits in a fixed middle column, so a longer status never moves the title or the buttons */
-.awin.rtcw>.awh{display:grid;grid-template-columns:minmax(0,1fr) min(440px,38%) minmax(max-content,1fr)}
-.awin.rtcw>.awh>.rtcst{text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.awin.rtcw>.awh>.rtcbtns{justify-self:end}
+.awin.rtcw{container:rtcw/inline-size}
+.awin.rtcw>.awh{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+.rtchl{display:flex;align-items:center;gap:8px;min-width:0}.rtchl>.awt{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap}
+.rtchr>.rtcst{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rtchl>.rtcbtns{flex:none}
+.rtchr{grid-column:3;justify-self:end;gap:4px}
+/* the screens: monitors in the exact middle, tabs and + beside them */
+.pbmid{display:grid!important;grid-template-columns:1fr auto 1fr;align-items:center;gap:2px;grid-column:2}.pbmid>span{display:flex;align-items:center;gap:2px}
+@container rtcw (max-width:1180px){.awin.rtcw>.awh>.rtchl{grid-column:1/-1;flex-wrap:wrap}.awin.rtcw>.awh>.pbmid,.awin.rtcw>.awh>.rtchr{grid-row:2}}
+body.popwin #popbar>.pbmid{position:absolute;left:50%;transform:translateX(-50%);width:max-content}body.popwin #popbar>.pbmid.flow{position:static;transform:none}
+.rtcfsmons{display:flex;justify-content:center;flex-wrap:wrap;gap:4px}.rtcfsmons button{min-width:40px}.rtcfsmons button[aria-pressed=true]{background:var(--accent);color:var(--on)}.rtcfskey{margin:6px 0 0;text-align:center}.rtcfskey:empty{display:none}
 .awin.rtcw.rtcfull{left:0!important;top:0!important;width:100vw!important;height:100vh!important;border-radius:0;max-width:none;max-height:none}
 /* busy: the button an action runs from (0.6.8) */
 .busy{position:relative;pointer-events:none}
@@ -635,6 +642,10 @@ tr.fdover td{background:color-mix(in srgb,var(--accent) 18%,transparent)!importa
 .ftext{max-height:62vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 ui-monospace,Consolas,monospace;background:var(--raised);border-radius:10px;padding:12px;margin:0}
 #fthumb{position:fixed;z-index:85;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.35);pointer-events:none;min-width:40px;min-height:40px;display:grid;place-items:center}#fthumb img{display:block;max-width:320px;max-height:240px;border-radius:6px}
 body.popwin .awin.popfill.nohead .awb{height:100%}body.popwin #popbar .rtcctl{display:flex;align-items:center;gap:4px;flex:none}
+.scform{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.scform .f{margin:0;min-width:0}.scacts{gap:4px;justify-content:flex-end}
+.sctile{gap:6px;border-top:1px solid var(--line);padding-top:8px;margin-top:8px}.sclaunch{justify-content:flex-start;min-width:0}
+.scmenu{position:fixed;z-index:95;display:flex;flex-direction:column;min-width:200px;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.scmenu button{background:none;border:0;color:var(--text);text-align:left;padding:9px 12px;border-radius:6px;font:inherit;font-size:13px;cursor:pointer}.scmenu button:hover,.scmenu button:focus-visible{background:var(--raised)}.scmenu button.crit{color:var(--crit)}
 .rtcdrop{position:fixed;z-index:60;width:300px;display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.35)}.rtcdrop[hidden]{display:none}.rtcdrop.rtcusb{width:400px;max-width:calc(100vw - 16px);overflow:auto;gap:2px}.rtcusb .li{border-bottom:1px solid var(--line)}.rtcusb .li:last-child{border-bottom:0}.rtcdrop label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);flex:none}body.popwin #popbar .rtcctl button{white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
 body.popwin #popbar .rtcscr button[aria-pressed=true]{background:var(--raised);color:var(--accent)}
 body.popwin #popbar .rtcctl button{width:auto;min-width:32px;padding:0 8px}body.popwin #popbar .rtcctl select{min-height:26px}body.popwin #popbar span.rtcctl{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
@@ -662,6 +673,8 @@ body.mediapop .mainwrap:has(.mpop,.wtpop,.chatpop){overflow:hidden}
 .mpbody iframe{width:100%;height:100%;border:0;background:#fff}
 .mpbody pre.ftext{align-self:stretch;width:100%;margin:0;max-height:none;background:var(--bg);color:var(--text)}
 .mpbody audio{min-width:280px}
+/* a borderless pop-out resizes from its edges, but a frame (saved website, PDF, addon) keeps the pointer to itself: leave the edges to the window */
+body.popbare #app :has(>iframe){box-sizing:border-box;padding:0 5px 5px}body.popbare .mpbody:has(>iframe){background:var(--bg)!important}
 .wcv{gap:10px;margin-bottom:12px}.wcvframe{height:min(72vh,900px);min-height:320px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff}.wcvframe iframe{width:100%;height:100%;border:0;display:block}
 .mpbar{display:flex;align-items:center;gap:6px;padding:6px 8px;border-top:1px solid var(--line);background:var(--surface)}
 
@@ -910,8 +923,11 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
 @media (max-width:700px){.ph .btn.monx{display:none}.ph .btn .monl{display:none}}
 /* the in-browser VNC screen (views-vnc.js) */
 .vncw{position:fixed;inset:0;z-index:70;background:var(--surface);display:flex;flex-direction:column}
-.vncbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--line)}
-.vncbar>b.grow{flex:0 1 auto}.vncbar>.vncstat{margin-right:auto}
+.vncw{container:vncw/inline-size}.vncbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line)}
+.vncl,.vncr{display:flex;align-items:center;gap:8px;min-width:0}.vncl>b{flex:0 1 auto}.vncl>.vncstat{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}.vncr{grid-column:3;justify-self:end}.vncbar>.vncmons{grid-column:2;justify-content:center}
+@container vncw (max-width:1100px){.vncl{grid-column:1/-1;flex-wrap:wrap}.vncbar>.vncmons,.vncr{grid-row:2}.vncr{flex-wrap:wrap;justify-content:flex-end}}
+/* full screen: no title bar; the remote screen's tab with the arrow and its drop-down */
+.vncw.full>.vncbar{display:none}.vncw.full>.rtcfs{display:flex;z-index:6}
 .vncbar .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vncbar select{width:auto;min-height:30px}
 .vncscr{flex:1;min-height:0;overflow:hidden;background:#000}
 @media (any-pointer:fine){.vncscr canvas{cursor:default!important}}
@@ -942,7 +958,7 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
   <button class="av" data-act="go" data-arg="settings/account" id="avatar" aria-label="Account"></button>
  </header>
  <nav id="nav" aria-label="Main"></nav>
- <div class="mainwrap"><div id="pendbar" class="hide" role="status" aria-live="polite"></div><div id="relaybar" class="banner warn hide" role="alert"></div><div id="conflictbar" class="banner warn hide" role="alert"></div><div id="rejoinbar" class="hide" role="alert"></div>
+ <div class="mainwrap"><div id="pendbar" class="hide" role="status" aria-live="polite"></div><div id="relaybar" class="banner warn hide" role="alert"></div><div id="pairbar" class="banner hide" role="status"></div><div id="conflictbar" class="banner warn hide" role="alert"></div><div id="rejoinbar" class="hide" role="alert"></div>
  <main id="view"></main></div>
  <aside id="shortcuts" class="hide" aria-label="Shortcuts"></aside>
 </div>
@@ -993,6 +1009,7 @@ if(window.AT_BASE){(function(B){
  window.AT_FIX=fix})(window.AT_BASE)}
 </script>
 <script src="/assets/diag.js"></script>
+<script src="/assets/icons.js"></script>
 <script src="/assets/core.js"></script>
 <script src="/assets/views-home.js"></script>
 <script src="/assets/views-files.js"></script>
@@ -1018,6 +1035,7 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/views-play.js"></script>
 <script src="/assets/views-xfer.js"></script>
 <script src="/assets/views-rtc.js"></script>
+<script src="/assets/views-shortcuts.js"></script>
 <script src="/assets/views-rtcdrop.js"></script>
 <script src="/assets/views-octo.js"></script>
 <script src="/assets/opus-shim.js"></script>

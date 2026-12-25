@@ -412,6 +412,7 @@ private fun AdvancedCard(node: JSONObject, save: (List<Pair<String, Any?>>) -> U
         Triple("publicIpUrl", "Public IP lookup address", "s"), Triple("homeNet", "Home network (e.g. 192.168.1.0/24)", "s"),
         Triple("webUi", "Its own web interface address", "s"), Triple("rclonePath", "rclone path", "s"),
         Triple("sampleSec", "Metrics sample interval (s)", "i"), Triple("historyDays", "Metrics history (days)", "i"),
+        Triple("logDays", "Keep logs (days)", "i"),
         Triple("warnSec", "Warning before power actions (s)", "i"), Triple("wakePort", "Wake-on-LAN port", "i"),
         Triple("wakeRepeat", "Wake-on-LAN packets sent", "i"), Triple("chunkKb", "Transfer chunk size (KB)", "i"),
         Triple("bwLimitKb", "Transfer speed limit (KB/s, 0 = none)", "i"),

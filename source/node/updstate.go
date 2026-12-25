@@ -103,7 +103,13 @@ func (a *App) checkUpdateResult() {
 		}
 		go func() {
 			time.Sleep(20 * time.Second) // let the site settle so the note reaches everyone
-			a.raise("update_done", "", "Updated "+name+" to "+version, s.Message+note, "info")
+			a.mu.Lock()
+			title, more := a.pairDoneLocked(version) // pairupdate.go
+			a.mu.Unlock()
+			if title == "" {
+				title = "Updated " + name + " to " + version
+			}
+			a.raise("update_done", "", title, s.Message+more+note, "info")
 		}()
 		return
 	}

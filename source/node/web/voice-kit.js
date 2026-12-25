@@ -194,7 +194,7 @@ VK.mkTicker=(ms,fn)=>{try{const code=`let t=0;onmessage=e=>{if(e.data==="stop"){
  const url=URL.createObjectURL(new Blob([code],{type:"text/javascript"})),w=new Worker(url);w.onmessage=fn;w.postMessage(ms);
  return()=>{try{w.postMessage("stop");w.terminate()}catch(_){}try{URL.revokeObjectURL(url)}catch(_){}}}catch(_){const id=setInterval(fn,ms);return()=>clearInterval(id)}};
 VK.fullIs=el=>!!(el&&(el.classList.contains("vkmax")||document.fullscreenElement===el||document.webkitFullscreenElement===el));
-VK.fullSync=el=>{if(!el)return;const on=VK.fullIs(el),b=el.querySelector('[data-vk="full"]');if(b){b.textContent=on?"✕":"⛶";b.title=on?"Exit full screen":"Full screen";b.setAttribute("aria-label",on?"Exit full screen":"Full screen")}};
+VK.fullSync=el=>{if(!el)return;const on=VK.fullIs(el),b=el.querySelector('[data-vk="full"]');if(b){b.innerHTML=atIcon(on?"exitfull":"full",14);b.title=on?"Exit full screen":"Full screen";b.setAttribute("aria-label",on?"Exit full screen":"Full screen")}};
 VK.maxEnter=el=>{if(!el||el.classList.contains("vkmax"))return;
  if(!el._vkPh&&el.parentNode){const ph=document.createComment("vkmax");el.parentNode.insertBefore(ph,el);el._vkPh=ph;document.body.appendChild(el)}
  el.classList.add("vkmax");VK.fullSync(el)};
@@ -242,7 +242,9 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
   if(S2.stopped)return;
   if(S2.enc){try{S2.enc.close()}catch(e){}}
   const isHevc=/^hev/.test(cfg.codec);
-  S2.enc=new VideoEncoder({output:ch=>{if(S2.stopped)return;const key=ch.type==="key",d=new Uint8Array(ch.byteLength+2);ch.copyTo(d.subarray(2));d[0]=0x10;d[1]=(key?1:0)|(isHevc?2:0)|(!isHevc&&S2.twinOk?4:0);
+  const enc=S2.enc=new VideoEncoder({output:ch=>{if(S2.stopped||S2.enc!==enc)return;const key=ch.type==="key",d=new Uint8Array(ch.byteLength+2);ch.copyTo(d.subarray(2));
+    if(isHevc&&key&&!VK.hevcSendable(d)){S2.noHevc=true;S2.enc=null;try{enc.close()}catch(_){}S2.key=true;return} // back to H.264
+    d[0]=0x10;d[1]=(key?1:0)|(isHevc?2:0)|(!isHevc&&S2.twinOk?4:0);
     if(d.length>1000000){VK.noteErr("share-big",`key=${key} bytes=${d.length} ${S2.w}x${S2.h}`);S2.key=true;if(key&&S2.scale>0.5){S2.scale=Math.max(0.5,S2.scale*0.75);const old=S2.enc;S2.enc=null;try{old&&old.close()}catch(_){}}return} // too large for one message: downscale & send a smaller keyframe
     if(S2.ws&&S2.ws.readyState===1){S2.ws.send(d);S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}},
    error:e=>{console.warn("encoder",e);VK.noteErr("share-enc",(e&&e.message)||e);if(S2.stopped)return;if(isHevc){S2.noHevc=true;S2.enc=null;S2.key=true;return}const now=performance.now();
@@ -253,7 +255,9 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
  // play H.265: its pictures and the first stream's are marked as two of a pair (flag 4)
  const setup2=async(w,h)=>{VK.twinClose(S2);const cfg=await pick(w,h,true);if(!cfg){S2.noHevc=true;return}if(S2.stopped||!S2.wantTwin)return;
   const off=e=>{console.warn("second encoder",e);VK.noteErr("share-enc2",(e&&e.message)||e);S2.noHevc=true;VK.twinClose(S2);S2.key=true};
-  const enc=S2.enc2=new VideoEncoder({output:ch=>{if(S2.stopped||S2.enc2!==enc)return;const key=ch.type==="key",d=new Uint8Array(ch.byteLength+2);ch.copyTo(d.subarray(2));d[0]=0x10;d[1]=(key?1:0)|6;
+  const enc=S2.enc2=new VideoEncoder({output:ch=>{if(S2.stopped||S2.enc2!==enc)return;const key=ch.type==="key",d=new Uint8Array(ch.byteLength+2);ch.copyTo(d.subarray(2));
+    if(key&&!VK.hevcSendable(d)){S2.noHevc=true;VK.twinClose(S2);S2.key=true;return}
+    d[0]=0x10;d[1]=(key?1:0)|6;
     if(d.length>1000000){S2.key=true;return}
     if(S2.ws&&S2.ws.readyState===1){S2.twinOk=true;S2.ws.send(d);S2.nb=(S2.nb||0)+d.length}},error:off});
   try{enc.configure(cfg);S2.w2=w;S2.h2=h;S2.key2=true}catch(e){off(e)}};
@@ -555,6 +559,9 @@ function rtcHevcSize(a){for(let i=0;i+5<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==
   return wd>0&&ht>0?{w:wd,h:ht}:null}
  return null}
 // ---- H.265 where everyone watching plays it ----
+// Viewers need the Annex B form, with the picture's description inside each key frame. Safari
+// can ignore the request for it and put the description beside the stream, which no viewer gets.
+VK.hevcSendable=d=>{if(rtcHevcSize(d))return true;VK.noteErr("share-hevc","this device's H.265 cannot be sent to viewers: using H.264");return false};
 // One stream goes to every viewer, so the sharer sends H.265 only when the server says all of
 // them can play it (flag 2 on a frame), and changes back in the same stream when that stops.
 VK.hevcOk=false;
@@ -629,8 +636,9 @@ VK.sync=(box,users,me,chan,send)=>{VK.send=send;VK.last=box?{box,users,me,chan,s
   el.innerHTML=`<span class="vkvn">${VK.esc(String(u.name).split("@")[0])}'s ${VK.what(u)} is in its own window</span><button type="button" class="btn sm ghost">Show it here</button>`;
   el.querySelector("button").onclick=()=>{VK.bcPost({t:"close",name:u.name});delete VK.pops[u.name];VK.resync()};box.appendChild(el)}
  for(const u of tiles){if(VK.views[u.session])continue;const el=document.createElement("div");el.className="vkv";
-  el.innerHTML=`<canvas></canvas><div class="vkvbar"><span class="vkvn">${VK.esc(String(u.name).split("@")[0])}'s ${VK.what(u)}</span>${VK.popFn?`<button type="button" data-vk="pop" title="Pop out: their ${VK.what(u)} in a window of its own" aria-label="Pop out">⧉</button>`:""}${u.cam?"":`<button type="button" data-vk="snd" title="Their screen's sound: click to turn it off or on here" aria-label="Screen sound">${VK.sndOff[u.session]?"🔇":"🔊"}</button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="${Math.round(VK.svol(u.name)*100)}" aria-label="Screen sound volume" title="Screen sound volume">`}<button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button><button type="button" data-vk="hide" title="Hide (right-click their name to show it again)" aria-label="Hide">✕</button></div><div class="vkvwait">${VK.canView()?"Waiting for the picture…":"This browser cannot show shared screens."}</div>`;
+  el.innerHTML=`<canvas></canvas><div class="vkvbar"><span class="vkvn">${VK.esc(String(u.name).split("@")[0])}'s ${VK.what(u)}</span>${VK.popFn?`<button type="button" data-vk="pop" title="Pop out: their ${VK.what(u)} in a window of its own" aria-label="Pop out">${atIcon("popout",14)}</button>`:""}${u.cam?"":`<button type="button" data-vk="snd" title="Their screen's sound: click to turn it off or on here" aria-label="Screen sound">${VK.sndOff[u.session]?"🔇":"🔊"}</button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="${Math.round(VK.svol(u.name)*100)}" aria-label="Screen sound volume" title="Screen sound volume">`}<button type="button" data-vk="full" title="Full screen" aria-label="Full screen">${atIcon("full",14)}</button><button type="button" data-vk="hide" title="Hide (right-click their name to show it again)" aria-label="Hide">✕</button></div><div class="vkvwait">${VK.canView()?"Waiting for the picture…":"This browser cannot show shared screens."}</div>`;
   const bar=el.querySelector(".vkvbar");bar.ondblclick=e=>e.stopPropagation();
+  {const p=bar.querySelector('[data-vk="pop"]');if(p)bar.querySelector('[data-vk="full"]').before(p)} // sound, pop out, full screen: as on the other players
   if(VK.popFn)el.querySelector('[data-vk="pop"]').onclick=()=>{VK.maxExit(el);VK.pops[u.name]=Date.now();VK.popFn(u.name);VK.resync()};
   const v=VK.views[u.session]={el,cv:el.querySelector("canvas"),codec:u.share,cam:!!u.cam,wait:true,ts:0};
   el.querySelector('[data-vk="full"]').onclick=e=>{e.stopPropagation();VK.fullToggle(el)};
@@ -672,13 +680,13 @@ VK.popView=(el,name)=>{const P={cv:el.querySelector("canvas"),w:el.querySelector
  // the title says whether this is their screen or their webcam (known once pictures arrive)
  // mute, volume and the connection figures sit in the window's title bar; in full screen, where
  // there is no title bar, the bar over the picture has them
- const vs=el.querySelector('[data-vk="svol"]'),tb=document.createElement("span");tb.className="vktb";tb.innerHTML=`<button type="button" data-vk="snd"></button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" aria-label="Screen sound volume" title="Screen sound volume"><span class="vkfig"></span>`;
+ const vs=el.querySelector('[data-vk="svol"]'),tb=document.createElement("span");tb.className="vktb";tb.innerHTML=`<span class="vkfig"></span><button type="button" data-vk="snd"></button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" aria-label="Screen sound volume" title="Screen sound volume">`;
  const both=q=>[el.querySelector(q),tb.querySelector(q)].filter(Boolean);
  let off=false,vol=VK.svol(name);
  const drawSnd=()=>{const q=off||!vol;both('[data-vk="snd"]').forEach(b=>{b.textContent=q?"🔇":"🔊";b.title=q?"Screen sound is off: click to hear it":"Turn their screen's sound off";b.setAttribute("aria-label",q?"Unmute screen sound":"Mute screen sound")});both('[data-vk="svol"]').forEach(s=>{if(document.activeElement!==s)s.value=Math.round(vol*100)})};
  both('[data-vk="svol"]').forEach(s=>{s.oninput=()=>{vol=+s.value/100;off=!vol;drawSnd();try{bc.postMessage({t:"vol",name,viewer:true,v:vol})}catch(e){}};s.onclick=s.ondblclick=e=>e.stopPropagation()});
  both('[data-vk="snd"]').forEach(b=>{b.onclick=e=>{e.stopPropagation();off=!(off||!vol);if(!off&&!vol)vol=1;drawSnd();say("mute",false,off)};b.ondblclick=e=>e.stopPropagation()});
- const place=()=>{const pb=document.getElementById("popbar");if(!pb||!pb.querySelector(":scope>b"))return;el.classList.add("intitle");if(!pb.contains(tb))pb.insertBefore(tb,pb.querySelector(":scope>.pbfill")||pb.querySelector(":scope>#pbtools"))};
+ const place=()=>{const pb=document.getElementById("popbar");if(!pb||!pb.querySelector(":scope>b"))return;el.classList.add("intitle");if(!pb.contains(tb))pb.insertBefore(tb,pb.querySelector(":scope>.pslide")||pb.querySelector(":scope>[data-pw=top]")||pb.querySelector(":scope>[data-pw=gear]"))};
  const figures=t=>{const s=tb.querySelector(".vkfig"),short=t.replace(/^through the Cluster Master · /,"");if(s.textContent!==short){s.textContent=short;s.title=t}};
  drawSnd();setTimeout(place);VK.idleWire(el);
  const label=cam=>{tb.querySelectorAll("button,input").forEach(x=>x.hidden=!!cam);both('[data-vk="snd"]').forEach(x=>x.hidden=!!cam);if(vs)vs.hidden=!!cam;if(!!cam===!!VK.popCam)return;VK.popCam=!!cam;const t=el.querySelector(".vkvn");if(t)t.textContent=String(name).split("@")[0]+"'s "+(cam?"webcam":"screen");if(typeof popShell==="function"&&typeof POP!=="undefined"&&POP)popShell()};

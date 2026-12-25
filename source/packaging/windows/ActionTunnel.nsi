@@ -1,5 +1,5 @@
 ; Action Tunnel installer for Windows (NSIS 3, built on Linux by build.sh:
-;   makensis -DVERSION=0.6.3 -DAPPDIR=<windows/app> -DOUTFILE=<...Setup.exe> ActionTunnel.nsi)
+;   makensis -DVERSION=0.6.3 -DAPPDIR=<source/windows/bin/app> -DOUTFILE=<...Setup.exe> ActionTunnel.nsi)
 ;
 ; Interactive: the usual wizard. Windows asks once for administrator rights.
 ; Silent (/S): what the Action Tunnel service runs for a remote update. It stops the

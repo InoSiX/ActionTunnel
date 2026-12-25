@@ -261,7 +261,7 @@ function padHear(m){if(m.t==="state"){m.heard=Date.now();PV.set(m.target,m)}
 if(window.chrome&&window.chrome.webview)window.chrome.webview.addEventListener("message",e=>{const d=e.data;if(typeof d==="string"&&d.startsWith("padch:"))try{padHear(JSON.parse(d.slice(6)))}catch(_){}});
 // draws the popup into el; pop: in a window of its own (no pop out or close button there)
 function padUI(el,target,pop){
- el.innerHTML=`<div class="row nowrap" style="gap:8px"><b class="grow ell" data-p="name"></b>${pop?"":`<button type="button" class="btn sm ghost icon" data-p="pop" title="Open in a window of its own" aria-label="Pop out">${svg("window",14)}</button>`}<button type="button" class="btn sm ghost crit" data-p="stop">Stop</button>${pop?"":`<button type="button" class="btn sm ghost icon" data-p="x" title="Close (the controller keeps being sent)" aria-label="Close">${svg("x",14)}</button>`}</div>
+ el.innerHTML=`<div class="row nowrap" style="gap:8px"><b class="grow ell" data-p="name"></b>${pop?"":`<button type="button" class="btn sm ghost icon" data-p="pop" title="Open in a window of its own" aria-label="Pop out">${svg("popout",14)}</button>`}<button type="button" class="btn sm ghost crit" data-p="stop">Stop</button>${pop?"":`<button type="button" class="btn sm ghost icon" data-p="x" title="Close (the controller keeps being sent)" aria-label="Close">${svg("x",14)}</button>`}</div>
   <p class="small muted" data-p="st" style="margin:6px 0"></p><div data-p="more">
   <label class="chk small"><input type="checkbox" data-p="bg"><span>Keep sending when not focused</span></label>
   <div data-p="warn" role="alert" hidden style="margin:8px 0;padding:10px 12px;border:2px solid #f59e0b;border-radius:10px;background:rgba(245,158,11,.22);font-weight:600"></div>

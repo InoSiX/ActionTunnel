@@ -192,7 +192,11 @@ ACT.userScriptEdit=async a=>{const s=a?userScriptByID(a):null;
 ACT.webOpen=a=>{const loc=String(a||"").split("/").filter(Boolean).join("/");F.panes[0].loc=loc;F.single=true;if(typeof XF!=="undefined")XF.pending={loc,single:true};go("files")};
 ACT.webDel=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w||!await confirmDo(`Remove <b>${esc(w.site.name)}</b> from the list? Copies already saved stay.`,"Remove",true))return;await api("/api/websites?id="+encodeURIComponent(a),"DELETE");route()};
 // the wizard: the address, where to keep it, then (optionally) how much of it
-ACT.webAdd=async a=>{const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:null;if(!F.roots)try{F.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}
+// Shown once per account, before its first website download. Nothing is blocked.
+async function webNotice(){if(S.prefs&&S.prefs.webNotice)return true;
+ if(!await dialog({title:"Before you download from websites",ok:"I understand",body:`<p class="small">Action Tunnel is a tool that saves what you point it at. You choose what to download, and <b>you are responsible for having the right to do it</b>, including under copyright law and the website's own terms.</p><p class="small muted">Downloading some content may be against those terms or illegal where you are. The makers of Action Tunnel accept no liability for how it is used.</p>`}))return false;
+ S.prefs=S.prefs||{};S.prefs.webNotice=1;savePrefs();return true}
+ACT.webAdd=async a=>{if(!a&&!await webNotice())return;const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:null;if(!F.roots)try{F.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}
  const x=w||{url:"https://",depth:0,maxPages:500,maxMb:4096,exec:""},mn=nodeName(roleId("websites"));let defRoot=x.dst||"";
  if(!defRoot){const m=F.roots.nodes.find(n=>n.id===roleId("websites")&&n.folders.length)||F.roots.nodes.find(n=>n.folders.length);defRoot=m?`n/${m.id}/${m.folders[0]}`:""}
  const rootOf=l=>l.split("/").slice(0,l.startsWith("n/")?3:2).join("/"),subOf=l=>l.split("/").slice(l.startsWith("n/")?3:2).join("/");
@@ -205,21 +209,30 @@ ACT.webAdd=async a=>{const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:nul
    {key:"maxMb",label:"Size at most (MB)",type:"number",value:x.maxMb||4096,min:10,max:200000},{key:"subs",label:"Also pages on its subdomains (blog.example.com…)",type:"check",value:!!x.subs},
    {key:"browser",label:"Download through a hidden browser (Edge or Chrome), so the site sees an ordinary visitor and its players reveal their video links",type:"check",value:!x.direct},
    {key:"ads",label:"Block ads and trackers on this website (with the ad filters above the list)",type:"check",value:!x.noAdblock},
-   {key:"vids",label:"Save the videos on its pages, also ones its player loads from other servers (CDNs)",type:"check",value:!x.noVideos},{key:"allq",label:"Every quality of streamed videos (otherwise only the best)",type:"check",value:!!x.allQualities}],
+   {key:"vids",label:"Save the videos on its pages, also ones its player loads from other servers (CDNs)",type:"check",value:!x.noVideos},{key:"allq",label:"Every quality of streamed videos (otherwise only the best)",type:"check",value:!!x.allQualities},
+   {key:"allc",label:"All comments of saved videos (can be slow). Off: only the comments the page had loaded",type:"check",value:!!x.allComments}],
   init:d=>{d.querySelector('[name="root"]').innerHTML=rootOptions(rootOf(defRoot)||"")},
   onOk:async v=>{let u=v.url.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;const dst=[v.root,v.sub.trim().replace(/^\/+|\/+$/g,"")].filter(Boolean).join("/");
-   const rec={url:u,name:v.name.trim(),dst,exec:v.exec,depth:+v.depth,maxPages:+v.maxPages,maxMb:+v.maxMb,subs:!!v.subs,noVideos:!v.vids,allQualities:!!v.allq,direct:!v.browser,noAdblock:!v.ads};
+   const rec={url:u,name:v.name.trim(),dst,exec:v.exec,depth:+v.depth,maxPages:+v.maxPages,maxMb:+v.maxMb,subs:!!v.subs,noVideos:!v.vids,allQualities:!!v.allq,allComments:!!v.allc,direct:!v.browser,noAdblock:!v.ads};
    const s=await api("/api/websites","POST",Object.assign({id:a||""},rec));return {id:s.id,rec}}});
  if(!r)return;if(!a)await webStart(r.id,r.rec);else route()};
 // Browse and download (1.0.7): the main way to save a page. The window opens on the computer
 // this page is on; elsewhere (a phone, another device's page) the background download is used.
 const browseInfo=async()=>{try{return await api("/api/webbrowse")}catch(e){return {available:false,reason:e.message,browsers:[]}}};
 const wbLast=()=>{try{return JSON.parse(localStorage.getItem("at_webbrowse")||"{}")}catch(e){return {}}};
-async function webBrowseGo(browser,dst,url){try{await api("/api/webbrowse","POST",{browser,dst,url});toast("The browser is open. Press Download on any page you want to keep.",6000)}catch(e){toast(e.message,8000)}}
-ACT.webOpenRun=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w)return;const i=await browseInfo();
+// Offered once, before the first browsing window (ticked); the answer is kept with the account.
+// After that it comes up only when a video fails for want of a sign-in.
+const webSignIn=()=>!(S.prefs&&S.prefs.webSignIn===false);
+async function webAskSignIn(){if(S.prefs&&S.prefs.webSignIn!==undefined)return true;let on=true;
+ if(!await dialog({title:"Videos that need your sign-in",ok:"Continue",fields:[{key:"signIn",label:"Use my sign-in from the browsing window for videos (recommended). Only that site's cookies are used. A site may act against an account used for downloading.",type:"check",value:true}],onOk:async v=>{on=!!v.signIn;return true}}))return false;
+ S.prefs=S.prefs||{};S.prefs.webSignIn=on;savePrefs();return true}
+async function webBrowseGo(browser,dst,url){try{await api("/api/webbrowse","POST",{browser,dst,url,signIn:webSignIn()});toast("The browser is open. Press Download on any page you want to keep.",6000)}catch(e){toast(e.message,8000)}}
+ACT.webOpenRun=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w||!await webNotice())return;const i=await browseInfo();
+ if(i.available&&!await webAskSignIn())return;
  if(!i.available){toast("Downloading in the background: "+i.reason,6000);return webStart(a,w.site)}
  const last=wbLast().browser;await webBrowseGo(i.browsers.some(b=>b.id===last)?last:"",w.site.dst,w.site.url)};
-ACT.webBrowse=async()=>{const i=await browseInfo();
+ACT.webBrowse=async()=>{if(!await webNotice())return;const i=await browseInfo();
+ if(i.available&&!await webAskSignIn())return;
  if(!i.available){await dialog({title:"Browse and download",cancel:"Close",body:`<p class="small">This opens a browser on the computer you are using: ${esc(i.reason)}.</p><p class="small muted">Open Action Tunnel on a Windows PC with Edge or Chrome, or use <b>Add a website</b> to download in the background.</p>`});return}
  if(!F.roots)try{F.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}
  // 1.0.7: it starts where the website backups already go (the list's folder), else the folder
@@ -237,12 +250,12 @@ ACT.webBrowse=async()=>{const i=await browseInfo();
    const show=()=>{inp.value=xfLocText(F.roots,dst);inp.title=inp.value};show();
    f.querySelector("[data-pick]").onclick=async e=>{e.preventDefault();const v=await xfFolderDialog(F.roots,dst);if(v){dst=v;show()}}},
   onOk:async v=>{if(!dst)throw new Error("Choose the folder to save in with Browse");
-   await api("/api/webbrowse","POST",{browser:v.browser,dst,url:v.url.trim()});
+   await api("/api/webbrowse","POST",{browser:v.browser,dst,url:v.url.trim(),signIn:webSignIn()});
    try{localStorage.setItem("at_webbrowse",JSON.stringify({browser:v.browser}))}catch(e){}return true}})};
 ACT.webRun=a=>{const w=(S.websites||[]).find(x=>x.id===a);if(w)webStart(a,w.site)};
 // runs it; when the Cluster Master cannot get the site, offers to download from this device
 // visible (1.0.3): the page opens in a browser the person sees and can use; it is saved when they say so
-async function webStart(id,x,exec,visible){let j;if(visible){x=Object.assign({},x,{direct:false});if(!exec&&x.exec&&!hasCap(nodeById(x.exec),"browser"))x=Object.assign(x,{exec:""})}try{j=await api("/api/jobs","POST",{mode:"website",src:[x.url],dst:x.dst,depth:x.depth,maxPages:x.maxPages,maxMb:x.maxMb,subs:!!x.subs,noVideos:!!x.noVideos,allQualities:!!x.allQualities,direct:!!x.direct,noAdblock:!!x.noAdblock,assist:!!visible,website:id,exec:exec||x.exec||"",wake:true,client:S.cid||"",name:"Website "+(x.name||x.url)})}catch(e){toast(e.message,6000);return}
+async function webStart(id,x,exec,visible){if(!await webNotice())return;let j;if(visible){x=Object.assign({},x,{direct:false});if(!exec&&x.exec&&!hasCap(nodeById(x.exec),"browser"))x=Object.assign(x,{exec:""})}try{j=await api("/api/jobs","POST",{mode:"website",src:[x.url],dst:x.dst,depth:x.depth,maxPages:x.maxPages,maxMb:x.maxMb,subs:!!x.subs,noVideos:!!x.noVideos,allQualities:!!x.allQualities,allComments:!!x.allComments,direct:!!x.direct,noAdblock:!!x.noAdblock,assist:!!visible,website:id,exec:exec||x.exec||"",wake:true,client:S.cid||"",name:"Website "+(x.name||x.url)})}catch(e){toast(e.message,6000);return}
  toast("Saving "+(x.name||x.url)+" on "+j.nodeName+"…",5000);route();
  const t0=Date.now(),poll=async()=>{let l;try{l=(await api("/api/jobs")).jobs}catch(e){return}const k=l.find(y=>y.id===j.id);if(!k)return;
   if(!k.finished){if(k.status==="attention"&&k.attention&&k.attention.kind==="human")maybeOpenHumanCheck(k);if(Date.now()-t0<6*3600e3)setTimeout(poll,3000);return}
@@ -264,12 +277,18 @@ function webJobLine(j,x){const st=j.status,run=!j.finished,rs=Object.entries(j.r
  const isHuman=run&&j.attention&&j.attention.kind==="human";
  const why=rs.length?`<details class="xs" style="margin-top:4px"><summary class="muted">${j.skipped} skipped: ${esc(rs.slice(0,2).map(([k,n])=>n+" "+k).join(", "))}${rs.length>2?"…":""}</summary>
   <ul style="margin:6px 0 0 16px">${rs.map(([k,n])=>`<li><b class="num">${n}</b> ${esc(k)}</li>`).join("")}</ul>${(j.skipLog||[]).length?`<div class="mono xs muted" style="max-height:140px;overflow:auto;margin-top:6px">${j.skipLog.slice().reverse().map(l=>esc(l)).join("<br>")}</div>`:""}</details>`:"";
+ const inst=run&&j.attention&&j.attention.kind==="install"?`<div class="banner warn" style="margin-top:6px"><div class="grow"><b>${esc(j.attention.msg)}</b></div>${installBtns(j)}</div>`:"";
+ const note=j.note?`<p class="small warn" style="margin-top:4px">${esc(j.note)}</p>`:"";
  const head=st==="done"?`Saved ${ago(j.finished)} · ${j.filesDone} files · ${bytes(j.done)}`:st==="failed"?"Failed: "+esc(j.error||""):st==="canceled"?"Canceled":
   `${esc(cap(st))} on ${esc(j.nodeName)} · ${j.filesDone} saved of ${j.files} found · ${xferNums(j)}${j.speed>0?` · <b>${fmtRate(j.speed)}</b>${xferLeft(j)}`:j.phase==="joining"?" · joining the video's pieces":run&&st==="running"?" · waiting for the site…":""}`;
  const hc=isHuman?`<div class="banner warn" style="margin-top:6px"><div class="grow"><b>${esc(j.attention.msg)}</b></div><button class="btn sm pri" data-act="webHuman" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}" data-url="${esc(j.attention.url||"")}" data-nodename="${esc(j.nodeName||"")}">${j.attention.gate==="assist"?"Show the page":"Open the page"}</button></div>`:"";
  const gt=!run&&j.gate&&canAny("files.transfer")?`<div class="banner warn" style="margin-top:6px"><div class="grow"><b>${esc(webGateText(j.gate).title)}</b>${j.gate.hard?"":`<p class="xs">The page was saved with that question over it. If something is missing from the copy, open the page yourself and save it from there.</p>`}</div><button class="btn sm ${j.gate.hard?"pri":""}" data-act="webAssist" data-arg="${esc(j.website||"")}">Open in a visible browser</button></div>`:"";
- return `<div class="small" style="margin-top:4px">${hc}${gt}<div class="row between"><span class="${st==="failed"?"crit":st==="done"?"good":isHuman?"warn":"acc"}">${head}</span><span class="row nowrap" style="gap:4px">${run?`<button class="btn sm ghost" data-act="jobact" data-arg="cancel" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}">Cancel</button>`:""}${st==="done"?`<button class="btn sm ghost" data-act="webOpen" data-arg="${esc(x.dst)}">Show in Files</button>`:""}</span></div>
-  ${run&&!isHuman?barHTML(xferPct(j),100,101):""}${run&&j.current&&!isHuman?`<p class="xs muted ell" title="${esc(j.current)}">${esc(j.current)}</p>`:""}${why}</div>`}
+ const si=!run&&j.needSignIn&&canAny("files.transfer")?`<div class="banner warn" style="margin-top:6px"><div class="grow"><b>This video needs your sign-in.</b><p class="xs">Open the page in the browsing window, sign in there, then press Download.</p></div><button class="btn sm pri" data-act="webOpenRun" data-arg="${esc(j.website||"")}">Open the page</button></div>`:"";
+ return `<div class="small" style="margin-top:4px">${hc}${inst}${gt}${si}<div class="row between"><span class="${st==="failed"?"crit":st==="done"?"good":isHuman?"warn":"acc"}">${head}</span><span class="row nowrap" style="gap:4px">${run?`<button class="btn sm ghost" data-act="jobact" data-arg="cancel" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}">Cancel</button>`:""}${st==="done"?`<button class="btn sm ghost" data-act="webOpen" data-arg="${esc(x.dst)}">Show in Files</button>`:""}</span></div>
+  ${run&&!isHuman?barHTML(xferPct(j),100,101):""}${run&&j.current&&!isHuman?`<p class="xs muted ell" title="${esc(j.current)}">${esc(j.current)}</p>`:""}${note}${why}</div>`}
+// yt-dlp is offered where a download waits for it: Install puts it on the downloading device
+const installBtns=j=>`<button class="btn sm pri" data-act="webToolInstall" data-node="${esc(j.node||"")}">Install yt-dlp</button><button class="btn sm" data-act="jobans" data-arg="skip" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}" data-item="">Skip the video</button>`;
+ACT.webToolInstall=async(a,b)=>{b.disabled=true;b.textContent="Installing…";try{await api("/api/deps/install","POST",{id:"ytdlp"},b.dataset.node||undefined);toast("Installing yt-dlp. The download carries on when it is ready.",5000)}catch(e){b.disabled=false;b.textContent="Install yt-dlp";toast(e.message,8000)}};
 
 // ---- interactive human check modal (shown to the user making the request) ----
 const HC_CLOSED=new Set();let HC_OPEN="";
@@ -451,7 +470,7 @@ function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></sectio
 // 0.9.9: a shared screen in a window of its own; the page that is in voice feeds it
 VK.popFn=name=>ACT.popOut("share/"+VK.hex(name));
 VIEWS.share=V=>{document.body.classList.add("mediapop");const name=VK.unhex(POP?POP.arg:S.sub);
- V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><button type="button" data-vk="snd">🔊</button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="100" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
+ V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><button type="button" data-vk="snd">🔊</button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="100" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">${atIcon("full",14)}</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
  const el=$("#vkpv");el.querySelector('[data-vk="full"]').onclick=e=>{e.stopPropagation();VK.fullToggle(el)};el.querySelector(".vkvbar").ondblclick=e=>e.stopPropagation();el.ondblclick=()=>VK.fullToggle(el);VK.popView(el,name)};
 VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="margin:0;border-radius:0"></section></div>';
  // 0.7.7: the window takes over the session the main window had (or had last), rather than a second one

@@ -48,6 +48,10 @@ type browseSession struct {
 	dst  string
 	tabs map[string]*browseTab // by session
 	jobs []string
+	// noSignIn: the person unticked "use my sign-in for videos"
+	noSignIn bool
+	// retry: pages saved without the sign-in, by job, in case a video turns out to need it
+	retry map[string]*browseCapture
 }
 
 type browseTab struct {
@@ -67,7 +71,9 @@ type browseCapture struct {
 	media []*url.URL
 	links []*url.URL // other pages the person chose to save with it
 	cooks []*browseCookie
-	at    time.Time
+	// signIn: yt-dlp may have this site's cookies, for a video that needs the sign-in
+	signIn bool
+	at     time.Time
 }
 
 type browseCookie struct {
@@ -134,7 +140,10 @@ func (a *App) hBrowseInfo(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) hBrowseOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	var in struct{ Browser, Dst, URL string }
+	var in struct {
+		Browser, Dst, URL string
+		SignIn            *bool // nil: yes
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -154,7 +163,7 @@ func (a *App) hBrowseOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "choose where to save: "+err.Error())
 		return
 	}
-	if err := a.browseOpen(c, in.Browser, in.Dst, strings.TrimSpace(in.URL)); err != nil {
+	if err := a.browseOpen(c, in.Browser, in.Dst, strings.TrimSpace(in.URL), in.SignIn == nil || *in.SignIn); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
@@ -163,7 +172,7 @@ func (a *App) hBrowseOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 // browseOpen shows the window (a new tab when it is already open).
-func (a *App) browseOpen(c *Ctx, browser, dst, addr string) error {
+func (a *App) browseOpen(c *Ctx, browser, dst, addr string, signIn bool) error {
 	if addr != "" && addr != "https://" {
 		if !strings.Contains(addr, "://") {
 			addr = "https://" + addr
@@ -191,7 +200,7 @@ func (a *App) browseOpen(c *Ctx, browser, dst, addr string) error {
 		default:
 			if s.browser == browser {
 				s.mu.Lock()
-				s.c, s.dst = c, dst
+				s.c, s.dst, s.noSignIn = c, dst, !signIn
 				s.mu.Unlock()
 				ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
 				defer cancel()
@@ -206,7 +215,7 @@ func (a *App) browseOpen(c *Ctx, browser, dst, addr string) error {
 		return fmt.Errorf("%v. An Action Tunnel browser window from before is probably still open: close all of its windows, then press Browse and download again", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &browseSession{a: a, b: b, ctx: ctx, cancel: cancel, browser: browser, c: c, dst: dst, tabs: map[string]*browseTab{}}
+	s := &browseSession{a: a, b: b, ctx: ctx, cancel: cancel, browser: browser, c: c, dst: dst, noSignIn: !signIn, tabs: map[string]*browseTab{}}
 	s.ab = &mirror{q: a.jobs, j: &Job{}}
 	s.ab.openAdblock(a)
 	first := make(chan *browseTab, 1)
@@ -400,19 +409,84 @@ func (t *browseTab) watch(method string, p json.RawMessage) {
 		t.mu.Unlock()
 		var in struct {
 			A, ID string
-			Links []string
+			Links    []string
+			Comments bool
 		}
 		if ours && json.Unmarshal([]byte(e.Payload), &in) == nil {
-			go t.pressed(in.A, in.ID, in.Links)
+			go t.pressed(in.A, in.ID, in.Links, in.Comments)
 		}
 	}
 }
 
-func (t *browseTab) pressed(what, id string, links []string) {
+func (t *browseTab) pressed(what, id string, links []string, comments bool) {
 	s := t.s
 	switch what {
+	case "signin": // the person allows the sign-in for this one download
+		s.mu.Lock()
+		c := s.retry[id]
+		s.mu.Unlock()
+		j := s.a.jobs.get(id)
+		if c == nil || j == nil {
+			break
+		}
+		s.a.jobs.mu.Lock()
+		capture, again := j.Capture, j.Finished != 0 && j.NeedSignIn
+		s.a.jobs.mu.Unlock()
+		if !again {
+			break
+		}
+		browseState.Lock()
+		c.signIn, c.at = true, time.Now()
+		if browseState.captures == nil {
+			browseState.captures = map[string]*browseCapture{}
+		}
+		browseState.captures[capture] = c
+		browseState.Unlock()
+		s.mu.Lock()
+		delete(s.retry, id)
+		s.mu.Unlock()
+		s.a.jobs.rerun(j)
+	case "skip", "install":
+		s.mu.Lock()
+		mine := false
+		for _, j := range s.jobs {
+			mine = mine || j == id
+		}
+		who := s.c
+		s.mu.Unlock()
+		j := s.a.jobs.get(id)
+		if !mine || j == nil {
+			break
+		}
+		s.a.jobs.mu.Lock()
+		need := j.Status == "attention" && j.Attention != nil && j.Attention.Kind == "install"
+		ans := j.answer
+		s.a.jobs.mu.Unlock()
+		if !need {
+			break
+		}
+		if what == "skip" {
+			select {
+			case ans <- [2]string{"skip", ""}:
+			default:
+			}
+			break
+		}
+		s.a.mu.Lock()
+		self := s.a.node.NodeID
+		s.a.mu.Unlock()
+		if who.U == nil || !who.U.can("devices.config", self) {
+			t.say("Your account may not install programs on this computer. Ask an administrator, or press Skip.")
+			break
+		}
+		t.say("Installing yt-dlp…")
+		_, err := s.a.installYtdlp()
+		s.a.auditLog(who, "deps.install", "ytdlp", err == nil)
+		if err != nil {
+			t.say("yt-dlp was not installed: " + err.Error())
+		}
 	case "download":
-		if err := t.download(links); err != nil {
+		if err := t.download(links, comments); err != nil {
 			t.say(err.Error())
 		}
 	case "cancel":
@@ -449,12 +523,12 @@ func (t *browseTab) overlay(js string) {
 func (t *browseTab) say(msg string) { t.overlay("window.atSay&&atSay(" + jsStr(msg) + ")") }
 
 // download captures the page on this tab and starts its job.
-func (t *browseTab) download(links []string) error {
+func (t *browseTab) download(links []string, comments bool) error {
 	s := t.s
 	ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
 	defer cancel()
 	// styles a script added by rule are not in the markup: written into it first
-	t.eval(ctx, `for(const s of document.querySelectorAll("style")){try{if(!s.textContent.trim()&&s.sheet&&s.sheet.cssRules.length)s.textContent=[...s.sheet.cssRules].map(r=>r.cssText).join("\n")}catch(e){}}`, nil)
+	t.eval(ctx, pageStylesJS, nil)
 	var pg struct {
 		URL  string   `json:"url"`
 		DOM  string   `json:"dom"`
@@ -490,6 +564,7 @@ vids:[...document.querySelectorAll("video")].filter(v=>!v.closest("a[href]")).ma
 
 	s.mu.Lock()
 	who, dst := s.c, s.dst
+	c.signIn = !s.noSignIn
 	s.mu.Unlock()
 	c.owner = who.Name
 	a, depth := s.a, 0
@@ -497,7 +572,7 @@ vids:[...document.querySelectorAll("video")].filter(v=>!v.closest("a[href]")).ma
 	self := a.node.NodeID
 	a.mu.Unlock()
 	id := "cap-" + randHex(8)
-	spec := JobSpec{Mode: "website", Src: []string{u.String()}, Dst: dst, Depth: &depth, MaxPages: 200, MaxMB: 16384, Exec: self, Capture: id, Name: "Website " + u.Host}
+	spec := JobSpec{Mode: "website", Src: []string{u.String()}, Dst: dst, Depth: &depth, MaxPages: 200, MaxMB: 16384, Exec: self, Capture: id, Name: "Website " + u.Host, AllComments: comments}
 	if err := validSpec(&spec); err != nil {
 		return err
 	}
@@ -523,6 +598,12 @@ vids:[...document.querySelectorAll("video")].filter(v=>!v.closest("a[href]")).ma
 	}
 	s.mu.Lock()
 	s.jobs = append(s.jobs, j.ID)
+	if !c.signIn {
+		if s.retry == nil {
+			s.retry = map[string]*browseCapture{}
+		}
+		s.retry[j.ID] = c
+	}
 	s.mu.Unlock()
 	return nil
 }
@@ -561,7 +642,7 @@ func (s *browseSession) show() {
 		}
 		j := s.a.jobs.snapshot(p)
 		jobs = append(jobs, map[string]any{"id": j.ID, "url": j.Src[0], "status": j.Status, "done": j.Done, "total": j.Total, "est": j.TotalEst,
-			"files": j.Files, "filesDone": j.FilesDone, "skipped": j.Skipped, "speed": j.Speed, "error": j.Error, "phase": j.Phase, "finished": j.Finished > 0})
+			"note": j.Note, "needSignIn": j.NeedSignIn, "need": j.Attention != nil && j.Attention.Kind == "install", "files": j.Files, "filesDone": j.FilesDone, "skipped": j.Skipped, "speed": j.Speed, "error": j.Error, "phase": j.Phase, "finished": j.Finished > 0})
 	}
 	b, _ := json.Marshal(map[string]any{"dst": s.a.browseDstName(dst), "jobs": jobs})
 	for _, t := range tabs {
@@ -629,7 +710,7 @@ func (c *browseCapture) attach(m *mirror) {
 			jar.SetCookies(&url.URL{Scheme: "https", Host: host, Path: "/"}, []*http.Cookie{ck})
 		}
 	}
-	if !m.noVideos || len(c.links) > 0 {
+	if !m.noVideos && !isYouTube(c.page) || len(c.links) > 0 {
 		c.backgroundVideos(m)
 	}
 	go func() {

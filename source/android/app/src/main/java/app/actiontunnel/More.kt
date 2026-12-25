@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Close
@@ -95,6 +96,7 @@ fun MoreScreen() {
         "transfers" -> Sub("Transfers") { TransfersScreen() }
         "remote" -> Sub("Remote connections") { RemoteScreen() }
         "vpn" -> Sub("VPN") { VpnScreen() }
+        "wol" -> Sub("Wake on LAN") { WakeScreen() }
         "deploy" -> Sub("Deployment") { DeployScreen() }
         "devices" -> Sub("Device settings") { DeviceSettingsScreen() }
         "activities" -> Sub("Activities") { ActivitiesScreen() }
@@ -111,6 +113,7 @@ fun MoreScreen() {
                 Triple("voice", "Voice", Icons.Outlined.Mic) to AppState.allows("voice.use"),
                 Triple("backups", "Backups", Icons.Outlined.PhotoLibrary) to (AppState.allows("backups.own") || AppState.allows("backups.all")),
                 Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
+                Triple("wol", "Wake on LAN", Icons.Outlined.PowerSettingsNew) to (AppState.canAny("power.wake") || AppState.canAny("devices.config")),
                 Triple("vpn", "VPN", Icons.Outlined.Shield) to true,
                 Triple("deploy", "Deployment", Icons.Outlined.Download) to true,
                 Triple("devices", "Devices", Icons.Outlined.Tune) to AppState.canAny("devices.config"),

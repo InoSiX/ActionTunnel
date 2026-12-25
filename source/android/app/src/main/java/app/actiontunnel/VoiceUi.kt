@@ -2,6 +2,8 @@
 
 package app.actiontunnel
 
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.outlined.VideocamOff
 import androidx.compose.material.icons.outlined.Videocam
@@ -22,9 +24,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.ScreenShare
@@ -468,7 +468,7 @@ private fun VoiceScreenShares(sharers: List<JSONObject>, onFullscreen: (Long) ->
                 if (bars.shown) Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("$name's $what", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    IconButton({ onFullscreen(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.OpenInFull, "Full screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
+                    IconButton({ onFullscreen(s) }, Modifier.size(28.dp)) { Icon(ImageVector.vectorResource(R.drawable.ic_full_screen), "Full screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
                     IconButton({ onHide(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, "Hide screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
                 }
                 if (bars.shown && !u.b("cam")) Column(Modifier.align(Alignment.BottomCenter)) {
@@ -657,7 +657,7 @@ private fun FullscreenShareDialog(session: Long, name: String, codec: String, wh
                 IconButton({ landscape = !landscape }) {
                     Icon(Icons.Outlined.ScreenRotation, if (landscape) "Portrait" else "Landscape", tint = Color.White)
                 }
-                IconButton(onDismiss) { Icon(Icons.Outlined.CloseFullscreen, "Exit full screen", tint = Color.White) }
+                IconButton(onDismiss) { Icon(ImageVector.vectorResource(R.drawable.ic_exit_full_screen), "Exit full screen", tint = Color.White) }
             }
             Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(16.dp), horizontalArrangement = Arrangement.Center) {
                 TalkButton(Modifier.fillMaxWidth(0.75f), onDark = true)

@@ -25,27 +25,33 @@ for f in "$SRC/node/main.go" "$SRC/android/app/build.gradle.kts"; do
   grep -qE "version(Name)? *= *\"$VERSION\"" "$f" || { echo "build.sh: $f does not say version $VERSION" >&2; exit 1; }
 done
 
+# the Windows programs are staged outside the published folders: the installer holds them, and
+# windows/ offers only the installer
+APP="$SRC/windows/bin/app"
+rm -rf "$APP"
+mkdir -p "$APP" "$OUT/windows"
+
 echo "== Go node / agent / push gateway"
 cd "$SRC/node"
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDF -H windowsgui" -o "$OUT/windows/app/ActionTunnel.exe" .
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDF -H windowsgui" -o "$APP/ActionTunnel.exe" .
 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "$LDF" -o "$OUT/linux-x64/actiontunnel" .
 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "$LDF" -o "$OUT/raspberry-pi-arm64/actiontunnel" .
 
 echo "== Windows tray app and sensor helper"
-dotnet build "$SRC/windows/ActionTunnel.Desktop" -c Release -p:Version="$VERSION" -o "$OUT/windows/app" -nologo -v q
-dotnet build "$SRC/windows/ActionTunnel.Sensors" -c Release -p:Version="$VERSION" -o "$OUT/windows/app" -nologo -v q
-rm -f "$OUT/windows/app/"*.pdb "$OUT/windows/app/"*.config.bak
+dotnet build "$SRC/windows/ActionTunnel.Desktop" -c Release -p:Version="$VERSION" -o "$APP" -nologo -v q
+dotnet build "$SRC/windows/ActionTunnel.Sensors" -c Release -p:Version="$VERSION" -o "$APP" -nologo -v q
+rm -f "$APP/"*.pdb "$APP/"*.config.bak
 # the patched usbipd-win (built on Windows by .github/workflows/usbipd.yml); a build without it
-# keeps the copy from the last release
+# makes an installer without the patch
 if [ -f "$SRC/thirdparty/usbipd-win/bin/usbipd.exe" ]; then
-  mkdir -p "$OUT/windows/app/usbipd-patch"
-  cp "$SRC/thirdparty/usbipd-win/bin/"* "$OUT/windows/app/usbipd-patch/"
+  mkdir -p "$APP/usbipd-patch"
+  cp "$SRC/thirdparty/usbipd-win/bin/"* "$APP/usbipd-patch/"
 fi
 # WebView2 loader next to the exe as well as in runtimes/
-cp "$OUT/windows/app/runtimes/win-x64/native/WebView2Loader.dll" "$OUT/windows/app/" 2>/dev/null || true
+cp "$APP/runtimes/win-x64/native/WebView2Loader.dll" "$APP/" 2>/dev/null || true
 rm -f "$OUT/windows/Install.cmd" "$OUT/windows/Uninstall.cmd" "$OUT/windows/"ActionTunnel-*-Setup.exe
 # the installer (NSIS): a wizard when run by hand, silent (/S) for remote updates
-makensis -V2 -DVERSION="$VERSION" -DAPPDIR="$OUT/windows/app" -DICON="$SRC/assets/icon.ico" \
+makensis -V2 -DVERSION="$VERSION" -DAPPDIR="$APP" -DICON="$SRC/assets/icon.ico" \
   -DOUTFILE="$OUT/windows/ActionTunnel-$VERSION-Setup.exe" "$SRC/packaging/windows/ActionTunnel.nsi"
 
 # keep only the previous release's .deb/.spk next to the new one (older ones stay in git history)
@@ -128,9 +134,6 @@ echo "== Signed update manifest (updates/stable/manifest.json)"
 KEY="${AT_RELEASE_KEY:-$(dirname "$OUT")/ActionTunnel-keys/release-private.key}"
 if [ -f "$KEY" ]; then
   (cd "$SRC/tools/mkmanifest" && go run . -root "$OUT" -version "$VERSION" -key "$KEY" -notes "${AT_NOTES:-}" \
-    -f windows-amd64=windows/app/ActionTunnel.exe \
-    -f windows-amd64+desktop=windows/app/ActionTunnel.Desktop.exe \
-    -f windows-amd64+sensors=windows/app/ActionTunnel.Sensors.exe \
     -f linux-amd64=linux-x64/actiontunnel \
     -f linux-arm64=raspberry-pi-arm64/actiontunnel \
     -f "pkg-android=android/ActionTunnel-$VERSION.apk:Android app" \

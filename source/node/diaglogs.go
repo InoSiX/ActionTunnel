@@ -81,17 +81,14 @@ func (a *App) hDiagLogs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			f.Write(b)
 		}
 	}
-	tail := func(p string, max int64) []byte {
-		f, err := os.Open(p)
-		if err != nil {
-			return nil
+	tail := func(p string, max int64) []byte { return redactLog(logTailBytes(p, max)) }
+	// the days of the service log, newest first, up to 8 MB in all
+	for room, days := int64(8<<20), dayLogs(a.dir); room > 0 && len(days) > 0; days = days[1:] {
+		b := logTailBytes(days[0], min(room, 4<<20))
+		room -= int64(len(b))
+		if len(b) > 0 {
+			add("logs/"+filepath.Base(days[0]), redactLog(b))
 		}
-		defer f.Close()
-		if st, _ := f.Stat(); st != nil && st.Size() > max {
-			f.Seek(-max, io.SeekEnd)
-		}
-		b, _ := io.ReadAll(f)
-		return redactLog(b)
 	}
 	for _, f := range []string{"actiontunnel.log", "console.log", "crash.log", "crash-last.log", "update-state.json"} {
 		if b := tail(filepath.Join(a.dir, f), 4<<20); len(b) > 0 {
@@ -130,4 +127,18 @@ func (a *App) hDiagLogs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="ActionTunnel-logs-%s-%s.zip"`, safeName(n.Name), time.Now().Format("2006-01-02-1504")))
 	w.Write(buf.Bytes())
+}
+
+// logTailBytes: the last max bytes of a file (nil when it cannot be read).
+func logTailBytes(p string, max int64) []byte {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if st, _ := f.Stat(); st != nil && st.Size() > max {
+		f.Seek(-max, io.SeekEnd)
+	}
+	b, _ := io.ReadAll(f)
+	return b
 }

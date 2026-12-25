@@ -193,6 +193,8 @@ func (a *App) hNodeSettingsSave(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	if nn.HistoryDays < 1 || nn.HistoryDays > 365 {
 		nn.HistoryDays = 30
 	}
+	nn.LogDays = clampLogDays(nn.LogDays)
+	serviceLog.setKeep(nn.LogDays)
 	a.node = nn
 	a.saveNode()
 	a.publishSelfLocked()

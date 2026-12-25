@@ -5,6 +5,7 @@ package app.actiontunnel
 // 0.5.0: Transfers button, files sent to this phone, This phone in Files, Cloud,
 // Deployment, VPN, Remote connections, device version and update.
 
+import androidx.compose.ui.res.vectorResource
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -29,7 +30,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Cloud
@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -497,7 +498,7 @@ fun RemoteScreen() {
         }
         items(webs.chunked(2)) { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { n -> ShortcutTile(n.s("name"), if (isNas(n)) "DSM" else "Web page", Icons.AutoMirrored.Outlined.OpenInNew, Modifier.weight(1f)) { openWebUI(n) } }
+                row.forEach { n -> ShortcutTile(n.s("name"), if (isNas(n)) "DSM" else "Web page", ImageVector.vectorResource(R.drawable.ic_pop_out), Modifier.weight(1f)) { openWebUI(n) } }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
@@ -620,6 +621,8 @@ fun UpdateDeviceDialog(n: JSONObject, onStarted: () -> Unit = {}, onDismiss: () 
                     }.padding(10.dp))
                 Text("Tap it to copy.", color = muted(), fontSize = 11.sp)
             } else if (canRemote) Text("${n.s("name")} downloads the update, checks its signature, installs it and restarts. You stay signed in.", fontSize = 13.sp, color = muted())
+            val pair = u?.s("pairNote") ?: ""
+            if (pair.isNotEmpty() && installing.isEmpty()) Text(pair, fontSize = 13.sp)
         }
     }, confirmButton = {
         // all the buttons in one column (0.7.7): side by side with "Not now" they overlapped on a phone
@@ -648,6 +651,28 @@ fun phoneDir(ctx: Context, loc: String, sub: String): DocumentFile? {
 // ---------- the update button in the title bar (0.6.3) ----------
 
 object Updates {
+    var checking by mutableStateOf(false)
+        private set
+    var error by mutableStateOf("")
+        private set
+    /** When this phone last looked for a release and got an answer (ms), 0 if never. */
+    var checkedAt by mutableStateOf(Store.long("upd.checked"))
+        private set
+
+    fun checked() { checkedAt = System.currentTimeMillis(); Store.putLong("upd.checked", checkedAt); error = "" }
+
+    /** Asks the cluster to look for the newest signed release at once, as Settings does. */
+    fun checkNow() {
+        if (checking) return
+        checking = true; error = ""
+        AppState.scope.launchSafe {
+            try {
+                val r = AppUpdate.check()
+                if (r.s("error").isNotEmpty()) error = r.s("error") else { AppState.refresh(); checked() }
+            } catch (e: Exception) { error = e.message ?: "The check failed" } finally { checking = false }
+        }
+    }
+
     /** This app and every device behind the newest release; empty when all are current. */
     fun pending(): List<JSONObject> {
         val latest = AppState.site.s("latest")
@@ -665,9 +690,14 @@ fun UpdatesDialog(onDismiss: () -> Unit) {
     val latest = AppState.site.s("latest")
     val ctx = LocalContext.current
     // this app: download and install from here (0.7.7), no trip through Settings to check again
-    AppDialog(onDismissRequest = onDismiss, title = { Text("Action Tunnel $latest is available") }, text = {
+    // a second check waits 10 seconds, as in Settings
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Updates.checkedAt) { while (true) { now = System.currentTimeMillis(); if (now >= Updates.checkedAt + 10_000) break; kotlinx.coroutines.delay(250) } }
+    val wait = ((Updates.checkedAt + 10_000 - now + 999) / 1000).coerceIn(0, 10)
+    val pending = Updates.pending()
+    AppDialog(onDismissRequest = onDismiss, title = { Text(if (pending.isEmpty()) "Action Tunnel updates" else "Action Tunnel $latest is available") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Updates.pending().forEach { n ->
+            pending.forEach { n ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(n.s("name"), fontWeight = FontWeight.Medium)
@@ -677,8 +707,22 @@ fun UpdatesDialog(onDismiss: () -> Unit) {
                     else TextButton({ dev = n }) { Text("Update…") }
                 }
             }
-            if (Updates.pending().isEmpty()) Text("Everything is up to date.", color = good())
+            if (pending.isEmpty()) Text("Everything is up to date${if (latest.isNotEmpty()) " (newest release $latest)" else ""}.", color = good())
+            Spacer(Modifier.size(4.dp))
+            when {
+                Updates.checking -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp); Gap()
+                    Text("Checking…", color = muted(), fontSize = 12.sp)
+                }
+                Updates.error.isNotEmpty() -> Text(Updates.error, color = crit(), fontSize = 12.sp)
+                Updates.checkedAt > 0 -> Text("Last checked ${whenStr(Updates.checkedAt / 1000)}.", color = muted(), fontSize = 12.sp)
+                else -> Text("New releases are looked for every hour. Check now to look at once.", color = muted(), fontSize = 12.sp)
+            }
         }
-    }, confirmButton = { TextButton(onDismiss) { Text("Close") } })
+    }, confirmButton = { TextButton(onDismiss) { Text("Close") } }, dismissButton = {
+        TextButton({ Updates.checkNow() }, enabled = !Updates.checking && wait == 0L) {
+            Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp)); Gap(4); Text(if (wait > 0) "Check again in ${wait}s" else "Check now")
+        }
+    })
     dev?.let { n -> UpdateDeviceDialog(n, onStarted = onDismiss) { dev = null } }
 }

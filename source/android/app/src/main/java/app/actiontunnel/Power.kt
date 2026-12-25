@@ -66,15 +66,16 @@ fun setPowerHidden(node: String, act: String, hide: Boolean) {
 }
 
 /** Sends a power command after the checks: shutdown asks first, risky ones ask for the fingerprint. */
-suspend fun sendPower(n: JSONObject, a: PowerAct, extra: JSONObject = JSONObject()) {
-    if (a.confirm && !AppState.confirmBiometric("${a.label} ${n.s("name")}")) return
+suspend fun sendPower(n: JSONObject, a: PowerAct, extra: JSONObject = JSONObject()): Boolean {
+    if (a.confirm && !AppState.confirmBiometric("${a.label} ${n.s("name")}")) return false
     val body = JSONObject(extra.toString()).put("action", a.id).put("client", Notes.clientId())
     if (a.id == "sleep" || a.id == "hibernate") {
-        val close = SleepGuard.check(n, a.id) ?: return
+        val close = SleepGuard.check(n, a.id) ?: return false
         if (close.isNotEmpty()) body.put("close", org.json.JSONArray(close)).put("force", true)
     }
     AppState.api("POST", "/api/power", body, n.s("id"))
     AppState.toast("${a.label}: sent to ${n.s("name")}")
+    return true
 }
 
 /**

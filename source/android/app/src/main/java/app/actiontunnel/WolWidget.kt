@@ -12,21 +12,34 @@ import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Wake-on-LAN home screen widget (2x1). Unconfigured it shows a circle with a + that picks
  * a device set up for Wake-on-LAN (a Cluster Node or a saved wake device). Configured, the
  * device's name is the title and a PC button shows its state: a moon while off (with a
- * yellow halo while waking), a sun once awake. Pressing it sends the wake like the app does and follows the device until
- * it answers (3 minutes at most).
+ * yellow halo while waking), a sun once awake. Pressing it asks first ([WolPromptActivity]): wake it when it is off, put it
+ * to sleep when it is awake. The widget then follows the device until it answers or goes quiet.
  */
 class WolWidget : AppWidgetProvider() {
     companion object {
-        const val ACTION_WAKE = "app.actiontunnel.WOL_WAKE"
         private const val WAKE_MS = 180_000L
+        private const val SLEEP_MS = 120_000L
         private var follow: Job? = null
 
         fun pick(id: Int) = Store.str("wolw.$id")
@@ -38,14 +51,22 @@ class WolWidget : AppWidgetProvider() {
             AppState.nodes().filter { AppState.can("power.wake", it.s("id")) && !it.b("noWake") }.map { it.s("id") to it.s("name") } +
                 AppState.site.a("wakeDevices").objs().map { it.s("id") to it.s("name") }
 
-        /** "on", "waking" or "off". A saved wake device reports nothing, so it is waking for 3 minutes after a press, then off. */
-        private fun state(dev: String): String {
+        /** "on", "sleeping" (asked to, still answering), "waking" or "off". A saved wake device reports nothing, so it is waking for 3 minutes after a press, then off. */
+        fun state(dev: String): String {
             val n = AppState.nodeObj(dev)
-            if (n?.b("online") == true) return "on"
+            if (n?.b("online") == true) return if (System.currentTimeMillis() - Store.long("wolw.sleep.$dev") < SLEEP_MS) "sleeping" else "on"
             val pressed = Store.long("wolw.at.$dev")
             if (System.currentTimeMillis() - pressed < WAKE_MS) return "waking"
             if (n?.optJSONObject("waking")?.s("state") == "waking") return "waking"
             return "off"
+        }
+
+        /** Why this awake device can't be put to sleep from here; null when it can. */
+        fun noSleep(dev: String): String? {
+            val n = AppState.nodeObj(dev) ?: return "It can't be put to sleep from here."
+            if (!AppState.can("power.sleep", dev)) return "Your account may not put it to sleep."
+            if (powerActs(n, all = true).none { it.id == "sleep" }) return "It can't be put to sleep from here."
+            return null
         }
 
         fun views(c: Context, id: Int): RemoteViews = RemoteViews(c.packageName, R.layout.widget_power).apply {
@@ -63,15 +84,16 @@ class WolWidget : AppWidgetProvider() {
             val name = AppState.nodeName(dev) ?: AppState.site.a("wakeDevices").objs().find { it.s("id") == dev }?.s("name") ?: pickName(id).ifEmpty { "Device" }
             val st = state(dev)
             setTextViewText(R.id.w_title, name)
-            setTextViewText(R.id.w_state, when (st) { "on" -> "Awake"; "waking" -> "Waking…"; else -> "Off" })
-            setTextViewText(R.id.w_sub, when (st) { "on" -> "$name is online"; "waking" -> "Waiting for it to answer"; else -> "Tap to wake" })
+            setTextViewText(R.id.w_state, when (st) { "on" -> "Awake"; "sleeping" -> "Going to sleep…"; "waking" -> "Waking…"; else -> "Off" })
+            setTextViewText(R.id.w_sub, when (st) { "on" -> if (noSleep(dev) == null) "Tap to sleep" else "$name is online"; "sleeping" -> "Waiting for it to go quiet"; "waking" -> "Waiting for it to answer"; else -> "Tap to wake" })
             setViewVisibility(R.id.w_add, View.GONE); setViewVisibility(R.id.w_btn, View.VISIBLE)
-            setViewVisibility(R.id.w_halo, if (st == "waking") View.VISIBLE else View.GONE)
-            setImageViewResource(R.id.w_btn, if (st == "on") R.drawable.wol_btn_awake else R.drawable.wol_btn_asleep)
-            setContentDescription(R.id.w_root, "Wake $name")
-            val wake = PendingIntent.getBroadcast(c, 4800 + id, Intent(c, WolWakeReceiver::class.java).setAction(ACTION_WAKE)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            setOnClickPendingIntent(R.id.w_root, wake)
+            setViewVisibility(R.id.w_halo, if (st == "waking" || st == "sleeping") View.VISIBLE else View.GONE)
+            setImageViewResource(R.id.w_btn, if (st == "on" || st == "sleeping") R.drawable.wol_btn_awake else R.drawable.wol_btn_asleep)
+            setContentDescription(R.id.w_root, "Wake or sleep $name")
+            val prompt = PendingIntent.getActivity(c, 4800 + id, Intent(c, WolPromptActivity::class.java)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id).putExtra(EXTRA_FROM_WIDGET, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            setOnClickPendingIntent(R.id.w_root, prompt)
         }
 
         /** Redraws every WoL widget (after the app refreshes the site, or a wake changes state). */
@@ -83,7 +105,7 @@ class WolWidget : AppWidgetProvider() {
             } catch (_: Exception) {}
         }
 
-        private fun signedIn() = !Store.site()?.token.isNullOrEmpty()
+        fun signedIn() = !Store.site()?.token.isNullOrEmpty()
 
         /** Loads the site when the app is not open, so the widget knows who is awake. */
         fun load(c: Context) {
@@ -95,25 +117,38 @@ class WolWidget : AppWidgetProvider() {
             val dev = pick(id)
             if (dev.isEmpty()) return
             if (!signedIn()) { Toast.makeText(c, "Sign in to Action Tunnel first", Toast.LENGTH_LONG).show(); return }
-            if (state(dev) == "on") { Toast.makeText(c, "${pickName(id).ifEmpty { "It" }} is already awake", Toast.LENGTH_SHORT).show(); return }
-            Store.putLong("wolw.at.$dev", System.currentTimeMillis()); refreshAll(c)
+            Store.putLong("wolw.sleep.$dev", 0); Store.putLong("wolw.at.$dev", System.currentTimeMillis()); refreshAll(c)
             AppState.scope.launch {
                 val msg = try { "Wake sent by " + AppState.wake(dev) } catch (e: Exception) { Store.putLong("wolw.at.$dev", 0); e.message ?: "Could not send the wake" }
                 Toast.makeText(c.applicationContext, msg, Toast.LENGTH_LONG).show(); refreshAll(c)
             }
-            // follow it: every 5 s until it answers or 3 minutes pass, then the button shows awake or asleep
+            follow(c)
+        }
+
+        /** The device took the sleep command: show it going until it stops answering. */
+        fun slept(c: Context, dev: String) {
+            Store.putLong("wolw.at.$dev", 0); Store.putLong("wolw.sleep.$dev", System.currentTimeMillis()); refreshAll(c)
+            follow(c)
+        }
+
+        /** Every 5 s while any widget's device is waking or going to sleep (3 minutes at most). */
+        private fun follow(c: Context) {
+            val ctx = c.applicationContext
             follow?.cancel()
             follow = AppState.scope.launch {
                 val t0 = System.currentTimeMillis()
                 while (System.currentTimeMillis() - t0 < WAKE_MS + 5000) {
                     delay(5000)
                     try { AppState.refresh() } catch (_: Exception) {}
-                    if (AppState.nodeObj(dev)?.b("online") == true) Store.putLong("wolw.at.$dev", 0)
-                    refreshAll(c)
-                    val busy = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, WolWidget::class.java)).any { state(pick(it)) == "waking" }
-                    if (!busy) break
+                    val ids = AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, WolWidget::class.java))
+                    for (dev in ids.map { pick(it) }) {
+                        val on = AppState.nodeObj(dev)?.b("online") == true
+                        if (on) Store.putLong("wolw.at.$dev", 0) else Store.putLong("wolw.sleep.$dev", 0)
+                    }
+                    refreshAll(ctx)
+                    if (ids.none { state(pick(it)).let { s -> s == "waking" || s == "sleeping" } }) break
                 }
-                refreshAll(c)
+                refreshAll(ctx)
             }
         }
     }
@@ -128,12 +163,83 @@ class WolWidget : AppWidgetProvider() {
     }
 }
 
-/** The widget's power button (not exported: only this app's own button can send a wake). */
-class WolWakeReceiver : android.content.BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) {
-        if (i.action != WolWidget.ACTION_WAKE) return
-        widgetHaptic(c)
-        WolWidget.wake(c, i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0))
+/**
+ * What a press on the widget opens: it looks at the device now (the widget's picture can be old), then asks
+ * to wake it or to put it to sleep. Not exported: only this app's own widget can open it.
+ */
+class WolPromptActivity : ComponentActivity() {
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        if (b == null && intent.getBooleanExtra(EXTRA_FROM_WIDGET, false)) widgetHaptic(this)
+        val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        val dev = WolWidget.pick(id)
+        if (dev.isEmpty()) { finish(); return }
+        if (!WolWidget.signedIn()) { Toast.makeText(this, "Sign in to Action Tunnel first", Toast.LENGTH_LONG).show(); finish(); return }
+        setContent { AppTheme { Prompt(id, dev) } }
+    }
+
+    override fun onDestroy() {
+        // closed with the "kept awake" question still up: that sleep is off
+        if (isFinishing) SleepGuard.req?.let { if (it.n.s("id") == intent.getStringExtra("asking")) { SleepGuard.req = null; it.done.complete(null) } }
+        super.onDestroy()
+    }
+
+    @Composable
+    private fun Prompt(id: Int, dev: String) {
+        // null while looking; false when the cluster did not answer, so the state is not known
+        var known by remember { mutableStateOf<Boolean?>(null) }
+        var sending by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            val start = System.currentTimeMillis() / 1000
+            val look = AppState.scope.async { runCatching { AppState.refresh() } }
+            withTimeoutOrNull(8000) { look.await() }
+            known = AppState.freshAt >= start
+            WolWidget.refreshAll(applicationContext)
+        }
+        SleepGuardHost()
+        if (sending) return
+        val name = AppState.nodeName(dev).takeIf { it != dev } ?: WolWidget.pickName(id).ifEmpty { "Device" }
+        val st = if (known == true) WolWidget.state(dev) else ""
+        val awake = st == "on" || st == "sleeping"
+        val why = if (awake) WolWidget.noSleep(dev) else null
+        val title = when { known == null -> name; !awake -> if (st == "waking") "$name is waking" else "Wake $name?"; why == null -> "Put $name to sleep?"; else -> "$name is awake" }
+        val text = when {
+            known == null -> "Checking whether it is awake…"
+            known == false -> "The cluster didn't answer, so it isn't known whether $name is awake."
+            st == "waking" -> "Send the wake again?"
+            st == "sleeping" -> "It was asked to sleep and still answers. Ask again?"
+            !awake -> "It isn't answering, so it is off or asleep."
+            else -> why ?: "It is awake now."
+        }
+        AppDialog(onDismissRequest = { finish() }, title = { Text(title) }, text = { Text(text, fontSize = 14.sp) },
+            confirmButton = {
+                if (known != null) TextButton({
+                    when {
+                        !awake -> { WolWidget.wake(applicationContext, id); finish() }
+                        why == null -> { sending = true; sleep(dev, name) }
+                        else -> finish()
+                    }
+                }) { Text(when { !awake -> "Wake"; why == null -> "Sleep"; else -> "OK" }) }
+            },
+            dismissButton = if (awake && why != null) null else ({ TextButton({ finish() }) { Text("Cancel") } }))
+    }
+
+    /** The same checks as the app's own Sleep button (what holds it awake), then the command. */
+    private fun sleep(dev: String, name: String) {
+        val app = applicationContext
+        val n = AppState.nodeObj(dev) ?: return finish()
+        intent.putExtra("asking", dev)
+        AppState.scope.launch {
+            try {
+                if (sendPower(n, POWER_ACTS.first { it.id == "sleep" })) {
+                    Toast.makeText(app, "Sleep sent to $name", Toast.LENGTH_LONG).show()
+                    WolWidget.slept(app, dev)
+                }
+            } catch (e: Exception) {
+                Toast.makeText(app, e.message ?: "Could not send the sleep command", Toast.LENGTH_LONG).show()
+            }
+            finish()
+        }
     }
 }
 

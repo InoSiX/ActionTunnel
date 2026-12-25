@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -132,6 +133,17 @@ fun RelayBanner() {
     if (c == null || c.l("time") <= seen) { HoldBackBanner(); return }
     Banner("Cluster Master changed: ${c.s("fromName")} → ${c.s("toName")}, because ${c.s("why")}. Connections from outside the home move there and may drop for a moment.", warnC()) {
         TextButton({ Store.putLong("relay.seen", c.l("time")); seen = c.l("time") }) { Text("OK") }
+    }
+}
+
+// the Cluster Master pair between two releases (pairupdate.go)
+@Composable
+fun PairUpdateBanner() {
+    val u = AppState.site.optJSONObject("pairUpdate") ?: return
+    var hidden by remember { mutableStateOf("") }
+    if (hidden == u.s("key")) return
+    Banner(u.s("text"), MaterialTheme.colorScheme.primary) {
+        TextButton({ hidden = u.s("key") }) { Text("Hide") }
     }
 }
 
@@ -484,7 +496,7 @@ fun UpdateCard() {
             Text("App updates", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             OutlinedButton({
                 busy = true; err = ""; lastCheck = System.currentTimeMillis(); now = lastCheck
-                AppState.scope.launchSafe { try { res = AppUpdate.check() } catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false } }
+                AppState.scope.launchSafe { try { res = AppUpdate.check(); if (res?.s("error")?.isEmpty() == true) { AppState.refresh(); Updates.checked() } } catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false } }
             }, enabled = !busy && wait == 0L, modifier = Modifier.heightIn(min = 28.dp).height(28.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)) {
                 Text(when { busy -> "Checking…"; wait > 0 -> "Check again in ${wait}s"; else -> "Check for updates" }, fontSize = 12.sp)
