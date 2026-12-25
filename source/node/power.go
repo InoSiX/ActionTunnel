@@ -994,6 +994,10 @@ func (a *App) hHelperPoll(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "cannot identify the caller")
 		return
 	}
+	// the tray app at the screen names how many monitors there are (the service cannot see them)
+	if n, err := strconv.Atoi(r.URL.Query().Get("monitors")); err == nil && sess == activeSession() {
+		a.setMonitors(n)
+	}
 	h := a.helper
 	end := time.Now().Add(25 * time.Second)
 	for {

@@ -113,13 +113,14 @@ type NodeRec struct {
 	WakeMACs  []WakeMAC       `json:"wakeMacs,omitempty"`
 	Pending   []PendingChange `json:"pending,omitempty"`
 	Desc      string          `json:"desc,omitempty"`
-	WebUI     string          `json:"webUi,omitempty"`   // e.g. DSM's address; apps show a button for it
-	PawnIO    string          `json:"pawnio,omitempty"`  // Windows: "ok" or "missing" (temperatures and fans need it)
-	VNC       *VNCState       `json:"vnc,omitempty"`     // 0.8.8: its VNC server, port 5900 and sign-in (vnc.go)
-	NetWarn   string          `json:"netWarn,omitempty"` // e.g. Windows treats the network as Public
-	VPNPub    string          `json:"vpnPub,omitempty"`  // WireGuard key, used while it holds the relay
-	VPNTCP    bool            `json:"vpnTcp,omitempty"`  // its VPN also answers over TCP
-	NoWake    bool            `json:"noWake,omitempty"`  // wake-on-LAN turned off for this device
+	WebUI     string          `json:"webUi,omitempty"`    // e.g. DSM's address; apps show a button for it
+	PawnIO    string          `json:"pawnio,omitempty"`   // Windows: "ok" or "missing" (temperatures and fans need it)
+	VNC       *VNCState       `json:"vnc,omitempty"`      // 0.8.8: its VNC server, port 5900 and sign-in (vnc.go)
+	Monitors  int             `json:"monitors,omitempty"` // Windows: how many screens it has, 0 = not known
+	NetWarn   string          `json:"netWarn,omitempty"`  // e.g. Windows treats the network as Public
+	VPNPub    string          `json:"vpnPub,omitempty"`   // WireGuard key, used while it holds the relay
+	VPNTCP    bool            `json:"vpnTcp,omitempty"`   // its VPN also answers over TCP
+	NoWake    bool            `json:"noWake,omitempty"`   // wake-on-LAN turned off for this device
 	AppVer    string          `json:"appVer,omitempty"`
 	PubPort   int             `json:"pubPort,omitempty"`   // outside port on the router, when not Port (0.6.2)
 	UPnP      string          `json:"upnp,omitempty"`      // "", "ok" or the router's error, for diagnostics (0.6.2)

@@ -326,8 +326,10 @@ VIEWS.remote=async V=>{
  const list=()=>({ns:S.site.nodes.filter(n=>(canRemote(n)&&can("remote.desktop",n.id))||n.webUi||can("scripts.run",n.id)),
   phones:(S.site.devices||[]).filter(d=>d.kind==="android"&&!d.staleOf&&(S.me.master||d.owner===S.me.user||can("remote.desktop")))});
  let {ns,phones}=list(),sig="";
+ // the PC reports its monitor count with its record; an older version only says it in /api/rtc/config
+ const screens=n=>n.monitors||S.rdMon[n.id]||1;
  const draw=()=>{({ns,phones}=list());
-  const tile=n=>{const rd=canRemote(n)&&can("remote.desktop",n.id),rtc=rd&&n.os==="windows",m=S.rdMon[n.id]||1,on=n.online;
+  const tile=n=>{const rd=canRemote(n)&&can("remote.desktop",n.id),rtc=rd&&n.os==="windows",m=screens(n),on=n.online;
    const rows=[];
    // 0.7.8: one row and one button per way in: WebRTC (the screen inside Action Tunnel, was
    // called "Screen"), Windows Remote Desktop, VNC. 0.8.8: the (i) or link sits on the left of
@@ -356,12 +358,12 @@ VIEWS.remote=async V=>{
    <p class="xs muted">${d.online?"App open now":d.lastSeen?"App last open "+ago(d.lastSeen):"Not seen lately"} · the Action Tunnel app must be open on the phone, which confirms once.</p></div></section>`};
   $("#rdv").innerHTML=ns.length||phones.length?`<div class="rdgrid2">${ns.map(tile).join("")}${phones.map(ptile).join("")}</div>`
    :'<section class="card"><p class="empty">No device offers remote desktop yet. Turn it on in Settings › General on a PC.</p></section>';sig=rdSig()};
- const rdSig=()=>JSON.stringify([S.site.nodes.map(n=>[n.id,n.online,n.webUi,n.os,S.rdMon[n.id]||1,n.vnc||null]),(S.site.devices||[]).map(d=>[d.id,d.online])]);
+ const rdSig=()=>JSON.stringify([S.site.nodes.map(n=>[n.id,n.online,n.webUi,n.os,screens(n),n.vnc||null]),(S.site.devices||[]).map(d=>[d.id,d.online])]);
  V.innerHTML=head("Remote Desktop","Each device with every way in: WebRTC (its screen inside Action Tunnel, nothing to install), Windows Remote Desktop, VNC, its web page and its shell.",`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)+`<div id="rdv"></div>`;
  draw();
- // how many screens each PC has (known once it has shared its screen)
- await Promise.all(ns.filter(n=>n.online&&n.os==="windows"&&canRemote(n)).map(async n=>{try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}));if(S.view==="remote")draw();
- const mons=async()=>{for(const n of S.site.nodes.filter(n=>n.online&&n.os==="windows"&&canRemote(n)&&!S.rdMon[n.id])){try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}};
+ // PCs still on an older version: how many screens they have (known once they have shared one)
+ await Promise.all(ns.filter(n=>n.online&&n.os==="windows"&&canRemote(n)&&!n.monitors).map(async n=>{try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}));if(S.view==="remote")draw();
+ const mons=async()=>{for(const n of S.site.nodes.filter(n=>n.online&&n.os==="windows"&&canRemote(n)&&!n.monitors&&!S.rdMon[n.id])){try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}};
  S.timers.push(setInterval(async()=>{if(S.view!=="remote"||!$("#rdv").isConnected)return;await refreshSite();if(rdSig()!==sig){await mons();draw()}},5000))};
 // 0.8.0: the shell opens in a window of its own as well (one per device)
 ACT.rdShell=id=>ACT.popOut("shell/"+id);
