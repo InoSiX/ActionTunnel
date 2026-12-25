@@ -60,9 +60,7 @@ ACT.usbRefresh=()=>usbLoad(nodeById(S.node));
 ACT.usbShare=async(busid,b)=>{const target=USB.target[busid],dv=(USB.data.devices||[]).find(x=>x.busid===busid);if(!target||!dv)return;b.disabled=true;b.textContent="Connecting…";
  if(padWanted(S.node,dv)){try{await padForward(target,dv)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node));return}
  try{const r=await nodeApi("/api/usb/share","POST",{busid,target,mode:USB.mode[busid]||dv.mode});usbHint(S.node,r.id,dv,target);usbHubNote(S.node);toast(`${dv.name} is plugged in to ${nodeName(target)}`)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node))};
-ACT.usbStop=async id=>{const s=((USB.data||{}).sessions||[]).find(x=>x.id===id);
- if(s){const out=s.role==="export";usbForget(out?s.peer:S.node,out?S.node:s.peer,s.name)}
- try{await nodeApi("/api/usb/share?id="+encodeURIComponent(id),"DELETE")}catch(e){toast(e.message,6000)}usbLoad(nodeById(S.node))};
+ACT.usbStop=async id=>{try{await nodeApi("/api/usb/share?id="+encodeURIComponent(id),"DELETE")}catch(e){toast(e.message,6000)}usbLoad(nodeById(S.node))};
 async function usbLinks(){const box=$("#ullist");if(box===NOWHERE)return;let r;try{r=await api("/api/usb/links")}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
  const l=r.links||[];box.innerHTML=l.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:8px">${l.map(g=>`<div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"USB link")} → ${esc(g.targetName)}</span>
   <span class="xs muted">${["until "+when(g.exp),g.allowUsb?"controllers and USB devices":"controllers only",g.tunnel?"through the tunnel":"",g.guests.length?g.guests.map(x=>x.name).join(", ")+" in now":"",g.uses?"used "+g.uses+"×":"","by "+g.by].filter(Boolean).map(esc).join(" · ")}</span></div>
@@ -90,15 +88,9 @@ ACT.usbLink=async(_,b)=>{const out=$("#ulmade");b.disabled=true;
 // Same Lossless / Low Lag modes and defaults as Tools › USB over IP.
 const usbHereNode=()=>/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)&&S.me?S.me.node:"";
 const usbLS=(k,d)=>{try{return JSON.parse(localStorage.getItem(k)||"null")||d}catch(e){return d}},usbLSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const usbAuto=t=>usbLS("at_usbauto",{})[t]||[];
-const usbAutoPut=(t,f)=>{const o=usbLS("at_usbauto",{});const l=f(o[t]||[]);if(l.length)o[t]=l;else delete o[t];usbLSet("at_usbauto",o)};
-// remembered for every window: unplug on close (on), plug the same ones in next time (on)
-const usbWinPref=()=>Object.assign({unplug:true,again:true},usbLS("at_usbwin",{}));
-// a mouse or keyboard never goes back by itself: it would stop working here without a click
-const usbNoAuto=d=>d.category==="keyboard";
-// someone disconnected it: not plugged in again. Told to the Windows app's other windows too,
-// some of which keep storage of their own
-function usbForget(target,src,name,told){usbAutoPut(target,l=>l.filter(x=>!(x.src===src&&x.name===name)));if(!told)padSend({t:"forget",target,src,name})}
+// remembered for every window: unplug on close (on). Nothing is ever plugged in by itself.
+const usbWinPref=()=>Object.assign({unplug:true},usbLS("at_usbwin",{}));
+try{localStorage.removeItem("at_usbauto")}catch(e){} // older versions kept devices to plug in again
 const USB_MODES=[{id:"lossless",name:"Lossless",short:"Every byte, in order"},{id:"lowlag",name:"Low Lag",short:"Newest input first"}];
 async function usbGather(target){const here=usbHereNode(),get=id=>api("/api/usb",undefined,undefined,id).catch(e=>({err:e.message}));
  const srcs=S.site.nodes.filter(x=>x.id!==target&&x.online&&can("remote.desktop",x.id)).sort((a,b)=>(b.id===here)-(a.id===here)||a.name.localeCompare(b.name));
@@ -110,7 +102,6 @@ async function usbPlug(src,dev,target,mode,W){if(padWanted(src,dev))return padFo
  if(W)W.mine.push({node:src,id:r.id,busid:dev.busid});
  usbHubNote(src);
  usbHint(src,r.id,dev,target);
- if(usbWinPref().again&&!usbNoAuto(dev))usbAutoPut(target,l=>l.filter(x=>!(x.src===src&&x.vid===dev.vid&&x.pid===dev.pid)).concat([{src,vid:dev.vid,pid:dev.pid,mode,name:dev.name}]));
  return r}
 function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that computer"},tg=G.tg||{},sup=tg.support||{};
  const tsess=(tg.sessions||[]).filter(s=>s.role==="import"),modes=(tg.modes&&tg.modes.length?tg.modes:USB_MODES),pref=usbWinPref();
@@ -144,8 +135,7 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
   ${tg.err?`<p class="small crit">${esc(tg.err)}</p>`:sup.canUse?"":`<p class="small warn">${esc(t.name)} cannot use USB devices from elsewhere yet: ${esc(sup.useWhy||"")} ${sup.useDep&&can("devices.config",G.target)?`<button class="btn sm" data-act="depsOpen" data-arg="${esc(G.target)}">Install…</button>`:""}</p>`}
   ${G.srcs.length?body:`<p class="small muted">No other device you may control is online.</p>`}
   ${other.length?`<h4 class="lbl" style="margin:10px 0 2px">Also plugged in to ${esc(t.name)}</h4><div class="col">${other.map(z=>`<div class="li trow" style="gap:10px;align-items:center"><span style="font-size:18px">${USB_ICON[z.category]||"🔌"}</span><span class="grow small ell"><b>${esc(z.name||z.busid)}</b> <span class="xs muted">from ${esc(z.peerName)}</span></span><button class="btn sm ghost crit" data-upu="${esc(z.id)}">Unplug</button></div>`).join("")}</div>`:""}
-  ${W?`<label class="row small" style="gap:8px;margin-top:8px"><input type="checkbox" data-upo="unplug" ${pref.unplug?"checked":""}> Unplug them when this window closes</label>
-  <label class="row small" style="gap:8px"><input type="checkbox" data-upo="again" ${pref.again?"checked":""}> Plug the same ones in next time I open ${esc(t.name)} (never a mouse or keyboard)</label>`:""}
+  ${W?`<label class="row small" style="gap:8px;margin-top:8px"><input type="checkbox" data-upo="unplug" ${pref.unplug?"checked":""}> Unplug them when this window closes</label>`:""}
   <p class="xs muted" style="margin-top:6px">The device's data goes from the computer it is plugged in to straight to ${esc(t.name)} over USB over IP, encrypted inside the cluster's own connection, not through ${W?"this screen":"Remote Desktop or VNC"}. <b>Lossless</b> for drives, keys and printers, <b>Low Lag</b> for controllers, keyboards, mice and audio (as in Tools › USB over IP).</p>`;
  const find=k=>{const [nid,bus]=k.split("|"),s=G.srcs.find(z=>z.n.id===nid);return s&&{s,x:((s.d||{}).devices||[]).find(x=>x.busid===bus)}};
  usbMoreWire(box);
@@ -155,27 +145,17 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
   try{await usbPlug(f.s.n.id,f.x,G.target,sel?sel.value:f.x.mode,W);toast(`${f.x.name} is plugged in to ${t.name}`)}catch(e){toast(e.message,8000)}again()});
  box.querySelectorAll("[data-upu]").forEach(b=>b.onclick=async()=>{b.disabled=true;const f=b.dataset.upk&&find(b.dataset.upk);
   try{await api("/api/usb/share?id="+encodeURIComponent(b.dataset.upu),"DELETE",undefined,b.dataset.upn||G.target)}catch(e){toast(e.message,6000)}
-  if(f&&f.x)usbForget(G.target,f.s.n.id,f.x.name);
   if(W&&f)W.mine=W.mine.filter(z=>!(z.node===f.s.n.id&&z.busid===f.x.busid));again();setTimeout(again,2500)}); // each end lets go on its own
- box.querySelectorAll("[data-upo]").forEach(c=>c.onchange=()=>{const p=usbWinPref();p[c.dataset.upo]=c.checked;usbLSet("at_usbwin",p);if(c.dataset.upo==="again"&&!c.checked)usbAutoPut(G.target,()=>[])});
+ box.querySelectorAll("[data-upo]").forEach(c=>c.onchange=()=>{const p=usbWinPref();p[c.dataset.upo]=c.checked;usbLSet("at_usbwin",p)});
  const rb=box.querySelector("[data-upr]");if(rb)rb.onclick=again}
 // fills box with the picker for target and keeps it fresh while it is shown
 async function usbPanel(box,target,W){if(!box.innerHTML)box.innerHTML=`<p class="small muted"><span class="spin"></span> Looking for USB devices…</p>`;
  const again=async()=>{if(!box.isConnected)return;const G=await usbGather(target);if(box.isConnected)usbPanelDraw(box,G,W,again)};
  await again();return again}
-// a remote screen window: what was plugged in through it, its own picker, plug-in-again on open
+// a remote screen window: what was plugged in through it, its own picker, nothing plugged in on open
 // a window that reconnects (new codec, sound on/off) hands its list to the next one
-function usbWin(target){let mine=[];try{const k="at_usbkeep:"+target;mine=JSON.parse(sessionStorage.getItem(k)||"[]");sessionStorage.removeItem(k)}catch(e){}return{target,mine,mode:{},auto:false}}
+function usbWin(target){let mine=[];try{const k="at_usbkeep:"+target;mine=JSON.parse(sessionStorage.getItem(k)||"[]");sessionStorage.removeItem(k)}catch(e){}return{target,mine,mode:{}}}
 function usbWinKeep(W){if(W&&W.mine.length)try{sessionStorage.setItem("at_usbkeep:"+W.target,JSON.stringify(W.mine))}catch(e){}}
-async function usbAutoPlug(W){const want=usbAuto(W.target);if(W.auto||!want.length||!usbWinPref().again)return;W.auto=true;
- let G;try{G=await usbGather(W.target)}catch(e){return}if(!(G.tg.support||{}).canUse)return;
- const done=[],used=new Set();
- for(const w of want){const s=G.srcs.find(z=>z.n.id===w.src);if(!s||!(s.d.support||{}).canShare)continue;
-  const x=(s.d.devices||[]).find(d=>d.vid===w.vid&&d.pid===w.pid&&!d.inUse&&!d.noBusId&&!used.has(s.n.id+"|"+d.busid));if(!x)continue;
-  // remembered by an older version
-  if(usbNoAuto(x)){usbForget(W.target,w.src,w.name);continue}
-  used.add(s.n.id+"|"+x.busid);try{await usbPlug(s.n.id,x,W.target,w.mode||x.mode,W);done.push(x.name)}catch(e){}}
- if(done.length)toast(`Plugged in to ${nodeName(W.target)} again: ${done.join(", ")}`,6000)}
 // on close: unplug what this window plugged in (keepalive: a closing pop-out still sends it)
 function usbWinClose(W){if(!W||!W.mine.length||!usbWinPref().unplug)return;
  for(const m of W.mine){const h={"X-AT":"1"};if(S.me&&m.node!==S.me.node)h["X-AT-Node"]=m.node;
@@ -198,7 +178,7 @@ function usbHintDraw(){const H=USB_HINT;
  H.el.innerHTML=`<span>${esc(v.map(x=>x.name).join(", "))} is on ${esc(nodeName(v[0].target))} · <b>Ctrl+Alt+Shift+U</b></span><button class="btn sm" type="button">Disconnect</button>`;
  H.el.querySelector("button").onclick=usbHintStop}
 async function usbHintStop(){const l=[...USB_HINT.list];USB_HINT.list.clear();usbHintDraw();
- for(const [id,x] of l){usbForget(x.target,x.src,x.name);try{await api("/api/usb/share?id="+encodeURIComponent(id),"DELETE",undefined,x.src)}catch(e){}}
+ for(const [id,x] of l){try{await api("/api/usb/share?id="+encodeURIComponent(id),"DELETE",undefined,x.src)}catch(e){}}
  toast("Disconnected")}
 async function usbHintCheck(){for(const [id,x] of [...USB_HINT.list]){
   try{const d=await api("/api/usb",undefined,undefined,x.src);if(!(d.sessions||[]).some(s=>s.id===id))USB_HINT.list.delete(id)}catch(e){}}
@@ -277,7 +257,6 @@ async function padRun(c,v){const F=PF.on;if(!F)return;
 const padCmd=(target,c,v)=>padMine(target)?padRun(c,v):padSend({t:"cmd",target,c,v});
 function padHear(m){if(m.t==="state"){m.heard=Date.now();PV.set(m.target,m)}
  else if(m.t==="gone")PV.delete(m.target);
- else if(m.t==="forget")usbForget(m.target,m.src,m.name,true);
  else if(m.t==="cmd"&&padMine(m.target))padRun(m.c,m.v)}
 if(window.chrome&&window.chrome.webview)window.chrome.webview.addEventListener("message",e=>{const d=e.data;if(typeof d==="string"&&d.startsWith("padch:"))try{padHear(JSON.parse(d.slice(6)))}catch(_){}});
 // draws the popup into el; pop: in a window of its own (no pop out or close button there)
@@ -340,7 +319,7 @@ async function usbHubLoad(){if(POP||HUB.busy)return;
   const got=await Promise.all(ids.map(id=>api("/api/usb/sessions",undefined,undefined,id===me?undefined:id).then(r=>({id,r}),()=>null)));
   const rows=new Map();
   for(const g of got){if(!g)continue;for(const s of g.r.sessions||[]){const out=s.role==="export",from=out?g.id:s.peer,to=out?s.peer:g.id,key=[from,to,s.busid].join("|");
-    if(!rows.has(key))rows.set(key,{node:g.id,id:s.id,name:s.name||s.busid,category:s.category,pad:!!s.pad,target:to,src:from,from:out?nodeName(from):s.peerName,to:out?s.peerName:nodeName(to)})}}
+    if(!rows.has(key))rows.set(key,{node:g.id,id:s.id,name:s.name||s.busid,category:s.category,pad:!!s.pad,target:to,from:out?nodeName(from):s.peerName,to:out?s.peerName:nodeName(to)})}}
   for(const g of got){if(!g)continue;for(const p of g.r.pads||[]){if([...rows.values()].some(x=>x.pad&&x.target===g.id&&x.name===p.label))continue;
     rows.set("pad|"+g.id+"|"+p.num,{node:g.id,id:"",name:p.label,category:"gamepad",target:g.id,from:"virtual controller "+p.num,to:nodeName(g.id)})}}
   usbHubDraw([...rows.values()])}finally{HUB.busy=false}}
@@ -353,7 +332,7 @@ function usbHubDraw(rows){if(!rows.length){HUB.el&&HUB.el.remove();HUB.el=null;H
   <div class="awb" ${HUB.min?"hidden":""}>${rows.map((r,i)=>`<div class="row nowrap" style="gap:8px;padding:4px 0"><span>${USB_ICON[r.category]||"🔌"}</span><div class="col grow" style="min-width:0"><span class="small ell" title="${esc(r.name)}"><b>${esc(r.name)}</b></span><span class="xs muted ell">${esc(r.from+" → "+r.to)}</span></div>${pads[i]?`<button type="button" class="btn sm ghost icon" data-h="pad" data-i="${i}" title="Controller" aria-label="Controller">${svg("pad",15)}</button>`:""}${r.id?`<button type="button" class="btn sm ghost crit" data-h="off" data-i="${i}">Unplug</button>`:""}</div>`).join("")}</div>`;
  HUB.el.querySelector("[data-h=min]").onclick=()=>{HUB.min=!HUB.min;usbLSet("at_usbhubmin",HUB.min);usbHubDraw(rows)};
  HUB.el.querySelectorAll("[data-h=pad]").forEach(b=>b.onclick=()=>padShow(rows[+b.dataset.i].target));
- HUB.el.querySelectorAll("[data-h=off]").forEach(b=>b.onclick=async()=>{const r=rows[+b.dataset.i];b.disabled=true;usbForget(r.target,r.src,r.name);
+ HUB.el.querySelectorAll("[data-h=off]").forEach(b=>b.onclick=async()=>{const r=rows[+b.dataset.i];b.disabled=true;
   try{await api("/api/usb/share?id="+encodeURIComponent(r.id),"DELETE",undefined,r.node===S.me.node?undefined:r.node)}catch(e){toast(e.message,6000)}setTimeout(usbHubLoad,800)})}
 if(!POP){setInterval(()=>{if(!document.hidden)usbHubLoad()},4000);setTimeout(usbHubLoad,1500)}
 
