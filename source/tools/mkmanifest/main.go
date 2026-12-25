@@ -4,9 +4,9 @@
 // into them (source/node/releasekey.go).
 //
 //	go run . -root ../../.. -version 0.4.0 -key ../../../../ActionTunnel-keys/release-private.key \
-//	  -f windows-amd64=windows/app/ActionTunnel.exe -f pkg-android=android/ActionTunnel-0.4.0.apk:Android app ...
+//	  -f linux-amd64=linux-x64/actiontunnel -f pkg-android=android/ActionTunnel-0.4.0.apk:Android app ...
 //
-// Each -f is key=path[:label]; a key with "+" (e.g. windows-amd64+desktop) is a
+// Each -f is key=path[:label]; a key with "+" (e.g. linux-amd64+helper) is a
 // companion file, installed next to the service under its own file name.
 package main
 
