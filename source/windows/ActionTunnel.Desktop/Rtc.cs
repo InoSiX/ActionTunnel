@@ -65,6 +65,8 @@ namespace ActionTunnel.Desktop
         string zcWhy = ""; bool zcOff, zcWorked, hevcAll, allOff, allWorked;
         // All screens: the viewer asks for each screen at the Quality width, up to what it can show
         int allMax; string allTold = "";
+        // Play Together: two screens shared together (monitor is -1 then)
+        int pairA = -1, pairB = -1;
 
         /// <summary>The width of all screens together with each one at the Quality width.</summary>
         int AllWant(Rectangle b) => (int)(b.Width * Math.Min(1.0, (double)width / Math.Max(1, Screen.AllScreens.Max(s => s.Bounds.Width)))) & ~1;
@@ -124,6 +126,7 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("play", out var plv) && plv is bool plb) play = plb;
             if (o.TryGetValue("padsOnly", out var pov) && pov is bool pob) padsOnly = pob;
             if (o.TryGetValue("window", out var wv) && long.TryParse(wv?.ToString(), out var wh)) window = wh;
+            if (window == 0 && I("mon2", -1) >= 0) { pairA = monitor; pairB = I("mon2", -1); monitor = -1; }
             if (o.TryGetValue("snd", out var snv) && long.TryParse(snv?.ToString(), out var sn)) snd = sn;
             pads.Rumble = (i, l, sm) => Task.Run(() => SendRumble(i, l, sm));
             if (o.TryGetValue("hold", out var hov) && hov is bool hob) held = hob;
@@ -244,13 +247,13 @@ namespace ActionTunnel.Desktop
                 monitor = ws_;
                 return wr;
             }
-            if (monitor < 0) return SystemInformation.VirtualScreen; // every screen at once
+            if (monitor < 0) return pairB >= 0 ? PlaySources.ScreenSet(pairA, pairB) : SystemInformation.VirtualScreen; // two screens, or every screen at once
             return (monitor < all.Length ? all[monitor] : Screen.PrimaryScreen).Bounds;
         }
 
         async Task Note(object o)
         {
-            var b = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(o));
+            var b = Encoding.UTF8.GetBytes(new JavaScriptSerializer { MaxJsonLength = 8 << 20 }.Serialize(o));
             await SendRaw(b, stop.Token);
         }
 
@@ -603,10 +606,10 @@ namespace ActionTunnel.Desktop
             double k = Math.Min(1.0, (double)width / Math.Max(1, b.Width));
             int w = Math.Max(2, (int)(b.Width * k) & ~1), h = Math.Max(2, (int)(b.Height * k) & ~1);
             int effFps = zcEco ? Math.Min(fps, 30) : fps;
-            if (monitor < 0 && allMax > 0)
+            if (monitor < 0 && (allMax > 0 || pairB >= 0))
             {
                 // H.264 stops at 4096 wide or high, H.265 at 8192
-                int cap = Math.Min(allMax, vcodec == "h265" ? 8192 : 4096);
+                int cap = Math.Min(allMax > 0 ? allMax : 8192, vcodec == "h265" ? 8192 : 4096);
                 double ka = Math.Min(Math.Min(1.0, (double)AllWant(b) / Math.Max(1, b.Width)), Math.Min((double)cap / Math.Max(1, b.Width), (double)cap / Math.Max(1, b.Height)));
                 w = Math.Max(2, (int)Math.Round(b.Width * ka) & ~1); h = Math.Max(2, (int)Math.Round(b.Height * ka) & ~1);
             }
@@ -943,7 +946,7 @@ namespace ActionTunnel.Desktop
             var kind = Str(m, "t");
             // Play Together guests send a controller only: never a mouse, keys or the clipboard
             // ("src" and "sources" come from the host window through the service, which passes no guest input on)
-            if (play && kind != "pad" && kind != "kf" && kind != "src" && kind != "snd" && kind != "sources") return;
+            if (play && kind != "pad" && kind != "kf" && kind != "src" && kind != "snd" && kind != "pq" && kind != "sources") return;
             switch (kind)
             {
                 case "m": Move(D(m, "x"), D(m, "y")); break;
@@ -957,12 +960,14 @@ namespace ActionTunnel.Desktop
                 case "k": Key(Str(m, "code"), Str(m, "key"), Str(m, "down") == "True"); break;
                 case "src":
                     if (!play) break;
-                    monitor = Math.Max(0, (int)D(m, "mon")); window = (long)D(m, "win"); RestartSound(); force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
+                    monitor = Math.Max(0, (int)D(m, "mon")); window = (long)D(m, "win"); pairB = -1; allOff = false;
+                    if (window == 0 && D(m, "mon2") >= 1) { pairA = monitor; pairB = (int)D(m, "mon2") - 1; monitor = -1; }
+                    RestartSound(); force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
                 case "snd":
                     if (!play) break;
                     snd = (long)D(m, "snd"); RestartSound(); break;
                 case "sources":
-                    _ = Note(new Dictionary<string, object> { { "sources", PlaySources.List() } });
+                    _ = Task.Run(() => Note(new Dictionary<string, object> { { "sources", PlaySources.List(true) } }));
                     break;
                 // after 1.0.7: this tab was hidden or shown; a window's tab brings its window to the front
                 case "hold":
@@ -970,7 +975,7 @@ namespace ActionTunnel.Desktop
                     if (!held) { force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; if (window != 0 && !play) PlaySources.Raise(window); }
                     break;
                 case "allwide": allMax = Math.Max(0, Math.Min(8192, (int)D(m, "max"))); allTold = ""; force = true; break;
-                case "mon": monitor = (int)D(m, "i"); allOff = false; allTold = ""; force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
+                case "mon": pairB = -1; monitor = (int)D(m, "i"); allOff = false; allTold = ""; force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
                 // 0.7.6: a fresh key frame (the viewer lost packets), relative mouse moves (games
                 // with the pointer locked), and game controllers
                 case "kf": enc264?.KeyFrame(); ffc?.KeyFrame(); zc?.KeyFrame(); pipe?.KeyFrame(); force = true; break;
@@ -990,6 +995,7 @@ namespace ActionTunnel.Desktop
                         { padTold = true; padNote = pads.Error; } // sent by the capture loop (one sender at a time)
                         break;
                     }
+                case "pq": // the host window of Play Together
                 case "q":
                     if (D(m, "fps") > 0) fps = Math.Max(1, Math.Min(60, (int)D(m, "fps")));
                     if (D(m, "width") > 0) width = Math.Max(640, Math.Min(3840, (int)D(m, "width")));

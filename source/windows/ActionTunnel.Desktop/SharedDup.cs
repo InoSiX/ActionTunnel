@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -69,8 +70,9 @@ namespace ActionTunnel.Desktop
                     var s = new SharedDup(screen);
                     try
                     {
-                        // more than one screen and this is not one of them: all of them together
-                        if (Screen.AllScreens.Length > 1 && screen == SystemInformation.VirtualScreen) s.InitAll();
+                        // more than one screen and this is not one of them: those inside it together
+                        if (Screen.AllScreens.Length > 1 && !Screen.AllScreens.Any(x => x.Bounds == screen) &&
+                            Screen.AllScreens.Count(x => screen.Contains(x.Bounds)) > 1) s.InitAll();
                         else s.Init(true);
                     }
                     catch { s.Free(); throw; }
@@ -166,7 +168,7 @@ namespace ActionTunnel.Desktop
 
             void InitAll()
             {
-                var screens = Screen.AllScreens;
+                var screens = Screen.AllScreens.Where(x => screen.Contains(x.Bounds)).ToArray();
                 parts = new SharedDup[screens.Length];
                 partSeen = new long[screens.Length];
                 partDrawn = new bool[screens.Length];

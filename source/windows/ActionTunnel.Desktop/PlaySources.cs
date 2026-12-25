@@ -49,10 +49,83 @@ namespace ActionTunnel.Desktop
             catch { return 0; }
         }
 
-        public static object List()
+        [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+        [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr h);
+
+        /// <summary>One screen, or two together: the rectangle holding both. A pair with another
+        /// screen between them would show that one too, so only the first of it is shared.</summary>
+        public static Rectangle ScreenSet(int mon, int mon2)
+        {
+            var all = Screen.AllScreens;
+            var a = mon >= 0 && mon < all.Length ? all[mon] : Screen.PrimaryScreen;
+            if (mon2 < 0 || mon2 >= all.Length || all[mon2].DeviceName == a.DeviceName) return a.Bounds;
+            var u = Rectangle.Union(a.Bounds, all[mon2].Bounds);
+            return all.Any(s => s.DeviceName != a.DeviceName && s.DeviceName != all[mon2].DeviceName && s.Bounds.IntersectsWith(u)) ? a.Bounds : u;
+        }
+
+        // a small JPEG of a picture, as a data address for the share picker
+        static string Small(Bitmap full)
+        {
+            double k = Math.Min(1.0, Math.Min(256.0 / full.Width, 160.0 / full.Height));
+            using (var bm = new Bitmap(Math.Max(1, (int)(full.Width * k)), Math.Max(1, (int)(full.Height * k))))
+            {
+                using (var g = Graphics.FromImage(bm))
+                {
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                    g.DrawImage(full, 0, 0, bm.Width, bm.Height);
+                }
+                using (var ms = new System.IO.MemoryStream())
+                {
+                    bm.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+                    return "data:image/jpeg;base64," + Convert.ToBase64String(ms.ToArray());
+                }
+            }
+        }
+
+        static string ScreenThumb(Rectangle b)
+        {
+            try
+            {
+                using (var full = new Bitmap(b.Width, b.Height))
+                {
+                    using (var g = Graphics.FromImage(full)) g.CopyFromScreen(b.Location, Point.Empty, b.Size);
+                    return Small(full);
+                }
+            }
+            catch { return ""; } // a locked desktop
+        }
+
+        static string WindowThumb(IntPtr h)
+        {
+            try
+            {
+                if (IsIconic(h) || IsHungAppWindow(h) || !GetWindowRect(h, out RECT r)) return "";
+                var outer = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+                if (outer.Width < 16 || outer.Height < 16 || outer.Width > 8192 || outer.Height > 8192) return "";
+                using (var full = new Bitmap(outer.Width, outer.Height))
+                {
+                    using (var g = Graphics.FromImage(full))
+                    {
+                        var dc = g.GetHdc();
+                        try { if (!PrintWindow(h, dc, 2)) return ""; } // PW_RENDERFULLCONTENT
+                        finally { g.ReleaseHdc(dc); }
+                    }
+                    // without the invisible resize border
+                    var vis = Rectangle.Intersect(Frame(h), outer);
+                    vis.Offset(-outer.X, -outer.Y);
+                    if (vis.Width < 16 || vis.Height < 16) return Small(full);
+                    using (var cut = full.Clone(vis, full.PixelFormat)) return Small(cut);
+                }
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>The screens and windows; with <paramref name="thumbs"/>, a small picture of each.</summary>
+        public static object List(bool thumbs = false)
         {
             var screens = Screen.AllScreens.Select((s, i) => new Dictionary<string, object>
-                { { "i", i }, { "w", s.Bounds.Width }, { "h", s.Bounds.Height }, { "primary", s.Primary } }).ToList();
+                { { "i", i }, { "x", s.Bounds.X }, { "y", s.Bounds.Y }, { "w", s.Bounds.Width }, { "h", s.Bounds.Height }, { "primary", s.Primary },
+                  { "img", thumbs ? ScreenThumb(s.Bounds) : "" } }).ToList();
             var windows = new List<Dictionary<string, object>>();
             EnumWindows((h, _) =>
             {
@@ -66,7 +139,7 @@ namespace ActionTunnel.Desktop
                 if (!min && (r.Width < 200 || r.Height < 150)) return true;
                 var app = "";
                 try { GetWindowThreadProcessId(h, out uint pid); using (var p = Process.GetProcessById((int)pid)) app = p.ProcessName; } catch { }
-                windows.Add(new Dictionary<string, object> { { "h", h.ToInt64() }, { "title", t.ToString() }, { "app", app }, { "min", min } });
+                windows.Add(new Dictionary<string, object> { { "h", h.ToInt64() }, { "title", t.ToString() }, { "app", app }, { "min", min }, { "img", thumbs ? WindowThumb(h) : "" } });
                 return true;
             }, IntPtr.Zero);
             return new Dictionary<string, object> { { "screens", screens }, { "windows", windows } };
