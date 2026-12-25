@@ -1,71 +1,54 @@
 {
   "channel": "stable",
-  "expires": 1861285697,
+  "expires": 1861308369,
   "files": {
     "linux-amd64": {
-      "sha256": "c583c0193dad365709354b22f080a55f1b41991f5925d441ded296b463958554",
-      "size": "35242144",
+      "sha256": "61a72a543f59955927a10a02befcdbf491a6e1681b4dce65df8c9aed0f88d393",
+      "size": "35385504",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "1a17b8e44bc16d0b464f5ce40ccdf71d7202d3559a09f81ad561c7806d65d6f0",
-      "size": "33161376",
+      "sha256": "175cc7b5aec6612bbc5df8656b86cb4d40288f423d1b88463624d21253f4001b",
+      "size": "33292448",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "985c469cc8a05982cf6b6fbb56a5ebefa52bbbd8df3b880c6a3cedc5b742c734",
-      "size": "34788357",
-      "url": "android/ActionTunnel-1.0.10.apk"
+      "sha256": "a87875a5d82da86f3c87f11f0b4670545cbf72115f07a908874c2293a74a09e3",
+      "size": "34806549",
+      "url": "android/ActionTunnel-1.0.11.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "0dbda86abe39a60f7568ef5c42b0a30832c16064ca1cdd6ff6775cc4f989d84d",
-      "size": "11875852",
-      "url": "linux-x64/actiontunnel_1.0.10_amd64.deb"
+      "sha256": "b014492dab86a193f28e50e427850ca3e7f1e949d75e0d9b0e14535c82f2c2aa",
+      "size": "11921810",
+      "url": "linux-x64/actiontunnel_1.0.11_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "f26597e63f8a363a1020aae70f1abc5816e4e18be8e5eca2b9b5fbb302632726",
-      "size": "10806672",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.10_arm64.deb"
+      "sha256": "5b3e72ab63ff9c0a2b9bdfb9e05cb95a1519009c7b53f065c891ad834a259359",
+      "size": "10858586",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.11_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "b5dd04e29b75b0d9f8a6a453fbfc69b1108128a5e9becd516339763f9be8ef5d",
-      "size": "14417920",
-      "url": "synology/ActionTunnel-1.0.10-x86_64.spk"
+      "sha256": "ba2dcfa81c2afa7415a4d5bae2a95e7fc63f253a3392cd13f82604f8f67b7ebc",
+      "size": "14479360",
+      "url": "synology/ActionTunnel-1.0.11-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "2244eac6dcad9209cf167ff71372e66058853fecd4db959ea4feec36c59e50b5",
-      "size": "16348882",
-      "url": "windows/ActionTunnel-1.0.10-Setup.exe"
+      "sha256": "71e4cc16a2b1f0b427c4b2678b651efdac4412b5d0e46339c001135a3631e93a",
+      "size": "16401771",
+      "url": "windows/ActionTunnel-1.0.11-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "2244eac6dcad9209cf167ff71372e66058853fecd4db959ea4feec36c59e50b5",
-      "size": "16348882",
-      "url": "windows/ActionTunnel-1.0.10-Setup.exe"
-    },
-    "windows-amd64": {
-      "sha256": "b50911a062296134b73978f96bb2ed6bcd8255242e9eb98e71d888df6a65094c",
-      "size": "36164608",
-      "url": "windows/app/ActionTunnel.exe"
-    },
-    "windows-amd64+desktop": {
-      "file": "ActionTunnel.Desktop.exe",
-      "sha256": "6660f5b39200727f9214b708c0e964f1e39ec090d04551b9509ba1039158e219",
-      "size": "624128",
-      "url": "windows/app/ActionTunnel.Desktop.exe"
-    },
-    "windows-amd64+sensors": {
-      "file": "ActionTunnel.Sensors.exe",
-      "sha256": "aaf2796c5c684e8fd5bccc4e0d3f1289753a72e8860b4c286798c0195213b600",
-      "size": "120832",
-      "url": "windows/app/ActionTunnel.Sensors.exe"
+      "sha256": "71e4cc16a2b1f0b427c4b2678b651efdac4412b5d0e46339c001135a3631e93a",
+      "size": "16401771",
+      "url": "windows/ActionTunnel-1.0.11-Setup.exe"
     }
   },
-  "notes": "Share picker with previews, switch H.264/H.265 without reconnecting, redesigned Android addon screens, pop-out and screen viewing fixes, clearer wake warnings.",
-  "sig": "5FaBtHJAW1P43y6YhAuFvdP2hbDD0zmZLg4t3ZnWeURhVfG6f/W3es+Ehe6cgxesRwrS7SICmbMlg5z7A7dODw==",
-  "version": "1.0.10"
+  "notes": "Desktop shortcuts to remote screens, a button per monitor, iPhone screen share fix, self-recovering remote screen, Wake on LAN details, daily logs, more website videos.",
+  "sig": "2sWiCN3F2pwR1E892zVxHyN8vO3lzWrUobO3orhZAob/5P69BoLAx+thscVv1xBoYFBfmW0LLV9b2CyEJt1cAw==",
+  "version": "1.0.11"
 }
