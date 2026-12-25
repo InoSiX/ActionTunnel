@@ -264,7 +264,7 @@ namespace ActionTunnel.Desktop
         async Task CaptureLoop()
         {
             var codec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
-            long lastSum = 0; var lastSent = DateTime.MinValue; Rectangle noted = Rectangle.Empty;
+            long lastSum = 0; var lastSent = DateTime.MinValue; Rectangle noted = Rectangle.Empty; int notedScreens = 0;
             // 0.8.0: up to three pictures are encoded at once (in order), so the encoder is not
             // what holds the rate down on a PC with cores to spare
             var encq = new Queue<Task<byte[]>>();
@@ -297,10 +297,12 @@ namespace ActionTunnel.Desktop
                         try { await Task.Delay(200, stop.Token); } catch { } force = true; continue;
                     }
                     winAway = 0;
-                    if (bounds != noted)
+                    // the count too: a monitor can come or go without this picture moving
+                    var screens = Screen.AllScreens.Length;
+                    if (bounds != noted || screens != notedScreens)
                     {
-                        noted = bounds;
-                        await Note(new Dictionary<string, object> { { "screen", new Dictionary<string, object> { { "w", bounds.Width }, { "h", bounds.Height }, { "monitors", Screen.AllScreens.Length }, { "monitor", monitor } } } });
+                        noted = bounds; notedScreens = screens;
+                        await Note(new Dictionary<string, object> { { "screen", new Dictionary<string, object> { { "w", bounds.Width }, { "h", bounds.Height }, { "monitors", screens }, { "monitor", monitor } } } });
                         force = true;
                     }
                     var co = Interlocked.Exchange(ref clipOut, null);
