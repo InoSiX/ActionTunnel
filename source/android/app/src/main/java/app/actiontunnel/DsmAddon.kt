@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,7 +30,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 
-// The Synology DSM addon's screen: what it shows below the title bar.
+// The Synology DSM addon's screen, under the shared addon title bar (AddonPage).
+
+@Composable
+fun DsmAddon(a: AddonCtx) = AddonPage(a) { DsmBody(a) }
 
 /** The NAS itself, as a device of the cluster: the addon's host, or the only Synology there is. */
 private fun nasNode(c: JSONObject): JSONObject? =
@@ -44,14 +48,15 @@ private fun DsmButton(label: String, modifier: Modifier, enabled: Boolean = true
 }
 
 @Composable
-fun DsmScreen(c: JSONObject, view: JSONObject, modifier: Modifier = Modifier, refresh: () -> Unit) {
+private fun DsmBody(a: AddonCtx) {
+    val c = a.c; val view = a.view
     val host = AppState.nodeObj(c.s("host"))
     val nas = nasNode(c)
     val hostUp = host == null || host.b("online")
     val nasUp = nas == null || nas.b("online")
     val status = if (!hostUp || !nasUp) "asleep" else view.s("status", "…")
     val up = status == "connected"
-    val control = AppState.can("connectors.control", c.s("host"))
+    val control = a.can
     var ask by remember(c.s("id")) { mutableStateOf<JSONObject?>(null) } // an action waiting for its yes
     var app by remember(c.s("id")) { mutableStateOf<JSONObject?>(null) }
     var sleep by remember(c.s("id")) { mutableStateOf(false) }
@@ -59,14 +64,14 @@ fun DsmScreen(c: JSONObject, view: JSONObject, modifier: Modifier = Modifier, re
 
     suspend fun send(action: String, items: List<String> = emptyList(), args: JSONObject = JSONObject()) {
         AppState.api("POST", "/api/connector/action", jobj("id" to c.s("id"), "action" to action, "items" to AppState.jsonArr(items), "args" to args), c.s("host"))
-        refresh()
+        a.reload()
     }
 
     val actions = view.a("actions").objs()
     val items = if (up) view.a("items").objs() else emptyList()
     val (running, stopped) = items.partition { it.s("state") == "running" }
 
-    LazyColumn(modifier, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
