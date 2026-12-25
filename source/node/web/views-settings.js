@@ -584,25 +584,38 @@ ACT.updCheck=async(a,b)=>{const out=$("#updr");out.innerHTML='<p class="small"><
 ACT.updDownload=a=>{const u="/api/update/download?key="+encodeURIComponent(a)+(S.node&&S.me&&S.node!==S.me.node?"&node="+encodeURIComponent(S.node):"");const l=document.createElement("a");l.href=window.AT_FIX?AT_FIX(u):u;l.target="_blank";l.rel="noopener noreferrer";document.body.appendChild(l);l.click();l.remove();toast("Downloading. Check the SHA-256 shown on GitHub if you copy the file elsewhere.",5000)};
 ACT.updApply=async()=>{if(!await confirmDo(`Install the update on <b>${esc(nodeName(S.node))}</b> now? The service restarts; running transfers resume afterwards.`,"Install"))return;await followUpdate(S.node)};
 // Install, then follow the device through its restart until it reports the new version, or
-// say plainly that it did not take (0.6.5).
-async function followUpdate(id){const name=nodeName(id),self=S.me&&id===S.me.node;let target="",from=(nodeById(id)||{}).version||"",done=false;
+// say plainly that it did not take (0.6.5). After 1.0.9 this runs in a dock, not a dialog, so
+// the app stays usable meanwhile. Closing the dock only hides it: the result is then a toast,
+// and pressing Update again brings the dock back.
+const UPDF={};
+function updDockShow(w){let dk=document.getElementById("adocks");if(!dk){dk=document.createElement("div");dk.id="adocks";document.body.appendChild(dk)}dk.appendChild(w)}
+async function followUpdate(id){const dlg=$("#dlg");if(dlg.open)dlg.close();
+ if(UPDF[id]){updDockShow(UPDF[id]);return}
+ const name=nodeName(id),self=S.me&&id===S.me.node;let target="",from=(nodeById(id)||{}).version||"";
  const steps=[["send","Downloading and checking the signed release"],["restart","Restarting "+name],["back","Waiting for "+name+" to answer"],["check","Checking the version it runs"]];
- const st={};const draw=d=>{const L=d.querySelector("#upl");if(!L)return;L.innerHTML=steps.map(([k,l])=>`<div class="row nowrap trow" style="gap:10px">${st[k]==="run"?'<span class="spin"></span>':st[k]==="ok"?`<span class="good">${svg("check",16)}</span>`:st[k]==="fail"?`<span class="crit">${svg("x",16)}</span>`:'<span style="width:16px;display:inline-block"></span>'}<span class="small ${st[k]?"":"muted"}">${esc(l)}</span></div>`).join("")};
- dialog({title:"Updating "+name,cancel:"Close",body:`<div id="upl" class="col" style="gap:0"></div><div id="upm"></div>`,init:async d=>{draw(d);const msg=h=>{const m=d.querySelector("#upm");if(m)m.innerHTML=h};
-  st.send="run";draw(d);let r;try{r=await api("/api/update/apply","POST",{},id);target=r.version||""}catch(e){st.send="fail";draw(d);msg(`<div class="banner crit"><span class="grow small">${esc(e.message)}</span></div>`);return}
-  // after 1.0.2: the other Cluster Master is installing; this one waits for it, then installs by itself
-  if(r.waiting){msg(`<div class="banner"><span class="grow small">${esc(r.waiting)} You can close this; it carries on by itself.</span></div>`);
-   const w0=Date.now();let w=null;while(Date.now()-w0<2400000&&d.open){await new Promise(x=>setTimeout(x,10000));try{w=await api("/api/update/check","GET",undefined,id)}catch(e){w=null;break}
-    if(!w||!w.waiting)break;msg(`<div class="banner"><span class="grow small">${esc(w.waiting)} You can close this; it carries on by itself.</span></div>`)}
-   if(!d.open)return;msg("")}
-  st.send="ok";st.restart="run";draw(d);await new Promise(x=>setTimeout(x,6000));st.restart="ok";st.back="run";draw(d);
-  const t0=Date.now();let u=null;while(Date.now()-t0<300000&&d.open){await new Promise(x=>setTimeout(x,5000));try{u=await api("/api/update/check","GET",undefined,id);if(u&&u.current&&u.current!==from)break;if(u&&u.last&&u.last.result)break}catch(e){u=null}}
-  if(!u){st.back="fail";draw(d);msg(`<div class="banner crit"><span class="grow small">${esc(name)} has not answered for 5 minutes. It may still be installing; if it stays away, open Admin › Devices › Diagnostics, or check the device itself.</span></div>`);return}
-  st.back="ok";st.check="run";draw(d);const ok=u.current===target||(target&&verNewer(u.current,target))||(u.last&&u.last.result==="ok"&&u.last.to===u.current);
-  st.check=ok?"ok":"fail";draw(d);await refreshSite();
-  msg(ok?`<div class="banner good"><span class="grow small"><b>${esc(name)} now runs ${esc(u.current)}.</b>${u.dsmPackage&&u.dsmPackage!==u.current?` DSM's Package Center still lists ${esc(u.dsmPackage)}: that is the package installed by hand. Action Tunnel itself runs ${esc(u.current)}; install the new .spk from Package Center to change what it lists.`:""}</span></div>`
-   :`<div class="banner crit"><span class="grow small"><b>The update did not take.</b> ${esc((u.last&&u.last.message)||name+" still runs "+u.current+".")}</span></div>`);
-  if(self&&ok)setTimeout(boot,4000)}})}
+ const w=UPDF[id]=document.createElement("div");w.className="adock updock";w.setAttribute("role","status");w.setAttribute("aria-label","Updating "+name);
+ w.innerHTML=`<header class="awh"><span class="awt"><span class="acc" style="display:flex">${svg("refresh",16)}</span><b class="ell">Updating ${esc(name)}</b></span><span class="awctl"><button class="awbtn x" type="button" data-aw="close" title="Hide" aria-label="Hide">${svg("x",14)}</button></span></header><div class="awb"><div class="col" data-u="steps" style="gap:0"></div><div data-u="msg"></div></div>`;
+ w.querySelector("[data-aw=close]").onclick=()=>w.remove();updDockShow(w);
+ const st={};const draw=()=>{w.querySelector("[data-u=steps]").innerHTML=steps.map(([k,l])=>`<div class="row nowrap trow" style="gap:10px">${st[k]==="run"?'<span class="spin"></span>':st[k]==="ok"?`<span class="good">${svg("check",16)}</span>`:st[k]==="fail"?`<span class="crit">${svg("x",16)}</span>`:'<span style="width:16px;display:inline-block;flex:none"></span>'}<span class="small ${st[k]?"":"muted"}">${esc(l)}</span></div>`).join("")};
+ const msg=h=>{w.querySelector("[data-u=msg]").innerHTML=h};
+ // the end: the dock keeps the result (a good one goes away by itself), a hidden dock toasts it
+ const end=(ok,text)=>{delete UPDF[id];if(!document.body.contains(w))toast(text,8000);else if(ok)setTimeout(()=>w.remove(),20000)};
+ draw();st.send="run";draw();let r;
+ try{r=await api("/api/update/apply","POST",{},id);target=r.version||""}catch(e){st.send="fail";draw();msg(`<div class="banner crit"><span class="grow small">${esc(e.message)}</span></div>`);end(false,"Update of "+name+" failed: "+e.message);return}
+ // after 1.0.2: the other Cluster Master is installing; this one waits for it, then installs by itself
+ if(r.waiting){msg(`<div class="banner"><span class="grow small">${esc(r.waiting)} It carries on by itself.</span></div>`);
+  const w0=Date.now();let x=null;while(Date.now()-w0<2400000){await new Promise(y=>setTimeout(y,10000));try{x=await api("/api/update/check","GET",undefined,id)}catch(e){x=null;break}
+   if(!x||!x.waiting)break;msg(`<div class="banner"><span class="grow small">${esc(x.waiting)} It carries on by itself.</span></div>`)}
+  msg("")}
+ st.send="ok";st.restart="run";draw();await new Promise(x=>setTimeout(x,6000));st.restart="ok";st.back="run";draw();
+ const t0=Date.now();let u=null;while(Date.now()-t0<300000){await new Promise(x=>setTimeout(x,5000));try{u=await api("/api/update/check","GET",undefined,id);if(u&&u.current&&u.current!==from)break;if(u&&u.last&&u.last.result)break}catch(e){u=null}}
+ if(!u){st.back="fail";draw();msg(`<div class="banner crit"><span class="grow small">${esc(name)} has not answered for 5 minutes. It may still be installing; if it stays away, open Admin › Devices › Diagnostics, or check the device itself.</span></div>`);end(false,name+" has not answered for 5 minutes after the update");return}
+ st.back="ok";st.check="run";draw();const ok=u.current===target||(target&&verNewer(u.current,target))||(u.last&&u.last.result==="ok"&&u.last.to===u.current);
+ st.check=ok?"ok":"fail";draw();await refreshSite();
+ msg(ok?`<div class="banner good"><span class="grow small"><b>${esc(name)} now runs ${esc(u.current)}.</b>${u.dsmPackage&&u.dsmPackage!==u.current?` DSM's Package Center still lists ${esc(u.dsmPackage)}: that is the package installed by hand. Action Tunnel itself runs ${esc(u.current)}; install the new .spk from Package Center to change what it lists.`:""}</span></div>`
+  :`<div class="banner crit"><span class="grow small"><b>The update did not take.</b> ${esc((u.last&&u.last.message)||name+" still runs "+u.current+".")}</span></div>`);
+ end(ok,ok?name+" now runs "+u.current:"The update of "+name+" did not take");
+ if(self&&ok)setTimeout(boot,4000)}
 
 async function setBackup(el){let bk=null;try{if(can("users.manage"))bk=await nodeApi("/api/backup")}catch(e){}
  const hrs=[[0,"Off"],[6,"Every 6 hours"],[24,"Every day"],[168,"Every week"]];

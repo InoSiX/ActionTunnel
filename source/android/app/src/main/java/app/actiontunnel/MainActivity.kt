@@ -775,6 +775,7 @@ fun MainScaffold() {
                 AppFooter() // 0.7.5: the apps the person chose, above the navigation
                 UsbDockBar()
                 VoiceDockBar()
+                UpdateDockBar()
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
                     modifier = Modifier.background(MaterialTheme.colorScheme.surface).navigationBarsPadding().height(64.dp)) {
                     NAV.forEach { n -> NavigationBarItem(AppState.tab == n.key, { AppState.go(n.key) }, { Icon(n.icon, n.label) }, label = { Text(n.label, fontSize = 11.sp) }) }
@@ -808,6 +809,7 @@ fun MainScaffold() {
                 }
                 if (wide) UsbDockBar()
                 if (wide) VoiceDockBar()
+                if (wide) UpdateDockBar()
                 if (wide) AppFooter()
             }
         }
