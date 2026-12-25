@@ -173,7 +173,7 @@ async function folderPick(inp,cfg){const base=cfg.loc||(cfg.base?((document.getE
 function formValues(root){const o={};root.querySelectorAll("[name]").forEach(e=>{if(e.type==="radio"){if(e.checked)o[e.name]=e.value;return}o[e.name]=e.type==="checkbox"?e.checked:e.type==="number"?(e.value===""?0:+e.value):e.value});return o}
 // dialog({title, body, fields, ok, okDanger, wide, onOk(values, dlg) -> close?})
 function dialog(o){
- const d=$("#dlg");d.className=o.wide?"wide":"";
+ const d=$("#dlg");d.className=o.wide?"wide":o.big?"big":"";
  // abort listeners from any previous dialog on the singleton #dlg before replacing it
  if(d._ac){d._ac.abort();d._ac=null}
  d.onpaste=null;
@@ -239,7 +239,7 @@ ACT.copy=a=>copyText(a);
 ACT.qrZoom=a=>{const o=document.createElement("dialog");o.className="qrzoom";o.innerHTML=`<img src="${esc(safeUrl(a))}" alt="QR code, enlarged"><p>Tap anywhere or press Esc to close</p>`;
  o.onclick=()=>o.close();o.onclose=()=>o.remove();document.body.appendChild(o);o.showModal()};
 document.addEventListener("click",e=>{const s=e.target.closest(".sel");if(s){const r=document.createRange();r.selectNodeContents(s);const g=getSelection();g.removeAllRanges();g.addRange(r)}});
-async function confirmDo(text,ok,danger){return !!(await dialog({title:"Confirm",body:`<p>${text}</p>`,ok:ok||"Continue",okDanger:danger}))}
+async function confirmDo(text,ok,danger,big){return !!(await dialog({big,title:"Confirm",body:`<p>${text}</p>`,ok:ok||"Continue",okDanger:danger}))}
 
 // ---------- charts ----------
 // 0.7.1: graphs with a soft gradient under the line (each graph has its own gradient id)

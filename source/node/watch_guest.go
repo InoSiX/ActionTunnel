@@ -119,6 +119,9 @@ func watchRemoveGuestLocked(a *App, r *watchRoom, sid, why string) {
 		r.banned = map[string]bool{}
 	}
 	r.banned[g.nick] = true
+	if why == "removed" {
+		wgMarkRemoved(sid)
+	}
 	watchLeaveLocked(r, g.nick) // also lets go of the guest's session and voice
 	h := a.chat()
 	h.mu.Lock()
@@ -403,6 +406,22 @@ func wgMarkReplaced(sid string) {
 	wgReplaced.Unlock()
 }
 
+// sessions the host removed: their page says so and does not join again by itself
+var wgRemoved sync.Map // session id -> unix time
+
+func wgMarkRemoved(sid string) {
+	now := time.Now().Unix()
+	wgRemoved.Range(func(k, t any) bool {
+		if now-t.(int64) > 3600 {
+			wgRemoved.Delete(k)
+		}
+		return true
+	})
+	wgRemoved.Store(sid, now)
+}
+
+const wgRemovedMsg = "The host removed you from this room."
+
 func wgWasReplaced(sid string) bool {
 	wgReplaced.Lock()
 	_, ok := wgReplaced.m[sid]
@@ -431,6 +450,9 @@ func (a *App) wgSession(r *http.Request) (*watchRoom, *watchGuest, int, string, 
 		}
 	}
 	watchHub.Unlock()
+	if _, ok := wgRemoved.Load(sid); ok {
+		return nil, nil, 410, wgRemovedMsg, "removed"
+	}
 	if sid != "" && wgWasReplaced(sid) {
 		return nil, nil, 410, "You opened this room in another tab or window on this device.", "replaced"
 	}
@@ -460,6 +482,9 @@ func (a *App) wgServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		}
 		if reason == "replaced" {
 			resp["replaced"] = true
+		}
+		if reason == "removed" {
+			resp["ended"], resp["removed"] = true, true
 		}
 		writeJSON(w, code, resp)
 		return
@@ -614,6 +639,10 @@ func (a *App) wgRoom(w http.ResponseWriter, r *http.Request, rm *watchRoom, g *w
 	watchHub.Lock()
 	defer watchHub.Unlock()
 	rm = watchHub.rooms[id]
+	if _, ok := wgRemoved.Load(g.sid); ok {
+		writeJSON(w, 410, map[string]any{"error": wgRemovedMsg, "ended": true, "removed": true})
+		return
+	}
 	if rm == nil || rm.guests[g.sid] == nil {
 		fail(w, 410, "You are no longer in the room: it closed, its guest link ended, or you were removed.")
 		return

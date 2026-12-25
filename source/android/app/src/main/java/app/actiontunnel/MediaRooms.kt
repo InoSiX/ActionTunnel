@@ -411,7 +411,11 @@ class RoomSession(val id: String) {
             } catch (e: ApiError) {
                 if (closed) return
                 // the room closed, or the host removed this person from it
-                if (e.code == 404 || e.code == 403) { end(e.message ?: "The room has closed"); return }
+                if (e.code == 404 || e.code == 403) {
+                    end(e.message ?: "The room has closed")
+                    if (e.message?.contains("removed you") == true) KickNotice.show("You were removed from the room", e.message.orEmpty())
+                    return
+                }
                 delay(3000); continue
             } catch (e: Exception) { if (closed) return; delay(3000); continue }
             if (closed) return
@@ -749,7 +753,7 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
         memberAsk?.let { (op, m) ->
             val n = Rooms.who(m.s("nick"))
             if (op == "host") ConfirmDialog("Make $n the host?", "They will play, pause and choose what plays for everyone; you will follow like the others.", "Make host", onDismiss = { memberAsk = null }) { memberAsk = null; s.ctl("host", "nick" to m.s("nick")) }
-            else ConfirmDialog("Remove $n from the room?", "They leave its picture, chat and voice, and cannot come back to this room.", "Remove", danger = true, onDismiss = { memberAsk = null }) { memberAsk = null; s.ctl("kick", "nick" to m.s("nick")) }
+            else ConfirmDialog("Remove $n from the room?", "They leave its picture, chat and voice, and cannot come back to this room.", "Remove", danger = true, big = true, onDismiss = { memberAsk = null }) { memberAsk = null; s.ctl("kick", "nick" to m.s("nick")) }
         }
         if (marks && r != null) BookmarksDialog(r.s("loc"), s.bm, s.posMs / 1000.0, r.b("amHost"),
             onGo = { s.ctl("seek", "pos" to it) }, refused = { RtcNotice.say("Only the host moves the playback for everyone") }) { marks = false }

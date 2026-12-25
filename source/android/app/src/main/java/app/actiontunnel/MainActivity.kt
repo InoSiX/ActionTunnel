@@ -705,6 +705,7 @@ fun MainScaffold() {
     // push alerts are on unless turned off; start the connection to the Cluster Master's gateway (0.8.9)
     LaunchedEffect(Unit) { if (Store.bool("push", true)) PushService.start(AppState.ctx) }
     UpdateOffer()
+    KickNotice.Box()
     Notes.popup?.let { n ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { Notes.popup = null }, title = { Text(n.s("title")) },
             text = { Text(n.s("body")) }, confirmButton = { androidx.compose.material3.TextButton({ Notes.popup = null }) { Text("OK") } })

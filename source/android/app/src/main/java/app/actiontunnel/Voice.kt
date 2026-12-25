@@ -339,7 +339,8 @@ object NativeVoice {
                 if (s == me && removed) {
                     // removed from voice by a moderator: say why, and do not reconnect
                     val why = "You were removed from voice$how"
-                    stop(); err = why; note(why); popUp(why); return
+                    stop(); err = why; note(why); popUp(why)
+                    KickNotice.show("You were removed from voice", listOfNotNull(m.s("by").takeIf { it.isNotEmpty() }?.let { "By $it" }, m.s("reason").takeIf { it.isNotEmpty() }?.let { "Reason: $it" }).joinToString("\n")); return
                 }
                 users[s]?.let {
                     val line = "${it.s("name")} " + if (removed) "was removed from voice$how" else "left"

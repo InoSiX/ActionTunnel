@@ -93,6 +93,18 @@ VK.cfgRead=d=>{const st=d.querySelector("#vkstay");if(st)VK.cfg.stay=st.checked;
 // voice server (it tells us) ----
 VK.pingStart=send=>{clearInterval(VK.pingT);const go=()=>send({t:"ping",ts:performance.now(),rtt:Math.round(VK.rtt)});VK.pingT=setInterval(go,5000);setTimeout(go,300)};
 VK.pingStop=()=>{clearInterval(VK.pingT);VK.rtt=VK.srv=0};
+// kickBox: the person who was removed gets a large box that stays until they press OK (a toast or a
+// small line was easy to miss). Its own <dialog>, so it works on every page and over full screen.
+// open(true/false) lets the room-voice frame grow while it shows.
+VK.kickBox=(title,detail,open)=>{let d=document.getElementById("kickbox");if(d)d.remove();d=document.createElement("dialog");d.id="kickbox";d.setAttribute("role","alertdialog");d.setAttribute("aria-label",title);
+ d.style.cssText="box-sizing:border-box;width:min(640px,94vw);max-width:94vw;max-height:94vh;overflow:auto;padding:28px 24px;border:3px solid #e5484d;border-radius:16px;background:var(--surface,#1c1f26);color:var(--text,#f2f2f2);text-align:center;box-shadow:0 20px 70px rgba(0,0,0,.6)";
+ const el=(tag,text,css)=>{const x=document.createElement(tag);x.textContent=text;x.style.cssText=css;d.appendChild(x);return x};
+ el("div","\u26A0","font-size:52px;line-height:1;color:#e5484d");el("div",title,"font-size:clamp(22px,5vw,32px);font-weight:700;line-height:1.25;margin:12px 0 0");
+ if(detail)el("div",detail,"font-size:18px;line-height:1.4;margin:12px 0 0;overflow-wrap:anywhere");
+ const b=el("button","OK","font:inherit;font-size:18px;font-weight:700;margin-top:22px;min-width:180px;min-height:52px;border:0;border-radius:12px;background:#e5484d;color:#fff;cursor:pointer");b.type="button";b.onclick=()=>d.close();
+ d.addEventListener("close",()=>{d.remove();if(open&&!document.getElementById("kickbox"))open(false)});
+ document.body.appendChild(d);if(open)open(true);d.showModal();b.focus()};
+VK.kickVoice=(m,open)=>VK.kickBox("You were removed from voice",[m.by?"By "+m.by:"",m.reason?"Reason: "+m.reason:""].filter(Boolean).join(" \u00B7 "),open);
 // userGone when someone was removed (not just left): the line everyone reads; "" for a plain leave
 VK.gone=(m,name,me)=>m.by||m.reason?(me?"You were":name+" was")+" removed from voice"+(m.by?" by "+m.by:"")+(m.reason?": "+m.reason:""):"";
 VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
