@@ -276,3 +276,20 @@ func TestGuardProxy(t *testing.T) {
 		t.Errorf("this computer: %d", c)
 	}
 }
+
+// yt-dlp gets the cookies of the page's site and no other.
+func TestSiteCookies(t *testing.T) {
+	all := []*browseCookie{
+		{Name: "a", Value: "1", Domain: ".example.co.uk", Path: "/", Secure: true},
+		{Name: "b", Value: "2", Domain: "cdn.example.co.uk", Path: "/"},
+		{Name: "c", Value: "3", Domain: ".other.co.uk", Path: "/"},
+		{Name: "d", Value: "4\nevil", Domain: ".example.co.uk", Path: "/"},
+	}
+	got := siteCookies("https://www.example.co.uk/v", all)
+	if !strings.Contains(got, ".example.co.uk\tTRUE\t/\tTRUE\t0\ta\t1\n") || !strings.Contains(got, "\tb\t2\n") || strings.Contains(got, "other") || strings.Contains(got, "evil") {
+		t.Errorf("%q", got)
+	}
+	if siteCookies("https://nothing.example.net/", all) != "" {
+		t.Error("cookies of another site")
+	}
+}

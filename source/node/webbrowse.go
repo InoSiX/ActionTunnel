@@ -48,6 +48,8 @@ type browseSession struct {
 	dst  string
 	tabs map[string]*browseTab // by session
 	jobs []string
+	// noSignIn: the person unticked "use my sign-in for videos"
+	noSignIn bool
 }
 
 type browseTab struct {
@@ -67,7 +69,9 @@ type browseCapture struct {
 	media []*url.URL
 	links []*url.URL // other pages the person chose to save with it
 	cooks []*browseCookie
-	at    time.Time
+	// signIn: yt-dlp may have this site's cookies, for a video that needs the sign-in
+	signIn bool
+	at     time.Time
 }
 
 type browseCookie struct {
@@ -134,7 +138,10 @@ func (a *App) hBrowseInfo(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) hBrowseOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	var in struct{ Browser, Dst, URL string }
+	var in struct {
+		Browser, Dst, URL string
+		SignIn            *bool // nil: yes
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -154,7 +161,7 @@ func (a *App) hBrowseOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "choose where to save: "+err.Error())
 		return
 	}
-	if err := a.browseOpen(c, in.Browser, in.Dst, strings.TrimSpace(in.URL)); err != nil {
+	if err := a.browseOpen(c, in.Browser, in.Dst, strings.TrimSpace(in.URL), in.SignIn == nil || *in.SignIn); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
@@ -163,7 +170,7 @@ func (a *App) hBrowseOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 // browseOpen shows the window (a new tab when it is already open).
-func (a *App) browseOpen(c *Ctx, browser, dst, addr string) error {
+func (a *App) browseOpen(c *Ctx, browser, dst, addr string, signIn bool) error {
 	if addr != "" && addr != "https://" {
 		if !strings.Contains(addr, "://") {
 			addr = "https://" + addr
@@ -191,7 +198,7 @@ func (a *App) browseOpen(c *Ctx, browser, dst, addr string) error {
 		default:
 			if s.browser == browser {
 				s.mu.Lock()
-				s.c, s.dst = c, dst
+				s.c, s.dst, s.noSignIn = c, dst, !signIn
 				s.mu.Unlock()
 				ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
 				defer cancel()
@@ -206,7 +213,7 @@ func (a *App) browseOpen(c *Ctx, browser, dst, addr string) error {
 		return fmt.Errorf("%v. An Action Tunnel browser window from before is probably still open: close all of its windows, then press Browse and download again", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &browseSession{a: a, b: b, ctx: ctx, cancel: cancel, browser: browser, c: c, dst: dst, tabs: map[string]*browseTab{}}
+	s := &browseSession{a: a, b: b, ctx: ctx, cancel: cancel, browser: browser, c: c, dst: dst, noSignIn: !signIn, tabs: map[string]*browseTab{}}
 	s.ab = &mirror{q: a.jobs, j: &Job{}}
 	s.ab.openAdblock(a)
 	first := make(chan *browseTab, 1)
@@ -529,6 +536,7 @@ vids:[...document.querySelectorAll("video")].filter(v=>!v.closest("a[href]")).ma
 
 	s.mu.Lock()
 	who, dst := s.c, s.dst
+	c.signIn = !s.noSignIn
 	s.mu.Unlock()
 	c.owner = who.Name
 	a, depth := s.a, 0

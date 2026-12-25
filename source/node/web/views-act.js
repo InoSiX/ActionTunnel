@@ -219,7 +219,9 @@ ACT.webAdd=async a=>{if(!a&&!await webNotice())return;const w=a?((S.websites||[]
 // this page is on; elsewhere (a phone, another device's page) the background download is used.
 const browseInfo=async()=>{try{return await api("/api/webbrowse")}catch(e){return {available:false,reason:e.message,browsers:[]}}};
 const wbLast=()=>{try{return JSON.parse(localStorage.getItem("at_webbrowse")||"{}")}catch(e){return {}}};
-async function webBrowseGo(browser,dst,url){try{await api("/api/webbrowse","POST",{browser,dst,url});toast("The browser is open. Press Download on any page you want to keep.",6000)}catch(e){toast(e.message,8000)}}
+// on unless the person unticks it (Browse and download); kept with their account
+const webSignIn=()=>!(S.prefs&&S.prefs.webSignIn===false);
+async function webBrowseGo(browser,dst,url){try{await api("/api/webbrowse","POST",{browser,dst,url,signIn:webSignIn()});toast("The browser is open. Press Download on any page you want to keep.",6000)}catch(e){toast(e.message,8000)}}
 ACT.webOpenRun=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w||!await webNotice())return;const i=await browseInfo();
  if(!i.available){toast("Downloading in the background: "+i.reason,6000);return webStart(a,w.site)}
  const last=wbLast().browser;await webBrowseGo(i.browsers.some(b=>b.id===last)?last:"",w.site.dst,w.site.url)};
@@ -234,14 +236,16 @@ ACT.webBrowse=async()=>{if(!await webNotice())return;const i=await browseInfo();
  const last=wbLast();let dst=def;
  await dialog({title:"Browse and download",ok:"Open browser",
   body:`<p class="small muted">Browse as usual and press <b>Download this page</b> on anything you want to keep. Each one is saved as you see it, as its own transfer, and you can browse on meanwhile.</p>`,
-  fields:[{key:"browser",label:"Browser",type:"select",value:last.browser||i.browsers[0].id,options:i.browsers.map(b=>[b.id,b.name])},{key:"url",label:"Start at (optional)",value:""}],
+  fields:[{key:"browser",label:"Browser",type:"select",value:last.browser||i.browsers[0].id,options:i.browsers.map(b=>[b.id,b.name])},{key:"url",label:"Start at (optional)",value:""},
+   {key:"signIn",label:"Use my sign-in from this window for videos (recommended). Only that site's cookies are used. A site may act against an account used for downloading.",type:"check",value:webSignIn()}],
   init:d=>{const f=document.createElement("label");f.className="f";f.style.marginTop="10px";
    f.innerHTML=`Saves in folder<span class="row nowrap" style="gap:6px"><input type="text" readonly class="grow" data-dst><button type="button" class="btn" data-pick>${svg("folder",14)} Browse…</button></span>`;
    d.querySelector("#dform").appendChild(f);const inp=f.querySelector("[data-dst]");
    const show=()=>{inp.value=xfLocText(F.roots,dst);inp.title=inp.value};show();
    f.querySelector("[data-pick]").onclick=async e=>{e.preventDefault();const v=await xfFolderDialog(F.roots,dst);if(v){dst=v;show()}}},
   onOk:async v=>{if(!dst)throw new Error("Choose the folder to save in with Browse");
-   await api("/api/webbrowse","POST",{browser:v.browser,dst,url:v.url.trim()});
+   await api("/api/webbrowse","POST",{browser:v.browser,dst,url:v.url.trim(),signIn:!!v.signIn});
+   if(!!v.signIn!==webSignIn()){S.prefs=S.prefs||{};S.prefs.webSignIn=!!v.signIn;savePrefs()}
    try{localStorage.setItem("at_webbrowse",JSON.stringify({browser:v.browser}))}catch(e){}return true}})};
 ACT.webRun=a=>{const w=(S.websites||[]).find(x=>x.id===a);if(w)webStart(a,w.site)};
 // runs it; when the Cluster Master cannot get the site, offers to download from this device

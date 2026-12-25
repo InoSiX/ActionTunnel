@@ -116,6 +116,8 @@ type mirror struct {
 	failed   int
 	lastErr  string
 	title    string // the first page's <title>
+	// the browsing window's cookies, when yt-dlp may use this site's for a video
+	signIn []*browseCookie
 	// pages whose markup shows a video (videofetch.go)
 	videoSigns map[string]bool
 	// 0.9.3: videos found on pages, and the page each address was found on (its Referer)
@@ -699,6 +701,9 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		if captured = takeCapture(j.Capture, j.Owner); captured == nil {
 			finish("failed", "the page is no longer held (Action Tunnel restarted); press Download on it again")
 			return
+		}
+		if captured.signIn {
+			m.signIn = captured.cooks
 		}
 	}
 	if !j.NoVideos && q.a != nil {

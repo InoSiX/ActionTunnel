@@ -5,9 +5,10 @@ package main
 // A backup saves a page's video directly when the page offers a plain MP4 (or WebM). When it
 // does not (a player that asks for the video in pieces, a stream that could not be joined, a
 // YouTube-like site), the backup asks yt-dlp (with Deno, which some sites need) and writes a
-// plain player page of its own. Nothing is signed in and no cookies go with it: private,
-// members-only, age-restricted and paid videos stay unavailable, and yt-dlp does not take apart
-// DRM. Both programs are installed only when someone presses Install.
+// plain player page of its own. A download from the browsing window brings that site's cookies
+// along (unless the person unticks it), so a video their sign-in can play is saved too; other
+// downloads have no sign-in. yt-dlp does not take apart DRM. Both programs are installed only
+// when someone presses Install.
 
 import (
 	"bufio"
@@ -16,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -28,6 +30,7 @@ import (
 	"time"
 
 	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/publicsuffix"
 )
 
 var youtubeIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
@@ -105,11 +108,14 @@ type youtubeInfo struct {
 	Duration    string `json:"duration_string"`
 }
 
-func ytdlpArgs(t youtubeTools, dir, page, proxy string, maxBytes int64) []string {
+func ytdlpArgs(t youtubeTools, dir, page, proxy, cookies string, maxBytes int64) []string {
 	a := []string{"--ignore-config", "--no-plugin-dirs", "--no-playlist", "--playlist-items", "1", "--no-cache-dir", "--no-colors",
 		"--newline", "--progress", "--progress-template", "download:at-progress %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s %(progress.speed)s",
 		"--match-filters", "!is_live", "--max-filesize", strconv.FormatInt(maxBytes, 10),
 		"--write-info-json", "--write-thumbnail", "-o", filepath.Join(dir, "video.%(ext)s"), "-o", "pl_infojson:" + filepath.Join(dir, "list")}
+	if cookies != "" {
+		a = append(a, "--cookies", cookies)
+	}
 	if proxy != "" {
 		a = append(a, "--proxy", proxy)
 	}
@@ -137,11 +143,11 @@ func ytdlpWhy(last string) string {
 	}
 	switch {
 	case has("not a bot"):
-		return "the site wants a sign-in from this connection before it gives out the video (a bot check). Action Tunnel does not sign in for this; try again later or from another connection"
+		return "the site wants a sign-in from this connection before it gives out the video (a bot check). Sign in to the site in Browse and download, or try again later or from another connection"
 	case has("drm"):
 		return "the video is copy-protected (DRM) and cannot be saved"
 	case has("private video", "members-only", "members only", "confirm your age", "age-restricted", "join this channel", "payment", "premium", "subscri", "purchase", "login", "log in", "sign in", "registered users", "cookies"):
-		return "the video needs a sign-in, a membership or payment, which Action Tunnel does not use"
+		return "the video needs a sign-in, a membership or payment that this download did not have (open it in Browse and download, sign in there, then press Download)"
 	case has("unsupported url", "no video formats", "no video could be found"):
 		return "the site does not offer the video as a file, and yt-dlp does not know how to get it from this site"
 	case has("not available in your country", "geo restrict", "geo-restrict"):
@@ -163,7 +169,14 @@ func (m *mirror) ytdlpFetch(ctx context.Context, t youtubeTools, dir, page strin
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, t.ytdlp, ytdlpArgs(t, dir, page, proxy, m.maxBytes-done)...)
+	cookies := ""
+	if body := siteCookies(page, m.signIn); body != "" {
+		cookies = filepath.Join(dir, "cookies.txt") // goes with dir when the video is saved
+		if err := os.WriteFile(cookies, []byte(body), 0o600); err != nil {
+			return "", info, err
+		}
+	}
+	cmd := exec.CommandContext(ctx, t.ytdlp, ytdlpArgs(t, dir, page, proxy, cookies, m.maxBytes-done)...)
 	cmd.Dir = dir
 	hideWindow(cmd)
 	killTree(cmd)
@@ -209,6 +222,41 @@ func (m *mirror) ytdlpFetch(ctx context.Context, t youtubeTools, dir, page strin
 		}
 	}
 	return "", info, errors.New(ytdlpWhy(last))
+}
+
+// siteCookies writes, in the cookies.txt form yt-dlp reads, the cookies of the site the page is
+// on. Cookies of every other site stay where they are.
+func siteCookies(page string, all []*browseCookie) string {
+	u, err := url.Parse(page)
+	if err != nil {
+		return ""
+	}
+	site := func(h string) string {
+		h = strings.ToLower(strings.TrimPrefix(h, "."))
+		if s, err := publicsuffix.EffectiveTLDPlusOne(h); err == nil && net.ParseIP(h) == nil {
+			return s
+		}
+		return h
+	}
+	want := site(u.Hostname())
+	var b strings.Builder
+	for _, c := range all {
+		if site(c.Domain) != want || strings.ContainsAny(c.Name+c.Value+c.Domain+c.Path, "\t\r\n") {
+			continue
+		}
+		sub, secure := "FALSE", "FALSE"
+		if strings.HasPrefix(c.Domain, ".") {
+			sub = "TRUE"
+		}
+		if c.Secure {
+			secure = "TRUE"
+		}
+		if b.Len() == 0 {
+			b.WriteString("# Netscape HTTP Cookie File\n")
+		}
+		fmt.Fprintf(&b, "%s\t%s\t%s\t%s\t0\t%s\t%s\n", c.Domain, sub, c.Path, secure, c.Name, c.Value)
+	}
+	return b.String()
 }
 
 // cancelContext ends when the job is canceled.
