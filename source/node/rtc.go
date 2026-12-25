@@ -489,6 +489,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	if in.SoundOnly {
 		ov["soundOnly"] = true
 	}
+	// H.265 that gives no picture may change to H.264 on the track that is there
+	if s.switchable && s.video != nil && strings.Contains(strings.ToUpper(in.SDP), "H264/90000") {
+		ov["toH264"] = true
+	}
 	if s.video != nil || s.vdc != nil {
 		ov["codec"] = vcodec
 		s.wantCodec, s.wantMode = vcodec, "smooth"
@@ -808,6 +812,7 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 		defer close(done)
+		var early [][]byte // codec changes said before the viewer's channel was up
 		for { // frames (binary) and notes (text) from the helper to the viewer
 			var msg []byte
 			if err := websocket.Message.Receive(ws, &msg); err != nil {
@@ -821,6 +826,13 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				if s.vdc.send(msg[1:], askKeyFrame(s.input)) {
 					s.frames.Add(1)
 					s.bytes.Add(int64(len(msg)))
+				} else if why := s.vdc.stuck(s.pc.ConnectionState() == webrtc.PeerConnectionStateConnected, time.Now()); why != "" {
+					logf("remote screen: session %s: H.265 is not getting through: %s", s.id, why)
+					b, _ := json.Marshal(map[string]string{"t": "novideo", "why": why})
+					select {
+					case s.input <- string(b):
+					default:
+					}
 				}
 				continue
 			}
@@ -852,6 +864,20 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
+			if bytes.HasPrefix(msg, []byte(`{"log":`)) { // the helper's line for this log
+				var n struct {
+					Log string `json:"log"`
+				}
+				if json.Unmarshal(msg, &n) == nil {
+					logf("remote screen: session %s: %s (%s)", s.id, n.Log, s.videoState())
+				}
+				continue
+			}
+			if bytes.HasPrefix(msg, []byte(`{"video":"jpeg"`)) {
+				s.mu.Lock()
+				s.codec, s.wantCodec = "", "" // pictures now; any codec may be picked again
+				s.mu.Unlock()
+			}
 			if bytes.HasPrefix(msg, []byte(`{"switch":`)) {
 				s.switched(msg) // and on to the viewer below
 			}
@@ -874,8 +900,16 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				rtcNoteMonitors(msg)
 			}
 			if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
+				// kept: a viewer that misses one would watch the wrong picture
+				if (bytes.HasPrefix(msg, []byte(`{"switch":`)) || bytes.HasPrefix(msg, []byte(`{"video":`))) && len(early) < 8 {
+					early = append(early, msg)
+				}
 				continue
 			}
+			for _, n := range early {
+				dc.SendText(string(n))
+			}
+			early = nil
 			if len(msg) > 0 && msg[0] == '{' { // a note (JSON); frames are JPEG (0xFF 0xD8)
 				// 0.8.0: the helper's timings go out with what this end skipped
 				if len(msg) > 8 && string(msg[:8]) == `{"perf":` {

@@ -223,6 +223,20 @@ func (s *rtcSession) switched(note []byte) {
 	}
 }
 
+// videoState is the codec and how its picture travels, for the log.
+func (s *rtcSession) videoState() string {
+	s.mu.Lock()
+	codec := s.codec
+	s.mu.Unlock()
+	if codec == "" {
+		return "codec jpeg"
+	}
+	if s.vdc != nil && codec == "h265" {
+		return "codec h265, " + s.vdc.state()
+	}
+	return "codec " + codec + " on the video track"
+}
+
 // viewerSwitch: a signed-in viewer asked for another codec on its input channel.
 func (a *App) viewerSwitch(s *rtcSession, msg string) {
 	var m struct{ C, M string }

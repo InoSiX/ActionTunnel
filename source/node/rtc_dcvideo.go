@@ -22,7 +22,11 @@ const (
 type dcVideo struct {
 	mu      sync.Mutex
 	dc      *webrtc.DataChannel
-	synced  bool // a key frame went out and every frame since
+	synced  bool      // a key frame went out and every frame since
+	opened  bool      // the viewer's channel came up
+	sent    bool      // a frame went out since the channel or the codec changed
+	since   time.Time // connected with nothing going out since then
+	told    bool      // the helper was told so
 	lastAsk time.Time
 }
 
@@ -48,14 +52,56 @@ func (v *dcVideo) open(dc *webrtc.DataChannel, ask func()) {
 	v.mu.Lock()
 	v.dc, v.synced = dc, false
 	v.mu.Unlock()
-	dc.OnOpen(ask)
+	dc.OnOpen(func() {
+		v.mu.Lock()
+		v.opened = true
+		v.mu.Unlock()
+		ask()
+	})
 }
 
 // restart waits for a key frame again (the codec changed).
 func (v *dcVideo) restart() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.synced = false
+	v.synced, v.sent, v.told, v.since = false, false, false, time.Time{}
+}
+
+// state says, for the log, whether the channel came up.
+func (v *dcVideo) state() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	switch {
+	case v.dc == nil:
+		return "the viewer made no video channel"
+	case !v.opened:
+		return "video channel never opened"
+	}
+	return "video channel " + v.dc.ReadyState().String()
+}
+
+// How long a connected viewer may get none of the H.265 frames before another codec is used.
+const dcVideoStuck = 6 * time.Second
+
+// stuck is asked after a frame was left out. It says why, once, when a connected viewer has had
+// nothing at all for dcVideoStuck.
+func (v *dcVideo) stuck(connected bool, now time.Time) string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !connected || v.sent || v.told {
+		return ""
+	}
+	if v.since.IsZero() {
+		v.since = now
+	}
+	if now.Sub(v.since) < dcVideoStuck {
+		return ""
+	}
+	v.told = true
+	if v.dc == nil || v.dc.ReadyState() != webrtc.DataChannelStateOpen {
+		return "the video channel did not open"
+	}
+	return "no key frame reached the viewer"
 }
 
 // send passes one frame on, or leaves it out; ask requests a key frame from the encoder.
@@ -78,6 +124,7 @@ func (v *dcVideo) send(frame []byte, ask func()) bool {
 		return false
 	}
 	v.synced = sendChunked(v.dc, frame) == nil
+	v.sent = v.sent || v.synced
 	return v.synced
 }
 

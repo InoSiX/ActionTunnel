@@ -44,6 +44,14 @@ namespace ActionTunnel.Desktop
         // H.264 and H.265 change places while connected: what was asked for, taken up by the
         // capture loop; switchedFrom is where to go back when the new one cannot be had
         string nextCodec, switchedFrom = ""; volatile bool nextEco;
+        // after 1.0.10: no codec may wait forever for a picture. Set when one is owed (the start, another
+        // screen or codec, a capture opened again), cleared when one is sent; see NoPicture.
+        DateTime waitPic; int noPicStage;
+        bool canH264;    // the service's track takes H.264, so H.265 can give way to it
+        string dcStuck;  // the service: H.265 frames are not getting through to the viewer
+        string grabErr = "";
+        const int NoPictureSeconds = 4;
+        void OwePicture() { if (waitPic == DateTime.MinValue) waitPic = DateTime.UtcNow; }
         readonly DeskThread desk = new DeskThread();
         // 0.8.0: DXGI Desktop Duplication first (fast, sees the lock screen); GDI when it cannot
         readonly DxgiCapture dx = new DxgiCapture();
@@ -133,6 +141,7 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("snd", out var snv) && long.TryParse(snv?.ToString(), out var sn)) snd = sn;
             pads.Rumble = (i, l, sm) => Task.Run(() => SendRumble(i, l, sm));
             if (o.TryGetValue("hold", out var hov) && hov is bool hob) held = hob;
+            if (o.TryGetValue("toH264", out var thv) && thv is bool thb) canH264 = thb;
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
             h264 = cvs == "h264" || cvs == "h265" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
             if (h264) vcodec = cvs;
@@ -278,6 +287,7 @@ namespace ActionTunnel.Desktop
             var perfAt = DateTime.UtcNow;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             double next = 0;
+            bool wasHidden = true; // a picture is owed from the start, and again when shown
             try
             {
                 while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open)
@@ -293,14 +303,16 @@ namespace ActionTunnel.Desktop
                         if (zc != null) await desk.Run(() => { var z0 = zc; zc = null; try { z0?.Dispose(); } catch { } return 0; });
                         try { await Task.Delay(40, stop.Token); } catch { }
                         force = true; lastSum = 0; sentFrames = 0; perfAt = DateTime.UtcNow;
+                        waitPic = DateTime.MinValue; noPicStage = 0; wasHidden = true; // none is owed while hidden
                         continue;
                     }
+                    if (wasHidden) { wasHidden = false; OwePicture(); }
                     bounds = PickScreen();
                     if (bounds.IsEmpty)
                     {
                         // a window that is minimised or closed: say so, once
                         if (window != 0 && ++winAway == 10) await Note(new Dictionary<string, object> { { "winGone", true } });
-                        try { await Task.Delay(200, stop.Token); } catch { } force = true; continue;
+                        try { await Task.Delay(200, stop.Token); } catch { } force = true; waitPic = DateTime.MinValue; noPicStage = 0; wasHidden = true; continue;
                     }
                     winAway = 0;
                     // the count too: a monitor can come or go without this picture moving
@@ -310,6 +322,7 @@ namespace ActionTunnel.Desktop
                         noted = bounds; notedScreens = screens;
                         await Note(new Dictionary<string, object> { { "screen", new Dictionary<string, object> { { "w", bounds.Width }, { "h", bounds.Height }, { "monitors", screens }, { "monitor", monitor } } } });
                         force = true;
+                        waitPic = DateTime.UtcNow; noPicStage = 0;
                     }
                     var co = Interlocked.Exchange(ref clipOut, null);
                     if (co != null) await Note(new Dictionary<string, object> { { "clip", co.Length > 60000 ? co.Substring(0, 60000) : co } });
@@ -318,11 +331,14 @@ namespace ActionTunnel.Desktop
                     var nc = Interlocked.Exchange(ref nextCodec, null);
                     if (nc != null)
                     {
-                        while (encq.Count > 0) { try { var old = await encq.Dequeue(); if (old != null) await SendRaw(old, stop.Token); } catch { } }
+                        while (encq.Count > 0) { try { var old = await encq.Dequeue(); if (old != null) await SendFrame(old); } catch { } }
                         switchedFrom = nc != vcodec ? vcodec : "";
                         zcEco = nextEco; zcSmooth = !zcEco;
                         await UseCodec(nc, "");
                     }
+                    var stuck = Interlocked.Exchange(ref dcStuck, null);
+                    if (stuck != null && h264 && vcodec == "h265") { await GiveUpOnCodec(encq, stuck); continue; }
+                    if (waitPic != DateTime.MinValue && (DateTime.UtcNow - waitPic).TotalSeconds >= NoPictureSeconds) { await NoPicture(encq); continue; }
                     // after 1.0.4: the H.265 encoder takes one screen at a time: pictures while all are shown
                     if (hevcAll && monitor >= 0)
                     {
@@ -353,7 +369,7 @@ namespace ActionTunnel.Desktop
                             h264 = false; force = true;
                             await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", "H.265 is not available on this PC (" + (zcWhy == "" ? "no hardware H.265 encoder" : zcWhy) + "); sending pictures instead." } });
                         }
-                        else { try { await Task.Delay(30, stop.Token); } catch { } continue; }
+                        else { OwePicture(); try { await Task.Delay(30, stop.Token); } catch { } continue; }
                     }
                     var t0 = clock.Elapsed.TotalMilliseconds;
                     var bmp = await desk.Run(() => Grab(ref lastSum, ref lastSent));
@@ -363,7 +379,7 @@ namespace ActionTunnel.Desktop
                     while (encq.Count > 0 && (encq.Peek().IsCompleted || encq.Count >= maxq))
                     {
                         var prev = await encq.Dequeue();
-                        if (prev != null) { await SendRaw(prev, stop.Token); sentFrames++; }
+                        if (prev != null) { await SendFrame(prev); sentFrames++; }
                     }
                     if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2)
                     {
@@ -410,7 +426,7 @@ namespace ActionTunnel.Desktop
                         else foreach (var f in outs)
                         {
                             var m = new byte[f.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(f, 0, m, 1, f.Length);
-                            await SendRaw(m, stop.Token);
+                            await SendFrame(m);
                         }
                         bmp = null;
                     }
@@ -436,12 +452,77 @@ namespace ActionTunnel.Desktop
             }
         }
 
+        /// <summary>A line for the service's log (never shown to the viewer).</summary>
+        Task Log(string text) => Note(new Dictionary<string, object> { { "log", text } });
+
+        static string CodecName(string c) => c == "h264" ? "H.264" : c == "h265" ? "H.265" : c == "jpeg" ? "JPEG" : c.ToUpperInvariant();
+
+        /// <summary>Why the capture in use has handed nothing over.</summary>
+        string WhyNoPicture()
+        {
+            var on = " (" + (desk.Name == "" ? "normal" : desk.Name) + " desktop)";
+            var z = zc; var f = ffc;
+            if (z != null) return (z.HasFrame ? "the graphics card's encoder gave nothing back" : "Desktop Duplication handed over no picture") + on;
+            if (own != null) return (own.HasFrame ? "the processor encoder gave nothing back" : "Desktop Duplication handed over no picture") + on;
+            if (f != null) return (f.Error == "" ? "ffmpeg handed over no picture" : "ffmpeg: " + f.Error) + on;
+            if (h264 && vcodec == "h265" && zcWhy != "") return zcWhy + on;
+            if (h264 && enc264 != null) return "the encoder gave nothing back" + on;
+            var why = grabErr != "" ? grabErr : dx.Error != "" ? dx.Error : zcWhy != "" ? zcWhy : ffWhy != "" ? ffWhy : "the screen handed over no picture";
+            return why + on;
+        }
+
+        /// <summary>Lets every capture and encoder go, so the next turn opens them afresh.</summary>
+        async Task CloseCapture()
+        {
+            { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => { try { e0.Dispose(); } catch { } }); }
+            { var f0 = ffc; ffc = null; if (f0 != null) await Task.Run(() => { try { f0.Dispose(); } catch { } }); }
+            CloseOwn();
+            await desk.Run(() => { var z0 = zc; zc = null; try { z0?.Dispose(); } catch { } dx.Dispose(); return 0; });
+            reinit = false; force = true;
+            zcRetry = ffRetry = ownRetry = DateTime.MinValue;
+        }
+
+        /// <summary>
+        /// No picture in NoPictureSeconds: the capture is started again once, then something else is
+        /// used (H.264 for H.265, pictures for the rest) and the viewer is told why. With pictures there
+        /// is nothing else, so the viewer is told once and the capture is started again from time to time.
+        /// </summary>
+        async Task NoPicture(Queue<Task<byte[]>> encq)
+        {
+            var codec = h264 ? vcodec : "jpeg";
+            var why = WhyNoPicture();
+            if (noPicStage == 1 && h264) { await GiveUpOnCodec(encq, why); return; }
+            if (noPicStage == 0) await Log("no " + CodecName(codec) + " picture in " + NoPictureSeconds + " s: " + why + "; starting the capture again");
+            if (noPicStage == 1)
+            {
+                await Log("still no JPEG picture: " + why);
+                await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", "The PC gets no picture of its screen: " + why + "." } });
+            }
+            noPicStage = Math.Min(2, noPicStage + 1);
+            await CloseCapture();
+            waitPic = DateTime.UtcNow;
+        }
+
+        /// <summary>H.265 gives way to H.264 where the connection takes it; every other codec to pictures.</summary>
+        async Task GiveUpOnCodec(Queue<Task<byte[]>> encq, string why)
+        {
+            var from = vcodec;
+            bool to264 = from == "h265" && canH264;
+            await Log(CodecName(from) + " gave no picture: " + why + "; changing to " + (to264 ? "H.264" : "JPEG"));
+            while (encq.Count > 0) { try { await encq.Dequeue(); } catch { } }
+            await CloseCapture();
+            if (to264) { switchedFrom = ""; await UseCodec("h264", why, true); return; }
+            h264 = false; hevcAll = false; noPicStage = 0; waitPic = DateTime.UtcNow;
+            await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", CodecName(from) + " sent no picture (" + why + "); sending pictures instead." } });
+        }
+
         /// <summary>
         /// Lets the encoder go and carries on as <paramref name="codec"/> (H.264 or H.265). The
         /// "switch" note goes out before the first picture in it, so the service sends it the right way.
         /// </summary>
-        async Task UseCodec(string codec, string why)
+        async Task UseCodec(string codec, string why, bool stalled = false)
         {
+            noPicStage = 0; waitPic = DateTime.UtcNow;
             { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => e0.Dispose()); }
             if (zc != null) await desk.Run(() => { var z0 = zc; zc = null; try { z0?.Dispose(); } catch { } return 0; });
             vcodec = codec; h264 = true;
@@ -450,6 +531,7 @@ namespace ActionTunnel.Desktop
             reinit = false; force = true; videoTold = false;
             var note = new Dictionary<string, object> { { "switch", codec } };
             if (why != "") note["why"] = why;
+            if (stalled) note["stalled"] = true; // it was in use and sent nothing
             await Note(note);
         }
 
@@ -496,6 +578,7 @@ namespace ActionTunnel.Desktop
                 { var e0 = enc264; enc264 = null; if (e0 != null) _ = Task.Run(() => { try { e0.Dispose(); } catch { } }); }
                 desk.Post(() => dx.Dispose());
                 ffc = f = nf;
+                OwePicture();
                 capVia = "ffmpeg";
                 if (!videoTold) { videoTold = true; await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", ffEncoder } }); }
             }
@@ -565,6 +648,7 @@ namespace ActionTunnel.Desktop
                 if (nz == null) { ffWhy = "own capture: " + why; if (!ownWorked) ownOff = true; else ownRetry = DateTime.UtcNow.AddSeconds(3); return false; }
                 try { pipe = new PipeEncoder(ffmpeg, ffEncoder, ffArgs, w, h, fp, rate, clock); }
                 catch (Exception e) { desk.Post(() => nz.Dispose()); ffWhy = e.Message; ownOff = true; return false; }
+                OwePicture();
                 own = nz; ownOpenedAt = DateTime.UtcNow; ownNudged = false; ownSent = false; force = true; ownNextMs = clock.Elapsed.TotalMilliseconds; capVia = "own";
                 if (!videoTold) { videoTold = true; await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", ffEncoder } }); }
             }
@@ -703,6 +787,7 @@ namespace ActionTunnel.Desktop
                 if (monitor < 0) allWorked = true; else zcWorked = true;
                 zcWhy = ""; reinit = false;
                 zc = z = nz;
+                OwePicture();
                 capVia = "d3d11-mft";
                 videoTold = true;
                 zcOpenedAt = DateTime.UtcNow; zcNudged = false;
@@ -813,7 +898,11 @@ namespace ActionTunnel.Desktop
             return true;
         }
 
-        Task SendFrame(byte[] b) => SendRaw(b, stop.Token);
+        Task SendFrame(byte[] b)
+        {
+            waitPic = DateTime.MinValue; noPicStage = 0;
+            return SendRaw(b, stop.Token);
+        }
 
         static byte[] Encode(Bitmap img, ImageCodecInfo codec, int quality)
         {
@@ -866,7 +955,7 @@ namespace ActionTunnel.Desktop
                         }
                     }
                 }
-                capVia = "gdi";
+                capVia = "gdi"; grabErr = "";
                 small = new Bitmap(w, h, PixelFormat.Format32bppRgb);
                 using (var g = Graphics.FromImage(small))
                 {
@@ -889,7 +978,7 @@ namespace ActionTunnel.Desktop
                     var r = small; small = null; return r;
                 }
             }
-            catch { /* the tray app cannot capture the secure desktop (UAC, sign-in); the agent can */ }
+            catch (Exception e) { grabErr = e.Message; /* the tray app cannot capture the secure desktop (UAC, sign-in); the agent can */ }
             finally { small?.Dispose(); }
             return null;
         }
@@ -983,7 +1072,7 @@ namespace ActionTunnel.Desktop
             var kind = Str(m, "t");
             // Play Together guests send a controller only: never a mouse, keys or the clipboard
             // ("src" and "sources" come from the host window through the service, which passes no guest input on)
-            if (play && kind != "pad" && kind != "kf" && kind != "src" && kind != "snd" && kind != "pq" && kind != "sources" && kind != "codec") return;
+            if (play && kind != "pad" && kind != "kf" && kind != "src" && kind != "snd" && kind != "pq" && kind != "sources" && kind != "codec" && kind != "novideo") return;
             switch (kind)
             {
                 case "m": Move(D(m, "x"), D(m, "y")); break;
@@ -1018,6 +1107,9 @@ namespace ActionTunnel.Desktop
                 case "codec": // from the service only: another codec or mode, without reconnecting
                     var nc = Str(m, "c");
                     if (nc == "h264" || nc == "h265") { nextEco = Str(m, "m") == "eco"; Interlocked.Exchange(ref nextCodec, nc); }
+                    break;
+                case "novideo": // from the service: the H.265 frames do not reach the viewer
+                    var nv = Str(m, "why"); if (nv != "") Interlocked.Exchange(ref dcStuck, nv);
                     break;
                 case "kf": enc264?.KeyFrame(); ffc?.KeyFrame(); zc?.KeyFrame(); pipe?.KeyFrame(); force = true; break;
                 case "r":

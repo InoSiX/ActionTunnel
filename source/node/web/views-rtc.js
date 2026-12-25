@@ -414,7 +414,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
   // the PC changed codec while connected: the Windows app takes H.265 from its own decoder and
   // H.264 from the video track; a browser gets both on the track
   if(j.switch){R.vcodec=R.asked=R.inUse=R.vcodecOn=j.switch;R.dcOn=!!R.dc&&j.switch==="h265";const ms=R.dcOn?R.dcMs:R.trackMs;if(ms&&vid.srcObject!==ms){vid.srcObject=ms;vid.play().catch(()=>{})}
-   R.dcf=R.dc?R.dc.frames:0;R.lastPic=Date.now();if(j.why)toast(`${n.name} could not change to H.265 (${j.why}); staying on ${RTC_CN[j.switch]}.`,8000);return}
+   R.dcf=R.dc?R.dc.frames:0;R.lastPic=Date.now();if(j.stalled)toast(`${n.name} sent no H.265 picture (${j.why}); changed to ${RTC_CN[j.switch]}.`,10000);else if(j.why)toast(`${n.name} could not change to H.265 (${j.why}); staying on ${RTC_CN[j.switch]}.`,8000);return}
   if(j.noswitch){reopen();return}
   if(j.video&&j.video!=="jpeg"){R.video=true;R.vcodecOn=R.inUse=j.video;R.venc=j.encoder||"";if(vid.videoWidth){vid.style.display="";cv.style.display="none"}if(R.asked!==j.video)toast(`Asked for ${RTC_CN[R.asked]}; ${n.name} sends ${RTC_CN[j.video]||j.video} instead.`,6000);return}
   if(j.video==="jpeg"){R.video=false;R.inUse="jpeg";R.venc="";vid.style.display="none";if(j.why)toast(j.why,8000);return}
