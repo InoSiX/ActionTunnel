@@ -731,7 +731,7 @@ function shell(){
   ${sitesNav()}
   <div class="me"><div class="row nowrap" style="gap:10px"><span class="av" aria-hidden="true">${avatarInner(S.me.user,S.me.avatar)}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(S.me.user)}</b><span class="xs muted">${S.me.master?"Master":cap(S.me.role||"")}</span></div>
    <button class="btn icon ghost sm" data-act="go" data-arg="settings/account" title="Your account" aria-label="Your account">${svg("settings",16)}</button><button class="btn icon ghost sm" data-act="logout" title="Sign out" aria-label="Sign out">${svg("power",16)}</button></div></div>`;
- updateReach();updateBadges();renderPending();renderRelay();renderConflicts();renderRejoin();if(!POP){renderShortcuts();restoreAddonWindows()}
+ updateReach();updateBadges();renderPending();renderRelay();renderPair();renderConflicts();renderRejoin();if(!POP){renderShortcuts();restoreAddonWindows()}
  if(window.gsMount)gsMount(); // 0.9.2: search in the title bar
  clearInterval(clusTimer);if(CLUS_OPEN){clusRefresh(true);clusTimer=setInterval(()=>clusRefresh(),15000)}
  // in DSM's window: a link to the full web interface in its own tab (0.6.8)
@@ -840,7 +840,7 @@ ACT.siteAdd=async()=>{await dialog({title:"Add cluster",ok:"Save",body:`<p class
 function updateReach(){const self=S.site.nodes.find(n=>n.self),relay=S.site.nodes.find(n=>n.relay);
  $("#reach").textContent=(self?"via "+self.name:"")+(relay&&!relay.self?" · relay "+relay.name:"")}
 function updateBadges(){const b=$("#adminBadge");if(!b)return;api("/api/users").then(r=>{const n=r.users.filter(u=>u.status==="pending").length;b.textContent=n;b.classList.toggle("hide",!n)}).catch(()=>b.classList.add("hide"))}
-async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay();renderUpd();renderConflicts();renderRejoin();clusDraw()}catch(e){}}
+async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay();renderPair();renderUpd();renderConflicts();renderRejoin();clusDraw()}catch(e){}}
 // the update button in the title bar (0.6.3): only while a device is behind the newest release
 function verNewer(a,b){const x=(a||"").split(".").map(Number),y=(b||"").split(".").map(Number);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)}return false}
 // 0.8.0: the newest version is also the newest any device of the cluster runs, so a device left
@@ -867,6 +867,11 @@ function renderRelay(){const b=$("#relaybar"),c=S.site&&!S.site.stranded&&S.site
   b.innerHTML=`${svg("warn",18)}<span class="grow"><b>${esc(hb.holderName)} is the Cluster Master, not ${esc(hb.primaryName)}</b> (since ${ago(hb.since)}): ${esc(hb.why)}.${hb.fix?" "+esc(hb.fix):""}</span><button class="btn sm" data-act="go" data-arg="settings/connection">Settings</button><button class="btn sm ghost" data-act="hbHide" data-arg="${esc(hb.primary+hb.holder+hb.kind)}">Hide</button>`;return}
  if(!c||c.time<=seen){b.classList.add("hide");return}
  b.classList.remove("hide");b.innerHTML=`${svg("warn",18)}<span class="grow"><b>Cluster Master changed: ${esc(c.fromName)} → ${esc(c.toName)}</b>, because ${esc(c.why)} (${ago(c.time)}). Connections from outside the home move to ${esc(c.toName)}; they may drop for a moment. If your router forwards the port by hand, point it at ${esc(c.toName)}.</span><button class="btn sm" data-act="relaySeen" data-arg="${esc(c.time)}">OK</button>`}
+// the Cluster Master pair between two releases (pairupdate.go)
+function renderPair(){const b=$("#pairbar"),u=S.site&&S.site.pairUpdate;let hide="";try{hide=sessionStorage.getItem("at_pu")||""}catch(e){}
+ if(!u||u.key===hide){b.classList.add("hide");return}
+ b.classList.remove("hide");b.innerHTML=`${svg("refresh",18)}<span class="grow">${esc(u.text)}</span><button class="btn sm ghost" data-act="puHide" data-arg="${esc(u.key)}">Hide</button>`}
+ACT.puHide=a=>{try{sessionStorage.setItem("at_pu",a)}catch(e){}renderPair()};
 // configurations that clash (0.6.5): another site on the network, devices that disagree on the
 // relay holder, two devices wanting the same router port or internet name
 function renderConflicts(){const b=$("#conflictbar"),l=(S.site&&S.site.conflicts)||[];let hide="";try{hide=sessionStorage.getItem("at_cf")||""}catch(e){}

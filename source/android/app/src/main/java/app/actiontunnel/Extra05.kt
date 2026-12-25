@@ -621,6 +621,8 @@ fun UpdateDeviceDialog(n: JSONObject, onStarted: () -> Unit = {}, onDismiss: () 
                     }.padding(10.dp))
                 Text("Tap it to copy.", color = muted(), fontSize = 11.sp)
             } else if (canRemote) Text("${n.s("name")} downloads the update, checks its signature, installs it and restarts. You stay signed in.", fontSize = 13.sp, color = muted())
+            val pair = u?.s("pairNote") ?: ""
+            if (pair.isNotEmpty() && installing.isEmpty()) Text(pair, fontSize = 13.sp)
         }
     }, confirmButton = {
         // all the buttons in one column (0.7.7): side by side with "Not now" they overlapped on a phone

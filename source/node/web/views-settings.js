@@ -582,7 +582,7 @@ ACT.updCheck=async(a,b)=>{const out=$("#updr");out.innerHTML='<p class="small"><
   (mine.length?`<div><p class="small"><b>Package for this device</b></p>${mine.map(pk).join("")}</div>`:"")+
   (other.length?`<details><summary class="small">Packages for other Cluster Nodes</summary>${other.map(pk).join("")}</details>`:"")+`<p class="xs muted">Source: ${src}</p>`};
 ACT.updDownload=a=>{const u="/api/update/download?key="+encodeURIComponent(a)+(S.node&&S.me&&S.node!==S.me.node?"&node="+encodeURIComponent(S.node):"");const l=document.createElement("a");l.href=window.AT_FIX?AT_FIX(u):u;l.target="_blank";l.rel="noopener noreferrer";document.body.appendChild(l);l.click();l.remove();toast("Downloading. Check the SHA-256 shown on GitHub if you copy the file elsewhere.",5000)};
-ACT.updApply=async()=>{if(!await confirmDo(`Install the update on <b>${esc(nodeName(S.node))}</b> now? The service restarts; running transfers resume afterwards.`,"Install"))return;await followUpdate(S.node)};
+ACT.updApply=async()=>{let pn="";try{pn=(await nodeApi("/api/update/check")).pairNote||""}catch(e){}if(!await confirmDo(`Install the update on <b>${esc(nodeName(S.node))}</b> now? The service restarts; running transfers resume afterwards.${pn?" "+esc(pn):""}`,"Install"))return;await followUpdate(S.node)};
 // Install, then follow the device through its restart until it reports the new version, or
 // say plainly that it did not take (0.6.5). After 1.0.9 this runs in a dock, not a dialog, so
 // the app stays usable meanwhile. Closing the dock only hides it: the result is then a toast,
