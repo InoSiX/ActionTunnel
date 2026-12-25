@@ -37,3 +37,8 @@
 - Remote screen: changing between H.264 and H.265 (Smooth or Eco) no longer reconnects. The picture pauses for a moment. AV1, VP9, VP8, JPEG and a phone's screen still reconnect.
 - Play Together: "Use one video codec for everyone" (on to start with). H.265 while every guest can play it; everyone changes to H.264 while one who cannot is in. Off, each guest gets the best their browser plays. The host's video choice now reaches connected guests at once.
 - Voice screen share: the same checkbox in the share dialog and share settings. Off, when only some viewers play H.265 the sharing device sends H.264 and H.265 together (more graphics load and upload). Not with Android's Classic 15.
+## Wake-up warnings
+
+- A phone that sends the wake packet itself now tells the cluster, so the woken PC no longer warns about it.
+- The warning shows what Windows' `powercfg /lastwake` reported.
+- Every wake-up warning links to the list of tasks and services that can wake the PC.

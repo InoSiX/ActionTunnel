@@ -76,17 +76,20 @@ private fun dismissWoke(id: String, t: Long) {
     AppState.savePrefs()
 }
 
-/** A wake-up by a scheduled task or wake timer: it can be changed or disabled. */
-fun wakeByTask(msg: String) = Regex("scheduled task|wake timer", RegexOption.IGNORE_CASE).containsMatchIn(msg)
-
-/** "Change or disable wake tasks", under the message about such a wake-up. */
+/** "See what can wake it", under the message about a wake-up nobody asked for. */
 @Composable
-fun WakeTasksLink(n: JSONObject, msg: String) {
-    if (!wakeByTask(msg) || !AppState.can("metrics.view", n.s("id"))) return
+fun WakeTasksLink(n: JSONObject) {
+    if (!AppState.can("metrics.view", n.s("id"))) return
     var open by remember { mutableStateOf(false) }
-    Text("Change or disable wake tasks", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline,
+    Text("See what can wake it", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline,
         modifier = Modifier.clickable { open = true }.padding(vertical = 4.dp))
     if (open) WakeTasksDialog(n) { open = false }
+}
+
+/** What Windows itself said about the wake-up. */
+@Composable
+fun WakeWinText(win: String) {
+    if (win.isNotEmpty()) Text("powercfg /lastwake\n$win", fontSize = 11.sp, color = muted())
 }
 
 /** The services and tasks that can wake a PC, as under Tools › Wake-on-LAN. */
@@ -142,7 +145,8 @@ fun WokeCard(n: JSONObject, w: JSONObject) {
         }
         Text(w.s("msg"), fontSize = 13.sp)
         Text(ago(w.l("t")), fontSize = 11.sp, color = muted())
-        WakeTasksLink(n, w.s("msg"))
+        WakeWinText(w.s("win"))
+        WakeTasksLink(n)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton({ history = true }) { Text("History") }
             TextButton({ dismissWoke(n.s("id"), w.l("t")) }) { Text("Dismiss") }
@@ -181,7 +185,7 @@ fun PowerHistoryDialog(n: JSONObject, onDismiss: () -> Unit) {
                         val hs = e.a("holders").objs()
                         if (hs.isEmpty()) Text(e.s("msg"), fontSize = 13.sp)
                         else hs.forEach { h -> Text("• ${h.s("name")}${if (h.s("reason").isNotEmpty()) " (${h.s("reason")})" else ""}", fontSize = 13.sp) }
-                        if (e.s("result") == "woke") WakeTasksLink(n, e.s("msg"))
+                        if (e.s("result") == "woke") { WakeWinText(e.s("win")); WakeTasksLink(n) }
                         if (e.s("by").isNotEmpty()) Text("Asked by ${e.s("by")}", fontSize = 11.sp, color = muted())
                     }
                 }

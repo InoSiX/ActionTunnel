@@ -616,6 +616,7 @@ type LastWake struct {
 	Kind   string `json:"kind,omitempty"`   // wol, timer, button, device, unknown
 	Source string `json:"source,omitempty"` // human-readable action that triggered the wake
 	Detail string `json:"detail,omitempty"` // adapter name, timer reason/owner, or device description
+	Raw    string `json:"raw,omitempty"`    // what "powercfg /lastwake" printed
 }
 
 type WolReport struct {
