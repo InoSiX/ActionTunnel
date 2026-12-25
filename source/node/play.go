@@ -49,6 +49,9 @@ type playLink struct {
 	TunnelProvider      string
 	playRoom            // the host window's state (playhost.go)
 	Voice               string // the voice channel of this game: the guests and the host talk there
+	// Mixed: each guest gets the best codec their browser plays, so H.264 and H.265 may run at
+	// once. Off (the usual): everyone gets one, H.265 only while all of them play it.
+	Mixed bool
 }
 
 type playGuest struct {
@@ -427,16 +430,12 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			v.(*rtcSession).close("the guest reconnected")
 		}
 		cur := true
-		// each guest has a connection and an encoder of their own, so each gets the best codec
-		// their browser offers: rtcOpen falls back to H.264 when the browser or this PC has no
-		// H.265 (which also cannot show all screens at once)
-		codec := "h265"
-		if in.NoHEVC || lk.H264 || lk.Monitor < 0 || lk.Second > 0 {
+		// each guest has a connection and an encoder of their own. With one codec for the room
+		// (the usual), a guest who cannot play H.265 moves everyone to H.264 while they are in.
+		codec, mode := playWanted(&lk)
+		takes265 := !in.NoHEVC && strings.Contains(strings.ToUpper(in.SDP), " H265/90000")
+		if codec == "h265" && (!takes265 || !lk.Mixed && !playAll265(lk.ID, in.SID)) {
 			codec = "h264"
-		}
-		mode := "smooth"
-		if lk.Eco {
-			mode = "eco"
 		}
 		res, code, msg := a.rtcOpen(rtcOfferIn{SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
 			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true}, name, in.SID)
@@ -452,6 +451,13 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			go v.(*rtcSession).close("the host removed you")
 		}
 		playHub.Unlock()
+		if v, ok := rtcSessions.Load(res["id"].(string)); ok && in.NoHEVC {
+			s := v.(*rtcSession)
+			s.mu.Lock()
+			s.no265 = true
+			s.mu.Unlock()
+		}
+		a.playRecodec(lk.ID) // the others, when this guest changes what the room can have
 		writeJSON(w, 200, res)
 	case "voice":
 		// the game's voice channel, with the ticket Watch Together rooms use (watch_guest.go)
@@ -505,4 +511,111 @@ func playTunnelNeeded() bool {
 		}
 	}
 	return false
+}
+
+// playWanted: the codec and mode the host chose. Two screens shared together, or all of them,
+// go as H.264.
+func playWanted(l *playLink) (codec, mode string) {
+	codec, mode = "h265", "smooth"
+	if l.H264 || l.Monitor < 0 || l.Second > 0 {
+		codec = "h264"
+	}
+	if l.Eco {
+		mode = "eco"
+	}
+	return
+}
+
+// playSessions: the screen sessions of a link's connected guests, by guest.
+func playSessions(link string) map[string]*rtcSession {
+	playHub.Lock()
+	defer playHub.Unlock()
+	m := map[string]*rtcSession{}
+	for sid, g := range playHub.guests {
+		if v, ok := rtcSessions.Load(g.rtc); ok && g.link == link && g.rtc != "" {
+			s := v.(*rtcSession)
+			s.mu.Lock()
+			if !s.closed {
+				m[sid] = s
+			}
+			s.mu.Unlock()
+		}
+	}
+	return m
+}
+
+// takes265: this guest's browser can be sent H.265.
+func (s *rtcSession) takes265() bool {
+	s.mu.Lock()
+	no := s.no265
+	s.mu.Unlock()
+	t, ok := s.video.(*swapTrack)
+	return !no && ok && t.has("h265")
+}
+
+// playAll265: every connected guest of the link, but the one named, can be sent H.265.
+func playAll265(link, but string) bool {
+	for sid, s := range playSessions(link) {
+		if sid != but && !s.takes265() {
+			return false
+		}
+	}
+	return true
+}
+
+// playRecodec moves the connected guests of a link to what they should get now: after someone
+// joins or leaves, or the host changes the video choice.
+func (a *App) playRecodec(link string) {
+	playHub.Lock()
+	l := playHub.links[link]
+	if !playLinkLive(l) {
+		playHub.Unlock()
+		return
+	}
+	lk := *l
+	playHub.Unlock()
+	gs := playSessions(link)
+	if len(gs) == 0 {
+		return
+	}
+	have, _ := a.rtcCodecs()
+	want, mode := playWanted(&lk)
+	all := true
+	for _, s := range gs {
+		all = all && s.takes265()
+	}
+	for _, s := range gs {
+		c := want
+		if c == "h265" && (!s.canSwitch("h265", have) || !lk.Mixed && !all) {
+			c = "h264"
+		}
+		if s.canSwitch(c, have) {
+			s.switchCodec(c, mode)
+		}
+	}
+}
+
+// playRecodecSoon: a guest left. A moment first: one who is only reconnecting is back by then.
+func (a *App) playRecodecSoon(guest string) {
+	playHub.Lock()
+	link := ""
+	if g := playHub.guests[guest]; g != nil {
+		link = g.link
+	}
+	playHub.Unlock()
+	time.AfterFunc(3*time.Second, func() {
+		if link != "" {
+			a.playRecodec(link)
+			return
+		}
+		playHub.Lock() // the guest was removed: every room is looked at
+		var all []string
+		for id := range playHub.links {
+			all = append(all, id)
+		}
+		playHub.Unlock()
+		for _, id := range all {
+			a.playRecodec(id)
+		}
+	})
 }
