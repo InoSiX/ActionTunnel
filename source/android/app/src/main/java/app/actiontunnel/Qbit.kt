@@ -530,3 +530,10 @@ private fun TorrentTab(tab: String, data: Any?, err: String, can: Boolean, prio:
         }
     }
 }
+
+/** qBittorrent's screen, full screen like every addon; the speeds sit in the title bar. */
+@Composable
+fun QbitAddon(a: AddonCtx) {
+    if (!a.connected || !a.view.has("raw")) { AddonPage(a) { GenericAddonBody(a) }; return }
+    AddonPage(a, center = { QbitRates(a.raw) }) { QbitScreen(a.c, a.view, a.reload) }
+}

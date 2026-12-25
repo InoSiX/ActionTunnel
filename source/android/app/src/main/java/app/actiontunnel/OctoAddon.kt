@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +45,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -65,6 +65,10 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
 // ---------- OctoPrint: a 3D printer's own screen ----------
+
+/** The OctoPrint addon's screen: the printer's power in the title bar, everything else under it. */
+@Composable
+fun OctoAddon(a: AddonCtx) = AddonPage(a, actions = { OctoPower(a.c, a.view, a.reload) }) { OctoScreen(a.c, a.view, a.reload) }
 
 private const val GCODE_MAX = 64 * 1024 * 1024 // the file travels inside the request, so it is held in memory
 
@@ -91,7 +95,7 @@ private class OctoState(r: JSONObject) {
  * Draws nothing when OctoPrint has no Power On set up.
  */
 @Composable
-fun OctoPower(c: JSONObject, view: JSONObject, refresh: () -> Unit) {
+private fun OctoPower(c: JSONObject, view: JSONObject, refresh: () -> Unit) {
     var ask by remember { mutableStateOf(false) }
     if (view.s("status") != "connected" || !view.has("raw")) return
     val s = OctoState(view.o("raw"))
@@ -138,7 +142,7 @@ private fun OctoButtons(list: List<OctoBtn>) {
 }
 
 @Composable
-fun OctoScreen(c: JSONObject, view: JSONObject, refresh: () -> Unit) {
+private fun OctoScreen(c: JSONObject, view: JSONObject, refresh: () -> Unit) {
     val ctx = LocalContext.current
     val host = c.s("host")
     val node = AppState.nodeObj(host)
@@ -153,7 +157,7 @@ fun OctoScreen(c: JSONObject, view: JSONObject, refresh: () -> Unit) {
     var fileMenu by remember { mutableStateOf<JSONObject?>(null) }
     var upload by remember { mutableStateOf<Uri?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { upload = it }
-    val frame = octoCamera(c, online && connected && r.b("webcam"), r.b("stream"))
+    val camera = octoCamera(c, online && connected && r.b("webcam"), r.b("stream"))
 
     fun run(action: String, done: String = "Done", items: List<String> = emptyList()) =
         AppState.scope.launchSafe { octoAct(c, action, items = items); AppState.toast(done); refresh() }
@@ -164,7 +168,7 @@ fun OctoScreen(c: JSONObject, view: JSONObject, refresh: () -> Unit) {
         if (s.paused && !s.pausing && !s.cancelling) actions += OctoBtn("Resume", primary = true) { run("resume") }
         if (s.busy && !s.cancelling && !s.finishing) actions += OctoBtn("Cancel print", danger = true) {
             confirm = Triple("Cancel the print in progress?", "Cancel print") { octoAct(c, "cancel") } }
-        if (s.ready && r.s("file").isNotEmpty()) actions += OctoBtn("Print again", primary = true) {
+        if (s.ready && r.s("file").isNotEmpty()) actions += OctoBtn("Start print", primary = true) {
             confirm = Triple("Start printing ${r.s("file")}?", "Print") { octoAct(c, "start") } }
         if (s.ready) actions += OctoBtn("Preheat") { preheat = true }
         if (s.ready && s.hot) actions += OctoBtn("Cool down") { run("cool") }
@@ -177,17 +181,10 @@ fun OctoScreen(c: JSONObject, view: JSONObject, refresh: () -> Unit) {
         actions += OctoBtn("Open OctoPrint") { WebPage.addon(c) }
 
     val files = view.a("items").objs()
-    LazyColumn(Modifier.fillMaxSize().then(if (online) Modifier else Modifier.alpha(0.6f)),
-        contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // the camera sits right under the title, from one edge of the screen to the other
-        frame?.let { f -> item(key = "cam") { Image(f, "Printer camera", Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth) } }
-        if (node != null && !online) item {
-            Box(Modifier.padding(horizontal = 16.dp)) {
-                Banner("${node.s("name")} runs ${c.s("name")} and is ${offLabel(node).lowercase()}, so ${c.s("name")} can't be reached.", warnC()) {
-                    if (AppState.can("power.wake", host)) TextButton({ wakeNow(host, node.s("name")) }) { Text("Wake") }
-                }
-            }
-        }
+        // (read inside the item, so a new picture redraws only the picture)
+        item(key = "cam") { camera.value?.let { Image(it, "Printer camera", Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth) } }
         if (view.s("error").isNotEmpty()) item {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text(view.s("error"), color = crit(), fontSize = 13.sp)
@@ -291,9 +288,10 @@ private fun fileName(ctx: android.content.Context, uri: Uri): String =
  * has one, otherwise a still every few seconds. It runs only while the screen is visible.
  */
 @Composable
-private fun octoCamera(c: JSONObject, available: Boolean, live: Boolean): ImageBitmap? {
+private fun octoCamera(c: JSONObject, available: Boolean, live: Boolean): State<ImageBitmap?> {
     val id = c.s("id"); val host = c.s("host")
-    var frame by remember(id) { mutableStateOf<ImageBitmap?>(null) }
+    val shown = remember(id) { mutableStateOf<ImageBitmap?>(null) }
+    var frame by shown
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(id, host, available, live) {
         if (!available) { frame = null; return@LaunchedEffect }
@@ -320,7 +318,7 @@ private fun octoCamera(c: JSONObject, available: Boolean, live: Boolean): ImageB
             }
         }
     }
-    return frame
+    return shown
 }
 
 /** The next picture of an MJPEG stream: by its part's Content-Length when given, else up to the JPEG end marker. */
