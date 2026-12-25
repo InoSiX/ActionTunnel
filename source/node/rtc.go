@@ -58,6 +58,7 @@ type rtcSession struct {
 	closed  bool
 	started time.Time
 	frames  atomic.Int64
+	saw     atomic.Int32 // reports from the viewer, logged
 	bytes   atomic.Int64
 	drops   int    // 0.8.0: pictures skipped because the viewer's path was full
 	stopAgt func() // ends the SYSTEM agent (0.7.0); nil when the tray app serves it
@@ -358,6 +359,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 				return
 			}
 			dc.OnMessage(func(m webrtc.DataChannelMessage) {
+				if m.IsString && len(m.Data) < 200 && s.viewerSaid(m.Data) {
+					return
+				}
 				// clipboard text (0.7.4) may be longer than an input event
 				if !m.IsString || len(m.Data) > 4096 && !(len(m.Data) <= 64<<10 && strings.HasPrefix(string(m.Data), `{"t":"clip"`)) {
 					return
@@ -382,6 +386,8 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	})
 	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
 		switch st {
+		case webrtc.PeerConnectionStateConnected:
+			logf("remote screen: session %s: the viewer connected after %s", s.id, s.age())
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			go s.close("connection " + st.String())
 		case webrtc.PeerConnectionStateDisconnected:
@@ -785,6 +791,7 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 		}
 		s.helper = ws
 		s.mu.Unlock()
+		logf("remote screen: session %s: the capture helper connected after %s", s.id, s.age())
 		close(s.ready)
 		done := make(chan struct{})
 		go func() { // input from the viewer to the helper (controllers first, as binary)
@@ -813,7 +820,7 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 		}()
 		defer close(done)
 		var early [][]byte // codec changes said before the viewer's channel was up
-		for { // frames (binary) and notes (text) from the helper to the viewer
+		for {              // frames (binary) and notes (text) from the helper to the viewer
 			var msg []byte
 			if err := websocket.Message.Receive(ws, &msg); err != nil {
 				break
@@ -824,8 +831,7 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			s.mu.Unlock()
 			if len(msg) > 1 && msg[0] == 'H' && onDC {
 				if s.vdc.send(msg[1:], askKeyFrame(s.input)) {
-					s.frames.Add(1)
-					s.bytes.Add(int64(len(msg)))
+					s.passed(len(msg))
 				} else if why := s.vdc.stuck(s.pc.ConnectionState() == webrtc.PeerConnectionStateConnected, time.Now()); why != "" {
 					logf("remote screen: session %s: H.265 is not getting through: %s", s.id, why)
 					b, _ := json.Marshal(map[string]string{"t": "novideo", "why": why})
@@ -845,8 +851,7 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				}
 				s.lastV = now
 				if writeVideoFrame(s.video, msg[1:], gap) == nil {
-					s.frames.Add(1)
-					s.bytes.Add(int64(len(msg)))
+					s.passed(len(msg))
 				}
 				continue
 			}
@@ -933,8 +938,7 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				continue // the viewer's path is slower than the screen changes: skip a frame
 			}
 			if sendChunked(dc, msg) == nil {
-				s.frames.Add(1)
-				s.bytes.Add(int64(len(msg)))
+				s.passed(len(msg))
 			}
 		}
 		s.close("the tray app stopped")
