@@ -335,7 +335,7 @@ VIEWS.remote=async V=>{
    const rr=(k,ic,btns,hint,side)=>`<div class="rdrow"><span class="rdk" ${hint?`title="${esc(hint)}"`:""}>${svg(ic,15)} ${k}</span><span class="rdbs"><span class="rdside">${side||""}</span>${btns}</span></div>`;
    if(rtc&&on)rows.push(rr("WebRTC","pc",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${esc(n.id)}/${i}" title="${m>1?"Screen "+(i+1)+": o":"O"}pens in a window of its own (or brings it to the front), nothing to install">${m>1?svg("pc",14)+" "+(i+1):"Open"}</button>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install"));
    if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="3389">Connect</button>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
-   // after 1.0.3: Action Tunnel VNC (the device's own, built in); Smooth or Eco is in the viewer's bar
+   // after 1.0.3: Action Tunnel VNC (the device's own, built in); the capture rate is in the viewer's bar
    const vb=n.vnc&&n.vnc.builtin;
    if(rd&&on&&vb&&vb.on&&vb.ready){const vs=vncNote(n);
     rows.push(rr("VNC","window",`<button class="btn sm pri rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900" title="Opens the screen here, signed in already">Connect</button>`,"Action Tunnel VNC: built into "+n.name+", no password, any VNC viewer",
@@ -404,7 +404,7 @@ async function vncBuiltinDlg(n,vs,cfg){const id=n.id,win=n.os==="windows",other=
  const res=await dialog({title:"VNC on "+n.name,cancel:"Close",wide:true,ok:cfg?"Save":undefined,body:`${why}
   <dl class="kv"><dt>Picture</dt><dd>${esc(b.capture||"none")}</dd>${b.other?`<dt>Also installed</dt><dd>${esc(b.other)}</dd>`:""}</dl>${win&&cfg&&!other?`<button type="button" class="btn" data-act="vncInstall" data-arg="${esc(id)}" style="align-self:flex-start">${svg("download",16)}Install TightVNC to use instead</button>`:""}`,
   fields:cfg?[win&&other?{key:"srv",label:"VNC server for connections to "+n.name,type:"select",value:b.on?"at":"other",options:[["at","Action Tunnel VNC (built in)"],["other",other]]}:{key:"on",label:"Use Action Tunnel VNC for VNC connections to "+n.name,type:"check",value:!!b.on},
-   {key:"mode",label:"Capture rate for viewers that don't choose (phones, direct)",type:"select",value:b.mode||"smooth",options:[["smooth","Smooth: 30 pictures a second"],["eco","Eco: 10 pictures a second, least CPU"]]},
+   {key:"mode",label:"Capture rate for viewers that don't choose (phones, direct)",type:"select",value:b.mode||"smooth",options:[["smooth","Up to 30 pictures a second"],["eco","Up to 10 pictures a second, least CPU"]]},
    {key:"lan",label:"Also let VNC viewers on the home network connect directly (port 5900, with a VNC password)",type:"check",value:!!b.lan}]:undefined});
  if(!res||!cfg)return;
  try{const o=await api("/api/vnc/builtin","POST",{on:res.srv?res.srv==="at":!!res.on,mode:res.mode,lan:!!res.lan},id);await refreshSite();

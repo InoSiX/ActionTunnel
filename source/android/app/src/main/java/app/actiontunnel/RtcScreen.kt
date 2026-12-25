@@ -218,7 +218,7 @@ object RtcPrefs {
         // "vcodec2": choices saved before are dropped once, so H.265 Smooth is the default again
         get() = p.getString("vcodec2", null) ?: "hs"
         set(v) { p.edit().putString("vcodec2", v).apply() }
-    /** After 1.0.3, the frame rate: "60" steady 60 (default), "eco" steady 30, "saver" only when the screen changes (up to 30), "auto" by quality. */
+    /** After 1.0.3, the frame rate: stored values: "60" Smooth 60 (default), "eco" Smooth 30, "saver" Eco (only on change, up to 30), "auto" steady by quality. */
     var rate: String get() = p.getString("rate", "60") ?: "60"; set(v) { p.edit().putString("rate", v).apply() }
     fun h264Mode() = when (rate) { "60", "eco" -> "smooth"; "saver" -> "eco"; else -> "" }
     var direct: Boolean get() = p.getBoolean("direct", false); set(v) { p.edit().putBoolean("direct", v).apply() }
@@ -1117,17 +1117,17 @@ private fun RtcSettings(s: RtcSession, dismiss: () -> Unit, reconnect: () -> Uni
     AlertDialog(dismiss, title = { Text("Connection settings") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             RtcDrop("Picture", listOf(
-                RtcOpt("vs", "Video · H.264 Smooth", "Constant frame rate on the PC's graphics card (recommended)"),
-                RtcOpt("hs", "Video · H.265 Smooth", "Like H.264 Smooth with about half the data", why("hs")),
+                RtcOpt("vs", "Video · H.264", "Made on the PC's graphics card (recommended)"),
+                RtcOpt("hs", "Video · H.265", "Like H.264 with about half the data", why("hs")),
                 RtcOpt("av1", "Video · AV1", "Fewest bits for the same picture (ffmpeg on the PC)", why("av1")),
                 RtcOpt("vp9", "Video · VP9", "Fewer bits than H.264 (ffmpeg on the PC)", why("vp9")),
                 RtcOpt("vp8", "Video · VP8", "Works almost everywhere (ffmpeg on the PC)", why("vp8")),
                 RtcOpt("p", "Pictures · JPEG", "Works everywhere, needs more data")), if (codec == "hs" && why("hs") != null) "vs" else codec) { codec = it }
             RtcDrop("Frame rate", listOf(
-                RtcOpt("60", "60 fps, steady", "Stays at 60 even when the screen is still (recommended)"),
-                RtcOpt("eco", "Eco · 30 fps, steady", "Never drops below 30; about half the work of 60"),
-                RtcOpt("saver", "Data saver · up to 30 fps", "Sends only when the screen changes"),
-                RtcOpt("auto", "By quality · 10 to 30 fps", "Set by the quality below, sent when the screen changes")), rate) { rate = it; RtcPrefs.rate = it; s.quality() }
+                RtcOpt("60", "Smooth · 60 fps", "Stays at 60 even when the screen is still (recommended)"),
+                RtcOpt("eco", "Smooth · 30 fps", "Stays at 30 even when the screen is still; about half the work of 60"),
+                RtcOpt("saver", "Eco · up to 30 fps", "Sends only when the screen changes: less data and battery"),
+                RtcOpt("auto", "Smooth · by quality, 10 to 30 fps", "Steady at the rate set by the quality below")), rate) { rate = it; RtcPrefs.rate = it; s.quality() }
             RtcDrop("Quality", listOf(
                 RtcOpt("l", "Low (slow connection)"), RtcOpt("m", "Medium"), RtcOpt("h", "High"), RtcOpt("x", "Very high (full size)")), q) { q = it; RtcPrefs.q = it; s.quality() }
             RtcDrop("Picture size", listOf(RtcOpt("fit", "Fit the screen"), RtcOpt("stretch", "Stretch to fill"), RtcOpt("fill", "Zoom to fill", "Crops the edges")),
