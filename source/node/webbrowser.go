@@ -327,11 +327,13 @@ func devtoolsAt(port string) (string, string) {
 // with a kept profile, so sites see the same browser come back with its cookies (and any "you
 // are human" pass the person gave it). Where no window can be shown (a service with nobody
 // signed in, a Linux device without a display) it runs headless as before.
-func startBrowser(path string) (*cdpBrowser, error) { return startBrowserFor(path, "") }
+func startBrowser(path string) (*cdpBrowser, error) { return startBrowserFor(path, "", "") }
 
 // startBrowserFor with a browse id starts the window a person browses in (webbrowse.go): an
 // ordinary one, on screen, with web security on and a kept profile of its own per browser.
-func startBrowserFor(path, browse string) (*cdpBrowser, error) {
+// keep is a file that remembers where that window listens, so that a window that stayed open
+// while Action Tunnel restarted (an update) is taken over again instead of started twice.
+func startBrowserFor(path, browse, keep string) (*cdpBrowser, error) {
 	window := canShowBrowserWindow()
 	b := &cdpBrowser{pending: map[int64]chan cdpMsg{}, subs: map[string]func(string, json.RawMessage){}, closed: make(chan struct{}), window: window, hw: deviceHWInfo()}
 	fixed := ""
@@ -384,6 +386,14 @@ func startBrowserFor(path, browse string) (*cdpBrowser, error) {
 		}
 		return append(a, "about:blank")
 	}
+	if browse != "" && keep != "" {
+		if port, wpath := keptBrowser(keep); wpath != "" {
+			if err := b.connect(port, wpath); err == nil {
+				return b, nil
+			}
+			b.closed = make(chan struct{}) // the failed try may have used it
+		}
+	}
 	proc, err := launchBrowser(path, args)
 	if err != nil {
 		b.release()
@@ -411,23 +421,19 @@ func startBrowserFor(path, browse string) (*cdpBrowser, error) {
 		b.Close()
 		return nil, errors.New("the browser did not start (no DevTools port)")
 	}
-	cfg, err := websocket.NewConfig("ws://127.0.0.1:"+port+wpath, "http://127.0.0.1")
-	if err != nil {
+	if err := b.connect(port, wpath); err != nil {
 		b.Close()
 		return nil, err
 	}
-	ws, err := websocket.DialConfig(cfg)
-	if err != nil {
-		b.Close()
-		return nil, err
+	if browse != "" && keep != "" {
+		os.WriteFile(keep, []byte(port+"\n"+wpath+"\n"), 0o600)
 	}
-	ws.MaxPayloadBytes = 128 << 20
-	b.ws = ws
-	go b.read()
 	var ver struct{ UserAgent string }
-	if err := b.call(context.Background(), "", "Browser.getVersion", nil, &ver); err != nil {
-		b.Close()
-		return nil, err
+	if browse == "" {
+		if err := b.call(context.Background(), "", "Browser.getVersion", nil, &ver); err != nil {
+			b.Close()
+			return nil, err
+		}
 	}
 	if browse == "" && (!window || strings.Contains(ver.UserAgent, "Headless")) {
 		// headless says so in its user agent; replace it and populate full userAgentMetadata
@@ -438,6 +444,50 @@ func startBrowserFor(path, browse string) (*cdpBrowser, error) {
 		b.uaMeta = buildUAMetadata(path, ua, b.hw)
 	}
 	return b, nil
+}
+
+// keptBrowser: the port and address a browsing window was left listening on, when the browser
+// there is still that one (its address has a random part of its own each time it starts).
+func keptBrowser(keep string) (port, wpath string) {
+	raw, err := os.ReadFile(keep)
+	if err != nil {
+		return "", ""
+	}
+	l := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(l) < 2 {
+		return "", ""
+	}
+	if _, err := strconv.ParseUint(l[0], 10, 16); err != nil {
+		return "", ""
+	}
+	if p, w := devtoolsAt(l[0]); w != "" && w == l[1] {
+		return p, w
+	}
+	return "", ""
+}
+
+// connect opens the developer channel of a running browser and checks that it answers.
+func (b *cdpBrowser) connect(port, wpath string) error {
+	cfg, err := websocket.NewConfig("ws://127.0.0.1:"+port+wpath, "http://127.0.0.1")
+	if err != nil {
+		return err
+	}
+	ws, err := websocket.DialConfig(cfg)
+	if err != nil {
+		return err
+	}
+	ws.MaxPayloadBytes = 128 << 20
+	b.ws = ws
+	go b.read()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := b.call(ctx, "", "Browser.getVersion", nil, nil); err != nil {
+		ws.Close()
+		<-b.closed
+		b.ws = nil
+		return err
+	}
+	return nil
 }
 
 func (b *cdpBrowser) release() {
