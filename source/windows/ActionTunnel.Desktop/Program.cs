@@ -2137,6 +2137,12 @@ namespace ActionTunnel.Desktop
                 return;
             }
             if (msg != null && msg.StartsWith("vsound:")) { VoiceSound(msg); return; }
+            // after 1.0.9: the screens and windows, with small pictures, for the share picker
+            if (msg == "vsrc:list")
+            {
+                _ = Task.Run(() => PostPage("vsrc:list:" + new JavaScriptSerializer { MaxJsonLength = 8 << 20 }.Serialize(PlaySources.List(true))));
+                return;
+            }
             if (msg != null && msg.StartsWith("vshare:"))
             {
                 if (msg == "vshare:stop")
@@ -2152,15 +2158,12 @@ namespace ActionTunnel.Desktop
                     voiceShare?.KeyFrame();
                     return;
                 }
-                if (msg.StartsWith("vshare:start"))
+                // after 1.0.9: another screen, window or picture setting while sharing
+                if (msg.StartsWith("vshare:set:")) { voiceShare?.Change(VoiceNativeShare.Settings.Parse(msg.Substring(11).Split(':'))); return; }
+                if (msg.StartsWith("vshare:start:"))
                 {
                     var old = voiceShare; voiceShare = null;
                     if (old != null) _ = Task.Run(() => old.Dispose());
-                    int fps = 30, maxW = 1920, br = 4_000_000;
-                    var parts = msg.Split(':');
-                    if (parts.Length >= 3 && int.TryParse(parts[2], out var pFps)) fps = pFps;
-                    if (parts.Length >= 4 && int.TryParse(parts[3], out var pW)) maxW = pW;
-                    if (parts.Length >= 5 && int.TryParse(parts[4], out var pBr)) br = pBr;
                     int uiPending = 0;
                     Action<string> post = s =>
                     {
@@ -2203,7 +2206,7 @@ namespace ActionTunnel.Desktop
                             return false;
                         }
                     };
-                    var ns = new VoiceNativeShare(post, postFrame, fps, maxW, br);
+                    var ns = new VoiceNativeShare(post, postFrame, VoiceNativeShare.Settings.Parse(msg.Substring(13).Split(':')));
                     voiceShare = ns;
                     ns.Start();
                     return;

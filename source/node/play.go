@@ -431,11 +431,15 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		// their browser offers: rtcOpen falls back to H.264 when the browser or this PC has no
 		// H.265 (which also cannot show all screens at once)
 		codec := "h265"
-		if in.NoHEVC || lk.Monitor < 0 {
+		if in.NoHEVC || lk.H264 || lk.Monitor < 0 || lk.Second > 0 {
 			codec = "h264"
 		}
+		mode := "smooth"
+		if lk.Eco {
+			mode = "eco"
+		}
 		res, code, msg := a.rtcOpen(rtcOfferIn{SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
-			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: "smooth", Cursor: &cur, Audio: true}, name, in.SID)
+			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true}, name, in.SID)
 		if code != 0 {
 			fail(w, code, msg)
 			return

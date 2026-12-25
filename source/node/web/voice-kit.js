@@ -8,7 +8,9 @@ const VK={prefs:{},gains:{},heardAt:0,rtt:0,srv:0,share:null,views:{},hidden:{},
 VK.noteErr=(src,msg)=>{try{VK.errs.push(`${new Date().toISOString()} [${src}] ${String(msg||"")}`);if(VK.errs.length>25)VK.errs.shift()}catch(_){}};
 try{VK.prefs=JSON.parse(localStorage.getItem("at_vkp")||"{}")||{}}catch(e){}
 // the settings of this browser: noise removal ("off" | "normal" | "strong") and the echo guard
-VK.cfg=Object.assign({ns:"normal",echo:true,echoDb:14,shareSound:true,preview:true,shareQ:"m",shareFps:0,stay:true},(()=>{try{return JSON.parse(localStorage.getItem("at_vkc")||"{}")}catch(e){return {}}})());
+VK.cfg=Object.assign({ns:"normal",echo:true,echoDb:14,shareSound:true,preview:true,shareQ:"m",shareFps:0,shareCodec:"h265",shareMode:"smooth",stay:true},(()=>{try{return JSON.parse(localStorage.getItem("at_vkc")||"{}")}catch(e){return {}}})());
+// after 1.0.9: shares start at H.265, Smooth, 60 fps; what was saved before is moved to that once
+if(!VK.cfg.v2){VK.cfg.v2=true;VK.cfg.shareFps=60}
 VK.cfgSave=()=>{try{localStorage.setItem("at_vkc",JSON.stringify(VK.cfg))}catch(e){}};
 VK.asset=p=>window.AT_BASE?window.AT_BASE+"?p=/assets/"+p:"/assets/"+p;
 VK.esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -59,7 +61,7 @@ VK.micChain=async(ctx,stream,capture)=>{const src=ctx.createMediaStreamSource(st
 VK.cfgHTML=opt=>{const noShare=!!(opt&&opt.noShare);return (VK.isMobile()&&!noShare?`<label class="vkchk"><input type="checkbox" id="vkstay"${VK.cfg.stay!==false?" checked":""}> Stay connected when you leave this page (keeps the microphone ready; nothing is sent unless you talk)</label>`:"")+`<label class="fld vkf"><span>Noise removal</span><select id="vkns"><option value="off"${VK.cfg.ns==="off"?" selected":""}>Off</option><option value="normal"${VK.cfg.ns==="normal"?" selected":""}>Normal (the browser's own)</option><option value="strong"${VK.cfg.ns==="strong"?" selected":""}>Strong (RNNoise: keyboards, fans, background talk)</option></select></label>
  <label class="vkchk"><input type="checkbox" id="vkecho"${VK.cfg.echo?" checked":""}> Echo guard: while others are heard, the open microphone needs a louder voice, so their voice coming back from your speakers is not sent back to them</label>`+(noShare?"":`
  <label class="vkchk"><input type="checkbox" id="vkssnd"${VK.cfg.shareSound?" checked":""}> Send the sound of what I share (the voice chat itself is always left out, so nobody hears an echo)</label>
- ${VK.isMobile()?"":`<label class="fld"><span>Quality of what I share</span><select id="vkshq">${[["l","Low (slow connection)"],["m","Medium"],["h","High (sharpest, uses the most upload)"]].map(o=>`<option value="${o[0]}"${VK.cfg.shareQ===o[0]?" selected":""}>${o[1]}</option>`).join("")}</select></label>
+ ${VK.isMobile()?"":`<label class="fld"><span>Quality of what I share</span><select id="vkshq">${[["l","Low (slow connection)"],["m","Medium"],["h","High (sharpest, uses the most upload)"],["f","Full resolution (up to 4K)"]].map(o=>`<option value="${o[0]}"${VK.cfg.shareQ===o[0]?" selected":""}>${o[1]}</option>`).join("")}</select></label>
  <label class="fld"><span>Frames per second I share</span><select id="vkshf"><option value="0">Auto</option>${[10,15,20,30,45,60].map(f=>`<option value="${f}"${+VK.cfg.shareFps===f?" selected":""}>${f} fps${f===30?" (games, video)":""}</option>`).join("")}</select></label>`}
  <label class="vkchk"><input type="checkbox" id="vksprev"${VK.cfg.preview?" checked":""}> Show a small preview of what I share</label>`)};
 // ---- staying connected on phones ----
@@ -130,7 +132,7 @@ VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeSh
   const S2={native:true,ws,send,onEnd,codec:"",mode:"native-dxgi-h264",scale:1,stopped:false,sound:"No sound: native GPU share sends video only.",lastSent:0,lastKeyReq:0,key:true};
   const askKey=()=>{const now=performance.now();if(now-S2.lastKeyReq>1200){S2.lastKeyReq=now;S2.key=true;try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}};
   const onMsg=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(!m.startsWith("vshare:"))return;
-   if(m.startsWith("vshare:ok:")){const c=m.slice(10)||"avc1.42E032";S2.codec=c;send({t:"share",name:c});if(!settled){settled=true;if(VK.apps&&VK.cfg.shareSound)VK.appSound(S2,VK.sndChoice);resolve(S2)}return}
+   if(m.startsWith("vshare:ok:")){const c=m.slice(10)||"avc1.42E032";S2.codec=c;send({t:"share",name:c});if(!settled){settled=true;if(VK.apps&&VK.cfg.shareSound)VK.appSound(S2,VK.sndChoice);resolve(S2);VK.setOpen()}return}
    if(m.startsWith("vshare:err:")){const msg=m.slice(11)||"native share failed";VK.noteErr("share-native",msg);if(!settled){settled=true;VK.shareStop();reject(new Error(msg))}else{VK.shareStop()}return}
    if(m==="vshare:ended"){if(!S2.stopped)VK.shareStop();return}
    if(m.startsWith("vshare:f:")){if(S2.stopped||!S2.ws||S2.ws.readyState!==1)return;
@@ -144,7 +146,10 @@ VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeSh
     S2.ws.send(d);S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}};
   S2.onNativeMsg=onMsg;VK.share=S2;VK.shareMark();
   window.chrome.webview.addEventListener("message",onMsg);
-  try{window.chrome.webview.postMessage((()=>{const q=VK.shareQ(),f=q.pick||(VK.cfg.shareQ==="l"?15:30);S2.want=f;return `vshare:start:${f}:${q.w}:${f>30?Math.min(8e6,q.cap*1.5):q.cap}`})())}catch(e){VK.shareStop();reject(e)}})};
+  try{window.chrome.webview.postMessage("vshare:start:"+VK.nativeArgs(S2))}catch(e){VK.shareStop();reject(e)}})};
+// what the Windows app captures and how: fps:width:bitrate:screen:second screen:window:eco
+VK.nativeArgs=S2=>{const q=VK.shareQ(),f=q.pick||(VK.cfg.shareQ==="l"?15:30),s=VK.sel;S2.want=f;
+ return [VK.cfg.shareMode==="eco"?Math.min(30,f):f,q.w,Math.round((f>30?Math.min(8e6,q.cap*1.5):q.cap)*(s.mon2>=0?1.5:1)),s.win?-1:s.mon,s.win?-1:s.mon2,s.win,VK.cfg.shareMode==="eco"?1:0].join(":")};
 // ---- the screen's sound, captured by the Windows app ----
 // The browser's own-audio filter does not reliably keep the voice chat out, so in the Windows app
 // the app captures the sound: everything the PC plays but Action Tunnel, or one program alone.
@@ -273,20 +278,104 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
     vf=new VideoFrame(pic,{timestamp:ts})}catch(e){VK.noteErr("share-vf",(e&&e.message)||e);return}
    frame(vf)})}};
  await S2.feed();
+ if(!cam&&VK.share===S2)VK.setOpen();
  return S2};
 // whatever page is open, a bar says that something of yours is going out, with Stop; the Windows
 // app is told too, for its tray icon and the tab at the screen's edge
 VK.shareMark=()=>{const S2=VK.share,kind=S2?(S2.cam?"camera":"screen"):"";
  const w=window.chrome&&window.chrome.webview;if(w&&w.postMessage)try{w.postMessage("win:share:"+kind)}catch(e){}
  let el=document.getElementById("vklive");if(!S2){if(el)el.remove();return}
- if(!el){el=document.createElement("div");el.id="vklive";el.className="vklive";el.setAttribute("role","status");el.innerHTML='<i></i><span></span><button type="button">Stop sharing</button>';el.querySelector("button").onclick=()=>VK.shareStop();document.body.appendChild(el)}
+ if(!el){el=document.createElement("div");el.id="vklive";el.className="vklive";el.setAttribute("role","status");el.innerHTML='<i></i><span></span><button type="button" data-l="set">Settings</button><button type="button" data-l="stop">Stop sharing</button>';el.querySelector('[data-l="stop"]').onclick=()=>VK.shareStop();el.querySelector('[data-l="set"]').onclick=()=>VK.setToggle();document.body.appendChild(el)}
+ el.querySelector('[data-l="set"]').hidden=!!S2.cam;
  el.querySelector("span").textContent=(S2.cam?"Your camera is on":"You are sharing your screen")+(S2.idle?" · nobody is watching":"")};
 // nobody there to see it: nothing is captured or coded until someone is
 VK.shareIdle=idle=>{const S2=VK.share;if(!S2||!!S2.idle===idle)return;S2.idle=idle;if(!idle)S2.key=true;
  if(S2.native)try{window.chrome.webview.postMessage("vshare:pause:"+(idle?1:0))}catch(e){}VK.shareMark()};
 // Stop chosen in the Windows app's tray or screen-edge tab
 if(window.chrome&&window.chrome.webview&&window.chrome.webview.addEventListener)window.chrome.webview.addEventListener("message",ev=>{if(ev.data==="vshare:stopui")VK.shareStop()});
-VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;VK.shareMark();VK.appSoundEnd(S2);if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
+VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;VK.setClose();VK.shareMark();VK.appSoundEnd(S2);if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
+
+// ---- choosing what to share (after 1.0.9) ----
+// Tabs of Windows and Screens with a small picture of each, as a browser's own picker has.
+// The Windows app gives the list; Play Together's room window uses the same picker.
+VK.sel={mon:-1,mon2:-1,win:0};
+VK.srcList=()=>new Promise(res=>{const w=window.chrome&&window.chrome.webview;if(!w||!w.addEventListener)return res(null);
+ const done=v=>{clearTimeout(t);w.removeEventListener("message",on);res(v)};
+ const on=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(m.startsWith("vsrc:list:"))try{done(JSON.parse(m.slice(10)))}catch(e){done(null)}};
+ const t=setTimeout(()=>done(null),6000);w.addEventListener("message",on);w.postMessage("vsrc:list")});
+// two screens go together only side by side: with a third between them it would be shown too
+VK.pairOK=(screens,a,b)=>{const A=screens[a],B=screens[b];if(!A||!B||a===b)return false;if(A.x===undefined)return true;
+ const x=Math.min(A.x,B.x),y=Math.min(A.y,B.y),r=Math.max(A.x+A.w,B.x+B.w),d=Math.max(A.y+A.h,B.y+B.h);
+ return !screens.some((s,i)=>i!==a&&i!==b&&s.x<r&&s.x+s.w>x&&s.y<d&&s.y+s.h>y)};
+// el is filled with the picker; o.sel is {mon,mon2,win}, o.pick(sel) is told of a choice
+VK.picker=(el,o)=>{let src=null,sel=Object.assign({mon:-1,mon2:-1,win:0},o.sel),tab=sel.win?"window":"screen";
+ el.classList.add("vksrc");el.innerHTML='<div class="vktabs" role="tablist"><button type="button" role="tab" data-t="window">Windows</button><button type="button" role="tab" data-t="screen">Screens</button></div><p class="vkhint"></p><div class="vkgrid"></div>';
+ const grid=el.querySelector(".vkgrid"),hint=el.querySelector(".vkhint");
+ const main=()=>Math.max(0,src.screens.findIndex(s=>s.primary));
+ const card=(key,on,img,name,extra)=>`<button type="button" class="vkcard${on?" on":""}" data-k="${key}" aria-pressed="${on}" title="${esc(name+(extra?" · "+extra:""))}"><span class="vkthumb">${/^data:image\/jpeg;base64,/.test(img||"")?`<img src="${esc(img)}" alt="">`:`<span>No picture</span>`}</span><span class="vkname">${esc(name)}</span><span class="vkextra">${esc(extra||"")}</span></button>`;
+ const draw=()=>{el.querySelectorAll("[data-t]").forEach(b=>{const on=b.dataset.t===tab;b.classList.toggle("on",on);b.setAttribute("aria-selected",on)});
+  hint.textContent=tab==="screen"?(src&&src.screens.length>1?"Hold Ctrl and click a second screen to share both together.":""):"Only this window is shared, also while others cover it. Minimised or closed, the picture stands still.";
+  if(!src){grid.innerHTML='<p class="vkhint"><span class="spin"></span> Looking for windows and screens…</p>';return}
+  const mon=sel.mon<0?main():sel.mon,at=document.activeElement&&grid.contains(document.activeElement)?document.activeElement.dataset.k:"",top=grid.scrollTop;
+  grid.innerHTML=tab==="screen"?src.screens.map((s,i)=>card("s"+i,!sel.win&&(i===mon||i===sel.mon2),s.img,"Screen "+(i+1)+(s.primary?" (main)":""),s.w+" × "+s.h)).join("")
+   :src.windows.map(w=>card("w"+w.h,sel.win===w.h,w.img,w.title,w.app+(w.min?" · minimised":""))).join("")||'<p class="vkhint">No window is open.</p>';
+  grid.scrollTop=top;if(at){const b=grid.querySelector(`[data-k="${at}"]`);if(b)b.focus({preventScroll:true})}};
+ el.querySelector(".vktabs").onclick=e=>{const b=e.target.closest("[data-t]");if(b){tab=b.dataset.t;draw()}};
+ grid.onclick=e=>{const b=e.target.closest("[data-k]");if(!b||!src)return;const n=+b.dataset.k.slice(1);
+  if(b.dataset.k[0]==="w")sel={mon:-1,mon2:-1,win:n};
+  else{const first=sel.win?-1:sel.mon<0?main():sel.mon;
+   if((e.ctrlKey||e.metaKey)&&first>=0){
+    if(n===sel.mon2)sel={mon:first,mon2:-1,win:0};
+    else if(n===first){if(sel.mon2>=0)sel={mon:sel.mon2,mon2:-1,win:0}}
+    else if(VK.pairOK(src.screens,first,n))sel={mon:first,mon2:n,win:0};
+    else{hint.textContent="Those two have another screen between them: pick two that are side by side.";return}}
+   else sel={mon:n,mon2:-1,win:0}}
+  draw();o.pick(Object.assign({},sel))};
+ draw();
+ return {set(s,cur){if(cur)sel=Object.assign({mon:-1,mon2:-1,win:0},cur);const k=JSON.stringify([s,sel]);if(k===el._k)return;el._k=k;const first=!src;src=s;if(first&&src)tab=sel.win?"window":"screen";draw()},
+  none(t){grid.innerHTML=`<p class="vkhint">${esc(t)}</p>`}}};
+// the sound follows a chosen window, unless the person chose otherwise: the new choice, or null
+VK.sndFollow=(snd,s,was)=>{const cur=+snd.value,want=s.win||0;if(!(cur===0||(was&&cur===was))||cur===want)return null;
+ if(![...snd.options].some(o=>+o.value===want))snd.add(new Option("Only the shared window's program",want));snd.value=String(want);return want};
+// the picture settings, as selects named codec, mode, fps and q
+VK.vidHTML=(v,sizes)=>{const sel=(k,label,opts)=>`<label class="vkfld"><span>${label}</span><select name="${k}" data-v="${k}">${opts.map(([val,t])=>`<option value="${val}"${String(v[k])===String(val)?" selected":""}>${t}</option>`).join("")}</select></label>`;
+ return '<div class="vkvid">'+sel("codec","Video",[["h265","H.265"],["h264","H.264"]])+sel("mode","Mode",[["smooth","Smooth"],["eco","Eco (on change)"]])+sel("fps","Frame rate",[[60,"60 fps"],[45,"45 fps"],[30,"30 fps"],[20,"20 fps"],[15,"15 fps"],[10,"10 fps"],[0,"Auto"]])+sel("q","Size",sizes||[["l","1280 wide"],["m","1920 wide"],["h","2560 wide"],["f","Full (up to 4K)"]])+'</div>'};
+VK.vidNow=()=>({codec:VK.cfg.shareCodec,mode:VK.cfg.shareMode,fps:+VK.cfg.shareFps||0,q:VK.cfg.shareQ});
+VK.vidSet=(k,val)=>{VK.cfg[{codec:"shareCodec",mode:"shareMode",fps:"shareFps",q:"shareQ"}[k]]=k==="fps"?+val:val;VK.cfgSave();
+ if(!VK.share)return;if(k==="codec"){VK.share.noHevc=false;VK.shareHevc(!!VK.share.hevcOk)}else VK.shareApply()};
+VK.h265Note="H.265 is used while everyone watching can play it, H.264 otherwise.";
+
+// ---- the settings of a share that is running: a small window on this computer ----
+VK.setClose=()=>{clearInterval(VK.setT);const el=document.getElementById("vkset");if(el)el.remove()};
+VK.setToggle=()=>{if(document.getElementById("vkset"))VK.setClose();else VK.setOpen()};
+VK.setOpen=()=>{const S2=VK.share;VK.setClose();if(!S2||S2.cam||VK.isMobile())return;
+ const el=document.createElement("div");el.id="vkset";el.className="vkset";el.setAttribute("role","dialog");el.setAttribute("aria-label","Share settings");
+ const app=!!(VK.apps&&(S2.native||S2.app)),cur=S2.snd===undefined?-2:S2.snd;
+ el.innerHTML=`<div class="vkphead" title="Drag to move"><b>Share settings</b><button type="button" data-p="close" aria-label="Close" title="Close (sharing goes on)">✕</button></div><div class="vkpbody">${S2.native?'<div data-p="pick"></div>':'<button type="button" class="btn sm" data-p="other">Share another screen or window…</button>'}
+  ${VK.vidHTML(VK.vidNow())}${app?`<label class="vkfld"><span>Sound</span><select data-p="snd">${VK.sndOptions(cur).map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("")}</select></label>`:`<label class="vkchk2"><input type="checkbox" data-p="mute"${S2.muteSnd?"":" checked"}${S2.sound==="on"?"":" disabled"}> Send the sound</label>`}
+  <p class="vkhint">${VK.h265Note} Changes reach viewers at once.</p><div class="vkpend"><button type="button" class="btn sm pri" data-p="stop">Stop sharing</button></div></div>`;
+ document.body.appendChild(el);
+ el.querySelector('[data-p="close"]').onclick=()=>VK.setClose();el.querySelector('[data-p="stop"]').onclick=()=>VK.shareStop();
+ el.querySelectorAll("[data-v]").forEach(s=>s.onchange=()=>VK.vidSet(s.dataset.v,s.value));
+ const snd=el.querySelector('[data-p="snd"]');if(snd)snd.onchange=()=>{VK.sndChoice=+snd.value;VK.appSound(S2,+snd.value)};
+ const mute=el.querySelector('[data-p="mute"]');if(mute)mute.onchange=()=>{S2.muteSnd=!mute.checked;VK.previewNote(S2)};
+ const other=el.querySelector('[data-p="other"]');if(other)other.onclick=()=>VK.shareOther();
+ const box=el.querySelector('[data-p="pick"]');
+ if(box){const pk=VK.picker(box,{sel:VK.sel,pick:s=>{const was=VK.sel.win;VK.sel=s;VK.shareApply();
+    const want=snd?VK.sndFollow(snd,s,was):null;if(want!==null){VK.sndChoice=want;VK.appSound(S2,want)}}});
+  let busy=false;const look=async()=>{if(busy||!el.isConnected||document.hidden)return;busy=true;const s=await VK.srcList();busy=false;if(s)pk.set(s,VK.sel)};
+  look();VK.setT=setInterval(look,4000)}
+ const bar=el.querySelector(".vkphead");bar.onpointerdown=e=>{if(e.target.closest("button"))return;e.preventDefault();bar.setPointerCapture(e.pointerId);const r=el.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
+  bar.onpointermove=m=>{el.style.left=Math.max(0,Math.min(innerWidth-r.width,m.clientX-dx))+"px";el.style.top=Math.max(0,Math.min(innerHeight-32,m.clientY-dy))+"px";el.style.right="auto"};
+  bar.onpointerup=()=>{bar.onpointermove=bar.onpointerup=null}}};
+// a browser only changes what is shared through its own picker: the new picture takes the old
+// one's place in the same share
+VK.shareOther=async()=>{const S2=VK.share;if(!S2||S2.native||S2.cam)return;let st;
+ try{st=await navigator.mediaDevices.getDisplayMedia(VK.shareOpts())}catch(e){return}
+ if(VK.share!==S2){st.getTracks().forEach(t=>t.stop());return}
+ S2.unfeed();S2.stream.getTracks().forEach(t=>t.stop());S2.stream=st;S2.track=st.getVideoTracks()[0];S2.key=true;
+ if(!(VK.apps&&VK.cfg.shareSound)){VK.appSoundEnd(S2);try{S2.areader&&S2.areader.cancel()}catch(e){}try{S2.aenc&&S2.aenc.state!=="closed"&&S2.aenc.close()}catch(e){}S2.areader=S2.atrack=S2.aenc=null;S2.afail=false;VK.shareSound(S2)}
+ await S2.feed();if(VK.prev){const v=VK.prev.querySelector("video");if(v){v.srcObject=new MediaStream([S2.track]);v.play().catch(()=>{})}}VK.setOpen()};
 
 // ---- camera (1.0.3) ----
 // A camera goes out as a shared screen does (same picture channel, same codecs), so every viewer
@@ -352,12 +441,12 @@ VK.previewCams=async S2=>{const el=VK.prev;if(!el)return;const b=el.querySelecto
 // picked). When the browser cannot do that, the screen's sound is not sent at all.
 // Quality and frame rate of a computer's screen share, like the remote screen's. w: longest side
 // sent; fps: the rate on Auto; cap: most bits a second at 15 fps (more frames get half as much again).
-VK.shareQ=()=>{const P={l:{w:1280,h:800,fps:15,cap:2.5e6},m:{w:1920,h:1080,fps:15,cap:4e6},h:{w:2560,h:1600,fps:30,cap:6e6}};
- const mob=VK.isMobile(),p=(!mob&&P[VK.cfg.shareQ])||P.m,pick=mob?0:+VK.cfg.shareFps||0,fps=pick||p.fps;
+VK.shareQ=()=>{const P={l:{w:1280,h:800,fps:15,cap:2.5e6},m:{w:1920,h:1080,fps:15,cap:4e6},h:{w:2560,h:1600,fps:30,cap:6e6},f:{w:3840,h:2160,fps:30,cap:8e6}};
+ const mob=VK.isMobile(),p=(!mob&&P[VK.cfg.shareQ])||P.m,pick=mob?0:+VK.cfg.shareFps||0,fps=VK.cfg.shareMode==="eco"&&!mob?Math.min(30,pick||p.fps):pick||p.fps;
  return Object.assign({},p,{pick,fps,cap:fps>15?Math.min(8e6,p.cap*1.5):p.cap})};
-// a change while sharing from a browser takes effect at once (the Windows app's Native GPU
-// capture picks it up the next time)
-VK.shareApply=()=>{const S2=VK.share;if(!S2||S2.cam||S2.native||VK.isMobile())return;
+// a change while sharing takes effect at once, and nobody watching has to do anything
+VK.shareApply=()=>{const S2=VK.share;if(!S2||S2.cam||VK.isMobile())return;
+ if(S2.native){try{window.chrome.webview.postMessage("vshare:set:"+VK.nativeArgs(S2))}catch(e){}return}
  const again=()=>{if(S2.stopped)return;if(S2.enc){try{S2.enc.close()}catch(e){}S2.enc=null}S2.key=true;if(S2.vid){S2.unfeed();S2.feed()}};
  S2.track.applyConstraints(VK.shareOpts().video).then(again,again)};
 VK.shareOpts=()=>{const sup=(navigator.mediaDevices.getSupportedConstraints&&navigator.mediaDevices.getSupportedConstraints())||{};
@@ -454,7 +543,7 @@ VK.fmt=(v,codec,hevc,key,data)=>{const size=hevc&&key?rtcHevcSize(data):null,dim
  try{v.dec.configure(Object.assign({codec:hevc?VK_HEVC:codec,optimizeForLatency:true,hardwareAcceleration:"no-preference"},size?{codedWidth:size.w,codedHeight:size.h}:{}))}catch(e){return false}
  return true};
 // the sharer's side: the server's word on H.265 (the Windows app's native capture is told too)
-VK.shareHevc=on=>{const S2=VK.share;if(!S2||S2.cam||S2.wantHevc===on)return;S2.wantHevc=on;
+VK.shareHevc=on=>{const S2=VK.share;if(!S2||S2.cam)return;S2.hevcOk=on;on=on&&VK.cfg.shareCodec!=="h264";if(!!S2.wantHevc===on)return;S2.wantHevc=on;
  if(S2.native){try{window.chrome.webview.postMessage("vshare:hevc:"+(on?1:0))}catch(e){}return}
  if(S2.noHevc)return;if(S2.enc){try{S2.enc.close()}catch(e){}S2.enc=null}S2.key=true};
 
@@ -772,6 +861,14 @@ VK.diagWire=(root,getExtra)=>{
 .vkprev{position:fixed;right:16px;bottom:16px;z-index:190;width:300px;max-width:calc(100vw - 16px);background:#000;border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 12px 34px rgba(0,0,0,.4);display:flex;flex-direction:column}
 .vkprev.big{width:min(640px,calc(100vw - 16px))}
 .vklive{position:fixed;width:max-content;left:50%;transform:translateX(-50%);bottom:max(10px,env(safe-area-inset-bottom));z-index:400;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 16px);padding:6px 6px 6px 12px;border-radius:999px;background:#b3261e;color:#fff;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.vksrc{min-width:0}.vktabs{display:flex;gap:4px;border-bottom:1px solid var(--line)}.vktabs button{flex:1;background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:8px;font:inherit;cursor:pointer}.vktabs button.on{color:var(--text);border-bottom-color:var(--accent);font-weight:600}
+.vkhint{margin:6px 0;font-size:12px;color:var(--muted)}.vkgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;max-height:min(330px,40vh);overflow:auto;padding:2px}
+.vkcard{display:flex;flex-direction:column;gap:2px;min-width:0;text-align:center;background:none;color:inherit;font:inherit;border:2px solid var(--line);border-radius:10px;padding:6px;cursor:pointer}.vkcard.on{border-color:var(--accent);background:var(--raised)}
+.vkthumb{display:grid;place-items:center;aspect-ratio:16/10;background:#000;border-radius:6px;overflow:hidden;color:#999;font-size:11px}.vkthumb img{width:100%;height:100%;object-fit:contain;display:block}
+.vkname,.vkextra{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vkextra{font-size:11px;color:var(--muted)}
+.vkvid{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin-top:8px}.vkfld{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:12px;color:var(--muted)}.vkfld select{min-width:0;width:100%}
+.vkset{position:fixed;right:12px;top:64px;z-index:401;width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 140px);display:flex;flex-direction:column;background:var(--surface,var(--card));color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px #0006}
+.vkphead{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);cursor:move;touch-action:none}.vkphead button{background:none;border:0;color:inherit;cursor:pointer}.vkpbody{padding:8px 12px 12px;overflow:auto}.vkpbody .vkfld{margin-top:8px}.vkpbody .vkvid .vkfld{margin-top:0}.vkchk2{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:13px}.vkpend{display:flex;justify-content:flex-end}
 .vklive i{flex:none;width:9px;height:9px;border-radius:50%;background:#fff;animation:vklive 1.6s infinite}@keyframes vklive{50%{opacity:.25}}
 .vklive span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vklive button{flex:none;border:0;border-radius:999px;padding:4px 12px;background:#fff;color:#8c1d18;font-weight:700;cursor:pointer}
 @media(max-width:760px){.vklive{bottom:calc(70px + env(safe-area-inset-bottom))}}

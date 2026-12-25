@@ -27,15 +27,14 @@ const PLAY_CSS=`.plslots{display:grid;grid-template-columns:repeat(4,minmax(0,1f
 .plc svg{width:100%;height:auto;display:block}.plc.empty{border-style:dashed;font-size:34px;cursor:pointer}.plc.off{opacity:.45}
 .plslot.sel,.plchip.sel{outline:2px solid var(--acc,#5b8cff)}.plslot.over,.plun.over{outline:2px dashed var(--acc,#5b8cff)}
 .plun{border:1px dashed var(--line);border-radius:12px;padding:10px;margin-top:10px;min-height:52px}
-.plchip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:4px 12px;margin:0 6px 6px 0}.plchip svg{width:44px}
-.plsrc label{display:flex;gap:8px;align-items:center;padding:5px 2px;min-width:0;cursor:pointer}.plsrc{max-height:220px;overflow:auto}`;
+.plchip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:4px 12px;margin:0 6px 6px 0}.plchip svg{width:44px}`;
 VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node);
- const R={st:null,v:"",tab:"",edit:false,pick:"",key:"",srcKey:"",me:0,over:false};
+ const R={st:null,v:"",sv:"",src:null,edit:false,pick:"",key:"",srcKey:"",me:0,over:false};
  try{R.me=+localStorage.getItem("at_playme")||0}catch(e){}
  V.innerHTML=`<style>${PLAY_CSS}</style><div class="col" style="gap:12px" id="plr">
   <section class="card"><div class="row between"><h3 class="ell" id="pltitle">Play Together on ${esc(pc)}</h3></div><div id="pllink"><p class="small muted"><span class="spin"></span> Opening the room…</p></div>
    <p class="xs muted">This window is the room: closing it ends the link and stops the sharing.</p><p class="small warn hide" id="plwarn"></p><div id="plvoicebox"></div></section>
-  <section class="card"><div class="row between"><h3>Shared with the room</h3><div class="row" style="gap:6px"><button class="btn sm" type="button" data-pltab="screen">Screens</button><button class="btn sm" type="button" data-pltab="window">Windows</button><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div></div><div class="plsrc" id="plsrc"></div><label class="f" style="margin-top:10px">Sound<select id="plsnd"></select></label><p class="xs muted" style="margin:4px 0 0">What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer).</p></section>
+  <section class="card"><div class="row between"><h3>Shared with the room</h3><div class="row" style="gap:6px"><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div></div><div id="plsrc"></div><div id="plvid"></div><label class="f" style="margin-top:10px">Sound<select id="plsnd"></select></label><p class="xs muted" style="margin:4px 0 0">What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer).</p></section>
   <section class="card"><div class="row between"><h3>Players</h3><button class="btn sm" type="button" id="pledit">Edit</button></div><p class="xs muted" id="plhint"></p><div id="plpeople"></div></section></div>`;
  const q=s=>V.querySelector(s),root=q("#plr");
  const post=async body=>{try{await api("/api/play/host","POST",{link,...body},node)}catch(e){toast(e.message,6000)}};
@@ -59,13 +58,16 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
   el.querySelectorAll("[data-pv]").forEach(b=>{const a=b.dataset.pv;
    if(a==="talk"){b.onpointerdown=e=>{e.preventDefault();R.talk=true;b.setPointerCapture(e.pointerId);mbTalk(true)};b.onpointerup=b.onpointercancel=()=>{R.talk=false;mbTalk(false)};return}
    b.onclick=()=>{if(a==="anyway")R.anyway=true;else if(a==="join"){MB.wantChan=ch;mbConnect({server:""})}else if(a==="open")ACT.mbOpen(null,{checked:!MB.open});else if(a==="mute")ACT.mbMute();else if(a==="set")ACT.mbAudio();else{MB.wantChan="";ACT.mbBye()}R.vk="";drawVoice()}})}
- function drawSources(){const s=R.st.sources,win=R.st.window||0;if(!R.tab)R.tab=win?"window":"screen";
-  V.querySelectorAll("[data-pltab]").forEach(b=>b.classList.toggle("pri",b.dataset.pltab===R.tab));
-  const el=q("#plsrc");if(!s){el.innerHTML=`<p class="small muted"><span class="spin"></span> Asking ${esc(pc)} what can be shared…</p>`;return}
-  const row=(on,attr,name,extra)=>`<label><input type="radio" name="plsrc" ${attr}${on?" checked":""}><span class="ell grow">${esc(name)}</span><span class="xs muted">${esc(extra)}</span></label>`;
-  el.innerHTML=R.tab==="screen"?s.screens.map(x=>row(!win&&x.i===R.st.monitor,`data-mon="${x.i}"`,"Screen "+(x.i+1)+(x.primary?" (main)":""),x.w+" × "+x.h)).join("")
-   :(s.windows.map(x=>row(win===x.h,`data-win="${x.h}"`,x.title,x.app+(x.min?" · minimised":""))).join("")||'<p class="small muted">No window is open.</p>')+'<p class="xs muted">Only the window and its own sound are shared, also while other windows cover it. Minimised or closed, the picture stands still.</p>';
-  el.querySelectorAll("input").forEach(i=>i.onchange=()=>post(i.dataset.win?{op:"source",window:+i.dataset.win}:{op:"source",monitor:+i.dataset.mon}))}
+ // the same picker as a voice share: Windows and Screens with pictures, two screens with Ctrl
+ let picker=null;
+ const srcSel=()=>({mon:R.st.monitor,mon2:R.st.window?-1:R.st.monitor2,win:R.st.window||0});
+ function drawSources(){const el=q("#plsrc");if(!picker)picker=VK.picker(el,{sel:srcSel(),pick:s=>post(s.win?{op:"source",window:s.win}:{op:"source",monitor:s.mon,monitor2:s.mon2})});
+  picker.set(R.src,srcSel())}
+ function drawVideo(){const el=q("#plvid"),st=R.st,v={codec:st.h264?"h264":"h265",mode:st.eco?"eco":"smooth",fps:st.fps||60,q:st.width||3840};
+  if(el.contains(document.activeElement))return;
+  el.innerHTML=VK.vidHTML(v,[[1280,"1280 wide"],[1920,"1920 wide"],[2560,"2560 wide"],[3840,"Full (up to 4K)"]]).replace(/<option value="(45|20|15|10|0)"[^>]*>[^<]*<\/option>/g,"")
+   +'<p class="xs muted" style="margin:6px 0 0">Size, frame rate and mode change for everyone at once. A change of video applies to people who join from then on; two screens together are sent as H.264.</p>';
+  el.querySelectorAll("[data-v]").forEach(i=>i.onchange=()=>{const g=k=>el.querySelector(`[data-v="${k}"]`).value;i.blur();post({op:"video",width:+g("q"),fps:+g("fps"),eco:g("mode")==="eco",h264:g("codec")==="h264"})})}
 // what the guests hear. Action Tunnel's own sound (the voice chat) is never part of it
  function drawSound(){const el=q("#plsnd"),s=R.st.sources;if(!el||!s)return;const cur=R.st.sound||0;
   const apps=new Map();for(const x of s.windows){if(!x.app||/^(ApplicationFrameHost|ActionTunnel\.Desktop)$/i.test(x.app))continue;if(!apps.has(x.app)||x.h===cur)apps.set(x.app,x)}
@@ -109,13 +111,17 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
   if(st.label){const n="Play Together - "+st.label;if(document.title!==n)document.title=n;if(q("#pltitle").textContent!==n)q("#pltitle").textContent=n}
   const w=q("#plwarn");w.classList.toggle("hide",!st.padError);w.textContent=st.padError||"";
   const lk=[url(),st.voice].join();if(lk!==R.lk){R.lk=lk;drawLink()}
-  const sk=JSON.stringify([st.sources,st.monitor,st.window,st.sound,R.tab]);if(sk!==R.srcKey){R.srcKey=sk;drawSources();drawSound()}
+  if(st.sources!==undefined){R.src=st.sources;R.sv=String(st.sv)}
+  st.sources=R.src; // sent only when the list is new
+  const sk=JSON.stringify([R.sv,st.monitor,st.monitor2,st.window,st.sound]);if(sk!==R.srcKey){R.srcKey=sk;drawSources();drawSound()}
+  const vk=[st.width,st.fps,st.eco,st.h264].join();if(vk!==R.vidKey){R.vidKey=vk;drawVideo()}
   people();lights()}
  function people(){if(!R.st||R.over)return;
   const k=JSON.stringify([R.edit,R.pick,(R.st.guests||[]).map(g=>[g.sid,g.name,g.slot,g.connected]),locals().map(g=>g.index)]);
   if(k!==R.key){R.key=k;drawPeople()}}
- V.querySelectorAll("[data-pltab]").forEach(b=>b.onclick=()=>{R.tab=b.dataset.pltab;R.srcKey="";if(R.st)apply(R.st)});
  q("#plsrcref").onclick=()=>post({op:"sources"});
+ // fresh pictures while this window is the one looked at
+ const looks=setInterval(()=>{if(!root.isConnected){clearInterval(looks);return}if(!document.hidden&&document.hasFocus())post({op:"sources"})},8000);
  q("#pledit").onclick=()=>{R.edit=!R.edit;R.pick="";R.over=false;q("#pledit").textContent=R.edit?"Done":"Edit";q("#pledit").classList.toggle("pri",R.edit);people();lights()};
  const tick=setInterval(()=>{if(!root.isConnected){clearInterval(tick);return}people();lights();drawVoice()},50);
  // closing the window ends the room at once (a reload asks again within seconds and keeps it)
@@ -123,6 +129,6 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
   fetch("/api/play/host",{method:"POST",headers:h,credentials:"same-origin",keepalive:true,body:JSON.stringify({link,op:"bye"})}).catch(()=>{})});
  // one question after another, answered when something changes: not slowed down as timers are in
  // a window that a game covers
- (async()=>{while(root.isConnected){try{apply(await api(`/api/play/host?link=${encodeURIComponent(link)}&v=${R.v}`,undefined,undefined,node))}
+ (async()=>{while(root.isConnected){try{apply(await api(`/api/play/host?link=${encodeURIComponent(link)}&v=${R.v}&sv=${R.sv}`,undefined,undefined,node))}
     catch(e){if(/room has ended/.test(e.message)){clearInterval(tick);V.innerHTML='<section class="card"><h3>Play Together</h3><p class="small muted">This room has ended. You can close this window.</p></section>';return}
      await new Promise(ok=>setTimeout(ok,1500))}}})()};
