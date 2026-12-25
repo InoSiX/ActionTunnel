@@ -18,3 +18,8 @@
 
 ## No second title bar on pop-ups
 - In the Windows app the viewer (pictures, videos, PDFs), saved website and Play Together pop-outs showed a thin second title bar above their own. Every pop-out window is now frameless.
+
+## Shortcuts to remote screens
+- Save a PC's screen as a shortcut: under the gear in the screen's window (Save as shortcut), or on the new Shortcuts page. It keeps the PC, screen, codec, frame rate, quality, picture size, path, sound, full screen and game mode.
+- Shortcuts follow your account. They are listed on the Shortcuts page and under each PC on Remote Desktop, where they can be opened, edited, renamed or deleted.
+- In the Windows and Linux apps, Put on desktop makes an icon that opens just that screen, starting the app if needed. It can wake a sleeping PC first.

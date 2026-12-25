@@ -127,7 +127,7 @@ const RTC_FITS=[["","Original size (shrinks only)"],["fit","Fit the window"],["s
 const rtcFitGet=()=>{const v=localStorage.getItem("at_rtcfit")||"";return RTC_FITS.some(x=>x[0]===v)?v:""};
 const rtcFitOptions=()=>RTC_FITS.map(([k,l])=>`<option value="${k}" ${rtcFitGet()===k?"selected":""}>${esc(l)}</option>`).join("");
 // the element takes the picture's exact shown size, so pointer positions stay 0…1 of the picture
-function rtcFitApply(box,el,pw,ph){const mode=rtcFitGet(),st=el.style,bw=box.clientWidth,bh=box.clientHeight;
+function rtcFitApply(box,el,pw,ph,fit){const mode=fit!=null?fit:rtcFitGet(),st=el.style,bw=box.clientWidth,bh=box.clientHeight;
  if(!mode||!pw||!ph||!bw||!bh){st.width=st.height=st.flex=st.objectFit="";st.maxWidth=st.maxHeight="100%";return}
  const k=(mode==="fill"?Math.max:Math.min)(bw/pw,bh/ph),w=mode==="stretch"?bw:pw*k,h=mode==="stretch"?bh:ph*k;
  st.maxWidth=st.maxHeight="none";st.flex="none";st.objectFit="fill";st.width=Math.round(w)+"px";st.height=Math.round(h)+"px"}
@@ -163,7 +163,7 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
   if(on){usbPanel(pick,n.id,R.usb);pt=setInterval(()=>{if(!pick.isConnected){clearInterval(pt);return}if(!pick.querySelector("select:focus"))usbPanel(pick,n.id,R.usb)},8000)}};
  if(add)add.onclick=()=>picking(pick.hidden);
  const open=on=>{if(!on)picking(false);d.hidden=!on;el.classList.toggle("open",on);tab.setAttribute("aria-expanded",on);clearInterval(t);
-  if(on){screens();if(sel)sel.value=rtcFitGet();if(box){box.innerHTML='<p class="xs muted"><span class="spin"></span> Looking…</p>';draw();t=setInterval(()=>{el.isConnected?draw():clearInterval(t)},5000)}}else focus()};
+  if(on){screens();if(sel)sel.value=R.fitGet?R.fitGet():rtcFitGet();if(box){box.innerHTML='<p class="xs muted"><span class="spin"></span> Looking…</p>';draw();t=setInterval(()=>{el.isConnected?draw():clearInterval(t)},5000)}}else focus()};
  tab.onclick=()=>open(d.hidden);if(sel)sel.onchange=()=>onFit(sel.value);
  const cad=el.querySelector("[data-fs=cad]");if(cad)cad.onclick=()=>{open(false);R.send({t:"cad"})};
  // this device's own clipboard window: only what is inside the full screen element shows, so it
@@ -251,7 +251,9 @@ function rtcTabs(n,cfg,first){let kept={};try{kept=JSON.parse(sessionStorage.get
  T.warm=()=>{if(T.warmed||T.mons<2)return;T.warmed=true;let i=0;for(let m=0;m<Math.min(T.mons,4);m++){const k=String(m);setTimeout(()=>{if(!T.map[k]&&k!==T.cur){open(k);T.draw()}},300*i++)}};
  if(T.cur[0]==="w"&&!winOf(T.cur))T.cur=String(first);
  open(T.cur);T.draw()}
-function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
+function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
+ // opened from a shortcut (views-shortcuts.js): its settings, in this window
+ if(sc)Object.assign(st,{q:sc.q,fps:sc.fps,codec:sc.codec,direct:sc.direct});let winFit=sc?sc.fit:null;const fitGet=()=>winFit!=null?winFit:rtcFitGet();
  // a window's tab is H.264 or H.265 (the other encoders take whole screens)
  // All screens went over to H.265 for its width (this session only, the saved choice stays)
  const all265=()=>{try{return sessionStorage.getItem("at_all265:"+n.id)==="1"}catch(e){return false}};
@@ -286,12 +288,14 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
   const cap=rtcPcCap(cfg,chosen());if(!fp.value&&(cap==="vs"||cap==="hs"))o.fps=60;else if(!fp.value&&(cap==="v"||cap==="he"))o.fps=Math.min(o.fps,30);
   if(phone)o.fpsAsk=fp.value?+fp.value:0; // after 1.0.3: Fast capture keeps its own 60/30 unless a rate is picked
   return o};
- const R=RTC[rkey]={w,pc:null,inp:null};
+ const R=RTC[rkey]={w,pc:null,inp:null,fitGet};
  if(tabs){R.held=!!tab.held;w.classList.toggle("rtchide",R.held)}
  // drag and drop (views-rtcdrop.js): files dropped on a PC's picture, and files the PC sends
  const dd=phone?null:rtcDropSetup({w,R,n,monitor:()=>fixed!=null?fixed:+(w.querySelector(".rtcmon")||{}).value||0});
  // 1.0.2: the PC's sound: on unless turned off in the gear menu; mute and volume in the title bar (kept for next time)
  let SND={};try{SND=JSON.parse(localStorage.getItem("at_rtcsnd")||"{}")}catch(e){}
+ // a shortcut's sound choice stays its own: the volume bar never writes it over the usual one
+ let sndUsual=SND.off;if(sc)SND.off=!sc.sound;
  const DW=phone?"phone":"PC",sndOn=!SND.off,aud=new Audio();aud.autoplay=true;R.aud=aud;aud.muted=true;
  const sndB=w.querySelector("[data-rw=snd]"),volEl=w.querySelector(".rtcvol");
  const sndShow=()=>{if(!sndB)return;const vol=SND.vol==null?80:+SND.vol,mute=!!SND.mute||vol===0;aud.volume=Math.max(0,Math.min(1,vol/100));aud.muted=mute||!R.sndOwner;const away=sndOn&&!mute&&!R.sndOwner;
@@ -299,7 +303,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
   sndB.innerHTML=svg(mute||!sndOn||away?"speakeroff":"speaker",16);sndB.setAttribute("aria-pressed",String(!mute&&sndOn&&!away));
   sndB.title=!sndOn?`The ${DW}'s sound is off (turn it on in the gear menu)`:R.sndWhy?`No sound from the ${DW}: `+R.sndWhy:R.sndBlocked?`Click to hear the ${DW}'s sound (this browser waits for a click before playing sound)`:away?`The ${DW}'s sound is playing in another of its windows: click to play it here`:mute?`Unmute the ${DW}'s sound`:`Mute the ${DW}'s sound`;
   sndB.classList.toggle("on",!!R.sndBlocked)};
- const sndSave=()=>{try{localStorage.setItem("at_rtcsnd",JSON.stringify(SND))}catch(e){}};
+ const sndSave=()=>{try{localStorage.setItem("at_rtcsnd",JSON.stringify(sc?Object.assign({},SND,{off:sndUsual}):SND))}catch(e){}};
  if(sndB){const owner=rtcSoundOwner("at-rtcsnd:"+n.id,v=>{R.sndOwner=v;sndShow()});R.sndEnd=owner.end;R.sndTake=owner.take;
   sndB.onclick=()=>{if(!sndOn){setBtn.click();return}if(!R.sndOwner&&!SND.mute&&+SND.vol!==0&&!R.sndBlocked){owner.take();return}if(R.sndBlocked){R.sndBlocked=false;aud.play().catch(()=>{});if(SND.mute)SND.mute=false}else SND.mute=!SND.mute;if(!SND.mute&&+SND.vol===0)SND.vol=50;sndSave();sndShow()};
   volEl.oninput=()=>{SND.vol=+volEl.value;SND.mute=false;sndSave();if(R.sndBlocked){R.sndBlocked=false;aud.play().catch(()=>{})}sndShow()};
@@ -320,7 +324,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
  {const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.innerHTML=svg("window",14)+" Window theme…";b.onclick=()=>{drop.hidden=true;popSettings()};if(POP)drop.appendChild(b)}
  {const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title=phone?"What the phone plays (videos, games, music) comes with the picture. Calls, and apps that forbid it, stay silent, as Android decides. Its own speaker keeps playing.":"The PC's sound (what its speakers play) comes with the picture. Its own speakers keep playing.";
   l.innerHTML=`<input type="checkbox" ${sndOn?"checked":""}> Play the ${DW}'s sound here <span class="xs muted">(reconnects)</span>`;
-  l.querySelector("input").onchange=e=>{SND.off=!e.target.checked;sndSave();reopen()};drop.appendChild(l)}
+  l.querySelector("input").onchange=e=>{SND.off=sndUsual=!e.target.checked;sndSave();if(sc)sc.sound=!SND.off;reopen()};drop.appendChild(l)}
  if(WV&&!RTC_DC265&&(phone?cfg.phoneH265!==false:(cfg.codecs||[]).includes("h265"))){const sel=phone?pcap:cdc;if(sel&&sel.parentNode){const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.textContent="(?) Why is H.265 greyed out?";b.title="What H.265 gains and how to turn it on";
   b.onclick=()=>{drop.hidden=true;rtcHevcHelp(()=>{const c=drop.querySelector('input[type=checkbox][data-hwdec]');if(c){c.checked=true;c.onchange({target:c})}})};sel.parentNode.insertAdjacentElement("afterend",b)}}
  if(tabs&&!phone){const l=document.createElement("div");l.className="row small";l.style.gap="8px";l.innerHTML=`<span class="grow">Next screen shortcut</span><button type="button" class="btn sm" data-nk title="Change it: click, then press the keys"></button><button type="button" class="btn sm ghost" data-nkoff title="No shortcut">Off</button>`;
@@ -331,9 +335,17 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
     if(e.code==="Escape"){stop();return}if(/^(Control|Alt|Shift|Meta)/.test(e.code))return;
     if(!e.ctrlKey&&!e.altKey&&!e.metaKey&&!/^F\d+$/.test(e.code)){b.textContent="Use Ctrl, Alt or Win…";return}set(rtcCombo(e))};addEventListener("keydown",grab,true)};
   b.onblur=stop;l.querySelector("[data-nkoff]").onclick=()=>set("");drop.appendChild(l)}
+ // Save as shortcut; in a shortcut's own window, "Save changes" once something here changed
+ if(!phone){fitSel.value=fitGet();
+  const now=()=>({mon:tabs&&/^-?\d+$/.test(tabs.cur)?+tabs.cur:fixed!=null?fixed:+mon.value,q:qs.value,fps:fp.value?+fp.value:0,codec:cdc?cdc.value:st.codec||"",fit:fitGet(),direct:pth?pth.value==="d":!!st.direct,sound:!SND.off});R.now=now;
+  const btn=(label,cls)=>{const b=document.createElement("button");b.type="button";b.className="btn sm "+cls;b.innerHTML=label;drop.appendChild(b);return b};
+  if(sc){const up=btn(svg("check",14)+" Save changes to shortcut","pri");up.hidden=!sc.changed;
+   drop.addEventListener("change",()=>{up.hidden=false});
+   up.onclick=async()=>{try{const next=Object.assign({},sc,now());delete next.changed;await scSave(next);Object.assign(sc,next);up.hidden=true;toast("Saved to the shortcut “"+sc.name+"”")}catch(e){toast(e.message,6000)}}}
+  btn(sc?"Save as another shortcut…":"Save as shortcut…","ghost").onclick=()=>{drop.hidden=true;if(tabs&&tabs.cur[0]==="w"){toast("A shortcut opens a screen, not a single window. Choose a screen first.",6000);return}scSaveFrom(n,now())}}
  const perfEl=document.createElement("p");perfEl.className="xs muted";perfEl.style.margin="0";drop.appendChild(perfEl);
  document.body.appendChild(drop);
- fitSel.addEventListener("pointerdown",()=>{fitSel.value=rtcFitGet()});
+ fitSel.addEventListener("pointerdown",()=>{fitSel.value=fitGet()});
  const dropAt=()=>{const r=setBtn.getBoundingClientRect();drop.style.top=(r.bottom+4)+"px";drop.style.right=Math.max(8,innerWidth-r.right)+"px"};
  setBtn.onclick=e=>{e.stopPropagation();drop.hidden=!drop.hidden;setBtn.setAttribute("aria-expanded",!drop.hidden);if(!drop.hidden)dropAt()};
  const dropOff=e=>{if(!drop.hidden&&!drop.contains(e.target)&&e.target!==setBtn&&!setBtn.contains(e.target)){drop.hidden=true;setBtn.setAttribute("aria-expanded","false")}};document.addEventListener("pointerdown",dropOff,true);
@@ -366,8 +378,10 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
  if(pop)addEventListener("beforeunload",()=>{if(!R.reopening)usbWinClose(R.usb);send({t:"bye"});try{R.pc&&R.pc.close()}catch(e){}});
  // 0.9.9: reconnect with the new choice; a pop-out reloads itself (asking to pop out the same
  // screen again only brought this closing window to the front, so nothing reconnected)
- const reopen=()=>{const nid=n.id,fx=fixed;R.reopening=true;usbWinKeep(R.usb);close();if(POP){setTimeout(()=>location.reload(),300);return}if(phone){setTimeout(()=>ACT.phoneScreen(phone),400);return}setTimeout(()=>ACT.rtcOpen(nid+(fx!=null?"/"+fx:"")),400)};
- const save=()=>{try{localStorage.setItem("at_rtc",JSON.stringify({q:qs.value,mon:+mon.value,fps:fp.value?+fp.value:0,direct:!!st.direct,codec:st.codec||""}))}catch(e){}};
+ const reopen=()=>{const nid=n.id,fx=fixed;R.reopening=true;
+  // a shortcut's window reloads itself: what was changed here goes with it
+  if(sc&&R.now)try{sessionStorage.setItem("at_scnow:"+sc.id,JSON.stringify(R.now()))}catch(e){}usbWinKeep(R.usb);close();if(POP){setTimeout(()=>location.reload(),300);return}if(phone){setTimeout(()=>ACT.phoneScreen(phone),400);return}setTimeout(()=>ACT.rtcOpen(nid+(fx!=null?"/"+fx:"")),400)};
+ const save=()=>{if(sc)return;try{localStorage.setItem("at_rtc",JSON.stringify({q:qs.value,mon:+mon.value,fps:fp.value?+fp.value:0,direct:!!st.direct,codec:st.codec||""}))}catch(e){}};
  // moving and front-most, like the other windows
  w.querySelector(".awh").addEventListener("pointerdown",e=>{if(e.target.closest("button,select"))return;e.preventDefault();const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;
   const mv=ev=>{w.style.left=Math.min(innerWidth-80,Math.max(-w.offsetWidth+120,ev.clientX-x0))+"px";w.style.top=Math.min(innerHeight-40,Math.max(0,ev.clientY-y0))+"px"};
@@ -377,15 +391,15 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
  const pb=w.querySelector("[data-rw=pop]");if(pb)pb.onclick=()=>{const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut("screen/"+n.id+"/"+m)};
  const fs=()=>{w.classList.toggle("rtcfull",document.fullscreenElement===w)};document.addEventListener("fullscreenchange",fs);
  const awb=w.querySelector(".awb");
- const fit=()=>{const v=w.querySelector("video");rtcFitApply(awb,cv,cv.width,cv.height);rtcFitApply(awb,v,v.videoWidth,v.videoHeight)};
- const setFit=v=>{try{localStorage.setItem("at_rtcfit",v)}catch(e){}fitSel.value=v;fit()};fitSel.onchange=()=>setFit(fitSel.value);
+ const fit=()=>{const v=w.querySelector("video");rtcFitApply(awb,cv,cv.width,cv.height,fitGet());rtcFitApply(awb,v,v.videoWidth,v.videoHeight,fitGet())};
+ const setFit=v=>{if(winFit!=null)winFit=v;else try{localStorage.setItem("at_rtcfit",v)}catch(e){}fitSel.value=v;fit()};fitSel.onchange=()=>setFit(fitSel.value);
  const fitObs=new ResizeObserver(fit);fitObs.observe(awb);
  rtcFsDrawer(w,n,R,phone,setFit,()=>{const v=w.querySelector("video");(v.style.display!=="none"?v:cv).focus()});
  w.querySelector("[data-rw=full]").onclick=()=>{document.fullscreenElement?document.exitFullscreen():w.requestFullscreen&&w.requestFullscreen().then(()=>cv.focus()).catch(()=>{})};
- qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};if(cdc)cdc.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
+ qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};if(cdc)cdc.onchange=()=>{if(sc)st.codec=cdc.value;else try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
   // H.264 and H.265 change while connected; anything else (and an older PC) reconnects
   const c=RTC_VC[cdc.value];if(rtcLive(cfg,R,c)){send({t:"codec",c,m:cdc.value==="he"||cdc.value==="v"?"eco":"smooth"});return}
-  reopen()};if(pth)pth.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.direct=st.direct=pth.value==="d";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The path applies the next time you open this screen.")};fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
+  reopen()};if(pth)pth.onchange=()=>{if(sc)st.direct=pth.value==="d";else try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.direct=st.direct=pth.value==="d";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The path applies the next time you open this screen.")};fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
  w.querySelectorAll("[data-rw=g]").forEach(b=>b.onclick=()=>{send({t:"g",a:b.dataset.g});cv.focus()});
  // 0.7.4: clipboard both ways. Text goes to the PC's clipboard (then Ctrl+V there); "Get" asks for the PC's and copies it here.
  const clb=w.querySelector("[data-rw=clip]");if(clb)clb.onclick=async()=>{let mine="";try{mine=await clipRead()}catch(e){}

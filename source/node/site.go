@@ -73,6 +73,9 @@ type UserRec struct {
 	PrivEnc   string              `json:"privEnc"`
 	Theme     json.RawMessage     `json:"theme,omitempty"`
 	Layout    json.RawMessage     `json:"layout,omitempty"`
+	// Shortcuts: saved ways into remote screens (shortcuts.go); apart from Layout, so a window
+	// with an older copy of the page's preferences can never write over them
+	Shortcuts []Shortcut `json:"shortcuts,omitempty"`
 	Created   int64               `json:"created"`
 	Requested string              `json:"requested,omitempty"`
 	Note      string              `json:"note,omitempty"`

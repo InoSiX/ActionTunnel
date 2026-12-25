@@ -833,6 +833,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/me/password", site("", a.hMyPassword))
 	m.HandleFunc("POST /api/me/totp", site("", a.hMyTOTP))
 	m.HandleFunc("POST /api/me/prefs", site("", a.hMyPrefs))
+	m.HandleFunc("GET /api/me/shortcuts", site("", a.hShortcuts))
+	m.HandleFunc("POST /api/me/shortcuts", site("", a.hShortcutSave))
 	m.HandleFunc("POST /api/me/avatar", site("", a.hMyAvatar))
 	m.HandleFunc("GET /api/chat", node("", a.hChat))
 	m.HandleFunc("GET /api/clip", node("", a.hClip))
