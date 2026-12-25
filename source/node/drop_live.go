@@ -14,9 +14,9 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,7 +40,9 @@ type dropLiveEnt struct {
 	Files    int
 	Total    int64
 	Sizes    map[string]int64
-	Got      map[string]int64
+	Got      map[string]int64      // send: bytes of each file covered so far (not the furthest one)
+	Spans    map[string][]dropSpan // send: which parts of each file went out
+	Hold     time.Time             // keep the tunnel until then: waiting for late bytes or a retry
 	Busy     int
 	Closed   bool
 	Last     time.Time
@@ -95,8 +97,35 @@ func dropLiveTouch(key, kind, refID, provider string) {
 	}
 }
 
-// dropLiveSend records bytes of a shared file sent to a guest (end = plain offset reached).
-func dropLiveSend(key, fileID, name string, end int64) {
+// dropSpan is a part of a file, [From, To).
+type dropSpan struct{ From, To int64 }
+
+// dropSpanAdd merges [from, to) into the sorted, separate spans and says how much they cover.
+func dropSpanAdd(spans []dropSpan, from, to int64) ([]dropSpan, int64) {
+	if to > from {
+		spans = append(spans, dropSpan{from, to})
+		sort.Slice(spans, func(i, k int) bool { return spans[i].From < spans[k].From })
+	}
+	out := spans[:0]
+	var total int64
+	for _, sp := range spans {
+		if n := len(out); n > 0 && sp.From <= out[n-1].To {
+			if sp.To > out[n-1].To {
+				total += sp.To - out[n-1].To
+				out[n-1].To = sp.To
+			}
+			continue
+		}
+		total += sp.To - sp.From
+		out = append(out, sp)
+	}
+	return out, total
+}
+
+// dropLiveSend records the part [from, to) of a shared file sent to a guest (plain offsets).
+// A file counts as sent only when every part of it went out: a resumed or parallel download
+// that fetched the end first is not finished.
+func dropLiveSend(key, fileID, name string, from, to int64) {
 	dropLive.Lock()
 	defer dropLive.Unlock()
 	e := dropLive.m[key]
@@ -105,9 +134,10 @@ func dropLiveSend(key, fileID, name string, end int64) {
 	}
 	now := time.Now()
 	before := e.done()
-	if end > e.Got[fileID] {
-		e.Got[fileID] = end
+	if e.Spans == nil {
+		e.Spans = map[string][]dropSpan{}
 	}
+	e.Spans[fileID], e.Got[fileID] = dropSpanAdd(e.Spans[fileID], from, to)
 	e.Current = name
 	e.Last = now
 	e.spBytes += e.done() - before
@@ -132,6 +162,15 @@ func dropLiveBusy(key string, d int) {
 			e.Busy = 0
 		}
 		e.Last = time.Now()
+	}
+	dropLive.Unlock()
+}
+
+// dropLiveHold keeps this session's tunnel open until then.
+func dropLiveHold(key string, until time.Time) {
+	dropLive.Lock()
+	if e := dropLive.m[key]; e != nil {
+		e.Hold = until
 	}
 	dropLive.Unlock()
 }
@@ -189,7 +228,7 @@ func dropLiveProviders() map[string]bool {
 	out := map[string]bool{}
 	dropLive.Lock()
 	for _, e := range dropLive.m {
-		if e.Provider != "" && e.Provider != dropTunnelNone && ((e.Busy > 0 && time.Since(e.Last) < dropBusyStale) || (!e.Closed && time.Since(e.Last) < dropTunnelGrace)) {
+		if e.Provider != "" && e.Provider != dropTunnelNone && ((e.Busy > 0 && time.Since(e.Last) < dropBusyStale) || (!e.Closed && (time.Since(e.Last) < dropTunnelGrace || time.Now().Before(e.Hold)))) {
 			out[e.Provider] = true
 		}
 	}
@@ -202,15 +241,44 @@ type dropCountingWriter struct {
 	http.ResponseWriter
 	key, fileID, name string
 	off, n            int64
+	code              int
+	skip, started     bool
 	lastAt            time.Time
 }
 
+func (cw *dropCountingWriter) WriteHeader(code int) {
+	cw.code = code
+	cw.ResponseWriter.WriteHeader(code)
+}
+
+// start reads from the reply where its bytes belong. An error page, or several ranges in one
+// reply, is not counted.
+func (cw *dropCountingWriter) start() {
+	cw.started = true
+	switch cw.code {
+	case 0, http.StatusOK:
+	case http.StatusPartialContent:
+		var from int64
+		if _, err := fmt.Sscanf(cw.Header().Get("Content-Range"), "bytes %d-", &from); err != nil {
+			cw.skip = true
+		}
+		cw.off = from
+	default:
+		cw.skip = true
+	}
+}
+
 func (cw *dropCountingWriter) Write(b []byte) (int, error) {
+	if !cw.started {
+		cw.start()
+	}
 	n, err := cw.ResponseWriter.Write(b)
-	cw.n += int64(n)
-	if time.Since(cw.lastAt) > 500*time.Millisecond {
-		cw.lastAt = time.Now()
-		dropLiveSend(cw.key, cw.fileID, cw.name, cw.off+cw.n)
+	if !cw.skip {
+		cw.n += int64(n)
+		if time.Since(cw.lastAt) > 500*time.Millisecond {
+			cw.lastAt = time.Now()
+			dropLiveSend(cw.key, cw.fileID, cw.name, cw.off, cw.off+cw.n)
+		}
 	}
 	return n, err
 }
@@ -219,18 +287,6 @@ func (cw *dropCountingWriter) Flush() {
 	if f, ok := cw.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
-}
-
-func dropRangeStart(r *http.Request) int64 {
-	rng := strings.TrimSpace(r.Header.Get("Range"))
-	if !strings.HasPrefix(rng, "bytes=") {
-		return 0
-	}
-	p := strings.SplitN(strings.TrimPrefix(rng, "bytes="), "-", 2)
-	if s, err := strconv.ParseInt(strings.TrimSpace(p[0]), 10, 64); err == nil && s > 0 {
-		return s
-	}
-	return 0
 }
 
 // dropActivityJobs lists the File Drop transfers running on this Cluster Master as Jobs, so the
