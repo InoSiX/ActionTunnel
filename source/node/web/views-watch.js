@@ -26,12 +26,6 @@ const WT_MSC=window.MediaSource||window.ManagedMediaSource||null;
 const WT_NOMSE="it needs converting, and this browser cannot take a converted stream (on an iPhone, update to iOS 17.1 or later)";
 // iPhones keep a video's volume at 100% (the phone's buttons set it): the slider is hidden there
 const WT_VOLOK=(()=>{try{const a=document.createElement("audio");a.volume=0.5;return Math.abs(a.volume-0.5)<0.01}catch(e){return true}})();
-// 0.8.2: the full-screen icons: a screen on its stand, open at two corners, with an arrow at each:
-// going out (enter full screen) or coming in (leave it). The stand sits right of centre so the
-// bottom-left arrow has room.
-const WT_FSF=`<path d="M10 3.5H4.5a1 1 0 0 0-1 1V10"/><path d="M20.5 11v4.5a1 1 0 0 1-1 1H13"/><path d="M16 16.5v4M13 20.5h6"/>`;
-const WT_FS=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WT_FSF}<path d="M15 9l6-6M16.5 3H21v4.5"/><path d="M9 15l-6 6M3 16.5V21h4.5"/></svg>`;
-const WT_FSX=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WT_FSF}<path d="M21 3l-5.5 5.5M15.5 4.5v4h4"/><path d="M3 21l5.5-5.5M4.5 15.5h4v4"/></svg>`;
 // 0.8.2b: hides an overlay; a small tab at the edge brings it back
 const WT_HIDE=`<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
 // the bookmarks icon: a bookmark with a play sign between two pieces of film
@@ -253,7 +247,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
     <button class="btn sm ghost icon" data-wt="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>
     <button class="btn sm ghost icon" data-wt="diag" aria-label="Diagnostics" title="Diagnostics: copy or save what went wrong">${svg("info",16)}</button>
     <button class="btn sm ghost icon" data-wt="set" aria-label="Settings" title="Settings: voice, microphone, speakers, push to talk">${svg("settings",16)}</button>
-    <button class="btn sm ghost icon" data-wt="full" aria-label="Full screen" title="Full screen (F)">${WT_FS}</button></div></div>
+    <button class="btn sm ghost icon" data-wt="full" aria-label="Full screen" title="Full screen (F)">${svg("full")}</button></div></div>
   <div class="wtpeople" role="region" aria-label="People in the room"></div>
   <button type="button" class="wtovtab wtovp" data-wt="ovshow" data-ov="people" title="Show who is in the room" aria-label="Show who is in the room">${svg("user",14)}<span class="xs wtovn"></span></button>
   <button type="button" class="wtovtab wtovc" data-wt="ovshow" data-ov="chat" title="Show the chat" aria-label="Show the chat">${svg("chat",14)}</button>
@@ -345,7 +339,7 @@ function wtFsWire(g,vid,closed,changed){let t=0;
   t=setTimeout(()=>{if(closed()||!g.isConnected||!g.classList.contains("wtfs")||vid.paused)return;
    const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtpeople:hover,.wtbmp:hover,.wtchat:hover,.wtvoice:hover,.wtovtab:hover,.wtchat:focus-within,.wtpeople:focus-within")||(a&&a.matches&&a.matches("select")))return idle();
    g.classList.add("wtidle")},3000)};
- const fs=()=>{if(!g.isConnected){document.removeEventListener("fullscreenchange",fs);document.removeEventListener("webkitfullscreenchange",fs);return}const on=(document.fullscreenElement||document.webkitFullscreenElement)===g;g.classList.toggle("wtfs",on);g.querySelectorAll("[data-wt=full],[data-ws=full]").forEach(b=>{b.innerHTML=on?WT_FSX:WT_FS;b.setAttribute("aria-label",on?"Leave full screen":"Full screen");b.title=on?"Leave full screen (F or Esc)":"Full screen (F)"});if(changed)changed();idle()};
+ const fs=()=>{if(!g.isConnected){document.removeEventListener("fullscreenchange",fs);document.removeEventListener("webkitfullscreenchange",fs);return}const on=(document.fullscreenElement||document.webkitFullscreenElement)===g;g.classList.toggle("wtfs",on);g.querySelectorAll("[data-wt=full],[data-ws=full]").forEach(b=>{b.innerHTML=on?svg("exitfull"):svg("full");b.setAttribute("aria-label",on?"Leave full screen":"Full screen");b.title=on?"Leave full screen (F or Esc)":"Full screen (F)"});if(changed)changed();idle()};
  document.addEventListener("fullscreenchange",fs);document.addEventListener("webkitfullscreenchange",fs);fsExitBtn(g);
  ["pointermove","pointerdown","wheel"].forEach(x=>g.addEventListener(x,idle,{passive:true}));
  vid.addEventListener("play",idle);vid.addEventListener("pause",idle);
@@ -595,7 +589,7 @@ function wtSolo(host,o){
    ${o.loc&&o.loc.startsWith("n/")?`<button class="btn sm ghost icon wtbm" data-ws="marks" aria-label="Bookmarks" title="Bookmarks (B adds one here)">${WT_BM}</button>`:""}
    ${o.audio?"":`<button class="btn sm ghost icon" data-ws="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>`}
    ${WV?`<button class="btn sm ghost icon" data-ws="set" aria-label="Player settings" title="Player settings">${svg("settings",16)}</button>`:""}
-   <button class="btn sm ghost icon" data-ws="full" aria-label="Full screen" title="Full screen (F or Alt+Enter)">${WT_FS}</button></div></div></div>`;
+   <button class="btn sm ghost icon" data-ws="full" aria-label="Full screen" title="Full screen (F or Alt+Enter)">${svg("full")}</button></div></div></div>`;
  const g=host.firstElementChild,vid=g.querySelector("video"),seek=g.querySelector(".wtseek"),vol=g.querySelector(".wtvol"),rate=g.querySelector(".wtrate"),pp=g.querySelector("[data-ws=pp]"),codecEl=g.querySelector(".wtcodec");
  vid.volume=1;vid.muted=false;vol.value=100;if(!WT_VOLOK)vol.style.display="none";vid.src=o.src;
  const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=v===0;g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1};

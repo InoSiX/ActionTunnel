@@ -2,6 +2,7 @@
 
 package app.actiontunnel
 
+import androidx.compose.ui.res.vectorResource
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -37,7 +38,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Computer
@@ -392,7 +392,7 @@ fun DeviceHeader(n: JSONObject, onLayout: (() -> Unit)? = null, onInfo: () -> Un
         PromptPill(n.s("id"))
         if (why) NotAnsweringDialog(n) { why = false }
         Spacer(Modifier.weight(1f))
-        if (online && n.s("webUi").isNotEmpty()) IconButton({ openWebUI(n) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open web interface", Modifier.size(18.dp), tint = muted()) }
+        if (online && n.s("webUi").isNotEmpty()) IconButton({ openWebUI(n) }, Modifier.size(32.dp)) { Icon(ImageVector.vectorResource(R.drawable.ic_pop_out), "Open web interface", Modifier.size(18.dp), tint = muted()) }
         if (n.b("relay") && AppState.can("devices.config", n.s("id"))) IconButton({ openDeviceSettings(n.s("id")) }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Settings, "Cluster Master settings", Modifier.size(18.dp), tint = muted()) }
         if (onLayout != null) IconButton(onLayout, Modifier.size(32.dp)) { Icon(Icons.Outlined.Tune, "Edit layout", Modifier.size(20.dp), tint = muted()) }
     }
@@ -427,7 +427,7 @@ fun DeviceInfo(n: JSONObject) {
             if (n.b("relay")) KV("Role", "Cluster Master (reaches the others for you)") else if (n.s("kind") == "agent") KV("Role", "Always-on agent")
         }
         Row {
-            if (n.s("webUi").isNotEmpty()) TextButton({ openWebUI(n) }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Web interface") }
+            if (n.s("webUi").isNotEmpty()) TextButton({ openWebUI(n) }) { Icon(ImageVector.vectorResource(R.drawable.ic_pop_out), null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Web interface") }
             if (AppState.can("devices.config", n.s("id"))) TextButton({ openDeviceSettings(n.s("id")) }) { Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Settings") }
         }
     }
@@ -493,7 +493,7 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
         }
         "web" -> TileBox(onClick = { openWebUI(n) }) {
             TileLabel(if (isNas(n)) "DSM" else "Web interface")
-            Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(6.dp)); Text("Open", fontWeight = FontWeight.SemiBold) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Icon(ImageVector.vectorResource(R.drawable.ic_pop_out), null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(6.dp)); Text("Open", fontWeight = FontWeight.SemiBold) }
         }
         "cpuGraph", "memGraph", "netGraph", "tempGraph" -> TileBox(onClick = onOpen) {
             Row(verticalAlignment = Alignment.CenterVertically) { TileLabel(def.label.removeSuffix(" graph")); Spacer(Modifier.weight(1f)); NumUnit(tileValue(def.kind, m), 13.sp, FontWeight.SemiBold) }

@@ -5,6 +5,7 @@ package app.actiontunnel
 // 0.5.0: Transfers button, files sent to this phone, This phone in Files, Cloud,
 // Deployment, VPN, Remote connections, device version and update.
 
+import androidx.compose.ui.res.vectorResource
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -29,7 +30,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Cloud
@@ -498,7 +498,7 @@ fun RemoteScreen() {
         }
         items(webs.chunked(2)) { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { n -> ShortcutTile(n.s("name"), if (isNas(n)) "DSM" else "Web page", Icons.AutoMirrored.Outlined.OpenInNew, Modifier.weight(1f)) { openWebUI(n) } }
+                row.forEach { n -> ShortcutTile(n.s("name"), if (isNas(n)) "DSM" else "Web page", ImageVector.vectorResource(R.drawable.ic_pop_out), Modifier.weight(1f)) { openWebUI(n) } }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }

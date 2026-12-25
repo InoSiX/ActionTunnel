@@ -1,5 +1,6 @@
 package app.actiontunnel
 
+import androidx.compose.ui.res.vectorResource
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -30,7 +31,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Close
@@ -303,7 +303,7 @@ fun FileViewHost() {
         Column(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.systemBars)) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                IconButton({ AppState.scope.launchSafe { FileView.openExternal(ctx, loc, name) } }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open in another app", tint = Color.White) }
+                IconButton({ AppState.scope.launchSafe { FileView.openExternal(ctx, loc, name) } }) { Icon(ImageVector.vectorResource(R.drawable.ic_pop_out), "Open in another app", tint = Color.White) }
                 IconButton({ FileView.cur = null }) { Icon(Icons.Outlined.Close, "Close", tint = Color.White) }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
