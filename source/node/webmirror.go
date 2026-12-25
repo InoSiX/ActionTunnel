@@ -59,6 +59,7 @@ type WebsiteRec struct {
 	// streams keep only their best quality unless AllQualities
 	NoVideos     bool `json:"noVideos,omitempty"`
 	AllQualities bool `json:"allQualities,omitempty"`
+	AllComments  bool `json:"allComments,omitempty"`
 	// 0.9.4: download directly instead of through a hidden browser
 	Direct bool `json:"direct,omitempty"`
 	// ads and trackers on EasyList are left out, unless NoAdblock (adblock.go)
@@ -121,6 +122,9 @@ type mirror struct {
 	// noSignIn: this download may not use a sign-in, so one that is needed can be offered.
 	// A download that did not come from the browsing window has none either.
 	noSignIn bool
+	// pageLocal: where each page was saved; allComments: yt-dlp gets every comment
+	pageLocal   map[string]string
+	allComments bool
 	// pages whose markup shows a video (videofetch.go)
 	videoSigns map[string]bool
 	// 0.9.3: videos found on pages, and the page each address was found on (its Referer)
@@ -340,7 +344,7 @@ func (m *mirror) rewriteCSS(css string, base *url.URL, self string, depth int, a
 			return `url("data:,")`
 		}
 		add(u, depth, false)
-		l := rel(self, m.localPath(u, ""))
+		l := rel(self, m.localPath(u, map[bool]string{true: "text/css"}[imp]))
 		if imp {
 			return `@import "` + l + `"`
 		}
@@ -408,7 +412,13 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 		} else {
 			add(u, depth, false)
 		}
-		l := rel(self, m.localPath(u, map[bool]string{true: "text/html", false: ""}[page]))
+		ctype := ""
+		if page {
+			ctype = "text/html"
+		} else if typ == abStylesheet { // a sheet read from disk needs .css on its name
+			ctype = "text/css"
+		}
+		l := rel(self, m.localPath(u, ctype))
 		if u.Fragment != "" {
 			l += "#" + u.Fragment
 		}
@@ -437,13 +447,16 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 	capVids, mainVid := append([]*url.URL(nil), m.captured[keyOf(base)]...), m.mains[keyOf(base)]
 	m.mu.Unlock()
 	if !m.noVideos {
-		if videoSign(doc) { // before the page is rewritten
+		if !isYouTube(base) && videoSign(doc) { // before the page is rewritten
 			m.mu.Lock()
 			if m.videoSigns == nil {
 				m.videoSigns = map[string]bool{}
 			}
 			m.videoSigns[keyOf(base)] = true
 			m.mu.Unlock()
+		}
+		if isYouTube(base) {
+			capVids = nil // pieces of its stream: yt-dlp gets the video
 		}
 		placed = placeVideos(doc, capVids)
 	}
@@ -658,7 +671,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		return
 	}
 	jar, _ := cookiejar.New(nil)
-	m := &mirror{q: q, j: j, root: root, subs: j.Subs, noVideos: j.NoVideos, allQualities: j.AllQualities, depth: max(0, min(20, derefInt(j.Depth, 0))), maxPages: max(1, min(20000, j.MaxPages)), maxBytes: int64(max(10, min(200000, j.MaxMB))) << 20,
+	m := &mirror{q: q, j: j, root: root, subs: j.Subs, noVideos: j.NoVideos, allQualities: j.AllQualities, allComments: j.AllComments, depth: max(0, min(20, derefInt(j.Depth, 0))), maxPages: max(1, min(20000, j.MaxPages)), maxBytes: int64(max(10, min(200000, j.MaxMB))) << 20,
 		dst: dstStore, base: strings.Trim(dst.Path, "/"),
 		cl: &http.Client{Jar: jar, Timeout: 10 * time.Minute, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: safeDialControl}).DialContext, TLSHandshakeTimeout: 15 * time.Second,
@@ -697,8 +710,6 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	// the first page answers first: a site that cannot be reached from here fails at once,
 	// so the app can offer to try from another device
 	// 0.9.4: through a hidden browser unless asked not to (or the device has none)
-	var yt []string
-	var tools youtubeTools
 	var captured *browseCapture
 	if j.Capture != "" { // 1.0.7: a page sent from the browsing window
 		if captured = takeCapture(j.Capture, j.Owner); captured == nil {
@@ -709,44 +720,6 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		if captured.signIn {
 			m.signIn = captured.cooks
 		}
-	}
-	if !j.NoVideos && q.a != nil {
-		var picked []*url.URL
-		if captured != nil {
-			picked = captured.links
-		}
-		if yt = youtubeIDs(root, picked); len(yt) > 0 {
-			var ok bool
-			if tools, ok = m.videoTools(); !ok {
-				dstStore.Remove(m.base) // nothing goes in it
-				if q.isCanceled(j) {
-					finish("canceled", "")
-					return
-				}
-				finish("failed", "the video is not a plain MP4, and yt-dlp is not installed on "+j.NodeName+": install it in that device's programs, then download again")
-				return
-			}
-		}
-	}
-	if len(yt) > 0 {
-		start, n, err := m.youtube(tools, q.a.dir, yt)
-		if q.isCanceled(j) {
-			finish("canceled", "")
-			return
-		}
-		if err != nil {
-			finish("failed", err.Error())
-			return
-		}
-		m.finishVideos("")
-		indexDirty.Store(true)
-		q.set(j, func() {
-			j.Speed, j.TotalEst, j.Current, j.Files = 0, false, "", j.FilesDone
-			j.logf("%d videos saved", n)
-		})
-		m.listCopy(dstStore, dst, start, n)
-		finish("done", "")
-		return
 	}
 	if captured != nil {
 		captured.attach(m)
@@ -794,7 +767,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		}
 	}
 	resp.Body.Close()
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 400 && (youtubeID(root) == "" || m.noVideos) { // a refused YouTube page still gets its video
 		if m.br == nil && (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 429 || resp.StatusCode == 503) {
 			m.noteGate(&pageGate{Kind: "refused", Hard: true}, root)
 		}
@@ -814,7 +787,9 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		finish("failed", fmt.Sprintf("%s answered %d to %s (%s)", root.Host, resp.StatusCode, j.NodeName, why))
 		return
 	}
-	if resp.Request != nil && resp.Request.URL != nil { // where it ended after redirects
+	// where it ended after redirects; YouTube sending a refused visitor to Google's "sorry" or
+	// consent page leaves the address as asked, so its video is still tried and reported
+	if resp.Request != nil && resp.Request.URL != nil && !(isYouTube(m.root) && !isYouTube(resp.Request.URL)) {
 		m.root = resp.Request.URL
 	}
 	work := []mirrorItem{}
@@ -1300,6 +1275,14 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 					m.noteVideo(u, base, k)
 				}
 				m.withRef(add, base)(u, depth, false)
+			}
+			if it.page {
+				m.mu.Lock()
+				if m.pageLocal == nil {
+					m.pageLocal = map[string]string{}
+				}
+				m.pageLocal[keyOf(it.u)] = lp
+				m.mu.Unlock()
 			}
 			body = m.rewriteHTML(body, base, lp, depth, add)
 		case isCSS:

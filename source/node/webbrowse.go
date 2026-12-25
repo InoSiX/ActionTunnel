@@ -409,15 +409,16 @@ func (t *browseTab) watch(method string, p json.RawMessage) {
 		t.mu.Unlock()
 		var in struct {
 			A, ID string
-			Links []string
+			Links    []string
+			Comments bool
 		}
 		if ours && json.Unmarshal([]byte(e.Payload), &in) == nil {
-			go t.pressed(in.A, in.ID, in.Links)
+			go t.pressed(in.A, in.ID, in.Links, in.Comments)
 		}
 	}
 }
 
-func (t *browseTab) pressed(what, id string, links []string) {
+func (t *browseTab) pressed(what, id string, links []string, comments bool) {
 	s := t.s
 	switch what {
 	case "signin": // the person allows the sign-in for this one download
@@ -485,7 +486,7 @@ func (t *browseTab) pressed(what, id string, links []string) {
 			t.say("yt-dlp was not installed: " + err.Error())
 		}
 	case "download":
-		if err := t.download(links); err != nil {
+		if err := t.download(links, comments); err != nil {
 			t.say(err.Error())
 		}
 	case "cancel":
@@ -522,12 +523,12 @@ func (t *browseTab) overlay(js string) {
 func (t *browseTab) say(msg string) { t.overlay("window.atSay&&atSay(" + jsStr(msg) + ")") }
 
 // download captures the page on this tab and starts its job.
-func (t *browseTab) download(links []string) error {
+func (t *browseTab) download(links []string, comments bool) error {
 	s := t.s
 	ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
 	defer cancel()
 	// styles a script added by rule are not in the markup: written into it first
-	t.eval(ctx, `for(const s of document.querySelectorAll("style")){try{if(!s.textContent.trim()&&s.sheet&&s.sheet.cssRules.length)s.textContent=[...s.sheet.cssRules].map(r=>r.cssText).join("\n")}catch(e){}}`, nil)
+	t.eval(ctx, pageStylesJS, nil)
 	var pg struct {
 		URL  string   `json:"url"`
 		DOM  string   `json:"dom"`
@@ -571,7 +572,7 @@ vids:[...document.querySelectorAll("video")].filter(v=>!v.closest("a[href]")).ma
 	self := a.node.NodeID
 	a.mu.Unlock()
 	id := "cap-" + randHex(8)
-	spec := JobSpec{Mode: "website", Src: []string{u.String()}, Dst: dst, Depth: &depth, MaxPages: 200, MaxMB: 16384, Exec: self, Capture: id, Name: "Website " + u.Host}
+	spec := JobSpec{Mode: "website", Src: []string{u.String()}, Dst: dst, Depth: &depth, MaxPages: 200, MaxMB: 16384, Exec: self, Capture: id, Name: "Website " + u.Host, AllComments: comments}
 	if err := validSpec(&spec); err != nil {
 		return err
 	}
@@ -709,7 +710,7 @@ func (c *browseCapture) attach(m *mirror) {
 			jar.SetCookies(&url.URL{Scheme: "https", Host: host, Path: "/"}, []*http.Cookie{ck})
 		}
 	}
-	if !m.noVideos || len(c.links) > 0 {
+	if !m.noVideos && !isYouTube(c.page) || len(c.links) > 0 {
 		c.backgroundVideos(m)
 	}
 	go func() {

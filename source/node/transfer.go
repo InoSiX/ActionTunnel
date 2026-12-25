@@ -49,6 +49,7 @@ type JobSpec struct {
 	// 0.9.3: skip the videos found in a page's scripts and JSON; keep every stream quality
 	NoVideos     bool   `json:"noVideos,omitempty"`
 	AllQualities bool   `json:"allQualities,omitempty"`
+	AllComments  bool   `json:"allComments,omitempty"` // website: every comment of a video yt-dlp saves
 	Direct       bool   `json:"direct,omitempty"`    // 0.9.4: not through a hidden browser
 	NoAdblock    bool   `json:"noAdblock,omitempty"` // website: keep the ads (adblock.go)
 	Assist       bool   `json:"assist,omitempty"`    // 1.0.3: the browser opens where the person can see it, and waits for them before saving

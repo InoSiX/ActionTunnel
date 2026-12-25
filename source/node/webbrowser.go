@@ -41,6 +41,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/websocket"
@@ -916,7 +917,7 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 	}
 	var dom string
 	// styles a script added by rule are not in the markup: written into it first
-	t.eval(ctx, `for(const s of document.querySelectorAll("style")){try{if(!s.textContent.trim()&&s.sheet&&s.sheet.cssRules.length)s.textContent=[...s.sheet.cssRules].map(r=>r.cssText).join("\n")}catch(e){}}`, nil)
+	t.eval(ctx, pageStylesJS, nil)
 	t.eval(ctx, `(document.doctype?new XMLSerializer().serializeToString(document.doctype):"")+document.documentElement.outerHTML`, &dom)
 	p.dom = []byte(dom)
 	t.mu.Lock()
@@ -994,6 +995,20 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 	return p, nil
 }
 
+// streamsOnly: the page's player asked for a stream and for no plain video file.
+func streamsOnly(p *browserPage) bool {
+	stream, file := false, false
+	for _, u := range p.media {
+		switch videoKind(u) {
+		case "hls", "dash":
+			stream = true
+		case "file":
+			file = true
+		}
+	}
+	return !file && (stream || bytes.Contains(p.dom, []byte(`src="blob:`)))
+}
+
 var signInRe = regexp.MustCompile(`(?i)(log|sign)[-_]?in|/auth\b|/sso\b`)
 
 // signIn: asked for one page, the browser ended on a sign-in form instead.
@@ -1010,6 +1025,22 @@ func (t *cdpTab) signIn(ctx context.Context, u *url.URL) bool {
 
 // staticPage turns a page's scripts off. It is for a page saved as the browser drew it: run
 // again, its scripts would draw everything a second time below what is there.
+// declareUTF8 says so in a page written as UTF-8: opened from disk there is no server to.
+func declareUTF8(doc *html.Node) {
+	head := findNode(doc, func(n *html.Node) bool { return n.Data == "head" })
+	if head == nil {
+		return
+	}
+	for c := head.FirstChild; c != nil; {
+		next := c.NextSibling
+		if c.Data == "meta" && (getAttr(c, "charset") != "" || strings.EqualFold(getAttr(c, "http-equiv"), "content-type")) {
+			head.RemoveChild(c)
+		}
+		c = next
+	}
+	head.InsertBefore(&html.Node{Type: html.ElementNode, Data: "meta", Attr: []html.Attribute{{Key: "charset", Val: "utf-8"}}}, head.FirstChild)
+}
+
 func staticPage(dom []byte) []byte {
 	doc, err := html.Parse(bytes.NewReader(dom))
 	if err != nil {
@@ -1037,6 +1068,9 @@ func staticPage(dom []byte) []byte {
 		}
 	}
 	walk(doc)
+	if utf8.Valid(dom) {
+		declareUTF8(doc)
+	}
 	var out bytes.Buffer
 	if html.Render(&out, doc) != nil {
 		return dom
@@ -1370,6 +1404,10 @@ func (m *mirror) browserLoad(u *url.URL) (*browserPage, error) {
 	if picked && len(p.dom) > 0 { // saved as seen, like the page it was chosen on
 		p.body = staticPage(p.dom)
 	}
+	// a page whose video only streams is kept as it looked: the video goes into it later
+	if !m.noVideos && len(p.dom) > 0 && keyOf(u) == keyOf(m.root) && (youtubeID(u) != "" || streamsOnly(p)) {
+		p.body = staticPage(p.dom)
+	}
 	if len(p.scripts) > 0 {
 		m.mu.Lock()
 		if m.asked == nil {
@@ -1389,7 +1427,7 @@ func (m *mirror) browserLoad(u *url.URL) (*browserPage, error) {
 		}
 	}
 	// what the page's players asked for: their videos, by the address they really used
-	if !m.noVideos && len(p.media) > 0 {
+	if !m.noVideos && len(p.media) > 0 && !isYouTube(u) {
 		m.mu.Lock()
 		if m.captured == nil {
 			m.captured = map[string][]*url.URL{}

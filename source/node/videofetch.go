@@ -65,21 +65,6 @@ func youtubeID(u *url.URL) string {
 	return id
 }
 
-// youtubeIDs: the videos among these addresses, each once, when the first one is YouTube's.
-func youtubeIDs(root *url.URL, picked []*url.URL) []string {
-	if !isYouTube(root) {
-		return nil
-	}
-	out, seen := []string{}, map[string]bool{}
-	for _, u := range append([]*url.URL{root}, picked...) {
-		if id := youtubeID(u); id != "" && !seen[id] {
-			seen[id] = true
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
 // toolPath finds yt-dlp or deno: the one Action Tunnel installed, else one on the system path.
 func (a *App) toolPath(name string) string {
 	if runtime.GOOS == "windows" {
@@ -106,13 +91,18 @@ type youtubeInfo struct {
 	UploadDate  string `json:"upload_date"`
 	Description string `json:"description"`
 	Duration    string `json:"duration_string"`
+	// only with "all comments"
+	Comments []videoComment `json:"comments"`
 }
 
-func ytdlpArgs(t youtubeTools, dir, page, proxy, cookies string, maxBytes int64) []string {
+func ytdlpArgs(t youtubeTools, dir, page, proxy, cookies string, comments bool, maxBytes int64) []string {
 	a := []string{"--ignore-config", "--no-plugin-dirs", "--no-playlist", "--playlist-items", "1", "--no-cache-dir", "--no-colors",
 		"--newline", "--progress", "--progress-template", "download:at-progress %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s %(progress.speed)s",
 		"--match-filters", "!is_live", "--max-filesize", strconv.FormatInt(maxBytes, 10),
 		"--write-info-json", "--write-thumbnail", "-o", filepath.Join(dir, "video.%(ext)s"), "-o", "pl_infojson:" + filepath.Join(dir, "list")}
+	if comments {
+		a = append(a, "--write-comments")
+	}
 	if cookies != "" {
 		a = append(a, "--cookies", cookies)
 	}
@@ -176,7 +166,7 @@ func (m *mirror) ytdlpFetch(ctx context.Context, t youtubeTools, dir, page strin
 			return "", info, err
 		}
 	}
-	cmd := exec.CommandContext(ctx, t.ytdlp, ytdlpArgs(t, dir, page, proxy, cookies, m.maxBytes-done)...)
+	cmd := exec.CommandContext(ctx, t.ytdlp, ytdlpArgs(t, dir, page, proxy, cookies, m.allComments, m.maxBytes-done)...)
 	cmd.Dir = dir
 	hideWindow(cmd)
 	killTree(cmd)
@@ -439,6 +429,13 @@ func (m *mirror) wantsFallback() []*url.URL {
 			continue
 		}
 		seen[k] = true
+		if isYouTube(p) { // its player only streams; a page of it without a video is left alone
+			if youtubeID(p) != "" && !seen[sameVideoKey(p)] {
+				seen[sameVideoKey(p)] = true
+				out = append(out, p)
+			}
+			continue
+		}
 		sign, have := m.videoSigns[k] || len(m.captured[k]) > 0, false
 		for _, v := range m.videos {
 			vp, err := url.Parse(v.Page)
@@ -463,8 +460,9 @@ func (m *mirror) wantsFallback() []*url.URL {
 	return out
 }
 
-// fallbackVideos runs yt-dlp for the pages that need it. It returns the player page to open
-// the copy at ("" to keep the saved page), how many videos it added, and why any is missing.
+// fallbackVideos runs yt-dlp for the pages that need it and puts each video into its saved
+// page. It returns the page to open the copy at ("" to keep the saved first page), how many
+// videos it added, and why any is missing.
 func (m *mirror) fallbackVideos(tmpBase, savedStart string) (start string, n int, note string) {
 	pages := m.wantsFallback()
 	if len(pages) == 0 {
@@ -483,11 +481,17 @@ func (m *mirror) fallbackVideos(tmpBase, savedStart string) (start string, n int
 	m.q.set(m.j, func() { m.j.Status, m.j.Current = "running", "Getting yt-dlp ready" })
 	m.q.a.refreshYtdlp()
 	t.ytdlp = m.q.a.toolPath("yt-dlp")
+	if t.ffmpeg == "" {
+		m.q.set(m.j, func() {
+			m.j.logf("ffmpeg is not on this device: the video is saved in the lower quality that needs no joining")
+		})
+	}
 	ctx, cancel := m.cancelContext()
 	defer cancel()
 	m.mu.Lock()
 	done := m.bytes
 	m.mu.Unlock()
+	saved := map[string]string{} // video -> the page of the copy that shows it
 	for i, p := range pages {
 		if m.q.isCanceled(m.j) {
 			break
@@ -496,7 +500,11 @@ func (m *mirror) fallbackVideos(tmpBase, savedStart string) (start string, n int
 			note = "A video was not saved: the backup reached its size limit."
 			break
 		}
-		v, err := m.ytdlpSave(ctx, t, tmpBase, p.String(), "video-"+strconv.Itoa(i+1), done)
+		id := youtubeID(p)
+		if id == "" {
+			id = "video-" + strconv.Itoa(i+1)
+		}
+		v, err := m.ytdlpSave(ctx, t, tmpBase, p.String(), id, done)
 		if err != nil {
 			if !m.q.isCanceled(m.j) {
 				note = "The video was not saved: " + err.Error() + "."
@@ -508,95 +516,54 @@ func (m *mirror) fallbackVideos(tmpBase, savedStart string) (start string, n int
 		done += v.size
 		m.noteFetched(p.String(), v)
 		n++
-		if keyOf(p) == keyOf(m.root) {
-			title := firstNonEmpty(v.info.Title, m.title, p.Hostname())
-			link := fmt.Sprintf(`<p><a href="%s">The saved page</a></p>`, html.EscapeString(escPath(savedStart)))
-			if m.writeText("Video.html", youtubePage(title, p.String(), v.local, v.poster, v.info)+link) {
-				start = "Video.html"
+		root := keyOf(p) == keyOf(m.root)
+		m.mu.Lock()
+		lp := m.pageLocal[keyOf(p)]
+		if root {
+			lp = savedStart
+			m.title = firstNonEmpty(v.info.Title, m.title)
+		}
+		m.mu.Unlock()
+		if lp != "" && m.placeInPage(lp, p, v) {
+			saved[sameVideoKey(p)] = lp
+			if root {
+				start = lp
+			}
+			continue
+		}
+		// the page could not be kept: a plain page with the video, so it is never lost
+		file := "Video-" + strconv.Itoa(i+1) + ".html"
+		if root {
+			file = "Video.html"
+		}
+		body := youtubePage(firstNonEmpty(v.info.Title, p.Hostname()), p.String(), v.local, v.poster, v.info)
+		if lp != "" && m.readSaved(lp) != nil {
+			body += fmt.Sprintf(`<p><a href="%s">The saved page</a></p>`, html.EscapeString(escPath(lp)))
+		}
+		if len(v.info.Comments) > 0 {
+			body += commentsHTML(v.info.Comments)
+		}
+		if m.writeText(file, body) {
+			saved[sameVideoKey(p)] = file
+			if root {
+				start = file
 			}
 		}
+	}
+	// suggestions that are part of this download lead to their saved copies
+	entries := map[string]*url.URL{}
+	m.mu.Lock()
+	for _, p := range append([]*url.URL{m.root}, m.pickList...) {
+		if lp := m.pageLocal[keyOf(p)]; lp != "" {
+			entries[lp] = p
+		}
+	}
+	entries[savedStart] = m.root
+	m.mu.Unlock()
+	for lp, p := range entries {
+		m.linkBatch(lp, p, saved)
 	}
 	return start, n, note
-}
-
-// youtube saves the videos and a page for each. Returns the copy's first page and how many
-// videos it holds.
-func (m *mirror) youtube(t youtubeTools, tmpBase string, ids []string) (start string, n int, err error) {
-	ctx, cancel := m.cancelContext()
-	defer cancel()
-	m.q.set(m.j, func() { m.j.Status, m.j.Current = "running", "Getting yt-dlp ready" })
-	if m.q.a != nil {
-		m.q.a.refreshYtdlp()
-		t.ytdlp = m.q.a.toolPath("yt-dlp")
-	}
-	m.q.set(m.j, func() {
-		m.j.Files = len(ids)
-		m.j.logf("YouTube: saving %d video(s) with yt-dlp", len(ids))
-	})
-	if t.ffmpeg == "" {
-		m.q.set(m.j, func() {
-			m.j.logf("ffmpeg is not on this device: the video is saved in the lower quality that needs no joining")
-		})
-	}
-	type page struct{ file, title string }
-	pages := []page{}
-	var done int64
-	for _, id := range ids {
-		if m.q.isCanceled(m.j) {
-			break
-		}
-		watch := "https://www.youtube.com/watch?v=" + id
-		if done >= m.maxBytes {
-			m.skip(watch, "size limit reached")
-			continue
-		}
-		v, ferr := m.ytdlpSave(ctx, t, tmpBase, watch, id, done)
-		if ferr != nil {
-			if m.q.isCanceled(m.j) {
-				break
-			}
-			err = ferr
-			m.skip(watch, ferr.Error())
-			m.noteSignIn(ferr)
-			continue
-		}
-		done += v.size
-		title := firstNonEmpty(v.info.Title, id)
-		file := id + ".html"
-		if len(ids) == 1 {
-			file = "index.html"
-		}
-		if !m.writeText(file, youtubePage(title, watch, v.local, v.poster, v.info)) {
-			continue
-		}
-		pages = append(pages, page{file, title})
-		m.mu.Lock()
-		if len(pages) == 1 {
-			m.title = title
-		}
-		m.pages++
-		m.mu.Unlock()
-		m.noteFetched(watch, v)
-		m.q.set(m.j, func() { m.j.Done, m.j.Total = done, done })
-	}
-	if len(pages) == 0 {
-		if err == nil {
-			err = errors.New("no video was saved")
-		}
-		return "", 0, err
-	}
-	start = pages[0].file
-	if len(pages) > 1 {
-		start = "index.html"
-		var b strings.Builder
-		fmt.Fprintf(&b, youtubeHead+`<h1>Saved videos</h1><ul>`, "Saved videos")
-		for _, p := range pages {
-			fmt.Fprintf(&b, `<li><a href="%s">%s</a></li>`, html.EscapeString(escPath(p.file)), html.EscapeString(p.title))
-		}
-		b.WriteString("</ul>")
-		m.writeText(start, b.String())
-	}
-	return start, len(pages), nil
 }
 
 const youtubeHead = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title><style>body{font:15px system-ui,sans-serif;margin:0 auto;padding:16px;max-width:1100px;background:#0f0f0f;color:#f1f1f1}video{width:100%%;max-height:80vh;background:#000}a{color:#8ab4ff}h1{font-size:20px}small{color:#aaa}pre{white-space:pre-wrap;word-break:break-word;font:14px system-ui,sans-serif}li{margin:8px 0}</style>`

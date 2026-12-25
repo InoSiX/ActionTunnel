@@ -312,6 +312,9 @@ func (m *mirror) scanVideos(body []byte, base *url.URL, depth int, add func(*url
 
 // noteVideos queues videos found on a page (the best quality of each, no previews).
 func (m *mirror) noteVideos(found []*url.URL, base *url.URL, depth int, add func(*url.URL, int, bool)) {
+	if isYouTube(base) {
+		return // its links are pieces of a stream; yt-dlp gets the video
+	}
 	for _, u := range pickVideos(found, m.allQualities) {
 		if m.adBlocked(u, base, abMedia) { // a video advert
 			continue

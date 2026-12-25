@@ -209,10 +209,11 @@ ACT.webAdd=async a=>{if(!a&&!await webNotice())return;const w=a?((S.websites||[]
    {key:"maxMb",label:"Size at most (MB)",type:"number",value:x.maxMb||4096,min:10,max:200000},{key:"subs",label:"Also pages on its subdomains (blog.example.com…)",type:"check",value:!!x.subs},
    {key:"browser",label:"Download through a hidden browser (Edge or Chrome), so the site sees an ordinary visitor and its players reveal their video links",type:"check",value:!x.direct},
    {key:"ads",label:"Block ads and trackers on this website (with the ad filters above the list)",type:"check",value:!x.noAdblock},
-   {key:"vids",label:"Save the videos on its pages, also ones its player loads from other servers (CDNs)",type:"check",value:!x.noVideos},{key:"allq",label:"Every quality of streamed videos (otherwise only the best)",type:"check",value:!!x.allQualities}],
+   {key:"vids",label:"Save the videos on its pages, also ones its player loads from other servers (CDNs)",type:"check",value:!x.noVideos},{key:"allq",label:"Every quality of streamed videos (otherwise only the best)",type:"check",value:!!x.allQualities},
+   {key:"allc",label:"All comments of saved videos (can be slow). Off: only the comments the page had loaded",type:"check",value:!!x.allComments}],
   init:d=>{d.querySelector('[name="root"]').innerHTML=rootOptions(rootOf(defRoot)||"")},
   onOk:async v=>{let u=v.url.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;const dst=[v.root,v.sub.trim().replace(/^\/+|\/+$/g,"")].filter(Boolean).join("/");
-   const rec={url:u,name:v.name.trim(),dst,exec:v.exec,depth:+v.depth,maxPages:+v.maxPages,maxMb:+v.maxMb,subs:!!v.subs,noVideos:!v.vids,allQualities:!!v.allq,direct:!v.browser,noAdblock:!v.ads};
+   const rec={url:u,name:v.name.trim(),dst,exec:v.exec,depth:+v.depth,maxPages:+v.maxPages,maxMb:+v.maxMb,subs:!!v.subs,noVideos:!v.vids,allQualities:!!v.allq,allComments:!!v.allc,direct:!v.browser,noAdblock:!v.ads};
    const s=await api("/api/websites","POST",Object.assign({id:a||""},rec));return {id:s.id,rec}}});
  if(!r)return;if(!a)await webStart(r.id,r.rec);else route()};
 // Browse and download (1.0.7): the main way to save a page. The window opens on the computer
@@ -254,7 +255,7 @@ ACT.webBrowse=async()=>{if(!await webNotice())return;const i=await browseInfo();
 ACT.webRun=a=>{const w=(S.websites||[]).find(x=>x.id===a);if(w)webStart(a,w.site)};
 // runs it; when the Cluster Master cannot get the site, offers to download from this device
 // visible (1.0.3): the page opens in a browser the person sees and can use; it is saved when they say so
-async function webStart(id,x,exec,visible){if(!await webNotice())return;let j;if(visible){x=Object.assign({},x,{direct:false});if(!exec&&x.exec&&!hasCap(nodeById(x.exec),"browser"))x=Object.assign(x,{exec:""})}try{j=await api("/api/jobs","POST",{mode:"website",src:[x.url],dst:x.dst,depth:x.depth,maxPages:x.maxPages,maxMb:x.maxMb,subs:!!x.subs,noVideos:!!x.noVideos,allQualities:!!x.allQualities,direct:!!x.direct,noAdblock:!!x.noAdblock,assist:!!visible,website:id,exec:exec||x.exec||"",wake:true,client:S.cid||"",name:"Website "+(x.name||x.url)})}catch(e){toast(e.message,6000);return}
+async function webStart(id,x,exec,visible){if(!await webNotice())return;let j;if(visible){x=Object.assign({},x,{direct:false});if(!exec&&x.exec&&!hasCap(nodeById(x.exec),"browser"))x=Object.assign(x,{exec:""})}try{j=await api("/api/jobs","POST",{mode:"website",src:[x.url],dst:x.dst,depth:x.depth,maxPages:x.maxPages,maxMb:x.maxMb,subs:!!x.subs,noVideos:!!x.noVideos,allQualities:!!x.allQualities,allComments:!!x.allComments,direct:!!x.direct,noAdblock:!!x.noAdblock,assist:!!visible,website:id,exec:exec||x.exec||"",wake:true,client:S.cid||"",name:"Website "+(x.name||x.url)})}catch(e){toast(e.message,6000);return}
  toast("Saving "+(x.name||x.url)+" on "+j.nodeName+"…",5000);route();
  const t0=Date.now(),poll=async()=>{let l;try{l=(await api("/api/jobs")).jobs}catch(e){return}const k=l.find(y=>y.id===j.id);if(!k)return;
   if(!k.finished){if(k.status==="attention"&&k.attention&&k.attention.kind==="human")maybeOpenHumanCheck(k);if(Date.now()-t0<6*3600e3)setTimeout(poll,3000);return}

@@ -30,79 +30,21 @@ func TestYouTubeAddresses(t *testing.T) {
 			t.Errorf("%s: %q, want %q", addr, got, want)
 		}
 	}
-	ids := youtubeIDs(mustParseURL(t, "https://www.youtube.com/"), nil)
-	if len(ids) != 0 {
-		t.Errorf("the home page alone: %v", ids)
-	}
 }
 
 // a stand-in for yt-dlp that writes what the real one would
 const fakeYtdlp = `#!/bin/sh
 for a; do case "$a" in */video.*) out="$a";; esac; url="$a"; done
 [ "$1" = --version ] && { echo 2026.01.01; exit 0; }
+for a; do [ "$a" = --write-comments ] && all=1; done
 case "$url" in *unsupported*) echo "ERROR: Unsupported URL: $url"; exit 1;; esac
 [ "${url##*=}" = privatevide ] && { echo "ERROR: [youtube] x: Private video"; exit 1; }
 dir="$(dirname "$out")"
 echo "at-progress 5 10 100"
 printf 'the video' > "$dir/video.mp4"
 printf 'jpg' > "$dir/video.jpg"
-printf '{"title":"A <b> title","uploader":"Someone","upload_date":"20260102","description":"<script>x</script>","duration_string":"0:19"}' > "$dir/video.info.json"
+printf '{"title":"A <b> title","uploader":"Someone","upload_date":"20260102","description":"<script>x</script>","duration_string":"0:19"%s}' "${all:+,\"comments\":[{\"id\":\"1\",\"parent\":\"root\",\"author\":\"@ann\",\"text\":\"<i>first\"},{\"id\":\"2\",\"parent\":\"1\",\"author\":\"@bo\",\"text\":\"a reply\"}]}" > "$dir/video.info.json"
 `
-
-func TestYouTubeBackup(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a shell script as yt-dlp")
-	}
-	a, _, _ := loginTestApp(t)
-	out := t.TempDir()
-	a.node.Folders = []Folder{{Name: "Saves", Path: out}}
-	a.jobs = newJobQueue(a)
-	os.MkdirAll(filepath.Join(a.dir, "bin"), 0o755)
-	for _, n := range []string{"yt-dlp", "deno"} {
-		os.WriteFile(filepath.Join(a.dir, "bin", n), []byte(fakeYtdlp), 0o755)
-	}
-	run := func(src string) (*Job, string) {
-		dir := t.TempDir()
-		st := &localStore{base: dir}
-		j := &Job{ID: "y" + randHex(4), JobSpec: JobSpec{Mode: "website", Src: []string{src}, MaxMB: 100, MaxPages: 10}}
-		var status, why string
-		a.jobs.execWebsite(j, st, Loc{}, func(s, w string) { status, why = s, w })
-		j.Status, j.Error = status, why
-		return j, dir
-	}
-	j, dir := run("https://www.youtube.com/watch?v=jNQXAC9IVRw")
-	if j.Status != "done" {
-		t.Fatalf("%s: %s", j.Status, j.Error)
-	}
-	files := map[string]string{}
-	filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
-		if err == nil && !fi.IsDir() {
-			b, _ := os.ReadFile(p)
-			files[filepath.Base(p)] = string(b)
-		}
-		return nil
-	})
-	page := files["index.html"]
-	if files["A _b_ title [jNQXAC9IVRw].mp4"] != "the video" && !strings.Contains(page, "<video controls") {
-		t.Fatalf("files: %v", files)
-	}
-	if !strings.Contains(page, "A &lt;b&gt; title") || strings.Contains(page, "<script>") || !strings.Contains(page, `poster="Videos/jNQXAC9IVRw.jpg"`) {
-		t.Errorf("page: %s", page)
-	}
-	if files["Videos.html"] == "" || files["Open www.youtube.com.html"] == "" {
-		t.Errorf("no video list or opener: %v", files)
-	}
-	if j, _ := run("https://youtu.be/privatevide"); j.Status != "failed" || !strings.Contains(j.Error, "sign-in") || !j.NeedSignIn {
-		t.Errorf("a private video: %s %s", j.Status, j.Error)
-	}
-	os.Remove(filepath.Join(a.dir, "bin", "deno"))
-	t.Setenv("PATH", t.TempDir())
-	installWait = time.Second
-	defer func() { installWait = 15 * time.Minute }()
-	if j, _ := run("https://youtu.be/jNQXAC9IVRw"); j.Status != "failed" || !strings.Contains(j.Error, "install") {
-		t.Errorf("without the programs: %s %s", j.Status, j.Error)
-	}
-}
 
 // The programs are put in place only when they match the release's checksums.
 func TestYouTubeInstall(t *testing.T) {
@@ -174,6 +116,7 @@ func TestVideoFallback(t *testing.T) {
 		"/blob":        `<video src="blob:http://x/1"></video>`,
 		"/unsupported": `<video></video>`,
 		"/text":        `<p>no video here</p>`,
+		"/privatevide": `<video></video>`,
 	}
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v.mp4" {
@@ -212,9 +155,9 @@ func TestVideoFallback(t *testing.T) {
 	for _, c := range []struct {
 		page, note string
 		player     bool
-	}{{"/plain", "", false}, {"/blob", "", true}, {"/unsupported", "does not know how", false}, {"/text", "", false}} {
+	}{{"/plain", "", false}, {"/blob", "", true}, {"/unsupported", "does not know how", false}, {"/text", "", false}, {"/privatevide?v=privatevide", "sign-in", false}} {
 		j, files := run(c.page, nil)
-		if j.Status != "done" || (c.note == "") != (j.Note == "") || !strings.Contains(j.Note, c.note) || strings.Contains(files, "Video.html\n") != c.player {
+		if j.Status != "done" || (c.note == "") != (j.Note == "") || !strings.Contains(j.Note, c.note) || strings.Contains(files, "[video-1].mp4\n") != c.player || strings.Contains(files, "Video.html\n") {
 			t.Errorf("%s: %s %q %q\n%s", c.page, j.Status, j.Error, j.Note, files)
 		}
 	}
@@ -239,7 +182,7 @@ func TestVideoFallback(t *testing.T) {
 		if waiting(j) {
 			tools()
 		}
-	}); j.Note != "" || !strings.Contains(files, "Video.html") {
+	}); j.Note != "" || !strings.Contains(files, "[video-1].mp4") {
 		t.Errorf("after install: %q\n%s", j.Note, files)
 	}
 	os.RemoveAll(filepath.Join(a.dir, "bin"))
@@ -302,9 +245,47 @@ func TestSignInRetry(t *testing.T) {
 	a.jobs.jobs = append(a.jobs.jobs, j)
 	c := &browseCapture{}
 	s := &browseSession{a: a, tabs: map[string]*browseTab{}, retry: map[string]*browseCapture{j.ID: c}, jobs: []string{j.ID}}
-	(&browseTab{s: s}).pressed("signin", j.ID, nil)
+	(&browseTab{s: s}).pressed("signin", j.ID, nil, false)
 	defer delete(browseState.captures, "cap-x")
 	if j.Status != "queued" || j.NeedSignIn || browseState.captures["cap-x"] != c || !c.signIn {
 		t.Errorf("%s %v %v", j.Status, j.NeedSignIn, c.signIn)
+	}
+}
+
+// The saved page keeps its look: the video where the player was, the comments that were there
+// or all of them, and suggestions of the same download linked to their copies.
+func TestPageCopy(t *testing.T) {
+	dir := t.TempDir()
+	a, _, _ := loginTestApp(t)
+	m := &mirror{q: newJobQueue(a), j: &Job{}, maxBytes: 1 << 30, dst: &localStore{base: dir}, base: "copy"}
+	page := `<!doctype html><html><body><div class="site">Header</div><div id="player-box" class="player-wrap"><video src="blob:x"></video><button>Play</button></div><h1>Title</h1><p>` + longText + longText + `</p>
+<div id="comments"><p>a loaded comment</p></div><a href="x" data-at-orig="/other?v=1">in the batch</a><a href="https://site.example/else">elsewhere</a><script>player()</script></body></html>`
+	m.writeText("p/index.html", page)
+	u := mustParseURL(t, "https://site.example/watch")
+	v := savedByYtdlp{local: "Videos/A b [video-1].mp4", poster: "Videos/video-1.jpg"}
+	if !m.placeInPage("p/index.html", u, v) {
+		t.Fatal("not placed")
+	}
+	m.linkBatch("p/index.html", u, map[string]string{"https://site.example/other?v=1": "q/index.html"})
+	got := string(m.readSaved("p/index.html"))
+	for _, want := range []string{`src="../Videos/A%20b`, `poster="../Videos/video-1.jpg"`, "a loaded comment", `href="../q/index.html"`, `href="https://site.example/else"`, `type="text/at-static"`, "Header"} {
+		if !strings.Contains(got, want) && !strings.Contains(got, strings.ReplaceAll(want, "%20", " ")) {
+			t.Errorf("missing %s in %s", want, got)
+		}
+	}
+	if strings.Contains(got, "blob:") || strings.Contains(got, ">Play<") {
+		t.Errorf("the site's player is still there: %s", got)
+	}
+	v.info.Comments = []videoComment{{ID: "1", Parent: "root", Author: "@ann", Text: "<i>first"}, {ID: "2", Parent: "1", Author: "@bo", Text: "a reply"}}
+	m.writeText("p/index.html", page)
+	m.placeInPage("p/index.html", u, v)
+	got = string(m.readSaved("p/index.html"))
+	if strings.Contains(got, "a loaded comment") || !strings.Contains(got, "2 comments") || !strings.Contains(got, "&lt;i&gt;first") || !strings.Contains(got, "a reply") {
+		t.Errorf("all comments: %s", got)
+	}
+	// an app's empty shell is not worth keeping: the caller makes a plain page
+	m.writeText("s/index.html", `<html><body><div id="player"></div><script>app()</script></body></html>`)
+	if m.placeInPage("s/index.html", mustParseURL(t, "https://www.youtube.com/watch?v=jNQXAC9IVRw"), v) {
+		t.Error("an empty shell was kept")
 	}
 }

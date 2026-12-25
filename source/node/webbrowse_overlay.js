@@ -2,14 +2,14 @@
 // in a script world of its own, in a closed shadow root: the page cannot press its buttons.
 (function(){
 if(window!==window.top||window.atShow)return;
-var host,root,btn,sel,marks,picking=false,picks={},count=0,tick=0,box,list,head,msg,state={dst:"",jobs:[]},hidden=false,seen=0,msgT=0,heard=Date.now();
+var host,root,btn,sel,cm,allComments=false,marks,picking=false,picks={},count=0,tick=0,box,list,head,msg,state={dst:"",jobs:[]},hidden=false,seen=0,msgT=0,heard=Date.now();
 var CSS=":host{all:initial}*{box-sizing:border-box;font-family:system-ui,Segoe UI,sans-serif}button{cursor:pointer;border:0;font:600 13px system-ui,Segoe UI,sans-serif}"+
 ".btn{position:fixed;right:18px;bottom:18px;background:#2f6fed;color:#fff;border-radius:22px;padding:11px 18px;box-shadow:0 6px 22px rgba(0,0,0,.4)}.btn:disabled{background:#5b6270}"+
-".sel{position:fixed;right:18px;bottom:68px;background:#2a3040;color:#fff;border-radius:18px;padding:8px 14px;box-shadow:0 6px 22px rgba(0,0,0,.4)}.sel.on{background:#15803d}.mk{position:fixed;pointer-events:none;border:3px solid #22c55e;background:rgba(34,197,94,.24);border-radius:6px}.mk i{position:absolute;right:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#16a34a;color:#fff;font:700 15px/22px system-ui,sans-serif;text-align:center;font-style:normal}.box{position:fixed;right:18px;bottom:114px;width:min(380px,calc(100vw - 36px));max-height:60vh;display:flex;flex-direction:column;background:#171b24;color:#e8eaf0;border:1px solid #303747;border-radius:12px;box-shadow:0 10px 34px rgba(0,0,0,.5);font-size:12px}"+
+".sel{position:fixed;right:18px;bottom:68px;background:#2a3040;color:#fff;border-radius:18px;padding:8px 14px;box-shadow:0 6px 22px rgba(0,0,0,.4)}.sel.on{background:#15803d}.mk{position:fixed;pointer-events:none;border:3px solid #22c55e;background:rgba(34,197,94,.24);border-radius:6px}.mk i{position:absolute;right:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#16a34a;color:#fff;font:700 15px/22px system-ui,sans-serif;text-align:center;font-style:normal}.box{position:fixed;right:18px;bottom:160px;width:min(380px,calc(100vw - 36px));max-height:60vh;display:flex;flex-direction:column;background:#171b24;color:#e8eaf0;border:1px solid #303747;border-radius:12px;box-shadow:0 10px 34px rgba(0,0,0,.5);font-size:12px}"+
 ".h{display:flex;gap:8px;align-items:center;padding:9px 12px;border-bottom:1px solid #303747}.h b{flex:1;font-size:13px}.x{background:none;color:#9aa4b8;padding:2px 6px}.l{overflow:auto;padding:4px 12px 8px}"+
 ".j{padding:7px 0;border-bottom:1px solid #252b38}.j:last-child{border:0}.t{display:flex;gap:8px;align-items:center}.u{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}"+
 ".p{height:5px;background:#2a3040;border-radius:3px;overflow:hidden;margin:5px 0}.p i{display:block;height:100%;background:#2f6fed}.s{color:#9aa4b8}.bad{color:#ff8a80}.ok{color:#7ddc8a}"+
-".m{position:fixed;right:18px;bottom:114px;max-width:360px;background:#3a1d1d;color:#fff;border-radius:9px;padding:9px 13px;font-size:13px}";
+".m{position:fixed;right:18px;bottom:160px;max-width:360px;background:#3a1d1d;color:#fff;border-radius:9px;padding:9px 13px;font-size:13px}";
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 function size(n){var u=["B","KB","MB","GB","TB"],i=0;while(n>=1024&&i<4){n/=1024;i++}return(i?n.toFixed(1):n)+" "+u[i]}
 function send(o){try{window.atBrowse(JSON.stringify(o))}catch(e){}}
@@ -47,13 +47,14 @@ function build(){
  var old;while((old=document.getElementById("at-browse-ui")))old.remove();
  host=el("div");host.id="at-browse-ui";host.style.cssText="position:fixed;z-index:2147483647;left:0;top:0;width:0;height:0";
  root=host.attachShadow({mode:"closed"});root.appendChild(el("style",null,CSS));
- btn=el("button","btn","⬇ Download this page");click(btn,function(){if(Date.now()-heard>8000){atSay("This window lost its connection to Action Tunnel. In Action Tunnel, press Browse and download to reconnect it.");return}var links=Object.keys(picks);choose(false);btn.disabled=true;btn.textContent="Adding…";send({a:"download",links:links});setTimeout(function(){btn.disabled=false;label()},1500)});
+ btn=el("button","btn","⬇ Download this page");click(btn,function(){if(Date.now()-heard>8000){atSay("This window lost its connection to Action Tunnel. In Action Tunnel, press Browse and download to reconnect it.");return}var links=Object.keys(picks);choose(false);btn.disabled=true;btn.textContent="Adding…";send({a:"download",links:links,comments:allComments});setTimeout(function(){btn.disabled=false;label()},1500)});
+ cm=el("button","sel","☐ All comments");cm.style.bottom="114px";cm.title="For videos saved with yt-dlp. Off: only the comments already loaded on the page. On: fetch every comment, which can be slow.";click(cm,function(){allComments=!allComments;cm.textContent=(allComments?"☑":"☐")+" All comments";cm.className="sel"+(allComments?" on":"")});
  sel=el("button","sel","☑ Choose linked pages");sel.title="Click links to save those pages too; they open from this page's saved copy";click(sel,function(){choose(!picking)});marks=el("div");
  box=el("div","box");head=el("div","h");head.appendChild(el("b",null,"Downloads"));
  var x=el("button","x","Hide");click(x,function(){hidden=true;draw()});head.appendChild(x);
  var where=el("div","s");where.style.cssText="padding:6px 12px 0";list=el("div","l");box.appendChild(head);box.appendChild(where);box.appendChild(list);box._where=where;
  msg=el("div","m");msg.hidden=true;
- root.appendChild(marks);root.appendChild(box);root.appendChild(sel);root.appendChild(btn);root.appendChild(msg);
+ root.appendChild(marks);root.appendChild(box);root.appendChild(cm);root.appendChild(sel);root.appendChild(btn);root.appendChild(msg);
  document.documentElement.appendChild(host);return true
 }
 function words(j){
