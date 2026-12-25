@@ -533,13 +533,14 @@ function mbMenu(s,x,y){const u=MB.users[s];if(!u)return;const redraw=()=>{mbDraw
 async function mbShareDialog(){const app=VK.canNativeShare();let sel={mon:-1,mon2:-1,win:0};
  const snd=app&&VK.apps&&VK.cfg.shareSound?`<label class="vkfld" style="margin-top:8px"><span>Sound</span><select name="snd">${VK.sndOptions(0).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join("")}</select></label>`:"";
  const r=await dialog({title:"Share your screen",wide:app,ok:"Start sharing",
-  body:(app?'<div id="vkpick"></div>':'<p class="small muted">Your browser asks which screen, window or tab next.</p>')+VK.vidHTML(VK.vidNow())+snd+`<p class="xs muted">${VK.h265Note} You can change these while sharing.</p>`+(app?'<label class="vkchk"><input type="checkbox" name="own"> Use the browser\'s own picker instead (to share a single tab)</label>':""),
-  init:(d,sig)=>{if(!app)return;const list=d.querySelector('[name="snd"]');
+  body:(app?'<div id="vkpick"></div>':'<p class="small muted">Your browser asks which screen, window or tab next.</p>')+VK.vidHTML(VK.vidNow())+snd+VK.oneHTML()+`<p class="xs muted">You can change these while sharing.</p>`+(app?'<label class="vkchk"><input type="checkbox" name="own"> Use the browser\'s own picker instead (to share a single tab)</label>':""),
+  init:(d,sig)=>{VK.oneBind(d);if(!app)return;const list=d.querySelector('[name="snd"]');
    const pk=VK.picker(d.querySelector("#vkpick"),{sel,pick:s=>{const was=sel.win;sel=s;if(list)VK.sndFollow(list,s,was)}});
    let busy=false;const look=async()=>{if(busy||document.hidden)return;busy=true;const src=await VK.srcList();busy=false;if(sig.aborted)return;if(src)pk.set(src);else pk.none("The list of windows did not come. The main screen is shared.")};
    look();const t=setInterval(look,3000);sig.addEventListener("abort",()=>clearInterval(t))}});
  if(!r)return "";
  for(const k of ["codec","mode","fps","q"])if(r[k]!==undefined)VK.vidSet(k,r[k]);
+ VK.cfg.oneCodec=!!r.one;VK.cfgSave();
  VK.sel=sel;VK.sndChoice=+r.snd||0;
  return app&&!r.own?"native":"standard"}
 ACT.mbShare=async()=>{if(mbInWatch()){toast("Screen sharing is not available in Watch Together");return}if(VK.share&&!VK.share.cam){VK.shareStop();mbDraw();return}

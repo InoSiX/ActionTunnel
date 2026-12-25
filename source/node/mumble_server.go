@@ -55,7 +55,7 @@ const (
 	// The sharer's browser or phone leaves the voice chat's own sound out of it (no echo).
 	mShareAudio = 203
 	mVideoStats = 208 // a sharer's figures: [json] in, [session 4][json] out to its viewers
-	mVideoCodec = 209 // to a sharer: [1] everyone watching plays H.265, [1] nobody is watching
+	mVideoCodec = 209 // to a sharer: [1] everyone watching plays H.265, [1] nobody is watching, [1] only some play it
 	// chat messages carry an id (field usTextID) so an administrator can delete one.
 	// mTextIDs: from a client, empty: "I know ids"; to a sender: {1: id, 2: ref} for their own line.
 	// mTextDelete: {1: id}, from an administrator and on to everyone who knows ids.
@@ -109,6 +109,7 @@ type mumbleSess struct {
 	video      bool                 // 0.9.5: shows screen shares
 	hevc       bool                 // this session plays H.265 screen shares
 	toldHevc   bool                 // as a sharer: told that everyone watching does
+	toldMixed  bool                 // as a sharer: told that only some of them do
 	toldIdle   bool                 // as a sharer: told that nobody watches
 	textIDs    bool                 // knows chat message ids (can be told one was deleted)
 	vwait      map[uint32]bool      // sharers whose frames are skipped until their next keyframe
@@ -196,6 +197,11 @@ func (ms *mumbleServer) vqueueLocked(o, from *mumbleSess, key bool, b []byte) {
 	if o.vwait == nil {
 		o.vwait, o.vkeyAt = map[uint32]bool{}, map[uint32]time.Time{}
 	}
+	// frame flags: 2 = H.265, 4 = one of two streams of the same picture (a sharer that lets
+	// each viewer have the best codec): each viewer gets the one for them, and only that one
+	if len(b) > 4 && b[4]&4 != 0 && (b[4]&2 != 0) != o.hevc {
+		return
+	}
 	if o.vwait[from.id] && !key {
 		return
 	}
@@ -212,27 +218,29 @@ func (ms *mumbleServer) vqueueLocked(o, from *mumbleSess, key bool, b []byte) {
 	}
 }
 
-// videoCodecLocked tells each sharer whether anyone watches (with nobody, it stops coding) and
+// videoCodecLocked tells each sharer whether anyone watches (with nobody, it stops coding),
+// whether only some viewers play H.265 (it may then send both, see vqueueLocked) and
 // whether H.265 will do: only while at least one person watches and every one of them plays it. One stream goes to everyone, so one H.264-only viewer
 // makes it H.264 again; the sharer changes over in the stream, nobody reconnects.
 func (ms *mumbleServer) videoCodecLocked() {
 	for _, s := range ms.sess {
 		if s.share == "" {
-			s.toldHevc, s.toldIdle = false, false
+			s.toldHevc, s.toldMixed, s.toldIdle = false, false, false
 			continue
 		}
-		n, all := 0, true
+		n, all, any := 0, true, false
 		for _, o := range ms.sess {
 			if o != s && o.ch == s.ch && o.video {
 				n++
 				all = all && o.hevc
+				any = any || o.hevc
 			}
 		}
-		want, idle := n > 0 && all, n == 0
-		if want != s.toldHevc || idle != s.toldIdle {
-			s.toldHevc, s.toldIdle = want, idle
+		want, mixed, idle := n > 0 && all, any && !all, n == 0
+		if want != s.toldHevc || mixed != s.toldMixed || idle != s.toldIdle {
+			s.toldHevc, s.toldMixed, s.toldIdle = want, mixed, idle
 			flag := map[bool]byte{true: 1}
-			s.queue(mVideoCodec, []byte{flag[want], flag[idle]})
+			s.queue(mVideoCodec, []byte{flag[want], flag[idle], flag[mixed]})
 		}
 	}
 }

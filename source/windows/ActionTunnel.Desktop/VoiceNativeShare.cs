@@ -66,7 +66,7 @@ namespace ActionTunnel.Desktop
         public void KeyFrame()
         {
             keyWanted = true;
-            try { enc?.KeyFrame(); zc?.KeyFrame(); } catch { }
+            try { enc?.KeyFrame(); zc?.KeyFrame(); twin?.KeyFrame(); } catch { }
         }
 
         // H.265 where everyone watching plays it (the page passes the server's word on): the same
@@ -80,6 +80,14 @@ namespace ActionTunnel.Desktop
         volatile ZeroCopyH264 zc;
 
         public void SetHevc(bool on) { wantHevc = on; }
+
+        // only some of those watching play H.265 and one codec for all was not asked for: an
+        // H.265 encoder beside the H.264 one, both on the graphics card. The pictures of a pair
+        // carry flag 4, and the server gives each viewer the one for them
+        volatile bool wantTwin;
+        bool twinFailed, twinSent;
+        volatile ZeroCopyH264 twin;
+        public void SetTwin(bool on) { wantTwin = on; keyWanted = true; }
 
         // nobody in the channel watches: nothing is captured or coded until someone does
         public void SetPaused(bool on) { paused = on; }
@@ -97,8 +105,15 @@ namespace ActionTunnel.Desktop
             return false;
         }
 
+        void CloseTwin()
+        {
+            var t = twin; twin = null; twinSent = false;
+            try { t?.Dispose(); } catch { }
+        }
+
         void CloseGpu()
         {
+            CloseTwin();
             var z = zc; zc = null;
             try { z?.Dispose(); } catch { }
         }
@@ -112,7 +127,7 @@ namespace ActionTunnel.Desktop
             var screen = c.Window != 0 ? Screen.AllScreens[Math.Min(monitor, Screen.AllScreens.Length - 1)].Bounds : bounds;
             var z = zc;
             if (z != null && (zcHevc != hevc || z.Window != win || (win == 0 && (z.W != w || z.H != h || z.Bounds != screen || z.Crop.Size != bounds.Size)))) { CloseGpu(); z = null; }
-            if (z != null && win == 0 && z.Crop != bounds) z.SetCrop(bounds); // a window that moved
+            if (z != null && win == 0 && z.Crop != bounds) { z.SetCrop(bounds); twin?.SetCrop(bounds); } // a window that moved
             if (z == null)
             {
                 // Windows duplicates a screen once per process: let go of the H.264 path's hold first
@@ -126,7 +141,15 @@ namespace ActionTunnel.Desktop
                 openedAt = lastKey = DateTime.UtcNow;
             }
             bool force = keyWanted; keyWanted = false;
-            if (force || (DateTime.UtcNow - lastKey).TotalSeconds >= 4.0) { z.KeyFrame(); lastKey = DateTime.UtcNow; }
+            bool pair = wantTwin && !hevc && !twinFailed;
+            if (!pair && twin != null) CloseTwin();
+            if (pair && twin == null)
+            {
+                twin = ZeroCopyH264.Open(screen, monitor, win != 0 ? c.MaxWidth : w, h, c.Fps, (int)(c.Bitrate * 0.65), true, out _, 75, true, bounds, win);
+                if (twin == null) twinFailed = true;
+            }
+            var t = twin;
+            if (force || (DateTime.UtcNow - lastKey).TotalSeconds >= 4.0) { z.KeyFrame(); t?.KeyFrame(); lastKey = DateTime.UtcNow; }
             if (z.Capture(force, c.Eco ? intervalMs : 2, !c.Eco) < 0)
             {
                 bool resized = win != 0 && z.Error == "the window changed size";
@@ -136,11 +159,23 @@ namespace ActionTunnel.Desktop
                 return false;
             }
             if (win != 0 && !z.HasFrame && (DateTime.UtcNow - openedAt).TotalMilliseconds > 2500) { noOwnPicture = win; CloseGpu(); return true; }
+            // the second picture first: once it has gone out, the H.264 ones are marked as its pair
+            if (t != null)
+            {
+                if (t.Capture(force, 2, !c.Eco) < 0) { twinFailed = true; CloseTwin(); z.KeyFrame(); }
+                else foreach (var f in t.TakeAsync(intervalMs).GetAwaiter().GetResult())
+                {
+                    if (stopping) break;
+                    if (f.Length == 0 || f.Length > 1_000_000) continue;
+                    if (!sendFrame("vshare:f:" + (IsHevcKey(f) ? "7" : "6") + ":" + Convert.ToBase64String(f))) { t.KeyFrame(); break; }
+                    twinSent = true;
+                }
+            }
             foreach (var f in z.TakeAsync(intervalMs).GetAwaiter().GetResult())
             {
                 if (stopping) break;
                 if (f.Length == 0 || f.Length > 1_000_000) continue;
-                var flags = hevc ? (IsHevcKey(f) ? "3" : "2") : (IsIdrOrSps(f) ? "1" : "0");
+                var flags = hevc ? (IsHevcKey(f) ? "3" : "2") : twinSent ? (IsIdrOrSps(f) ? "5" : "4") : (IsIdrOrSps(f) ? "1" : "0");
                 if (!sendFrame("vshare:f:" + flags + ":" + Convert.ToBase64String(f))) { z.KeyFrame(); break; }
             }
             return true;
@@ -198,7 +233,7 @@ namespace ActionTunnel.Desktop
                         CloseGpu();
                         try { enc?.Dispose(); } catch { }
                         enc = null;
-                        hevcFailed = gpuFailed = false;
+                        hevcFailed = gpuFailed = twinFailed = false;
                         noOwnPicture = 0;
                         lastKey = DateTime.UtcNow;
                     }
