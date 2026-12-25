@@ -56,7 +56,7 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
  popUnroll(b);
- b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b>
+ b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b><span class="pbfill"></span>
   <span id="pbtools" class="pbtools"></span>
   ${WV&&!popPlain()?`${popTiles()?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
   <label class="pslide" title="Tile background transparency (text stays solid)">${svg("tiles",14)}<input type="range" data-pws="tileT" min="0" max="100" step="5" value="${popTileT()}" aria-label="Tile background transparency"></label>`:""}
@@ -94,7 +94,7 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
 // moves into a drop-down behind an arrow, stacked, and comes back when there is room. The items
 // themselves move (not copies), so their values and handlers keep working. A comment holds each
 // one's place on the bar.
-const PR_NOTUNIT=".pbicon,b,input.wtren,.pbmenu,.pbmore,[data-pw=close]";
+const PR_NOTUNIT=".pbicon,b,input.wtren,.pbfill,.pbmenu,.pbmore,[data-pw=close]";
 function popUnits(b){const out=[],walk=p=>{for(const n of p.childNodes){
   if(n.nodeType===8){if(n._u)out.push(n._u);continue}
   if(n.nodeType!==1||n.matches(PR_NOTUNIT))continue;
@@ -117,7 +117,7 @@ function popRoll(b){const close=b.querySelector(":scope>[data-pw=close]"),title=
  // an item in the drop-down keeps the width it had on the bar; the status text keeps its widest
  units.forEach(u=>{if(u._home)return;const w=u.offsetWidth;u._w=w&&u.matches(".rtcst")?Math.max(w,u._w||0):w});
  const width=u=>u._w?u._w+gap:0;
- let room=b.clientWidth-16-(icon?icon.offsetWidth+gap:0)-Math.min(90,title&&title.offsetWidth?title.scrollWidth:90)-gap-close.offsetWidth;
+ let room=b.clientWidth-16-(icon?icon.offsetWidth+gap:0)-Math.min(90,title&&title.offsetWidth?title.scrollWidth:90)-gap*2-close.offsetWidth;
  let need=units.reduce((s,u)=>s+width(u),0);const roll=new Set();
  if(need>room){room-=36+gap;
   units.map((u,i)=>[popRank(u),-i,u]).sort((a,c)=>a[0]-c[0]||a[1]-c[1]).forEach(([,,u])=>{if(need>room&&u._w){roll.add(u);need-=width(u)}})}
@@ -456,7 +456,9 @@ const PD={};
 const EDGECUR={10:"ew-resize",11:"ew-resize",12:"ns-resize",15:"ns-resize",13:"nwse-resize",17:"nwse-resize",14:"nesw-resize",16:"nesw-resize"};
 function popEdge(e){if(!WV||!PW.sent||PW.sent.frame!==0||PW.max||document.fullscreenElement)return 0;const k=6,c=k*3,x=e.clientX,y=e.clientY,w=innerWidth,h=innerHeight;
  const l=x<k,r=x>=w-k,t=y<k,b=y>=h-k,lc=x<c,rc=x>=w-c,tc=y<c,bc=y>=h-c;
- return (t&&lc)||(l&&tc)?13:(t&&rc)||(r&&tc)?14:(b&&lc)||(l&&bc)?16:(b&&rc)||(r&&bc)?17:l?10:r?11:t?12:b?15:0}
+ // each corner is also a square, so it can be caught without hitting the thin strip
+ const q=12,ql=x<q,qr=x>=w-q,qt=y<q,qb=y>=h-q;
+ return (ql&&qt)||(t&&lc)||(l&&tc)?13:(qr&&qt)||(t&&rc)||(r&&tc)?14:(ql&&qb)||(b&&lc)||(l&&bc)?16:(qr&&qb)||(b&&rc)||(r&&bc)?17:l?10:r?11:t?12:b?15:0}
 document.addEventListener("pointermove",e=>{if(PD.on)return;const ed=popEdge(e),r=document.documentElement;if(ed){r.dataset.pedge=EDGECUR[ed];r.style.setProperty("--pedge",EDGECUR[ed])}else if(r.dataset.pedge){delete r.dataset.pedge}},true);
 document.addEventListener("pointerdown",e=>{if(e.button!==0)return;const ed=popEdge(e);if(!ed)return;e.preventDefault();e.stopPropagation();WV.postMessage("win:size:"+ed)},true);
 document.addEventListener("pointermove",e=>{if(!popCanDrag())return;const r=document.documentElement;

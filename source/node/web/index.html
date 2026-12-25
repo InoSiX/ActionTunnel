@@ -502,7 +502,9 @@ body.popwin #popbar{display:flex;align-items:center;gap:6px;padding:0 4px 0 12px
 body.popwin #popbar>:not([data-pw=close],.pbmenu){opacity:var(--popbar-fg,1);transition:opacity .12s}
 html[data-glass] body.popwin #popbar>button.x,html[data-popfocus="0"] body.popwin.popmon #popbar>button.x{background:var(--popsolid,var(--surface))}
 body.popwin #popbar>b,body.popwin #popbar>.pbicon{app-region:drag;-webkit-app-region:drag;align-self:stretch;align-items:center}body.popwin #popbar>b{line-height:39px}
-body.popwin #popbar b{font-size:13px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.popwin #popbar b{font-size:13px;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* the free room sits after the title (and a remote screen's figures), and still moves the window */
+body.popwin #popbar>.pbfill{flex:1 1 0;min-width:0;align-self:stretch;app-region:drag;-webkit-app-region:drag}body.popwin #popbar>input.wtren~.pbfill{display:none}
 body.popwin #popbar button{flex:none;width:36px;height:32px;border:0;background:none;color:var(--muted);border-radius:8px;display:grid;place-items:center}
 body.popwin #popbar button:hover{background:var(--raised);color:var(--text)}body.popwin #popbar button.x:hover{background:#c42b1c;color:#fff}body.popwin #popbar button[aria-pressed=true]{color:var(--accent)}
 body.popwin main{max-width:none;padding:10px 12px}
@@ -616,7 +618,7 @@ tr.fdover td{background:color-mix(in srgb,var(--accent) 18%,transparent)!importa
 body.popwin .awin.popfill.nohead .awb{height:100%}body.popwin #popbar .rtcctl{display:flex;align-items:center;gap:4px;flex:none}
 .rtcdrop{position:fixed;z-index:60;width:300px;display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.35)}.rtcdrop[hidden]{display:none}.rtcdrop.rtcusb{width:400px;max-width:calc(100vw - 16px);overflow:auto;gap:2px}.rtcusb .li{border-bottom:1px solid var(--line)}.rtcusb .li:last-child{border-bottom:0}.rtcdrop label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);flex:none}body.popwin #popbar .rtcctl button{white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
 body.popwin #popbar .rtcscr button[aria-pressed=true]{background:var(--raised);color:var(--accent)}
-body.popwin #popbar .rtcctl button{width:auto;min-width:32px;padding:0 8px}body.popwin #popbar .rtcctl select{min-height:26px}body.popwin #popbar span.rtcctl{flex:0 1 auto;overflow:hidden;white-space:nowrap;font-size:11px}
+body.popwin #popbar .rtcctl button{width:auto;min-width:32px;padding:0 8px}body.popwin #popbar .rtcctl select{min-height:26px}body.popwin #popbar span.rtcctl{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
 #pwstat{position:fixed;left:16px;bottom:16px;z-index:60;display:flex;flex-direction:column;gap:8px;width:340px;max-width:calc(100vw - 32px)}
 .pwrow{display:flex;align-items:center;gap:10px;padding:10px 10px 10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.28)}
 .pwbar{display:block;height:4px;border-radius:2px;background:var(--raised);margin-top:4px;overflow:hidden}.pwbar i{display:block;height:100%;background:var(--accent);transition:width 1.8s linear}
@@ -890,6 +892,7 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
 /* the in-browser VNC screen (views-vnc.js) */
 .vncw{position:fixed;inset:0;z-index:70;background:var(--surface);display:flex;flex-direction:column}
 .vncbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--line)}
+.vncbar>b.grow{flex:0 1 auto}.vncbar>.vncstat{margin-right:auto}
 .vncbar .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vncbar select{width:auto;min-height:30px}
 .vncscr{flex:1;min-height:0;overflow:hidden;background:#000}
 @media (any-pointer:fine){.vncscr canvas{cursor:default!important}}

@@ -373,7 +373,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
   await sendPower(n.id,body);toast((act==="sleep"?"Sleep":"Shut down")+" sent to "+n.name)}));
  // a pop-out has the window's own title bar (0.7.0): the controls go there, not in a second bar
  if(pop){const hd=w.querySelector(".awh"),ctl=hd.querySelector(":scope > .row"),stx=hd.querySelector(".rtcst");ctl.classList.add("rtcctl");stx.classList.add("rtcctl");
-  const place=()=>{const pb=$("#popbar");if(pb===NOWHERE||R.held)return;const g=pb.querySelector("[data-pw=gear]");if(!pb.contains(ctl)){const at=g&&g.parentNode===pb?g:pb.querySelector(":scope>.pbmore,:scope>[data-pw=close]");pb.insertBefore(stx,at);pb.insertBefore(ctl,at)}if(g)g.style.display="none"};
+  const place=()=>{const pb=$("#popbar");if(pb===NOWHERE||R.held)return;const g=pb.querySelector("[data-pw=gear]");if(!pb.contains(ctl)){const at=g&&g.parentNode===pb?g:pb.querySelector(":scope>.pbmore,:scope>[data-pw=close]");pb.insertBefore(stx,pb.querySelector(":scope>.pbfill")||at);pb.insertBefore(ctl,at)}if(g)g.style.display="none"};
   hd.remove();w.classList.add("nohead");place();R.place=place;R.unplace=()=>{const pb=$("#popbar");if(pb!==NOWHERE)popUnroll(pb); // rolled-up items go home first
    ctl.remove();stx.remove()}}
  if(tabs){
