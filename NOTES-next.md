@@ -44,3 +44,8 @@
 - Every wake-up warning links to the list of tasks and services that can wake the PC.
 - Android: the Synology NAS addon screen is redesigned. Wake, Sleep, Restart and Shut down sit together with same-size buttons; running and stopped apps have their own roll-up boxes with CPU, RAM and disk per app; Remove is gone from the phone. Sleep now opens the drive sleep setting (it failed with "unknown action" before), and a 2-step code can be entered on the phone.
 - Home tiles and the Monitor Wake on LAN widget offer Sleep while the device is awake.
+## Android: OctoPrint screen
+
+- Camera under the title bar, edge to edge, when the printer has one.
+- Only the buttons that fit the printer's state, all one size; print files roll up. G-code upload from the phone works.
+- With PSU Control on OctoPrint, printer power is one icon in the title bar (green on, red off).
