@@ -254,6 +254,13 @@ func (a *App) hUpdateCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	out["latest"], out["notes"] = m.Version, m.Notes
 	out["available"] = newerVersion(m.Version, version)
+	if newerVersion(m.Version, version) {
+		a.mu.Lock()
+		if note := a.pairNoteLocked(m.Version); note != "" { // pairupdate.go
+			out["pairNote"] = note
+		}
+		a.mu.Unlock()
+	}
 	out["canApply"] = len(m.updateFiles()) > 0 || m.setupFile() != ""
 	pkgs := []map[string]string{}
 	want := r.URL.Query().Get("for") // "android" from the phone app

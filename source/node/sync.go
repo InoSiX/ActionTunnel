@@ -413,10 +413,10 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	st := a.settings()
 	out := map[string]any{"site": a.node.SiteName, "siteId": a.node.SiteID, "self": a.node.NodeID, "nodes": nodes, "wakeDevices": wake, "devices": devs, "latest": latestVersion(),
-		"webSessions": sess, "storage": stores, "labels": labels, "unpaired": unpaired, "relay": a.relayHolder(), "svcRoles": a.rolesJSONLocked(), "secondary": a.secondaryLocked(), "primary": a.primaryLocked(), "permDefs": permDefs, "relayChange": a.relayChangeJSON(), "holdBack": a.holdBackJSON(), "secReady": a.secondaryReadyLocked(), "beat": a.beatJSONLocked(), "gone": a.goneNamesLocked(), "tunnels": a.localActiveTunnels()}
+		"webSessions": sess, "storage": stores, "labels": labels, "unpaired": unpaired, "relay": a.relayHolder(), "svcRoles": a.rolesJSONLocked(), "secondary": a.secondaryLocked(), "primary": a.primaryLocked(), "permDefs": permDefs, "relayChange": a.relayChangeJSON(), "holdBack": a.holdBackJSON(), "secReady": a.secondaryReadyLocked(), "beat": a.beatJSONLocked(), "pairUpdate": a.pairUpdateLocked(), "gone": a.goneNamesLocked(), "tunnels": a.localActiveTunnels()}
 	if since, why, clock, ok := a.strand.stranded(); ok {
 		out["stranded"] = a.strandedJSONLocked(since, why, clock)
-		out["relayChange"], out["holdBack"] = nil, nil // nothing of an old copy to act on
+		out["relayChange"], out["holdBack"], out["pairUpdate"] = nil, nil, nil // nothing of an old copy to act on
 	}
 	out["pcBackupDir"] = st.PCBackupDir
 	if c.U.Master || canSome(c.U, "devices.pair") {

@@ -801,7 +801,7 @@ fun MainScaffold() {
                 NAV.forEach { n -> NavigationRailItem(AppState.tab == n.key, { AppState.go(n.key) }, { Icon(n.icon, null) }, label = { Text(n.label) }) }
             }
             Column(Modifier.weight(1f).fillMaxSize()) {
-                Box(Modifier.padding(horizontal = 12.dp)) { Column { RejoinBanner(); RelayBanner() } }
+                Box(Modifier.padding(horizontal = 12.dp)) { Column { RejoinBanner(); RelayBanner(); PairUpdateBanner() } }
                 if (AppState.tab != "transfers") Box(Modifier.padding(horizontal = 12.dp)) { TransferStrip() }
                 Box(Modifier.weight(1f).fillMaxSize()) {
                 when (AppState.tab) {

@@ -551,7 +551,7 @@ ACT.devUpdate=async a=>{const n=nodeById(a);
  const inst=u.installing||n.updating||"";
  await dialog({title:"Update "+n.name,cancel:"Close",ok:!inst&&!(u.waiting||n.updWait)&&u.available&&u.canApply&&can("devices.config",a)?"Update now":"",onOk:()=>{setTimeout(()=>followUpdate(a),50);return true},
   body:`${inst?`<div class="banner"><span class="grow">Installing <b>${esc(inst)}</b> on ${esc(n.name)} right now. It restarts by itself; nothing to do until it is back.</span></div>`:u.waiting||n.updWait?`<div class="banner"><span class="grow small">${esc(u.waiting||n.updWait)}</span></div>`:""}<dl class="kv"><dt>Installed</dt><dd>${esc(u.current)}</dd><dt>Latest</dt><dd>${esc(u.latest||"–")}${u.available?' <span class="pill acc">update available</span>':u.latest?' <span class="pill good">up to date</span>':""}</dd></dl>${u.error?`<p class="small crit">${esc(u.error)}</p>`:""}
-  ${u.available&&u.canApply?'<p class="xs muted">Update now: the device downloads the signed release and restarts.</p>':""}`,
+  ${u.available&&u.canApply?'<p class="xs muted">Update now: the device downloads the signed release and restarts.</p>':""}${u.pairNote?`<p class="small">${esc(u.pairNote)}</p>`:""}`,
   extra:`<button class="btn" type="button" id="updref" title="Ask GitHub again for the released packages">${svg("refresh",16)}Refresh</button>`,init:d=>{d.querySelector("#updref").onclick=e=>{e.preventDefault();d.close();ACT.devUpdate(a)}}})};
 
 IC.wol='<path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/><path d="M15 2l-2 4h3l-2 4"/>';
