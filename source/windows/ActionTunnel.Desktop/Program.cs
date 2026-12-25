@@ -2341,6 +2341,12 @@ namespace ActionTunnel.Desktop
             // voice opens at the size its controls need (0.7.7), the others at a fixed default
             if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else PlaceWindow(760, 620);
             ShowInTaskbar = true;
+            if (route.StartsWith("shortcut/"))
+            {
+                shortcutId = route.Substring(9);
+                Icon = DeskShortcuts.WindowIcon() ?? Icon;
+                TextChanged += (o, e) => OwnButton(); // the pin takes the shortcut's name
+            }
             // Shown at once: starting the embedded browser can take seconds, and a blank window
             // looks like nothing happened.
             if (IsVideoRoute(route))
@@ -2373,6 +2379,23 @@ namespace ActionTunnel.Desktop
                 }
                 catch { Reveal(); }
             };
+        }
+
+        readonly string shortcutId;
+        void OwnButton()
+        {
+            if (shortcutId == null || !IsHandleCreated) return;
+            TaskbarId.Window(Handle, TaskbarId.For(shortcutId), DeskShortcuts.Command(shortcutId), Text, DeskShortcuts.IconFile());
+        }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            OwnButton();
+        }
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (shortcutId != null) TaskbarId.Clear(Handle);
+            base.OnHandleDestroyed(e);
         }
 
         readonly Label splash;

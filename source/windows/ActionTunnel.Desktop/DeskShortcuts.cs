@@ -65,7 +65,7 @@ namespace ActionTunnel.Desktop
         }
 
         /// <summary>The monitor icon, written out of the app once so a desktop icon can point at it.</summary>
-        static string IconFile()
+        public static string IconFile()
         {
             try
             {
@@ -101,9 +101,12 @@ namespace ActionTunnel.Desktop
                     {
                         var link = shell.CreateShortcut(x.Key);
                         string now = link.IconLocation;
-                        if (string.Equals(now, want, StringComparison.OrdinalIgnoreCase)) continue;
-                        link.IconLocation = want;
-                        link.Save();
+                        if (!string.Equals(now, want, StringComparison.OrdinalIgnoreCase))
+                        {
+                            link.IconLocation = want;
+                            link.Save();
+                        }
+                        TaskbarId.Link(x.Key, TaskbarId.For(x.Value));
                     }
                     catch { }
                 }
@@ -141,6 +144,18 @@ namespace ActionTunnel.Desktop
             return path;
         }
 
+        static string Arguments(string id) => "--shortcut " + id + (Program.Port == 47110 ? "" : " --port " + Program.Port);
+
+        /// <summary>What a pinned taskbar button of this shortcut's window runs.</summary>
+        public static string Command(string id) => "\"" + Application.ExecutablePath + "\" " + Arguments(id);
+
+        /// <summary>The monitor picture, for the shortcut's window.</summary>
+        public static System.Drawing.Icon WindowIcon()
+        {
+            using (var s = typeof(DeskShortcuts).Assembly.GetManifestResourceStream("ActionTunnel.Desktop.shortcut.ico"))
+                return s != null ? new System.Drawing.Icon(s) : null;
+        }
+
         /// <summary>
         /// The page's request: add, remove, rename or list. Returns the IDs that have an icon
         /// on this desktop afterwards.
@@ -158,11 +173,13 @@ namespace ActionTunnel.Desktop
                 {
                     var link = shell.CreateShortcut(FreeName(name));
                     link.TargetPath = Application.ExecutablePath;
-                    link.Arguments = "--shortcut " + id + (Program.Port == 47110 ? "" : " --port " + Program.Port);
+                    link.Arguments = Arguments(id);
                     link.WorkingDirectory = Path.GetDirectoryName(Application.ExecutablePath);
                     link.IconLocation = IconFile();
                     link.Description = "Open this screen in Action Tunnel";
                     link.Save();
+                    string made = link.FullName;
+                    TaskbarId.Link(made, TaskbarId.For(id));
                 }
                 else if (action == "rename" && had.Count > 0)
                 {
