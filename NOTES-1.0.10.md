@@ -1,7 +1,8 @@
-# Next release
+# Action Tunnel 1.0.10
 
 ## USB over IP
 - Nothing is ever plugged in by itself. Opening a remote screen, Remote Desktop or VNC window no longer plugs in the devices used last time, so this computer's mouse no longer moves to the other one without a click. The "Plug the same ones in next time" option is gone.
+
 ## Pop-out windows
 - Windows app: pop-out windows can be resized from any edge or corner again, with larger corner areas. The window now follows the pointer itself.
 - A remote screen's connection figures sit just right of the window title (the VNC screen's too).
@@ -12,6 +13,7 @@
 - Android: the connection settings have a **Mouse** choice: **Pointer** (the mouse jumps to your finger, as before) or **Trackpad**.
 - Viewing a file (Windows, Linux and web): the previous and next arrows, with the file's number between them, are in the middle of the title bar, and Watch together and Download sit beside the settings button. The row under the picture is gone.
 - Windows app: picture in picture turns the window itself into a small one on top of the others, titled with the media's name (it scrolls when too long) instead of localhost and the port. The restore button or a double-click on the title brings it back.
+
 ## Watching a shared screen
 - The bars over a shared screen hide when you stop moving the pointer (3 s on PC and web, 5 s on Android) and come back on a move or a tap.
 - Windows app: in a popped-out screen, mute, volume and the connection figures are in the title bar.
@@ -19,7 +21,6 @@
 - Android: the "Share your screen" choices scroll in landscape.
 - Android: the Voice page scrolls in landscape instead of squashing the buttons.
 - Voice: the 20-minute quiet cut-off no longer ends a screen or camera share that someone is watching.
-# Action Tunnel next
 
 ## Android video player
 - The title and controls lie over the video, upright and in full screen, so showing them no longer shrinks the picture. They hide after 5 seconds without a touch while it plays; tap to bring them back. They stay while paused, and for music.
@@ -37,6 +38,7 @@
 - Remote screen: changing between H.264 and H.265 (Smooth or Eco) no longer reconnects. The picture pauses for a moment. AV1, VP9, VP8, JPEG and a phone's screen still reconnect.
 - Play Together: "Use one video codec for everyone" (on to start with). H.265 while every guest can play it; everyone changes to H.264 while one who cannot is in. Off, each guest gets the best their browser plays. The host's video choice now reaches connected guests at once.
 - Voice screen share: the same checkbox in the share dialog and share settings. Off, when only some viewers play H.265 the sharing device sends H.264 and H.265 together (more graphics load and upload). Not with Android's Classic 15.
+
 ## Wake-up warnings
 
 - A phone that sends the wake packet itself now tells the cluster, so the woken PC no longer warns about it.
@@ -44,6 +46,7 @@
 - Every wake-up warning links to the list of tasks and services that can wake the PC.
 - Android: the Synology NAS addon screen is redesigned. Wake, Sleep, Restart and Shut down sit together with same-size buttons; running and stopped apps have their own roll-up boxes with CPU, RAM and disk per app; Remove is gone from the phone. Sleep now opens the drive sleep setting (it failed with "unknown action" before), and a 2-step code can be entered on the phone.
 - Home tiles and the Monitor Wake on LAN widget offer Sleep while the device is awake.
+
 ## Android: OctoPrint screen
 
 - Camera under the title bar, edge to edge, when the printer has one.
@@ -51,6 +54,7 @@
 - With PSU Control on OctoPrint, printer power is one icon in the title bar (green on, red off).
 - Android, ASUS router addon: full screen with Router Page in the title bar; Connected devices rolled up.
 - ASUS router addon: what each device used in the last 24 hours, and per program (needs the router's Traffic Analyzer on; not yet checked against a real router).
+
 ## Smooth and Eco mean the same everywhere
 
 - Smooth: steady at the chosen frame rate. Eco: sends only when the screen changes, up to 30 fps. Labels only; saved choices behave as before.
