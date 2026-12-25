@@ -15,3 +15,6 @@
 
 - Remote screen and VNC: the screen buttons sit in the middle of the title bar and no longer move as things load; sound, pop out, settings and full screen are in the same order in the remote screen, VNC and video players.
 - VNC full screen hides the title bar and has the remote screen's drop-down (screens, clipboard, Ctrl+Alt+Del, USB). Ctrl+Alt+Right switches screen there too, and both drop-downs say so.
+
+## No second title bar on pop-ups
+- In the Windows app the viewer (pictures, videos, PDFs), saved website and Play Together pop-outs showed a thin second title bar above their own. Every pop-out window is now frameless.
