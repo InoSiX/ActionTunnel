@@ -316,7 +316,11 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	se := webrtc.SettingEngine{}
 	se.SetICETimeouts(8*time.Second, 25*time.Second, 2*time.Second)
-	api := webrtc.NewAPI(webrtc.WithSettingEngine(se))
+	resendPlain := &atomic.Bool{} // set below for a track that can change codec
+	api, err := rtcSwitchAPI(se, resendPlain)
+	if err != nil {
+		return nil, 500, err.Error()
+	}
 	ice := a.rtcICE()
 	if in.Direct {
 		ice = iceDirectOnly(ice)
@@ -413,6 +417,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		var err error
 		if s.switchable {
 			tr = newSwapTrack(track, "screen")
+			resendPlain.Store(true)
 		} else {
 			tr, err = webrtc.NewTrackLocalStaticSample(capab, "video", "screen")
 		}

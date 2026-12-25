@@ -2,9 +2,11 @@ package main
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/pion/interceptor"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 )
@@ -17,7 +19,13 @@ func TestSwapTrackChangesCodecInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer viewer.Close()
-	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	plain := &atomic.Bool{}
+	plain.Store(true)
+	api, err := rtcSwitchAPI(webrtc.SettingEngine{}, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc, err := api.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,5 +134,20 @@ func TestPlayWanted(t *testing.T) {
 		if codec, mode := playWanted(&c.l); codec != c.codec || mode != c.mode {
 			t.Errorf("%+v: got %s %s, want %s %s", c.l, codec, mode, c.codec, c.mode)
 		}
+	}
+}
+
+func TestPlainResendLeavesRTXUnused(t *testing.T) {
+	on := &atomic.Bool{}
+	p := &plainResend{on: on}
+	info := &interceptor.StreamInfo{MimeType: webrtc.MimeTypeH264, SSRCRetransmission: 5, PayloadTypeRetransmission: 107}
+	p.BindLocalStream(info, nil)
+	if info.SSRCRetransmission != 5 {
+		t.Fatal("changed while off")
+	}
+	on.Store(true)
+	p.BindLocalStream(info, nil)
+	if info.SSRCRetransmission != 0 || info.PayloadTypeRetransmission != 0 {
+		t.Fatal("RTX still used")
 	}
 }

@@ -11,7 +11,10 @@ import (
 	"math/rand/v2"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/pion/interceptor"
 
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
@@ -122,6 +125,38 @@ func (t *swapTrack) WriteSample(s media.Sample) error {
 		}
 	}
 	return first
+}
+
+// Lost packets of a swapTrack are sent again as they were. The usual way (a second stream, RTX)
+// is tied to the packet type the track started with, so after a change the viewer would take a
+// resent H.265 packet for H.264. plainResend, put ahead of pion's own interceptors, leaves the
+// second stream unused when on is set.
+type plainResend struct {
+	interceptor.NoOp
+	on *atomic.Bool
+}
+
+func (p *plainResend) NewInterceptor(string) (interceptor.Interceptor, error) { return p, nil }
+
+func (p *plainResend) BindLocalStream(info *interceptor.StreamInfo, w interceptor.RTPWriter) interceptor.RTPWriter {
+	if p.on.Load() && strings.HasPrefix(strings.ToLower(info.MimeType), "video/") {
+		info.SSRCRetransmission, info.PayloadTypeRetransmission = 0, 0
+	}
+	return w
+}
+
+// rtcSwitchAPI is pion's usual API (its default codecs and interceptors) with plainResend.
+func rtcSwitchAPI(se webrtc.SettingEngine, on *atomic.Bool) (*webrtc.API, error) {
+	m := &webrtc.MediaEngine{}
+	if err := m.RegisterDefaultCodecs(); err != nil {
+		return nil, err
+	}
+	reg := &interceptor.Registry{}
+	reg.Add(&plainResend{on: on})
+	if err := webrtc.RegisterDefaultInterceptors(m, reg); err != nil {
+		return nil, err
+	}
+	return webrtc.NewAPI(webrtc.WithSettingEngine(se), webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(reg)), nil
 }
 
 // videoOut: a video track frames can be written to (swapTrack, or pion's own for the codecs
