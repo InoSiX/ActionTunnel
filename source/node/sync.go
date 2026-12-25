@@ -346,11 +346,14 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if n == nil {
 			continue
 		}
-		var woke *PowerLogEntry
+		var woke, lastWake *PowerLogEntry
 		if canSeePower(c, rr.ID) {
 			woke = a.lastWokeLocked(rr.ID)
 		}
-		nodes = append(nodes, map[string]any{"woke": woke, "staleOf": twins[rr.ID], "noWake": n.NoWake, "vpnPub": n.VPNPub != "", "id": rr.ID, "name": n.Name, "kind": n.Kind, "os": n.OS, "version": n.Version, "nets": n.Nets, "port": n.Port,
+		if canSeePower(c, rr.ID) || c.U.can("metrics.view", rr.ID) {
+			lastWake = a.lastWakeLocked(rr.ID)
+		}
+		nodes = append(nodes, map[string]any{"woke": woke, "lastWake": lastWake, "staleOf": twins[rr.ID], "noWake": n.NoWake, "vpnPub": n.VPNPub != "", "id": rr.ID, "name": n.Name, "kind": n.Kind, "os": n.OS, "version": n.Version, "nets": n.Nets, "port": n.Port,
 			"folders": n.Folders, "caps": n.Caps, "desc": n.Desc, "webUi": n.WebUI, "pawnio": n.PawnIO, "vnc": n.VNC, "monitors": n.Monitors, "wake": n.Wake, "wakeWhy": n.WakeWhy, "online": a.isOnline(rr.ID) && !a.strand.refusedBy(rr.ID), "refused": a.strand.refusedBy(rr.ID), "self": rr.ID == a.node.NodeID,
 			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "ext": a.announcesOutsideLocked(rr.ID, n), "front": a.frontDoorAddrLocked(rr.ID), "upnp": n.UPnP, "updating": n.Updating, "updWait": n.UpdWait, "doubleNat": n.DoubleNAT, "laptop": n.Laptop, "portable": n.Portable, "type": n.Type, "typeSet": n.TypeSet, "epoch": n.Epoch, "atHome": a.atHomeLocked(n), "waking": wakeState(rr.ID), "wakeAvg": a.wakeAvgLocked(rr.ID), "wakeTimes": a.wakeTimesLocked(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending, "off": a.offStateIf(rr.ID)})
 	}

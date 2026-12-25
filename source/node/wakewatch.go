@@ -136,6 +136,21 @@ func unexpectedWake(lw *LastWake, askedByAT bool) string {
 	return ""
 }
 
+// expectedWake words a wake-up that unexpectedWake has nothing to say about.
+func expectedWake(lw *LastWake, askedByAT bool) string {
+	switch {
+	case lw.Kind == "timer":
+		return "Action Tunnel's own wake timer woke it."
+	case lw.Kind == "wol" && askedByAT:
+		return "A wake packet sent through Action Tunnel woke it."
+	case lw.Kind == "button":
+		return "The " + strings.ToLower(lw.Source) + " woke it."
+	case lw.Kind == "device":
+		return "Someone at the PC woke it (" + lw.Source + ")."
+	}
+	return "Windows did not record what woke it."
+}
+
 func orText(s, d string) string {
 	if s == "" {
 		return d
@@ -210,11 +225,11 @@ func (a *App) noteWake(gap time.Duration) {
 			asked = a.askedToWake(int(time.Since(start).Seconds()) + 120)
 		}
 	}
-	why := unexpectedWake(lw, asked)
+	why, win := unexpectedWake(lw, asked), wakeWin(lw.Raw)
+	a.setLastWake(PowerLogEntry{T: start.Unix(), Msg: orText(why, expectedWake(lw, asked)), Win: win})
 	if why == "" {
 		return
 	}
-	win := wakeWin(lw.Raw)
 	a.logPower(PowerLogEntry{T: start.Unix(), Action: "wake", Result: "woke", Msg: why, Win: win})
 	a.mu.Lock()
 	name := a.node.Name

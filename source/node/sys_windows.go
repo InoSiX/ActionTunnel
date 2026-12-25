@@ -1142,6 +1142,7 @@ func wolReadiness() WolReport {
 	r.ModernStandby = strings.Contains(av, "S0 Low Power Idle")
 	r.Hibernate = strings.Contains(av, "Hibernate")
 	r.LastWake = parseLastWake(raw.LastWake, r.Adapters)
+	r.LastWake.Raw = wakeWin(raw.LastWake)
 	r.WakeTimers = parseWakeTimers(raw.WakeTimers)
 	finishWolReport(&r)
 	return r
