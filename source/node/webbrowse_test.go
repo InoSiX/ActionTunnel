@@ -250,3 +250,90 @@ func TestBrowseChooseLinkedPages(t *testing.T) {
 		t.Errorf("root:\n%s", root)
 	}
 }
+
+// A window that stayed open while Action Tunnel restarted is taken over again: no second
+// browser is started, and its pages get their button back.
+func TestBrowseTakesOverOpenWindow(t *testing.T) {
+	testBrowser(t)
+	allowLoopbackDial(t)
+	browseHeadlessOK = true
+	defer func() { browseHeadlessOK = false; browseState.open = nil }()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<!doctype html><title>%s</title><p>%s</p>`, r.URL.Path, longText)
+	}))
+	defer s.Close()
+	a, h, _ := loginTestApp(t)
+	a.node.Folders = []Folder{{Name: "Saves", Path: t.TempDir()}}
+	a.power = &PowerState{}
+	a.jobs = newJobQueue(a)
+	go a.jobs.run()
+	open := func(addr string) {
+		req := httptest.NewRequest("POST", "/api/webbrowse", strings.NewReader(`{"dst":"n/n1/Saves/Web","url":"`+addr+`"}`))
+		req.RemoteAddr = "127.0.0.1:5000"
+		req.Header.Set("X-AT", "1")
+		req.Header.Set("Authorization", "Bearer "+tokRoot)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body)
+		}
+	}
+	open(s.URL + "/first")
+	old := browseState.open
+	time.Sleep(2 * time.Second)
+	// the restart: the connection is gone, the browser stays
+	proc := old.b.proc
+	old.b.proc = nil
+	defer proc.Kill()
+	old.cancel()
+	old.b.ws.Close()
+	browseState.open = nil
+	time.Sleep(time.Second)
+
+	open(s.URL + "/second")
+	bs := browseState.open
+	defer bs.close()
+	if bs.b.proc != nil {
+		t.Fatal("a second browser was started")
+	}
+	time.Sleep(3 * time.Second)
+	bs.mu.Lock()
+	tabs := []*browseTab{}
+	for _, x := range bs.tabs {
+		tabs = append(tabs, x)
+	}
+	bs.mu.Unlock()
+	if len(tabs) != 2 {
+		t.Fatalf("tabs: %d", len(tabs))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	for _, tab := range tabs {
+		var got struct {
+			Path string
+			N    int
+		}
+		if err := tab.eval(ctx, `({path:location.pathname,n:document.querySelectorAll("#at-browse-ui").length})`, &got); err != nil || got.N != 1 {
+			t.Errorf("%s: %d buttons (%v)", got.Path, got.N, err)
+		}
+		// and the button works
+		before := len(bs.jobs)
+		bs.b.call(ctx, tab.session, "Page.bringToFront", nil, nil)
+		var sz struct{ W, H float64 }
+		tab.eval(ctx, `({w:innerWidth,h:innerHeight})`, &sz)
+		for _, kind := range []string{"mousePressed", "mouseReleased"} {
+			bs.b.call(ctx, tab.session, "Input.dispatchMouseEvent", map[string]any{"type": kind, "x": sz.W - 60, "y": sz.H - 36, "button": "left", "clickCount": 1}, nil)
+		}
+		n := before
+		for i := 0; i < 100 && n == before; i++ {
+			time.Sleep(200 * time.Millisecond)
+			bs.mu.Lock()
+			n = len(bs.jobs)
+			bs.mu.Unlock()
+		}
+		if n != before+1 {
+			t.Errorf("%s: the button did nothing", got.Path)
+		}
+	}
+}

@@ -111,7 +111,7 @@ async function chgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/
 // in a viewer window that works without the internet.
 async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.innerHTML='<p class="empty">Loading…</p>';el.dataset.wv="1";let r,jobs=[],copies=[];
  let flt=null,uscr=null;
- try{[r,jobs,copies,flt,uscr]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[]),api("/api/websites/filters").catch(()=>null),api("/api/websites/userscripts").catch(()=>null)])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
+ try{[r,jobs,copies,flt,uscr]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[]),api("/api/websites/filters").catch(()=>null),api("/api/websites/userscripts").catch(()=>null)])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;else websitesNext(el,true);return}
  if(!el.isConnected)return;S.webcopies=copies;const scroll=document.querySelector(".mainwrap")?document.querySelector(".mainwrap").scrollTop:0;
  S.websites=r.websites;const mn=nodeName(r.master||roleId("websites"));
  const last=id=>jobs.filter(j=>j.mode==="website"&&j.website===id).sort((a,b)=>(b.created||0)-(a.created||0))[0];
@@ -141,16 +141,19 @@ async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.inn
        if(meta)meta.innerHTML=`<b class="ell" title="${esc(item.copy.title)}">${esc(item.copy.title)}</b><span class="xs muted ell">${esc(item.copy.url)}</span><span class="xs muted">${day(item.copy.saved)} · ${item.copy.files} files · ${bytes(item.copy.bytes)}${item.copy.videos?` · ${item.copy.videos} video${item.copy.videos>1?"s":""}`:""}</span>`}}})}
   }
   gc.dataset.sig=galSig}
- wc.innerHTML=`<details class="card wsrc" ${busy||wasOpen||!copies.length?"open":""}><summary class="row between" style="cursor:pointer"><span><b>Websites to save</b> <span class="pill">${r.websites.length}</span>${busy?' <span class="pill acc">saving…</span>':""}</span><span class="xs muted">Addresses, where the copies go, Save now</span></summary><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p>
+ const list=`<details class="card wsrc" ${busy||wasOpen||!copies.length?"open":""}><summary class="row between" style="cursor:pointer"><span><b>Websites to save</b> <span class="pill">${r.websites.length}</span>${busy?' <span class="pill acc">saving…</span>':""}</span><span class="xs muted">Addresses, where the copies go, Save now</span></summary><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p>
   ${r.websites.length?`<div class="col" style="gap:8px;margin-top:8px">${r.websites.map(w=>{const x=w.site,j=last(w.id),st=j?j.status:"";
    return `<div class="card" style="padding:12px"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0">${svg("globe",22)}<div style="min-width:0"><b class="ell" style="display:block">${esc(x.name)}</b><a class="xs ell" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer" style="display:block">${esc(x.url)}</a></div></div>
     <div class="row nowrap" style="gap:6px">${canAny("files.transfer")?`<button class="btn sm pri" data-act="webOpenRun" data-arg="${esc(w.id)}" title="Open it in your browser and press Download on the pages you want">${svg("download",14)}Save now</button><button class="btn sm" data-act="webRun" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""} title="Download by itself, with this website's settings">In background</button><button class="btn sm icon ghost" data-act="webAssist" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""} aria-label="Open in a visible browser and save" title="Open in a visible browser: use the page yourself first (a check, an age question), then save it">${svg("eye",14)}</button><button class="btn sm icon ghost" data-act="webAdd" data-arg="${esc(w.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="webDel" data-arg="${esc(w.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button>`:""}</div></div>
     <p class="xs muted" style="margin-top:6px">Into ${esc(locLabel(x.dst))} · on ${esc(x.exec?nodeName(x.exec):mn)} · ${(x.depth??0)?(x.depth??0)+" links deep":"this page only"}, ${x.maxPages||500} pages and ${bytes((x.maxMb||4096)*1048576)} at most${x.subs?" · subdomains too":""}</p>
     ${j?webJobLine(j,x):""}</div>`}).join("")}</div>`
    :`<p class="small muted">None yet.</p>`}</details>`;
+ if(wc.websList!==list){wc.websList=list;wc.innerHTML=list}
  const mw=document.querySelector(".mainwrap");if(mw&&again)mw.scrollTop=scroll;
- // follow running ones
- if(jobs.some(j=>j.mode==="website"&&!j.finished)){clearTimeout(S.webT);S.webT=setTimeout(()=>{if(S.view==="backups"&&S.sub==="websites")websitesView(el)},3000)}}
+ websitesNext(el,busy)}
+// The page keeps itself current while it is open: a download can also start somewhere else (the
+// browsing window, another device), and its copy is listed a moment after it finishes.
+function websitesNext(el,busy){clearTimeout(S.webT);S.webT=setTimeout(()=>{if(!el.isConnected||S.view!=="backups"||S.sub!=="websites")return;if(document.hidden)websitesNext(el,busy);else websitesView(el)},busy?3000:5000)}
 // the ad filters, at the top of the page: on/off, update, and your own lists
 function webFiltersHTML(f){const edit=canAny("files.transfer"),on=f.on;
  return `<section class="card" style="padding:12px"><div class="row between"><div><b>Ad filters</b> <span class="pill${on?" acc":""}">${on?"On":"Off"}</span><div class="xs muted">${on?"Backups leave out ads and trackers.":"Backups keep ads and trackers."}</div></div>

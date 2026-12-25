@@ -22,6 +22,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -200,9 +201,9 @@ func (a *App) browseOpen(c *Ctx, browser, dst, addr string) error {
 		}
 		browseState.open = nil
 	}
-	b, err := startBrowserFor(path, browser)
+	b, err := startBrowserFor(path, browser, filepath.Join(a.dir, "browse-"+browser+".port"))
 	if err != nil {
-		return fmt.Errorf("%v. If an Action Tunnel browser window is still open, close it and try again", err)
+		return fmt.Errorf("%v. An Action Tunnel browser window from before is probably still open: close all of its windows, then press Browse and download again", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &browseSession{a: a, b: b, ctx: ctx, cancel: cancel, browser: browser, c: c, dst: dst, tabs: map[string]*browseTab{}}
@@ -224,7 +225,13 @@ func (a *App) browseOpen(c *Ctx, browser, dst, addr string) error {
 	}
 	select {
 	case t := <-first:
-		if addr != "" {
+		if b.proc == nil && addr != "" { // a window taken over: its pages stay, the address gets its own tab
+			err = b.call(cctx, "", "Target.createTarget", map[string]any{"url": addr}, nil)
+			if err != nil {
+				s.close()
+				return err
+			}
+		} else if addr != "" {
 			b.call(cctx, t.session, "Page.navigate", map[string]any{"url": addr}, nil)
 		}
 		b.call(cctx, t.session, "Page.bringToFront", nil, nil)
