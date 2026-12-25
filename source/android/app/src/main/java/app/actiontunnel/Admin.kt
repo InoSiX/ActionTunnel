@@ -93,6 +93,13 @@ fun ConnectorsScreen() {
         }
         return
     }
+    if (c != null && c.s("type") == "synology") {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.padding(horizontal = 12.dp)) { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
+            DsmScreen(c, view, Modifier.weight(1f)) { AppState.scope.launchSafe { view = AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } }
+        }
+        return
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (list.isNotEmpty()) item { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
         if (c == null) { item { Empty("No addons yet. Add one (such as qBittorrent) from the Windows app or the web interface.") }; return@LazyColumn }

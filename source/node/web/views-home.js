@@ -18,7 +18,7 @@ function tileVal(k,m){if(!m)return"–";switch(k){case"cpu":return pct(m.cpu);ca
  case"net":return fmtRate(m.rx+m.tx);case"gpu":{const t=gpuTemp(m),l=gpuLoad(m);return t==null&&l==null?"–":[t!=null?temp(t):"",l!=null?pct(l):""].filter(Boolean).join(" · ")}}return"–"}
 
 // Home is tiles the user picks per device (same choice as the Android app: it is saved with the account).
-const TILE_KINDS=[["cpu","CPU"],["temp","CPU temp"],["cpuGraph","CPU graph"],["mem","Memory"],["memGraph","Memory graph"],["fan","Fan"],["disk","Fullest disk"],["net","Network"],["netGraph","Network graph"],["tempGraph","Temp graph"],["gpu","GPU"],["power","Power buttons",2],["wake","Wake"],["remote","Remote desktop"],["web","Web interface"],["cpuRing","CPU ring"],["memRing","Memory ring"],["fanSpin","Fan (spinning)"],["rings","Performance rings",2],["topCpu","Top CPU apps",2],["topGpu","Top GPU apps",2],["topNet","Top network apps",2],["topDisk","Top disk apps",2]];
+const TILE_KINDS=[["cpu","CPU"],["temp","CPU temp"],["cpuGraph","CPU graph"],["mem","Memory"],["memGraph","Memory graph"],["fan","Fan"],["disk","Fullest disk"],["net","Network"],["netGraph","Network graph"],["tempGraph","Temp graph"],["gpu","GPU"],["power","Power buttons",2],["wake","Wake / Sleep"],["remote","Remote desktop"],["web","Web interface"],["cpuRing","CPU ring"],["memRing","Memory ring"],["fanSpin","Fan (spinning)"],["rings","Performance rings",2],["topCpu","Top CPU apps",2],["topGpu","Top GPU apps",2],["topNet","Top network apps",2],["topDisk","Top disk apps",2]];
 const DEFAULT_TILES=["cpu","temp","cpuGraph","mem","power","wake","web"];
 const isNas=n=>n&&n.os==="synology";
 // 0.8.9: a device that reports a VNC server counts too (a Pi on 0.8.8 never said "remote")
@@ -30,6 +30,8 @@ function homeTiles(){if(Array.isArray(S.prefs.homeTiles))return S.prefs.homeTile
 const wakeLabel=w=>({ready:"Wakes from sleep and off","sleep-only":"Wakes from sleep only","not-ready":"Wake-on-LAN off"}[w]||"Wake untested");
 S.hist=S.hist||{};
 function pushHist(id,m){const h=S.hist[id]||(S.hist[id]=[]);h.push({cpu:m.cpu,mem:memPct(m),net:(m.rx||0)+(m.tx||0),temp:cpuTemp(m)||0});if(h.length>60)h.shift()}
+// awake, able to sleep and this account may send it: the Wake tile and widget offer Sleep
+function canSleepNow(n){return !!n&&n.online&&hasCap(n,"power")&&powerActs(n,true).some(a=>a[0]==="sleep")}
 const POWER_ACTS=[["sleep","Sleep","power.sleep","moon"],["hibernate","Hibernate","power.sleep","snow"],["restart","Restart","power.restart","restart",1],["shutdown","Shut down","power.restart","power",1],["lock","Lock","power.lock","lock"],["displayoff","Display off","power.lock","screenoff"]];
 function powerActs(n,all){const h=(S.prefs.powerHidden||{}),hid=(h[n.id]||[]).concat(h["*"]||[]);return POWER_ACTS.filter(a=>can(a[2],n.id)&&(n.os==="windows"||!["hibernate","lock","displayoff"].includes(a[0]))&&(!hasCap(n,"dsmpower")||["restart","shutdown"].includes(a[0]))&&(all||!hid.includes(a[0])))}
 
@@ -52,7 +54,7 @@ function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);
  const lbl=`<span class="lbl">${esc(def[1])}</span>`;
  switch(k){
   // online is said by the line in the device's header, so the tile only shows while it is away
-  case"wake":return n.online?"":n.refused?`<div class="htile"><span class="lbl">Old copy</span><b class="crit" style="font-size:14px">Refuses this device</b></div>`:n.noWake?`<div class="htile"><span class="lbl">${esc(offLabel(n))} · ${ago(n.lastSeen)}</span><b class="muted" style="font-size:14px">Wake-on-LAN off</b></div>`
+  case"wake":return n.online?(canSleepNow(n)?`<button class="htile act" data-act="sleep" data-arg="${esc(n.id)}"><span class="lbl">Awake</span><b class="acc" style="font-size:16px">${svg("moon",16)} Sleep</b></button>`:""):n.refused?`<div class="htile"><span class="lbl">Old copy</span><b class="crit" style="font-size:14px">Refuses this device</b></div>`:n.noWake?`<div class="htile"><span class="lbl">${esc(offLabel(n))} · ${ago(n.lastSeen)}</span><b class="muted" style="font-size:14px">Wake-on-LAN off</b></div>`
    :`<button class="htile act" data-act="wake" data-arg="${esc(n.id)}" ${can("power.wake",n.id)?"":"disabled"}><span class="lbl">Asleep · ${ago(n.lastSeen)}</span><b class="acc" style="font-size:16px">${svg("bolt",16)} Wake</b></button>`;
   case"power":return `<div class="htile span2"><div class="row between nowrap"><span class="lbl">Power</span><button class="btn sm ghost icon" data-act="power" data-arg="${esc(n.id)}" title="More power options (delay, when transfers finish)">${svg("more",16)}</button></div>
    <div class="prow">${powerActs(n).map(a=>`<button class="btn icon${a[4]?" warnb":""}" data-act="pwr" data-arg="${esc(n.id)}" data-a="${a[0]}" title="${a[1]}" aria-label="${a[1]}">${svg(a[3],18)}</button>`).join("")}</div></div>`;

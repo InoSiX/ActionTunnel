@@ -1,0 +1,2 @@
+- Android: the Synology NAS addon screen is redesigned. Wake, Sleep, Restart and Shut down sit together with same-size buttons; running and stopped apps have their own roll-up boxes with CPU, RAM and disk per app; Remove is gone from the phone. Sleep now opens the drive sleep setting (it failed with "unknown action" before), and a 2-step code can be entered on the phone.
+- Home tiles and the Monitor Wake on LAN widget offer Sleep while the device is awake.
