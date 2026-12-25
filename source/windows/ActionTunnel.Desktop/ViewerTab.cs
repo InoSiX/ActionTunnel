@@ -34,7 +34,7 @@ namespace ActionTunnel.Desktop
     {
         [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
 
-        const int TabW = 30, TabH = 46, PanelW = 290, RowH = 56, FootH = 38;
+        const int TabW = 30, TabH = 46, LiveTabH = 150, PanelW = 290, RowH = 56, FootH = 38;
         static readonly Color Back = Color.FromArgb(23, 27, 31), Line = Color.FromArgb(48, 58, 68), Ink = Color.FromArgb(232, 238, 243),
             Muted = Color.FromArgb(150, 163, 175), Accent = Color.FromArgb(85, 210, 241), Warn = Color.FromArgb(255, 120, 110);
 
@@ -49,6 +49,25 @@ namespace ActionTunnel.Desktop
         int hidden;
         bool open;
         Rectangle stopAt;
+
+        string sharing = ""; // what this PC itself sends in voice: "screen", "camera" or ""
+        DateTime sharingAt;
+
+        /// <summary>A voice share or camera of this PC: a tall red tab for as long as it runs, pulled
+        /// out for a few seconds when it starts.</summary>
+        public void SetSharing(string kind)
+        {
+            if (sharing == kind) return;
+            sharing = kind;
+            sharingAt = DateTime.UtcNow;
+            if (sharing == "" && rows.Count == 0) { open = false; fold.Stop(); if (Visible) Hide(); return; }
+            Place();
+            if (!Visible) Show();
+            if (sharing != "") Fold(true); else Invalidate();
+        }
+
+        int ShownRows => Math.Min(rows.Count, 6) + (sharing == "" ? 0 : 1);
+        int FoldedH => sharing == "" ? TabH : LiveTabH;
 
         public ViewerTab(Icon icon, Action stop)
         {
@@ -100,7 +119,7 @@ namespace ActionTunnel.Desktop
             hidden = now.Count(v => v.held);
             rows = now.Where(v => !v.held).ToList();
             if (rows.Count == 0) rows = now; // only hidden tabs (between two of them): still listed
-            if (now.Count == 0) { open = false; fold.Stop(); if (Visible) Hide(); return; }
+            if (now.Count == 0 && sharing == "") { open = false; fold.Stop(); if (Visible) Hide(); return; }
             Place();
             if (!Visible) Show();
             Invalidate();
@@ -109,8 +128,8 @@ namespace ActionTunnel.Desktop
         void Place()
         {
             var wa = Screen.PrimaryScreen.WorkingArea;
-            int w = (int)((open ? PanelW + TabW : TabW) * K), h = (int)((open ? Math.Min(rows.Count, 6) * RowH + FootH : TabH) * K);
-            h = Math.Max(h, (int)(TabH * K));
+            int w = (int)((open ? PanelW + TabW : TabW) * K), h = (int)((open ? ShownRows * RowH + FootH : FoldedH) * K);
+            h = Math.Max(h, (int)(FoldedH * K));
             var b = new Rectangle(wa.Right - w, wa.Top + (wa.Height - h) / 2, w, h);
             if (Bounds != b) Bounds = b;
         }
@@ -147,7 +166,19 @@ namespace ActionTunnel.Desktop
             float w = Width / K, h = Height / K;
             using (var edge = new Pen(Line)) g.DrawRectangle(edge, 0, 0, w, h - 1);
             g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            g.DrawImage(logo, 5, h / 2 - 11, 22, 22);
+            if (sharing == "") g.DrawImage(logo, 5, h / 2 - 11, 22, 22);
+            else
+            {
+                using (var red = new SolidBrush(Color.FromArgb(196, 43, 34))) g.FillRectangle(red, 0, 0, TabW, h);
+                g.DrawImage(logo, 5, 6, 22, 22);
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                var was = g.Save();
+                g.TranslateTransform(TabW / 2f, (h + 28) / 2);
+                g.RotateTransform(-90);
+                using (var mid = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    g.DrawString(sharing == "camera" ? "CAMERA ON" : "SHARING", bold, Brushes.White, 0, 0, mid);
+                g.Restore(was);
+            }
             stopAt = Rectangle.Empty;
             if (!open) return;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
@@ -160,6 +191,14 @@ namespace ActionTunnel.Desktop
             {
                 g.DrawLine(edge, TabW, 0, TabW, h);
                 float x = TabW + 10, y = 0, wide = w - x - 8;
+                if (sharing != "")
+                {
+                    g.DrawString(sharing == "camera" ? "Your camera is on" : "You are sharing your screen", bold, warn, new RectangleF(x, y + 5, wide, 18), one);
+                    g.DrawString("In a voice channel", small, accent, new RectangleF(x, y + 22, wide, 16), one);
+                    g.DrawString("Started " + Ago((int)(DateTime.UtcNow - sharingAt).TotalSeconds) + " ago", small, muted, new RectangleF(x, y + 37, wide, 16), one);
+                    y += RowH;
+                    g.DrawLine(edge, TabW, y, w, y);
+                }
                 foreach (var v in rows.Take(6))
                 {
                     g.DrawString(v.who + (v.play ? " (Play Together)" : ""), bold, ink, new RectangleF(x, y + 5, wide, 18), one);

@@ -49,10 +49,15 @@ namespace ActionTunnel.Desktop
         // H.265 where everyone watching plays it (the page passes the server's word on): the same
         // zero-copy encoder as the remote screen; H.264 again when that stops or it cannot open
         volatile bool wantHevc;
-        bool hevcFailed;
+        volatile bool paused;
+        bool hevcFailed, gpuFailed;
+        bool zcHevc;
         volatile ZeroCopyH264 zc;
 
         public void SetHevc(bool on) { wantHevc = on; }
+
+        // nobody in the channel watches: nothing is captured or coded until someone does
+        public void SetPaused(bool on) { paused = on; }
 
         static bool IsHevcKey(byte[] f)
         {
@@ -67,18 +72,19 @@ namespace ActionTunnel.Desktop
             return false;
         }
 
-        void CloseHevc()
+        void CloseGpu()
         {
             var z = zc; zc = null;
             try { z?.Dispose(); } catch { }
         }
 
-        // one turn of H.265; false: H.264 takes this turn
-        bool HevcStep(DxgiCapture dx, Rectangle bounds, int w, int h, int intervalMs, ref DateTime lastKey)
+        // one turn on the graphics card, H.265 or H.264; false: the software H.264 takes this turn
+        bool GpuStep(DxgiCapture dx, Rectangle bounds, int w, int h, int intervalMs, ref DateTime lastKey)
         {
-            if (!wantHevc || hevcFailed) { CloseHevc(); return false; }
+            bool hevc = wantHevc && !hevcFailed;
+            if (!hevc && gpuFailed) { CloseGpu(); return false; }
             var z = zc;
-            if (z != null && (z.W != w || z.H != h || z.Bounds != bounds)) { CloseHevc(); z = null; }
+            if (z != null && (zcHevc != hevc || z.W != w || z.H != h || z.Bounds != bounds)) { CloseGpu(); z = null; }
             if (z == null)
             {
                 // Windows duplicates a screen once per process: let go of the H.264 path's hold first
@@ -86,18 +92,19 @@ namespace ActionTunnel.Desktop
                 enc = null;
                 try { dx.Dispose(); } catch { }
                 int monitor = Math.Max(0, Array.FindIndex(Screen.AllScreens, s => s.Primary));
-                z = ZeroCopyH264.Open(bounds, monitor, w, h, fps, (int)(bitrate * 0.65), true, out _, 75, true);
-                if (z == null) { hevcFailed = true; return false; }
-                zc = z;
+                z = ZeroCopyH264.Open(bounds, monitor, w, h, fps, hevc ? (int)(bitrate * 0.65) : bitrate, true, out _, 75, hevc);
+                if (z == null) { if (hevc) hevcFailed = true; else gpuFailed = true; return false; }
+                zc = z; zcHevc = hevc;
                 lastKey = DateTime.UtcNow;
             }
             if ((DateTime.UtcNow - lastKey).TotalSeconds >= 4.0) { z.KeyFrame(); lastKey = DateTime.UtcNow; }
-            if (z.Capture(false, 2, true) < 0) { CloseHevc(); hevcFailed = true; return false; }
+            if (z.Capture(false, 2, true) < 0) { CloseGpu(); if (hevc) hevcFailed = true; else gpuFailed = true; return false; }
             foreach (var f in z.TakeAsync(intervalMs).GetAwaiter().GetResult())
             {
                 if (stopping) break;
                 if (f.Length == 0 || f.Length > 1_000_000) continue;
-                if (!sendFrame("vshare:f:" + (IsHevcKey(f) ? "3" : "2") + ":" + Convert.ToBase64String(f))) { z.KeyFrame(); break; }
+                var flags = hevc ? (IsHevcKey(f) ? "3" : "2") : (IsIdrOrSps(f) ? "1" : "0");
+                if (!sendFrame("vshare:f:" + flags + ":" + Convert.ToBase64String(f))) { z.KeyFrame(); break; }
             }
             return true;
         }
@@ -151,7 +158,14 @@ namespace ActionTunnel.Desktop
                     int w = Math.Max(2, ((int)Math.Round(bounds.Width * sc)) & ~1);
                     int h = Math.Max(2, ((int)Math.Round(bounds.Height * sc)) & ~1);
 
-                    if (announced && HevcStep(dx, bounds, w, h, intervalMs, ref lastKey))
+                    if (announced && paused)
+                    {
+                        Thread.Sleep(200);
+                        lastKey = DateTime.MinValue; // whoever comes gets a key frame first
+                        continue;
+                    }
+
+                    if (announced && GpuStep(dx, bounds, w, h, intervalMs, ref lastKey))
                     {
                         int rest = intervalMs - (int)(DateTime.UtcNow - t0).TotalMilliseconds;
                         if (rest > 1) Thread.Sleep(rest);
@@ -242,7 +256,7 @@ namespace ActionTunnel.Desktop
             finally
             {
                 stopped = true;
-                CloseHevc();
+                CloseGpu();
                 try { dx.Dispose(); } catch { }
                 try { enc?.Dispose(); } catch { }
                 enc = null;

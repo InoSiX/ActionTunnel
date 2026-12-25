@@ -93,7 +93,7 @@ VK.pingStart=send=>{clearInterval(VK.pingT);const go=()=>send({t:"ping",ts:perfo
 VK.pingStop=()=>{clearInterval(VK.pingT);VK.rtt=VK.srv=0};
 // userGone when someone was removed (not just left): the line everyone reads; "" for a plain leave
 VK.gone=(m,name,me)=>m.by||m.reason?(me?"You were":name+" was")+" removed from voice"+(m.by?" by "+m.by:"")+(m.reason?": "+m.reason:""):"";
-VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
+VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
 VK.myLat=()=>VK.rtt||VK.srv?Math.round(VK.rtt+VK.srv):0;
 VK.latCls=ms=>ms<100?"good":ms<250?"warn":"crit";
 VK.latHTML=ms=>ms?`<span class="vklat ${VK.latCls(ms)}" title="Latency: ${ms} ms">${ms} ms</span>`:"";
@@ -142,7 +142,7 @@ VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeSh
     if(key)S2.key=false;
     const d=new Uint8Array(raw.length+2);d[0]=0x10;d[1]=flags;for(let i=0;i<raw.length;i++)d[i+2]=raw.charCodeAt(i);
     S2.ws.send(d);S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}};
-  S2.onNativeMsg=onMsg;VK.share=S2;
+  S2.onNativeMsg=onMsg;VK.share=S2;VK.shareMark();
   window.chrome.webview.addEventListener("message",onMsg);
   try{window.chrome.webview.postMessage((()=>{const q=VK.shareQ(),f=q.pick||(VK.cfg.shareQ==="l"?15:30);S2.want=f;return `vshare:start:${f}:${q.w}:${f>30?Math.min(8e6,q.cap*1.5):q.cap}`})())}catch(e){VK.shareStop();reject(e)}})};
 // ---- the screen's sound, captured by the Windows app ----
@@ -211,7 +211,7 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
  const track=stream.getVideoTracks()[0];const S2={cam,camId:cam?((track.getSettings&&track.getSettings().deviceId)||src.cam||""):"",stream,track,key:true,ws,send,onEnd,enc:null,codec:"",w:0,h:0,lastKey:0,lastSent:0,lastTs:0,encErrAt:0,busy:false,scale:1,stopped:false,sound:"",mode:typeof MediaStreamTrackProcessor!=="undefined"&&!(cam&&VK.isMobile())?"processor":"video-worker"};
  // a phone's camera frames can be sideways with the turn only noted beside them (iPhone), which the
  // encoder drops; a <video> shows them upright, so they are taken from one through a canvas
- const upright=cam&&VK.isMobile();VK.share=S2;
+ const upright=cam&&VK.isMobile();VK.share=S2;VK.shareMark();
  if(!cam&&VK.apps&&VK.cfg.shareSound){VK.appSound(S2,VK.sndChoice)}else if(noSnd)S2.sound=noSnd;else VK.shareSound(S2);VK.previewOpen(S2);
  // the WebAssembly encoder (Firefox for Android) runs on the phone's main thread: a smaller picture
  const maxEdge=window.AT_H264ENC_SHIM?640:cam||VK.isMobile()?1280:0;
@@ -232,7 +232,7 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
     if(now-S2.encErrAt>5000){S2.encErrAt=now;try{S2.enc&&S2.enc.close()}catch(_){}S2.enc=null;S2.key=true;return} // recover once from transient iOS tab-switch encoder reset
     VK.shareStop()}});
   S2.enc.configure(cfg);S2.w=w;S2.h=h;S2.key=true;S2.isHevc=isHevc;if(isHevc&&S2.codec)return;if(cfg.codec!==S2.codec){S2.codec=cfg.codec;send({t:"share",name:cfg.codec,cam})}};
- const frame=async f=>{if(S2.stopped||S2.busy){if(S2.busy)S2.skEnc=(S2.skEnc||0)+1;try{f.close()}catch(_){}return}S2.busy=true;let src=f,extra=null;
+ const frame=async f=>{if(S2.stopped||S2.busy||S2.idle){if(S2.busy)S2.skEnc=(S2.skEnc||0)+1;try{f.close()}catch(_){}return}S2.busy=true;let src=f,extra=null;
   try{if(S2.track.readyState==="ended"){VK.shareStop();return}
    if(!f.displayWidth||!f.displayHeight)return;
    const [w,h]=fit(f.displayWidth,f.displayHeight);
@@ -274,7 +274,19 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
    frame(vf)})}};
  await S2.feed();
  return S2};
-VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;VK.appSoundEnd(S2);if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
+// whatever page is open, a bar says that something of yours is going out, with Stop; the Windows
+// app is told too, for its tray icon and the tab at the screen's edge
+VK.shareMark=()=>{const S2=VK.share,kind=S2?(S2.cam?"camera":"screen"):"";
+ const w=window.chrome&&window.chrome.webview;if(w&&w.postMessage)try{w.postMessage("win:share:"+kind)}catch(e){}
+ let el=document.getElementById("vklive");if(!S2){if(el)el.remove();return}
+ if(!el){el=document.createElement("div");el.id="vklive";el.className="vklive";el.setAttribute("role","status");el.innerHTML='<i></i><span></span><button type="button">Stop sharing</button>';el.querySelector("button").onclick=()=>VK.shareStop();document.body.appendChild(el)}
+ el.querySelector("span").textContent=(S2.cam?"Your camera is on":"You are sharing your screen")+(S2.idle?" · nobody is watching":"")};
+// nobody there to see it: nothing is captured or coded until someone is
+VK.shareIdle=idle=>{const S2=VK.share;if(!S2||!!S2.idle===idle)return;S2.idle=idle;if(!idle)S2.key=true;
+ if(S2.native)try{window.chrome.webview.postMessage("vshare:pause:"+(idle?1:0))}catch(e){}VK.shareMark()};
+// Stop chosen in the Windows app's tray or screen-edge tab
+if(window.chrome&&window.chrome.webview&&window.chrome.webview.addEventListener)window.chrome.webview.addEventListener("message",ev=>{if(ev.data==="vshare:stopui")VK.shareStop()});
+VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;VK.shareMark();VK.appSoundEnd(S2);if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
 
 // ---- camera (1.0.3) ----
 // A camera goes out as a shared screen does (same picture channel, same codecs), so every viewer
@@ -737,6 +749,10 @@ VK.diagWire=(root,getExtra)=>{
 .vkchk{display:flex;gap:8px;align-items:flex-start;font-size:13px}.vkchk input{margin-top:3px}
 .vkprev{position:fixed;right:16px;bottom:16px;z-index:190;width:300px;max-width:calc(100vw - 16px);background:#000;border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 12px 34px rgba(0,0,0,.4);display:flex;flex-direction:column}
 .vkprev.big{width:min(640px,calc(100vw - 16px))}
+.vklive{position:fixed;width:max-content;left:50%;transform:translateX(-50%);bottom:max(10px,env(safe-area-inset-bottom));z-index:400;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 16px);padding:6px 6px 6px 12px;border-radius:999px;background:#b3261e;color:#fff;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.vklive i{flex:none;width:9px;height:9px;border-radius:50%;background:#fff;animation:vklive 1.6s infinite}@keyframes vklive{50%{opacity:.25}}
+.vklive span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vklive button{flex:none;border:0;border-radius:999px;padding:4px 12px;background:#fff;color:#8c1d18;font-weight:700;cursor:pointer}
+@media(max-width:760px){.vklive{bottom:calc(70px + env(safe-area-inset-bottom))}}
 .vkprev video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#000}
 .vkpbar{display:flex;align-items:center;gap:4px;padding:4px 6px;background:var(--surface,var(--card,#171a21));color:var(--text,#fff);font-size:12px;cursor:move;user-select:none;touch-action:none}
 .vkpbar .vkpt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}

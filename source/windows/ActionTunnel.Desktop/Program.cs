@@ -294,7 +294,56 @@ namespace ActionTunnel.Desktop
         ViewerTab viewerTab;
         System.Windows.Forms.Timer viewerTimer;
         /// <summary>Shows "Stop screen sharing" while someone sees this screen.</summary>
-        public void RtcChanged() => Ui(() => { var n = RtcStreamer.People; stopShare.Visible = n > 0; stopShare.Text = n > 1 ? $"Stop screen sharing ({n} viewers)" : "Stop screen sharing"; RtcDrop.Viewers(RtcStreamer.Controllers()); });
+        public void RtcChanged() => Ui(() => { ShowStopShare(); RtcDrop.Viewers(RtcStreamer.Controllers()); });
+
+        string sharing = "", tooltip = "Action Tunnel";
+        Icon liveIcon;
+
+        void ShowStopShare()
+        {
+            var n = RtcStreamer.People;
+            stopShare.Visible = n > 0 || sharing != "";
+            stopShare.Text = sharing == "camera" && n == 0 ? "Stop sending my camera (voice)" : sharing != "" && n == 0 ? "Stop sharing my screen (voice)" : n > 1 ? $"Stop screen sharing ({n} viewers)" : "Stop screen sharing";
+        }
+
+        /// <summary>A window's page started or stopped sending the screen or camera in voice: the tray
+        /// icon gets a red dot and the tab at the screen's edge shows, window minimised or not.</summary>
+        public void ShareChanged() => Ui(() =>
+        {
+            var kinds = Application.OpenForms.OfType<WebForm>().Where(f => !f.IsDisposed).Select(f => f.Sharing).ToList();
+            sharing = kinds.Contains("screen") ? "screen" : kinds.Contains("camera") ? "camera" : "";
+            if (liveIcon == null) liveIcon = LiveIcon(AppIcon);
+            icon.Icon = sharing == "" ? AppIcon : liveIcon;
+            ShowTooltip();
+            ShowStopShare();
+            viewerTab?.SetSharing(sharing);
+        });
+
+        static Icon LiveIcon(Icon from)
+        {
+            using (var bm = new Bitmap(32, 32))
+            {
+                using (var g = Graphics.FromImage(bm))
+                {
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using (var small = new Icon(from, 32, 32)) g.DrawIcon(small, new Rectangle(0, 0, 32, 32));
+                    g.FillEllipse(Brushes.White, 12, 12, 20, 20);
+                    g.FillEllipse(Brushes.Red, 14, 14, 17, 17);
+                }
+                return Icon.FromHandle(bm.GetHicon()); // made once, lives as long as the app
+            }
+        }
+
+        void ShowTooltip()
+        {
+            var t = sharing == "screen" ? "Action Tunnel · SHARING YOUR SCREEN" : sharing == "camera" ? "Action Tunnel · your camera is on" : tooltip;
+            icon.Text = t.Length > 63 ? t.Substring(0, 63) : t;
+        }
+
+        void StopAllSharing()
+        {
+            foreach (var f in Application.OpenForms.OfType<WebForm>().ToList()) f.StopSharing();
+        }
         public static bool Quitting;
         readonly Dictionary<string, PopForm> pops = new Dictionary<string, PopForm>();
         readonly Dictionary<string, DsmForm> dsms = new Dictionary<string, DsmForm>();
@@ -321,7 +370,7 @@ namespace ActionTunnel.Desktop
             menu.Items.Add(new ToolStripMenuItem("Send clipboard to my devices (Ctrl+Alt+C)", null, (o, e) => clip.SendNow()));
             menu.Items.Add(new ToolStripMenuItem("Show setup code (administrator)…", null, (o, e) => ShowSetupCode()));
             menu.Items.Add(new ToolStripMenuItem("Restart Action Tunnel (administrator)", null, (o, e) => RestartService()));
-            stopShare = new ToolStripMenuItem("Stop screen sharing", null, (o, e) => { RtcStreamer.StopAll(); helper?.StopAgents(); }) { Visible = false, ForeColor = Color.Firebrick, Font = boldMenuFont };
+            stopShare = new ToolStripMenuItem("Stop screen sharing", null, (o, e) => { StopAllSharing(); RtcStreamer.StopAll(); helper?.StopAgents(); }) { Visible = false, ForeColor = Color.Firebrick, Font = boldMenuFont };
             menu.Items.Insert(0, stopShare);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(status);
@@ -348,7 +397,7 @@ namespace ActionTunnel.Desktop
             clip = new ClipWindow(helper);
             helper.Start();
             // the quiet tab that shows who is viewing this screen (WebRTC and VNC)
-            viewerTab = new ViewerTab(AppIcon, async () => { RtcStreamer.StopAll(); helper.StopAgents(); try { await helper.StopViewersAsync(); } catch { } });
+            viewerTab = new ViewerTab(AppIcon, async () => { StopAllSharing(); RtcStreamer.StopAll(); helper.StopAgents(); try { await helper.StopViewersAsync(); } catch { } });
             var viewing = false;
             viewerTimer = new System.Windows.Forms.Timer { Interval = 2000 };
             viewerTimer.Tick += async (o, e) =>
@@ -498,7 +547,8 @@ namespace ActionTunnel.Desktop
             Ui(() =>
             {
                 status.Text = s;
-                icon.Text = tooltip.Length > 63 ? tooltip.Substring(0, 63) : tooltip;
+                this.tooltip = tooltip;
+                ShowTooltip();
             });
         }
 
@@ -674,6 +724,25 @@ namespace ActionTunnel.Desktop
         protected readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
         protected readonly bool frameless;
         public string Key = "";
+        /// <summary>What this window's page sends in voice: "screen", "camera" or "".</summary>
+        public string Sharing { get; private set; } = "";
+
+        void SetSharing(string kind)
+        {
+            if (Sharing == kind) return;
+            Sharing = kind;
+            TrayContext.Current?.ShareChanged();
+        }
+
+        /// <summary>Stop, chosen outside the page (tray menu, screen-edge tab).</summary>
+        public virtual void StopSharing()
+        {
+            if (Sharing == "") return;
+            try { web.CoreWebView2?.PostWebMessageAsString("vshare:stopui"); } catch { }
+        }
+
+        /// <summary>The page is gone or replaced: whatever it was sending has ended.</summary>
+        protected virtual void ShareLost() => SetSharing("");
 
         public WebForm(bool frameless)
         {
@@ -1054,6 +1123,7 @@ namespace ActionTunnel.Desktop
             }
             WebViewDiag.Attach(web.CoreWebView2, Describe());
             web.CoreWebView2.ProcessFailed += OnProcessFailed;
+            web.CoreWebView2.ContentLoading += (s, e) => ShareLost(); // a new document (not a page change inside it)
             var st = web.CoreWebView2.Settings;
             st.AreDevToolsEnabled = false;
             st.IsStatusBarEnabled = false;
@@ -1205,6 +1275,7 @@ namespace ActionTunnel.Desktop
         void OnProcessFailed(object s, CoreWebView2ProcessFailedEventArgs e)
         {
             if (IsDisposed || releasing) return;
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited || e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) ShareLost();
             switch (e.ProcessFailedKind)
             {
                 case CoreWebView2ProcessFailedKind.RenderProcessExited:
@@ -1270,6 +1341,7 @@ namespace ActionTunnel.Desktop
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            ShareLost();
             ReleaseWeb();
             base.OnFormClosed(e);
         }
@@ -1535,6 +1607,7 @@ namespace ActionTunnel.Desktop
                     if (TrayContext.Current != null) BeginInvoke((Action)(() => TrayContext.Current.QuitNow())); else Application.Exit();
                     return true;
             }
+            if (msg.StartsWith("win:share:")) { var k = msg.Substring(10); SetSharing(k == "screen" || k == "camera" ? k : ""); return true; }
             if (msg.StartsWith("win:pads:")) { WatchPads(msg.EndsWith("1")); return true; }
             if (msg.StartsWith("win:padrumble:"))
             {
@@ -1740,6 +1813,24 @@ namespace ActionTunnel.Desktop
         readonly Label splash;
         bool showingExplain;
         VoiceNativeShare voiceShare;
+
+        void EndNativeShare()
+        {
+            var vs = voiceShare; voiceShare = null;
+            if (vs != null) _ = Task.Run(() => vs.Dispose());
+        }
+
+        public override void StopSharing()
+        {
+            base.StopSharing();
+            EndNativeShare(); // also when the page no longer answers
+        }
+
+        protected override void ShareLost()
+        {
+            EndNativeShare();
+            base.ShareLost();
+        }
         LoopbackAudio voiceSound;
 
         void StopVoiceSound()
@@ -1987,6 +2078,7 @@ namespace ActionTunnel.Desktop
                     return;
                 }
                 if (msg.StartsWith("vshare:hevc:")) { voiceShare?.SetHevc(msg.EndsWith("1")); return; }
+                if (msg.StartsWith("vshare:pause:")) { voiceShare?.SetPaused(msg.EndsWith("1")); return; }
                 if (msg == "vshare:key")
                 {
                     voiceShare?.KeyFrame();
