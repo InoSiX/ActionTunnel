@@ -2556,7 +2556,8 @@ namespace ActionTunnel.Desktop
             {
                 try
                 {
-                    var s = http.GetStringAsync($"{Base}/api/local/helper?session={session}").Result;
+                    // the monitor count goes along, for the Remote Desktop page's button per screen
+                    var s = http.GetStringAsync($"{Base}/api/local/helper?session={session}&monitors={Screen.AllScreens.Length}").Result;
                     var r = json.Deserialize<Dictionary<string, object>>(s);
                     if (r.TryGetValue("node", out var nodeObj) && nodeObj is Dictionary<string, object> node)
                     {

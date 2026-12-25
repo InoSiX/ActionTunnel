@@ -95,8 +95,9 @@ var rtcSessions sync.Map // id -> *rtcSession
 
 var rtcApp *App // for the sessions' own clean-up
 
-// rtcMonitors: how many screens the PC had when last shared (0 = not known yet), so the
-// Remote Desktop page can offer each screen on its own (0.6.9)
+// rtcMonitors: how many screens the PC has (0 = not known yet), so the Remote Desktop page
+// can offer each screen on its own (0.6.9). The tray app reports it with every poll, and a
+// screen helper's note while sharing; it is kept in the device's record over restarts.
 var rtcMonitors struct {
 	sync.Mutex
 	n int
@@ -871,7 +872,7 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			s.mu.Unlock()
 			// how many screens there are is noted even before the viewer's path is up
 			if len(msg) > 0 && msg[0] == '{' {
-				rtcNoteMonitors(msg)
+				a.rtcNoteMonitors(msg)
 			}
 			if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
 				continue
@@ -908,17 +909,42 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 }
 
 // rtcNoteMonitors keeps the screen count a helper's note names.
-func rtcNoteMonitors(msg []byte) {
+func (a *App) rtcNoteMonitors(msg []byte) {
 	var note struct {
 		Screen struct {
 			Monitors int `json:"monitors"`
 		} `json:"screen"`
 	}
-	if json.Unmarshal(msg, &note) == nil && note.Screen.Monitors > 0 {
-		rtcMonitors.Lock()
-		rtcMonitors.n = note.Screen.Monitors
-		rtcMonitors.Unlock()
+	if json.Unmarshal(msg, &note) == nil {
+		a.setMonitors(note.Screen.Monitors)
 	}
+}
+
+// setMonitors keeps the screen count and tells the cluster when it changed.
+func (a *App) setMonitors(n int) {
+	if n < 1 || n > 16 {
+		return
+	}
+	rtcMonitors.Lock()
+	changed := rtcMonitors.n != n
+	rtcMonitors.n = n
+	rtcMonitors.Unlock()
+	if changed {
+		a.mu.Lock()
+		a.publishSelfLocked()
+		a.mu.Unlock()
+	}
+}
+
+// monitorCount is the count for this device's record; before the first report after a
+// restart (nobody signed in yet) it is the one the record had.
+func monitorCount(prev *NodeRec) int {
+	rtcMonitors.Lock()
+	defer rtcMonitors.Unlock()
+	if rtcMonitors.n == 0 && prev != nil {
+		rtcMonitors.n = prev.Monitors
+	}
+	return rtcMonitors.n
 }
 
 // sendChunked sends one frame in messages of at most 60 KB (what every browser takes in
