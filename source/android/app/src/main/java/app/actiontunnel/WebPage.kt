@@ -1,5 +1,7 @@
 package app.actiontunnel
 
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import android.annotation.SuppressLint
 import android.net.http.SslError
 import android.webkit.SslErrorHandler
@@ -18,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,7 +101,7 @@ fun WebPageHost() {
                 IconButton({ WebPage.open = null }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "Back", Modifier.size(30.dp)) }
                 Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 IconButton({ web?.reload() }) { Icon(Icons.Outlined.Refresh, "Reload") }
-                IconButton({ openUrl(web?.url ?: url) }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open in the browser") }
+                IconButton({ openUrl(web?.url ?: url) }) { Icon(ImageVector.vectorResource(R.drawable.ic_pop_out), "Open in the browser") }
             }
             if (WebPage.progress in 1..99) LinearProgressIndicator({ WebPage.progress / 100f }, Modifier.fillMaxWidth())
             Box(Modifier.weight(1f).fillMaxWidth()) {

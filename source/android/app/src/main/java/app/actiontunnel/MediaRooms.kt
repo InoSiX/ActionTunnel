@@ -1,5 +1,7 @@
 package app.actiontunnel
 
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
@@ -43,8 +45,6 @@ import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Forward10
-import androidx.compose.material.icons.outlined.Fullscreen
-import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
@@ -805,7 +805,7 @@ private fun RoomBar(s: RoomSession, r: JSONObject, full: Boolean, modifier: Modi
                     } else if (rt != 1.0) Text("$rt×", color = Color.White, fontSize = 12.sp)
                     IconButton({ s.toggleMute(); onTouch() }) { Icon(if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, if (s.muted) "Unmute (only for you)" else "Mute (only for you)", tint = Color.White) }
                     if (wide) volume(Modifier.width(120.dp))
-                    IconButton(onFull) { Icon(if (full) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, if (full) "Leave full screen" else "Full screen", tint = Color.White) }
+                    IconButton(onFull) { Icon(if (full) ImageVector.vectorResource(R.drawable.ic_exit_full_screen) else ImageVector.vectorResource(R.drawable.ic_full_screen), if (full) "Leave full screen" else "Full screen", tint = Color.White) }
                 }
             }
         }

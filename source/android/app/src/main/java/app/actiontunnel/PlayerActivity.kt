@@ -1,5 +1,7 @@
 package app.actiontunnel
 
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -41,8 +43,6 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Forward10
-import androidx.compose.material.icons.outlined.Fullscreen
-import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
@@ -306,7 +306,7 @@ class PlayerActivity : ComponentActivity() {
                                 val ok = try { enterPictureInPictureMode(pipParams(p, playing)) } catch (_: Exception) { false }
                                 if (!ok) Toast.makeText(this@PlayerActivity, "Picture in picture is turned off for Action Tunnel on this phone", Toast.LENGTH_LONG).show()
                             }) { Icon(Icons.Outlined.PictureInPictureAlt, "Picture in picture", tint = Color.White) }
-                            IconButton({ fullAsked = !immersive; controls = true; touch() }) { Icon(if (immersive) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, if (immersive) "Leave full screen" else "Full screen", tint = Color.White) }
+                            IconButton({ fullAsked = !immersive; controls = true; touch() }) { Icon(if (immersive) ImageVector.vectorResource(R.drawable.ic_exit_full_screen) else ImageVector.vectorResource(R.drawable.ic_full_screen), if (immersive) "Leave full screen" else "Full screen", tint = Color.White) }
                         }
                     }
                 }

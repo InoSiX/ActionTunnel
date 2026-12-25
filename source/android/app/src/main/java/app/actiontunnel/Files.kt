@@ -2,6 +2,7 @@
 
 package app.actiontunnel
 
+import androidx.compose.ui.res.vectorResource
 import android.app.Notification
 import android.app.Service
 import android.content.ContentValues
@@ -72,7 +73,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Inventory2
@@ -543,7 +543,7 @@ fun SourceBar(ctx: android.content.Context, onOk: () -> Unit, onRename: () -> Un
             val one = items.singleOrNull()
             val pc = st.src.loc.split("/").let { if (it[0] == "n") AppState.nodeObj(it[1]) else null }
             if (one != null && !one.b("dir") && pc != null && pc.s("os") == "windows" && pc.b("online") && AppState.can("procs.control", pc.s("id")))
-                SmallIcon(Icons.AutoMirrored.Outlined.OpenInNew, "Open on ${pc.s("name")}") {
+                SmallIcon(ImageVector.vectorResource(R.drawable.ic_pop_out), "Open on ${pc.s("name")}") {
                     AppState.scope.launchSafe {
                         AppState.toast("Opening ${one.s("name")} on ${pc.s("name")}…")
                         val r = AppState.api("POST", "/api/fs/open", jobj("loc" to st.src.loc.trimEnd('/') + "/" + one.s("name")))
