@@ -1,5 +1,15 @@
 package app.actiontunnel
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material.icons.filled.ArrowDropUp
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -13,7 +23,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
@@ -33,7 +42,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -43,7 +51,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.Settings
@@ -230,7 +237,10 @@ object RtcPrefs {
     }
 }
 
-class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boolean = false) {
+class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean = false) {
+    /** The screen being shown (-1: all of them). */
+    var monitor by mutableIntStateOf(monitor)
+        private set
     /** Video was asked for (JPEG pictures otherwise). */
     val askedVideo = !jpeg && RtcPrefs.vcodec != "p"
     /** After 1.0.3: the video codec asked for and the one the PC says it sends ("h265", "h264", "av1", ...). */
@@ -580,6 +590,14 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
 
     fun combo(codes: List<String>) { codes.forEach { key(it, "", true) }; codes.reversed().forEach { key(it, "", false) } }
 
+    /** Switches screens on the open connection; false when it takes a new connection instead. */
+    fun switchTo(i: Int): Boolean {
+        // not connected yet, or H.265: WebRTC's Android decoder stops when the picture changes size
+        if (!up || dc != null) return false
+        monitor = i
+        send(jobj("t" to "mon", "i" to i))
+        return true
+    }
     fun quality() = send(RtcPrefs.preset(jobj("t" to "q")))
     fun clip(text: String) = send(jobj("t" to "clip", "text" to text.take(60_000)))
     fun clipGet() { wantClip = true; send(jobj("t" to "clipget")) }
@@ -643,7 +661,7 @@ private fun domCode(k: Int): String? {
 private const val SENTINEL = "  "
 
 /**
- * The screen: the picture fills the phone, with a bar of controls that can be hidden.
+ * The screen: the picture fills the phone, with a bar of controls over it that rolls up.
  * Touch works like a touch screen on the PC: tap to click, hold for a right click, drag to drag,
  * two fingers to scroll, pinch to zoom in (then two fingers move the view).
  */
@@ -654,7 +672,12 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
     // a PC that stops as soon as it is asked for video (an encoder that fails there) gets asked
     // for pictures instead, once, without making the viewer find the setting
     var jpeg by remember(node) { mutableStateOf(false) }
-    val s = remember(node, monitor, gen) { RtcSession(node, monitor, name, jpeg).also { it.start() } }
+    var mon by rememberSaveable(node, monitor) { mutableIntStateOf(monitor) }
+    val s = remember(node, monitor, gen) { RtcSession(node, mon, name, jpeg).also { it.start() } }
+    // the screen count is kept over a new connection, so the selector does not blink away
+    var screens by remember(node) { mutableIntStateOf(0) }
+    LaunchedEffect(s.monitors) { if (s.monitors > 0) screens = s.monitors }
+    val pick = { i: Int -> if (i != mon) { mon = i; if (!s.switchTo(i)) gen++ } }
     LaunchedEffect(s, s.error) {
         if (s.error.isNotEmpty() && s.askedVideo && s.frame == null && !s.videoShown && !jpeg) {
             jpeg = true; RtcNotice.say("$name stopped when asked for video: showing pictures (JPEG) instead"); gen++
@@ -671,61 +694,28 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
         val window = (view.parent as? DialogWindowProvider)?.window
-        LaunchedEffect(bars, window) {
+        // full screen: the bar lies over the picture, the phone's own bars come back with a swipe
+        LaunchedEffect(window) {
             window?.let { w ->
                 w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 WindowCompat.getInsetsController(w, view).apply {
                     systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    if (bars) show(WindowInsetsCompat.Type.systemBars()) else hide(WindowInsetsCompat.Type.systemBars())
+                    hide(WindowInsetsCompat.Type.systemBars())
                 }
             }
         }
         DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
-        Column(Modifier.fillMaxSize().background(Color.Black).then(if (bars) Modifier.systemBarsPadding() else Modifier).imePadding()) {
-            if (bars) Row(Modifier.fillMaxWidth().background(Color(0xFF15181D)).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Close", tint = Color.White) }
-                Column(Modifier.weight(1f)) {
-                    Text((if (monitor > 0) "Screen ${monitor + 1} · " else if (monitor < 0) "All screens · " else "") + name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(s.status, color = Color(0xFFAAB0B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (s.soundOn) IconButton({ s.toggleMute() }) { Icon(if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, if (s.muted) "Unmute the PC's sound" else "Mute the PC's sound", tint = if (s.soundWhy.isNotEmpty()) Color(0xFFAAB0B8) else Color.White) }
-                val paste = { clip = try { AppState.ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(AppState.ctx)?.toString() ?: "" } catch (_: Exception) { "" } }
-                @Composable fun keys() = DropdownMenu(keysMenu, { keysMenu = false }) {
-                    listOf("Windows key" to listOf("MetaLeft"), "Alt+Tab" to listOf("AltLeft", "Tab"), "Task Manager (Ctrl+Shift+Esc)" to listOf("ControlLeft", "ShiftLeft", "Escape"),
-                        "Lock (Windows+L)" to listOf("MetaLeft", "KeyL"), "Desktop (Windows+D)" to listOf("MetaLeft", "KeyD"), "Close window (Alt+F4)" to listOf("AltLeft", "F4"))
-                        .forEach { (l, k) -> DropdownMenuItem({ Text(l) }, { keysMenu = false; s.combo(k) }) }
-                    DropdownMenuItem({ Text("Ctrl+Alt+Del (secure sign-in)") }, { keysMenu = false; s.cad() })
-                }
-                if (landscape) {
-                    IconButton({ kb = !kb }) { Icon(Icons.Outlined.Keyboard, "Keyboard", tint = if (kb) Color(0xFF7CB7FF) else Color.White) }
-                    Box {
-                        IconButton({ keysMenu = true }) { Icon(Icons.Outlined.KeyboardCommandKey, "Send keys", tint = Color.White) }
-                        keys()
-                    }
-                    IconButton({ paste() }) { Icon(Icons.Outlined.ContentPaste, "Clipboard", tint = Color.White) }
-                    IconButton({ usb = true }) { Icon(Icons.Outlined.Usb, "USB devices", tint = Color.White) }
-                }
-                IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, "Connection settings", tint = Color.White) }
-                // after 1.0.3: held sideways the bar rolls up (a small tab at the top brings it back)
-                if (landscape) IconButton({ bars = false }) { Icon(Icons.Outlined.ExpandLess, "Roll up the title bar", tint = Color.White) }
-                // held upright there is no room: only sound and settings stay, the rest is in one menu
-                else Box {
-                    var more by remember { mutableStateOf(false) }
-                    IconButton({ more = true }) { Icon(Icons.Outlined.MoreVert, "More", tint = if (kb) Color(0xFF7CB7FF) else Color.White) }
-                    DropdownMenu(more, { more = false }) {
-                        @Composable fun item(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, act: () -> Unit) =
-                            DropdownMenuItem({ Text(label) }, { more = false; act() }, leadingIcon = { Icon(icon, null) })
-                        item(if (kb) "Hide keyboard" else "Keyboard", Icons.Outlined.Keyboard) { kb = !kb }
-                        item("Send keys", Icons.Outlined.KeyboardCommandKey) { keysMenu = true }
-                        item("Clipboard", Icons.Outlined.ContentPaste) { paste() }
-                        item("USB devices", Icons.Outlined.Usb) { usb = true }
-                        item("Full screen", Icons.Outlined.Fullscreen) { bars = false }
-                    }
-                    keys()
-                }
-            }
+        Column(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout).imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 RtcPicture(s)
+                // a touch outside the open bar only rolls it up: it must not click on the PC
+                if (bars && s.up && s.error.isEmpty()) Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown().consume()
+                        do { val e = awaitPointerEvent(); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
+                        bars = false
+                    }
+                })
                 when {
                     s.error.isNotEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(s.error, color = Color(0xFFFF8A80), textAlign = TextAlign.Center, fontSize = 14.sp)
@@ -745,11 +735,59 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                     }
                 }
                 if (RtcNotice.text.isNotEmpty()) Text(RtcNotice.text, Modifier.align(Alignment.BottomCenter).padding(16.dp).background(Color(0xDD202428), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 13.sp)
-                // after 1.0.3: rolled up: a small, see-through tab at the top centre rolls the bar down again
-                if (!bars) Box(Modifier.align(Alignment.TopCenter).size(width = 64.dp, height = 22.dp)
-                    .clip(RoundedCornerShape(bottomStart = 11.dp, bottomEnd = 11.dp)).background(Color(0x59000000))
-                    .clickable(onClickLabel = "Show the title bar") { bars = true }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.ArrowDropDown, "Show the title bar", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
+                // the bar, over the picture, with the tab under it that rolls it up and down
+                Column(Modifier.align(Alignment.TopCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (bars) Column(Modifier.fillMaxWidth().background(Color(0xEB15181D)).pointerInput(Unit) { detectTapGestures {} }) {
+                        Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Close", tint = Color.White) }
+                            Column(Modifier.weight(1f)) {
+                                Text((if (mon > 0) "Screen ${mon + 1} · " else if (mon < 0) "All screens · " else "") + name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(s.status, color = Color(0xFFAAB0B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (landscape && screens > 1) RtcScreens(screens, mon, pick)
+                            if (s.soundOn) IconButton({ s.toggleMute() }) { Icon(if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, if (s.muted) "Unmute the PC's sound" else "Mute the PC's sound", tint = if (s.soundWhy.isNotEmpty()) Color(0xFFAAB0B8) else Color.White) }
+                            val paste = { clip = try { AppState.ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(AppState.ctx)?.toString() ?: "" } catch (_: Exception) { "" } }
+                            @Composable fun keys() = DropdownMenu(keysMenu, { keysMenu = false }) {
+                                listOf("Windows key" to listOf("MetaLeft"), "Alt+Tab" to listOf("AltLeft", "Tab"), "Task Manager (Ctrl+Shift+Esc)" to listOf("ControlLeft", "ShiftLeft", "Escape"),
+                                    "Lock (Windows+L)" to listOf("MetaLeft", "KeyL"), "Desktop (Windows+D)" to listOf("MetaLeft", "KeyD"), "Close window (Alt+F4)" to listOf("AltLeft", "F4"))
+                                    .forEach { (l, k) -> DropdownMenuItem({ Text(l) }, { keysMenu = false; s.combo(k) }) }
+                                DropdownMenuItem({ Text("Ctrl+Alt+Del (secure sign-in)") }, { keysMenu = false; s.cad() })
+                            }
+                            if (landscape) {
+                                IconButton({ kb = !kb }) { Icon(Icons.Outlined.Keyboard, "Keyboard", tint = if (kb) Color(0xFF7CB7FF) else Color.White) }
+                                Box {
+                                    IconButton({ keysMenu = true }) { Icon(Icons.Outlined.KeyboardCommandKey, "Send keys", tint = Color.White) }
+                                    keys()
+                                }
+                                IconButton({ paste() }) { Icon(Icons.Outlined.ContentPaste, "Clipboard", tint = Color.White) }
+                                IconButton({ usb = true }) { Icon(Icons.Outlined.Usb, "USB devices", tint = Color.White) }
+                            }
+                            IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, "Connection settings", tint = Color.White) }
+                            // held upright there is no room: only sound and settings stay, the rest is in one menu
+                            if (!landscape) Box {
+                                var more by remember { mutableStateOf(false) }
+                                IconButton({ more = true }) { Icon(Icons.Outlined.MoreVert, "More", tint = if (kb) Color(0xFF7CB7FF) else Color.White) }
+                                DropdownMenu(more, { more = false }) {
+                                    @Composable fun item(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, act: () -> Unit) =
+                                        DropdownMenuItem({ Text(label) }, { more = false; act() }, leadingIcon = { Icon(icon, null) })
+                                    item(if (kb) "Hide keyboard" else "Keyboard", Icons.Outlined.Keyboard) { kb = !kb }
+                                    item("Send keys", Icons.Outlined.KeyboardCommandKey) { keysMenu = true }
+                                    item("Clipboard", Icons.Outlined.ContentPaste) { paste() }
+                                    item("USB devices", Icons.Outlined.Usb) { usb = true }
+                                }
+                                keys()
+                            }
+                        }
+                        if (!landscape && screens > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.Center) {
+                            RtcScreens(screens, mon, pick)
+                        }
+                    }
+                    Box(Modifier.size(width = 64.dp, height = 22.dp)
+                        .clip(RoundedCornerShape(bottomStart = 11.dp, bottomEnd = 11.dp)).background(if (bars) Color(0xEB15181D) else Color(0x59000000))
+                        .clickable(onClickLabel = if (bars) "Roll up the title bar" else "Show the title bar") { bars = !bars }, contentAlignment = Alignment.Center) {
+                        Icon(if (bars) Icons.Filled.ArrowDropUp else Icons.Filled.ArrowDropDown, if (bars) "Roll up the title bar" else "Show the title bar",
+                            tint = Color.White.copy(alpha = if (bars) 1f else 0.7f), modifier = Modifier.size(22.dp))
+                    }
                 }
             }
             if (kb) RtcKeyboard(s) { kb = false }
@@ -764,7 +802,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                 confirmButton = { TextButton({ s.clip(text); clip = null; RtcNotice.say("On $name's clipboard: press Ctrl+V there") }) { Text("Send") } },
                 dismissButton = { TextButton({ s.clipGet(); clip = null; RtcNotice.say("Asking $name for its clipboard…") }) { Text("Get the PC's") } })
         }
-        if (settings) RtcSettings(s, node, monitor, { settings = false }) { gen++ }
+        if (settings) RtcSettings(s, { settings = false }) { gen++ }
         if (usb) UsbPicker(node, { usb = false }) { RtcNotice.say(it) }
     }
 }
@@ -776,6 +814,7 @@ private fun RtcPicture(s: RtcSession) {
     var pan by remember { mutableStateOf(Offset.Zero) }
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    LaunchedEffect(s.monitor) { zoom = 1f; pan = Offset.Zero }
     /** Where the picture shows; [keep]: in its own shape, whatever the choice. */
     fun fit(keep: Boolean = false): Rect {
         val bw = box.width.toFloat(); val bh = box.height.toFloat()
@@ -894,6 +933,29 @@ private fun RtcPicture(s: RtcSession) {
     }
 }
 
+/** A button for each screen (a monitor with its number inside, as on the web) and one for all of them. */
+@Composable
+private fun RtcScreens(count: Int, current: Int, pick: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        ((0 until count) + -1).forEach { i ->
+            val on = i == current
+            val c = if (on) Color(0xFF7CB7FF) else Color.White
+            Box(Modifier.height(40.dp).widthIn(min = 40.dp).clip(RoundedCornerShape(8.dp)).background(if (on) Color(0x337CB7FF) else Color.Transparent)
+                .selectable(on) { pick(i) }.semantics { contentDescription = if (i < 0) "All screens" else "Screen ${i + 1}" }.padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center) {
+                if (i < 0) Text("All", color = c, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(width = 26.dp, height = 19.dp).border(1.5.dp, c, RoundedCornerShape(3.dp)), contentAlignment = Alignment.Center) {
+                        Text("${i + 1}", color = c, fontSize = 11.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(Modifier.size(width = 2.dp, height = 3.dp).background(c))
+                    Box(Modifier.size(width = 12.dp, height = 1.5.dp).background(c))
+                }
+            }
+        }
+    }
+}
+
 /** The phone's keyboard for the PC, with the keys a phone keyboard lacks. */
 @Composable
 private fun RtcKeyboard(s: RtcSession, hide: () -> Unit) {
@@ -937,7 +999,7 @@ private fun RtcKeyboard(s: RtcSession, hide: () -> Unit) {
 }
 
 @Composable
-private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -> Unit, reconnect: () -> Unit) {
+private fun RtcSettings(s: RtcSession, dismiss: () -> Unit, reconnect: () -> Unit) {
     var q by remember { mutableStateOf(RtcPrefs.q) }
     var rate by remember { mutableStateOf(RtcPrefs.rate) }
     var codec by remember { mutableStateOf(RtcPrefs.vcodec) }
@@ -981,11 +1043,6 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
             RtcDrop("Path", listOf(RtcOpt("auto", "Auto", "Direct when it can, else through the Cluster Master"), RtcOpt("direct", "Direct only", "Never through the Cluster Master's relay")),
                 if (direct) "direct" else "auto") { direct = it == "direct" }
             if (s.netPath.isNotEmpty()) Text("Now: ${s.netPath}${if (s.capPath.isNotEmpty()) " · on the PC: ${s.capPath}" else ""}", fontSize = 12.sp, color = muted())
-            if (s.monitors > 1) {
-                RtcDrop("Screen", (0 until s.monitors).map { RtcOpt("$it", "Screen ${it + 1}") } + RtcOpt("-1", "All screens"), "$monitor") { v ->
-                    val i = v.toInt(); dismiss(); if (i != monitor) openRtc(node, i)
-                }
-            }
             if (s.perf.isNotEmpty()) Text(s.perf, fontSize = 11.sp, color = muted())
         }
     }, confirmButton = {

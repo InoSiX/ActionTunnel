@@ -47,3 +47,7 @@
 ## Play Together: keyboard, and saved controller layouts
 - A guest can tick **Play with the keyboard, as an Xbox controller**. Their keys move their own virtual controller; no keystroke reaches the host PC. WASD is the left stick, IJKL the right stick, arrows the D-pad, Space A, C B, R X, F Y, Q/E the bumpers, U/O the triggers, Enter Menu, Backspace View. **Change the keys** remaps them.
 - The button layout and keys are remembered in the browser. **Export layout** and **Import layout** carry them to another browser or Action Tunnel address (also on the USB guest page and the controller popup).
+
+## Remote screen on Android
+- A **screen selector** is in the title bar when the PC has more than one screen: a button for each, and **All**. It switches without reconnecting (H.265 reconnects).
+- The title bar now lies over the picture instead of pushing it down, and the remote screen is always full screen (swipe from an edge for the phone's own bars). The tab under the bar rolls it up and down; a touch on the picture while it is open only rolls it up. The **Screen** drop-down in Connection settings is gone.
