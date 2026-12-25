@@ -1008,7 +1008,7 @@ namespace ActionTunnel.Desktop
         /// <summary>Pop-out windows come back where they were (HKCU).</summary>
         void SaveBounds()
         {
-            if (Key == "" || WindowState != FormWindowState.Normal || Zoomed || !Visible || fullScreen) return;
+            if (Key == "" || WindowState != FormWindowState.Normal || Zoomed || !Visible || fullScreen || mini) return;
             WinStore.Set(Key, "bounds", $"{Left},{Top},{Width},{Height}");
         }
 
@@ -1028,6 +1028,44 @@ namespace ActionTunnel.Desktop
             }
             Width = w; Height = h;
             StartPosition = FormStartPosition.CenterScreen;
+        }
+
+        // The mini player ("win:mini:W:H" in page pixels, "win:mini:0" to go back): the window
+        // shrinks into the screen's bottom right corner and stays on top, then returns as it was.
+        bool mini, miniWasTop, miniWasMax;
+        Rectangle miniFrom;
+        Size miniMinimum;
+        protected void SetMini(string arg)
+        {
+            var p = arg.Split(':');
+            if (p.Length == 2 && int.TryParse(p[0], out var w) && int.TryParse(p[1], out var h) && w >= 200 && w <= 1200 && h >= 100 && h <= 1200)
+            {
+                if (fullScreen) return;
+                if (!mini)
+                {
+                    mini = true; // before the window changes, so its remembered place stays the full one
+                    miniWasMax = WindowState == FormWindowState.Maximized; miniWasTop = TopMost; miniMinimum = MinimumSize;
+                    WindowState = FormWindowState.Normal;
+                    miniFrom = Bounds;
+                }
+                double k = (DeviceDpi > 0 ? DeviceDpi : 96) / 96.0;
+                MinimumSize = new Size((int)(220 * k), (int)(160 * k));
+                var wa = Screen.FromControl(this).WorkingArea;
+                int ww = Math.Min(wa.Width, (int)Math.Round(w * k) + (Width - ClientSize.Width));
+                int hh = Math.Min(wa.Height, (int)Math.Round(h * k) + (Height - ClientSize.Height));
+                int gap = (int)(16 * k);
+                Bounds = new Rectangle(Math.Max(wa.Left, wa.Right - ww - gap), Math.Max(wa.Top, wa.Bottom - hh - gap), ww, hh);
+                TopMost = true;
+            }
+            else if (arg == "0" && mini)
+            {
+                WindowState = FormWindowState.Normal;
+                Bounds = miniFrom;
+                MinimumSize = miniMinimum;
+                if (TopMost != miniWasTop) TopMost = miniWasTop;
+                mini = false;
+                if (miniWasMax) WindowState = FormWindowState.Maximized;
+            }
         }
 
         /// <summary>Only pop-outs follow the page's size request (see PopForm).</summary>
@@ -1613,6 +1651,7 @@ namespace ActionTunnel.Desktop
             }
             // 0.7.7: the page asks for the size its controls need ("win:fit:W:H", in page pixels)
             if (msg.StartsWith("win:fit:")) { FitTo(msg.Substring(8)); return true; }
+            if (msg.StartsWith("win:mini:")) { SetMini(msg.Substring(9)); return true; }
             if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8)); return true; }
             if (msg.StartsWith("win:main:")) { TrayContext.Current?.OpenMain(msg.Substring(9)); return true; }
             if (msg.StartsWith("win:dsm:")) { TrayContext.Current?.OpenDsm(msg.Substring(8)); return true; }
@@ -2157,7 +2196,7 @@ namespace ActionTunnel.Desktop
                     if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
                     web.CoreWebView2.DocumentTitleChanged += (s, a) => { if (!IsDisposed) Text = web.CoreWebView2.DocumentTitle; };
                     // a page that loads again hears the pointer and focus again
-                    web.CoreWebView2.NavigationCompleted += (s, a) => { lastHover = -1; lastFocus = -1; };
+                    web.CoreWebView2.NavigationCompleted += (s, a) => { lastHover = -1; lastFocus = -1; SetMini("0"); };
                     web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/#/pop/{route}");
                     hover.Tick += (s, a) => SendHover();
                     hover.Start();

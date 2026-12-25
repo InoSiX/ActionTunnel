@@ -21,6 +21,8 @@ const POPKINDS={folder:["Files","folder"],monitor:["Monitor","monitor"],tile:["T
 // plain windows (0.7.1): minimise, maximise, close and the theme; no transparency or keep-on-top
 const popPlain=()=>POP&&/^(media|site|dupes|playhost)$/.test(POP.kind);
 function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),"window"];
+ // the mini player's title is the media's own name
+ if(POP.mini&&POP.kind==="watch"&&WT.w&&WT.w.room)return WT.w.room.title||WT.w.room.name||"Watch Together";
  if(POP.kind==="media"){const d=mediaData(POP.arg);return d?d.names[d.k]||"Viewer":"Viewer"}
  if(POP.kind==="site"){return (POP.title||"Offline website")}
  if(POP.kind==="clip")return "Universal clipboard";
@@ -56,8 +58,16 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
  popUnroll(b);
- b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b><span class="pbfill"></span>
-  <span id="pbtools" class="pbtools"></span>
+ // a viewed file: previous, its number and next sit in the middle of the bar; Watch together and
+ // Download beside the settings button
+ const md=POP.kind==="media"?mediaData(POP.arg):null;let nav="",acts="";
+ if(md&&md.names.length){const n=md.names[md.k],fk=fkind(n),sz=(md.sizes||{})[n],loc=joinLoc(md.loc,n),dis=md.names.length>1?"":"disabled";
+  nav=`<span class="mpnav"${sz?` title="${esc(n)} · ${bytes(sz)}"`:""}><button data-mp="p" title="Previous (←)" aria-label="Previous" ${dis}>${svg("back",16)}</button><span class="mpnum">${md.k+1} of ${md.names.length}</span><button data-mp="n" class="mpnext" title="Next (→)" aria-label="Next" ${dis}>${svg("back",16)}</button></span>`;
+  acts=((fk==="video"||fk==="audio")&&md.loc.startsWith("n/")?`<button class="pbtx" data-act="watchFile" data-arg="${esc(loc)}" title="Create a room where others watch or listen with you, in step">${svg("play",14)}Watch together</button>`:"")+
+   `<a class="pbdl" href="${esc("/api/fs/read?loc="+encodeURIComponent(loc))}" download="${esc(n)}" title="Download" aria-label="Download">${svg("download",16)}</a>`}
+ const mini=popPixel()&&(POP.kind==="media"||POP.kind==="watch")?`<button data-pw="unmini" title="Back to the full window" aria-label="Back to the full window">${svg("window",16)}</button>`:"";
+ b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b><span class="pbfill"></span>${nav}
+  <span id="pbtools" class="pbtools"></span>${acts}
   ${WV&&!popPlain()?`${popTiles()?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
   <label class="pslide" title="Tile background transparency (text stays solid)">${svg("tiles",14)}<input type="range" data-pws="tileT" min="0" max="100" step="5" value="${popTileT()}" aria-label="Tile background transparency"></label>`:""}
   <label class="pslide" title="Transparency of everything in the window">${svg("eye",14)}<input type="range" data-pws="fgT" min="0" max="90" step="5" value="${popFgT()}" aria-label="Content transparency"></label>
@@ -65,17 +75,19 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
   <button data-pw="gear" title="This window's theme" aria-label="Window theme">${svg("settings",16)}</button>
   ${WV?`<button data-pw="min" title="Minimise" aria-label="Minimise"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 6h10" stroke="currentColor"/></svg></button>`:""}
   ${WV?`<button data-pw="max" title="Maximise" aria-label="Maximise"><svg width="12" height="12" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>`:""}
-  <button data-pw="close" class="x" title="Close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor"/></svg></button>`;
+  ${mini}<button data-pw="close" class="x" title="Close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor"/></svg></button>`;
  if(!b.dataset.wired){b.dataset.wired="1";popRollWire(b);
-  b.addEventListener("click",e=>{const x=e.target.closest("[data-pw]");if(!x)return;const k=x.dataset.pw;
+  b.addEventListener("click",e=>{const s=e.target.closest("[data-mp]");if(s){if(POP.step)POP.step(s.dataset.mp==="n"?1:-1);return}
+   const x=e.target.closest("[data-pw]");if(!x)return;const k=x.dataset.pw;
    if(k==="close"){if(WV)WV.postMessage("win:close");else window.close()}
    else if(k==="min")WV&&WV.postMessage("win:min");
    else if(k==="max")WV&&WV.postMessage("win:max");
    else if(k==="top"){POP.cfg.top=!POP.cfg.top;popSave();x.setAttribute("aria-pressed",POP.cfg.top)}
+   else if(k==="unmini")popMini(false);
    else if(k==="gear")popSettings()});
   // the sliders show their effect while they move, even with the mouse over the window
   b.addEventListener("input",e=>{const x=e.target.closest("[data-pws]");if(!x)return;POP.cfg[x.dataset.pws]=+x.value;delete POP.cfg.opacity;PW.preview=Date.now();popApply();clearTimeout(PW.pt);PW.pt=setTimeout(()=>{popSave()},1600)});
-  b.addEventListener("dblclick",e=>{if(!e.target.closest("button,input,.pbmenu")&&WV)WV.postMessage("win:max")});
+  b.addEventListener("dblclick",e=>{if(e.target.closest("button,a,input,.pbmenu"))return;if(POP.mini)popMini(false);else if(WV)WV.postMessage("win:max")});
   // 0.7.2: in the Windows app the window reports the pointer from its bounds ("win:hover:1/0");
   // the page's own enter/leave fire over see-through (click-through) pixels and made it blink
   const de=document.documentElement,setH=h=>{if(PW.hover===h)return;PW.hover=h;popApply()};
@@ -94,7 +106,7 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
 // moves into a drop-down behind an arrow, stacked, and comes back when there is room. The items
 // themselves move (not copies), so their values and handlers keep working. A comment holds each
 // one's place on the bar.
-const PR_NOTUNIT=".pbicon,b,input.wtren,.pbfill,.pbmenu,.pbmore,[data-pw=close]";
+const PR_NOTUNIT=".pbicon,b,input.wtren,.mpnav,.pbfill,.pbmenu,.pbmore,[data-pw=close]";
 function popUnits(b){const out=[],walk=p=>{for(const n of p.childNodes){
   if(n.nodeType===8){if(n._u)out.push(n._u);continue}
   if(n.nodeType!==1||n.matches(PR_NOTUNIT))continue;
@@ -109,6 +121,8 @@ function popRollOpen(b,on){const m=b.querySelector(":scope>.pbmenu"),a=b.querySe
  m.hidden=!on;a.setAttribute("aria-expanded",on)}
 function popRoll(b){const close=b.querySelector(":scope>[data-pw=close]"),title=b.querySelector(":scope>b"),icon=b.querySelector(":scope>.pbicon");
  if(!close||!b.clientWidth)return;
+ // the mini player's bar is its title, restore and Close only
+ if(POP.mini){popUnroll(b);popMarquee(b);return}
  let more=b.querySelector(":scope>.pbmore"),menu=b.querySelector(":scope>.pbmenu");
  if(!more){more=document.createElement("button");more.type="button";more.className="pbmore";more.hidden=true;more.title="More";more.setAttribute("aria-label","More");more.setAttribute("aria-expanded","false");
   more.innerHTML='<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
@@ -118,6 +132,7 @@ function popRoll(b){const close=b.querySelector(":scope>[data-pw=close]"),title=
  units.forEach(u=>{if(u._home)return;const w=u.offsetWidth;u._w=w&&u.matches(".rtcst")?Math.max(w,u._w||0):w});
  const width=u=>u._w?u._w+gap:0;
  let room=b.clientWidth-16-(icon?icon.offsetWidth+gap:0)-Math.min(90,title&&title.offsetWidth?title.scrollWidth:90)-gap*2-close.offsetWidth;
+ const nav=b.querySelector(":scope>.mpnav");if(nav)room-=nav.offsetWidth+gap;
  let need=units.reduce((s,u)=>s+width(u),0);const roll=new Set();
  if(need>room){room-=36+gap;
   units.map((u,i)=>[popRank(u),-i,u]).sort((a,c)=>a[0]-c[0]||a[1]-c[1]).forEach(([,,u])=>{if(need>room&&u._w){roll.add(u);need-=width(u)}})}
@@ -126,9 +141,35 @@ function popRoll(b){const close=b.querySelector(":scope>[data-pw=close]"),title=
  // the drop-down lists them in the bar's order (moved only when that changed: a slider may be in use)
  units.filter(u=>u._home).forEach((u,i)=>{if(menu.children[i]!==u)menu.insertBefore(u,menu.children[i]||null)});
  // icon-only buttons and the sliders get their names in the drop-down
- menu.querySelectorAll("button,label.pslide").forEach(x=>{const n=x.matches("label")?x.querySelector("input"):x,t=n&&(n.getAttribute("aria-label")||n.getAttribute("title"));
+ menu.querySelectorAll("button,a.pbdl,label.pslide").forEach(x=>{const n=x.matches("label")?x.querySelector("input"):x,t=n&&(n.getAttribute("aria-label")||n.getAttribute("title"));
   if(t&&!x.textContent.trim()&&x.dataset.lbl!==t)x.dataset.lbl=t});
- more.hidden=!roll.size;if(!roll.size)popRollOpen(b,false)}
+ more.hidden=!roll.size;if(!roll.size)popRollOpen(b,false);
+ popCenter(b)}
+// The arrows and the number sit in the middle of the window while both sides leave room for that;
+// in a narrow window they take their place in the row instead.
+function popCenter(b){const nav=b.querySelector(":scope>.mpnav"),t=b.querySelector(":scope>b");if(!t)return;
+ if(!nav){t.style.maxWidth="";return}
+ let right=4;for(let n=nav.nextElementSibling;n;n=n.nextElementSibling)if(!n.matches(".pbmenu")&&n.offsetWidth)right+=n.offsetWidth+6;
+ const half=(b.clientWidth-nav.offsetWidth)/2,left=half-12-((b.querySelector(":scope>.pbicon")||{}).offsetWidth||0)-12,mid=half>=right+6&&left>=60;
+ nav.classList.toggle("mid",mid);t.style.maxWidth=mid?left+"px":""}
+// A title too long for the mini player scrolls to its end and back.
+function popMarquee(b){const t=b.querySelector(":scope>b");if(!t)return;t.style.maxWidth="";
+ let s=t.firstElementChild;if(!s){s=document.createElement("span");s.textContent=t.textContent;t.textContent="";t.append(s)}
+ const over=Math.ceil(s.scrollWidth||s.offsetWidth)-t.clientWidth,on=t.classList.contains("scroll");
+ if(over>1){if(!on||t._over!==over){t._over=over;t.style.setProperty("--mq",-over+"px");t.style.setProperty("--mqt",Math.max(6,over/20+4)+"s");t.classList.add("scroll")}}
+ else if(on&&s.offsetWidth<=t.clientWidth){t.classList.remove("scroll");t._over=0}}
+// The mini player (Windows app): the pop-out itself becomes a small window on top of the others.
+// The browser's own picture-in-picture window is labelled with the page's address, which a page
+// cannot change, so the Windows app does not use it.
+function popMini(on,vid){if(!POP||!!POP.mini===on)return;
+ if(on&&document.fullscreenElement){document.exitFullscreen().then(()=>setTimeout(()=>popMini(true,vid),200)).catch(()=>{});return}
+ POP.mini=on;document.body.classList.toggle("popmini",on);const b=$("#popbar");popRollOpen(b,false);
+ if(on){const vw=vid&&vid.videoWidth||16,vh=vid&&vid.videoHeight||9,r=Math.max(.3,Math.min(1.8,vh/vw));
+  const w=r>1?Math.max(240,Math.round(400/r)):420;WV.postMessage("win:mini:"+w+":"+(40+Math.round(w*r)))}
+ else WV.postMessage("win:mini:0");
+ const t=popTitle();document.title=t+" · Action Tunnel";b.dataset.t=POP.kind==="watch"&&WT.w&&WT.w.room?wtTitle(WT.w.room):t;
+ const tb=b.querySelector(":scope>b");if(tb){tb.classList.remove("scroll");tb._over=0;tb.textContent=t}
+ popRoll(b)}
 function popRollWire(b){let raf=0;const opts={subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["style","class","hidden"]};
  const mo=new MutationObserver(()=>later());
  const later=()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;popRoll(b);mo.takeRecords()})};
@@ -222,14 +263,14 @@ VIEWS.media=V=>{const id=POP?POP.arg:S.sub,d=mediaData(id);if(!d||!d.names.lengt
  document.body.classList.add("mediapop");
  const src=n=>"/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(d.loc,n));
  const show=()=>{const n=d.names[d.k],k=fkind(n),sz=(d.sizes||{})[n];try{localStorage.setItem("at_media_"+id,JSON.stringify(d))}catch(e){}
+  if(POP&&POP.mini&&k!=="video")popMini(false);
   const pb=$("#popbar");if(pb!==NOWHERE){pb.dataset.t="";popShell()}document.title=n+" · Action Tunnel";
-  V.innerHTML=`<div class="mpop"><div class="mpbody">${k==="image"?`<img src="${src(n)}" alt="${esc(n)}">`:k==="video"||k==="audio"?`<div class="mpplay"></div>`:/\.pdf$/i.test(n)?`<iframe src="${src(n)}" title="${esc(n)}" referrerpolicy="no-referrer"></iframe>`:`<pre class="ftext" tabindex="0"><span class="spin"></span></pre>`}</div>
-   <div class="mpbar"><button class="btn sm ghost" data-mp="p" aria-label="Previous" ${d.names.length>1?"":"disabled"}>${svg("back",16)}</button><span class="ell small grow">${esc(n)} <span class="muted">· ${d.k+1} of ${d.names.length}${sz?" · "+bytes(sz):""}</span></span>${(k==="video"||k==="audio")&&d.loc.startsWith("n/")?`<button class="btn sm ghost" data-act="watchFile" data-arg="${esc(joinLoc(d.loc,n))}" title="Create a room where others watch or listen with you, in step">${svg("play",14)}Watch together</button>`:""}<a class="btn sm ghost" href="${src(n).replace("preview=1&","")}" download="${esc(n)}" title="Download" aria-label="Download">${svg("download",16)}</a><button class="btn sm ghost" data-mp="n" aria-label="Next" ${d.names.length>1?"":"disabled"} style="transform:scaleX(-1)">${svg("back",16)}</button></div></div>`;
+  V.innerHTML=`<div class="mpop"><div class="mpbody">${k==="image"?`<img src="${src(n)}" alt="${esc(n)}">`:k==="video"||k==="audio"?`<div class="mpplay"></div>`:/\.pdf$/i.test(n)?`<iframe src="${src(n)}" title="${esc(n)}" referrerpolicy="no-referrer"></iframe>`:`<pre class="ftext" tabindex="0"><span class="spin"></span></pre>`}</div></div>`;
   // 0.8.2b: video and music play in the media player (its bar, keys and full screen), without a room
   const pl=V.querySelector(".mpplay");if(pl)wtSolo(pl,{src:src(n),name:n,loc:joinLoc(d.loc,n),audio:k==="audio"});
   const pre=V.querySelector("pre.ftext");if(pre){const big=sz>4<<20;fetch(src(n),{credentials:"same-origin",headers:big?{Range:"bytes=0-4194303"}:{}}).then(async r=>{if(!r.ok)throw new Error("Could not read it ("+r.status+")");pre.textContent=(await r.text()).slice(0,4<<20)||"(empty)"}).catch(e=>{pre.innerHTML=`<span class="crit">${esc(e.message)}</span>`})}};
  const step=x=>{d.k=(d.k+x+d.names.length)%d.names.length;show()};
- V.onclick=e=>{const b=e.target.closest("[data-mp]");if(b)step(b.dataset.mp==="n"?1:-1)};
+ if(POP)POP.step=step;
  document.onkeydown=e=>{if(e.target.closest("input,textarea,select"))return;if(e.key==="ArrowRight"||e.key==="PageDown")step(1);else if(e.key==="ArrowLeft"||e.key==="PageUp")step(-1);else if(e.key===" "){const m=V.querySelector("video,audio");if(m){e.preventDefault();m.paused?m.play():m.pause()}}};
  show()};
 
