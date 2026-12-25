@@ -1205,6 +1205,8 @@ func (q *qbit) Detail(hash, tab string) (any, error) {
 		}
 		sort.Slice(l, func(i, j int) bool { return fmt.Sprint(l[i]["addr"]) < fmt.Sprint(l[j]["addr"]) })
 		v = l
+	case "dirs": // "hash" is a folder here, for the Add dialog's folder picker
+		return q.dirs(hash), nil
 	case "content":
 		err = q.getJSON("/api/v2/torrents/files?hash="+h, &v)
 	case "http":
@@ -1213,6 +1215,32 @@ func (q *qbit) Detail(hash, tab string) (any, error) {
 		return nil, fmt.Errorf("unknown tab %q", tab)
 	}
 	return v, err
+}
+
+// dirs: the folders inside path (empty: the default save folder) as qBittorrent sees them,
+// and the save folders its categories use. Listing needs qBittorrent 5 (Web API 2.11);
+// "browse" is false where it cannot.
+func (q *qbit) dirs(path string) map[string]any {
+	if path == "" {
+		if sp, err := q.getText("/api/v2/app/defaultSavePath"); err == nil {
+			path = strings.TrimSpace(sp)
+		}
+	}
+	var cats map[string]struct {
+		SavePath string `json:"savePath"`
+	}
+	q.getJSON("/api/v2/torrents/categories", &cats)
+	known := []string{}
+	for _, c := range cats {
+		if c.SavePath != "" {
+			known = append(known, c.SavePath)
+		}
+	}
+	sort.Strings(known)
+	dirs := []string{}
+	browse := path != "" && q.getJSON("/api/v2/app/getDirectoryContent?mode=dirs&dirPath="+url.QueryEscape(path), &dirs) == nil
+	sort.Slice(dirs, func(i, j int) bool { return strings.ToLower(dirs[i]) < strings.ToLower(dirs[j]) })
+	return map[string]any{"path": path, "dirs": dirs, "known": known, "browse": browse}
 }
 
 func (a *App) hConnectorDetail(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -1242,6 +1270,11 @@ func (a *App) hConnectorDetail(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	// 0.9.2: router backups hold its passwords: only those who may set addons up see them
 	if q.Get("item") == "backups" && !c.U.can("connectors.config", a.node.NodeID) {
 		fail(w, 403, "your account does not have permission for this (connectors.config)")
+		return
+	}
+	// folder names are only for those who may add torrents
+	if q.Get("tab") == "dirs" && !c.U.can("connectors.control", a.node.NodeID) {
+		fail(w, 403, "your account does not have permission for this (connectors.control)")
 		return
 	}
 	v, err := d.Detail(q.Get("item"), q.Get("tab"))

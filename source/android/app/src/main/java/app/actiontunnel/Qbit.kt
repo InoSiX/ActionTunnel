@@ -43,7 +43,15 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -96,28 +104,28 @@ fun eta(sec: Long): String = if (sec <= 0 || sec >= 8640000) "∞" else dur(sec)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
-    val host = c.s("host")
-    val can = AppState.can("connectors.control", host)
-    val raw = view.o("raw")
+private fun QbitMain(a: AddonCtx) {
+    val c = a.c; val view = a.view
+    val host = a.host
+    val can = a.can
+    val raw = a.raw
     var filter by remember { mutableStateOf("all") }
     var cat by remember { mutableStateOf<String?>(null) }
     var q by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var sort by remember { mutableStateOf(Store.str("qbit.sort", "progress")) }
     var desc by remember { mutableStateOf(Store.bool("qbit.desc", false)) }
-    var sortMenu by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var storage by remember { mutableStateOf(Store.bool("qbit.storage", false)) }
     val sel = remember { mutableStateListOf<String>() }
     var detail by remember { mutableStateOf<String?>(null) }
     var add by remember { mutableStateOf(false) }
-    var limits by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<List<String>?>(null) }
 
-    fun act(action: String, items: List<String> = emptyList(), args: JSONObject = JSONObject(), done: String = "") = AppState.scope.launchSafe {
-        AppState.api("POST", "/api/connector/action", jobj("id" to c.s("id"), "action" to action, "items" to AppState.jsonArr(items), "args" to args), host)
-        if (done.isNotEmpty()) AppState.toast(done)
-        reload()
-    }
+    fun act(action: String, items: List<String> = emptyList(), args: JSONObject = JSONObject(), done: String = "") = a.act(action, items, args, done)
+    fun count(k: String, l: List<JSONObject>) = when (k) { "all" -> l.size; "Completed" -> l.count { it.o("raw").d("progress") >= 1.0 }
+        "Active" -> l.count { it.o("raw").l("dl") > 0 || it.o("raw").l("ul") > 0 }; else -> l.count { it.s("state") == k } }
 
     val all = view.a("items").objs()
     val list = all.filter { t ->
@@ -144,44 +152,70 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
 
     var volumes by remember(host) { mutableStateOf<List<JSONObject>>(emptyList()) }
     Every(30000, host) { try { volumes = volumesOf(AppState.api("GET", "/api/metrics", null, host).a("disks").objs()) } catch (_: Exception) { } }
-    // the volume of each downloading torrent's save folder
-    val savingTo = all.filter { it.s("state") == "Downloading" }.mapNotNull { volumeFor(it.o("raw").s("savePath"), volumes) }.toSet()
+    // the volumes that downloading or seeding torrents are on
+    fun inState(st: String) = all.filter { it.s("state") == st }.mapNotNull { volumeFor(it.o("raw").s("savePath"), volumes) }.toSet()
+    val downloading = inState("Downloading")
+    val seeding = inState("Seeding")
+    val cats = raw.a("categories").strs()
 
-    Column(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // every volume of the device that runs the addon; the ones being written to are highlighted
-            item {
-                if (volumes.isEmpty()) Text("${bytes(raw.l("free"))} free", color = muted(), fontSize = 12.sp)
-                else FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), maxItemsInEachRow = 2) {
-                    volumes.forEach { v -> VolumeChip(v, v.s("name") in savingTo, Modifier.weight(1f)) }
+    AddonPage(a, center = { QbitRates(raw) }, actions = {
+        IconButton({ searching = !searching; if (!searching) q = "" }, Modifier.size(42.dp)) {
+            Icon(Icons.Outlined.Search, "Search", tint = if (searching) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
+        Box {
+            IconButton({ menu = true }, Modifier.size(42.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.Sort, "Filter and sort", tint = if (filter != "all" || cat != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
+            DropdownMenu(menu, { menu = false }, Modifier.menuBorder()) {
+                @Composable fun head(t: String) = Text(t, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = muted())
+                @Composable fun pick(t: String, on: Boolean, f: () -> Unit) = DropdownMenuItem(text = { Text(t, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal) },
+                    trailingIcon = if (on) ({ Icon(Icons.Outlined.Check, "Chosen", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }) else null, onClick = { f(); menu = false })
+                head("SHOW")
+                STATE_FILTERS.forEach { (k, l) -> pick("$l (${count(k, all)})", filter == k) { filter = k } }
+                if (cats.isNotEmpty()) {
+                    HorizontalDivider(); head("CATEGORY")
+                    pick("Any category", cat == null) { cat = null }
+                    pick("None", cat == "") { cat = "" }
+                    cats.forEach { k -> pick(k, cat == k) { cat = k } }
                 }
+                HorizontalDivider(); head("SORT BY")
+                SORTS.forEach { (k, l) -> pick(if (k == sort) "$l ${if (desc) "↓" else "↑"}" else l, k == sort) {
+                    if (k == sort) desc = !desc else { sort = k; desc = k in listOf("added", "size", "dl", "ul", "ratio") }
+                    Store.putStr("qbit.sort", sort); Store.putBool("qbit.desc", desc)
+                } }
             }
-            // filters, on one line
+        }
+    }) {
+        // back closes the search or the selection before it leaves the addon
+        BackHandler(searching || sel.isNotEmpty()) { if (sel.isNotEmpty()) sel.clear() else { searching = false; q = "" } }
+        if (searching) OutlinedTextField(q, { q = it }, label = { Text("Search by name") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Outlined.Close, "Clear") } })
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // the volumes of the device that runs the addon, rolled up; the ones torrents use are highlighted
             item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    fun count(k: String) = when (k) { "all" -> all.size; "Completed" -> all.count { it.o("raw").d("progress") >= 1.0 }
-                        "Active" -> all.count { it.o("raw").l("dl") > 0 || it.o("raw").l("ul") > 0 }; else -> all.count { it.s("state") == k } }
-                    Drop("${STATE_FILTERS.first { it.first == filter }.second} (${count(filter)})",
-                        STATE_FILTERS.map { (k, l) -> k to "$l (${count(k)})" }, Modifier.weight(1f, fill = false)) { filter = it ?: "all" }
-                    val cats = raw.a("categories").strs()
-                    if (cats.isNotEmpty()) Drop(cat?.ifEmpty { "None" } ?: "Any category",
-                        listOf<Pair<String?, String>>(null to "Any category", "" to "None") + cats.map { it to it }, Modifier.weight(1f, fill = false)) { cat = it }
-                    Spacer(Modifier.weight(0.01f))
-                    IconButton({ searching = !searching; if (!searching) q = "" }, Modifier.size(36.dp)) { Icon(Icons.Outlined.Search, "Search") }
-                    Box {
-                        IconButton({ sortMenu = true }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Outlined.Sort, "Sort") }
-                        DropdownMenu(sortMenu, { sortMenu = false }, Modifier.menuBorder()) {
-                            SORTS.forEach { (k, l) -> DropdownMenuItem(text = { Text(if (k == sort) "$l ${if (desc) "↓" else "↑"}" else l) }, onClick = {
-                                if (k == sort) desc = !desc else { sort = k; desc = k in listOf("added", "size", "dl", "ul", "ratio") }
-                                Store.putStr("qbit.sort", sort); Store.putBool("qbit.desc", desc); sortMenu = false
-                            }) }
-                        }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val using = volumes.filter { it.s("name") in downloading || it.s("name") in seeding }.joinToString { volumeName(it) }
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface)
+                        .clickable(enabled = volumes.isNotEmpty()) { storage = !storage; Store.putBool("qbit.storage", storage) }.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("Storage", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Gap(8)
+                        FitText(if (volumes.isEmpty()) "${bytes(raw.l("free"))} free" else if (using.isNotEmpty()) "In use: $using" else "${bytes(volumes.sumOf { it.d("free") })} free",
+                            Modifier.weight(1f), size = 12.sp, min = 9.sp, weight = FontWeight.Normal, color = if (using.isNotEmpty()) MaterialTheme.colorScheme.primary else muted())
+                        if (volumes.isNotEmpty()) Icon(if (storage) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, if (storage) "Roll up" else "Show storage", Modifier.size(20.dp), tint = muted())
+                    }
+                    if (storage && volumes.isNotEmpty()) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), maxItemsInEachRow = 2) {
+                        volumes.forEach { v -> val n = v.s("name"); VolumeChip(v, if (n in downloading) "downloading" else if (n in seeding) "seeding" else "", Modifier.weight(1f)) }
                     }
                 }
             }
-            if (searching) item {
-                OutlinedTextField(q, { q = it }, label = { Text("Search by name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Outlined.Close, "Clear") } })
+            // a filter hides torrents: say which, one tap to show all again
+            if (filter != "all" || cat != null) item {
+                val shown = listOfNotNull(if (filter != "all") STATE_FILTERS.first { it.first == filter }.second else null, cat?.ifEmpty { "No category" })
+                Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { filter = "all"; cat = null }.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Showing ${shown.joinToString(" · ")} (${list.size} of ${all.size})", fontSize = 12.sp)
+                    Gap(6); Icon(Icons.Outlined.Close, "Show all", Modifier.size(14.dp))
+                }
             }
             // bulk bar
             if (sel.isNotEmpty()) item {
@@ -239,13 +273,13 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
             }
             ToolButton(Icons.Outlined.Speed, "Alt speed", if (raw.b("altSpeed")) warnC() else MaterialTheme.colorScheme.onSurface) {
                 act("altSpeed", done = if (raw.b("altSpeed")) "Normal speed" else "Alternative speed on") }
-            ToolButton(Icons.Outlined.Tune, "Limits") { limits = true }
+            ToolButton(Icons.Outlined.Settings, "Settings") { settings = true }
         }
     }
 
     detail?.let { id -> all.find { it.s("id") == id }?.let { t -> TorrentDialog(t, c.s("id"), host, raw.a("categories").strs(), can, { detail = null }, { a, args -> act(a, listOf(id), args) }, { remove = listOf(id); detail = null }) } ?: run { detail = null } }
-    if (add) AddTorrentDialog(raw.a("categories").strs(), { add = false }) { a, args -> act(a, emptyList(), args, "Added") }
-    if (limits) LimitsDialog(raw, { limits = false }) { args -> act("limits", emptyList(), args, "Speed limits saved") }
+    if (add) AddTorrentDialog(a, all, { add = false }) { args -> act("addTorrents", emptyList(), args, "Added") }
+    if (settings) SettingsDialog(raw, { settings = false }) { args -> act("limits", emptyList(), args, "Speed limits saved") }
     remove?.let { ids ->
         var data by remember { mutableStateOf(false) }
         AppDialog(onDismissRequest = { remove = null }, title = { Text(if (ids.size == 1) "Remove this torrent?" else "Remove ${ids.size} torrents?") }, text = {
@@ -264,11 +298,11 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
     }
 }
 
-/** Download and upload speed, for the far right of the screen's title row. */
+/** Download and upload speed, in the middle of the title bar. */
 @Composable
-fun QbitRates(raw: JSONObject) = Column(Modifier.padding(start = 8.dp), horizontalAlignment = Alignment.End) {
-    Text("↓ ${rate(raw.d("dl"))}", color = good(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    Text("↑ ${rate(raw.d("ul"))}", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+private fun QbitRates(raw: JSONObject) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    FitText("↓ ${rate(raw.d("dl"))}", size = 12.sp, min = 9.sp, color = good())
+    FitText("↑ ${rate(raw.d("ul"))}", size = 12.sp, min = 9.sp, color = MaterialTheme.colorScheme.primary)
 }
 
 // as on the desktop screen: where the host has /volumeN folders (a Synology NAS, with its USB
@@ -285,11 +319,15 @@ private fun volumeFor(path: String, volumes: List<JSONObject>): String? {
     return volumes.filter { p.startsWith(norm(it.s("name")) + "/") }.maxByOrNull { norm(it.s("name")).length }?.s("name")
 }
 
+private fun volumeName(v: JSONObject): String =
+    v.s("name").let { n -> if (n.startsWith("/volume")) n.drop(1).substringBefore('/') else n.trimEnd('\\').ifEmpty { "/" } }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun VolumeChip(v: JSONObject, saving: Boolean, modifier: Modifier) {
+private fun VolumeChip(v: JSONObject, use: String, modifier: Modifier) {
+    val saving = use.isNotEmpty()
     val total = v.d("total"); val used = total - v.d("free"); val p = used / total
-    val name = v.s("name").let { n -> if (n.startsWith("/volume")) n.drop(1).substringBefore('/') else n.trimEnd('\\').ifEmpty { "/" } }
+    val name = volumeName(v)
     val arc = if (p > 0.95) crit() else if (p > 0.85) warnC() else MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.outlineVariant
     val shape = RoundedCornerShape(12.dp)
@@ -303,23 +341,8 @@ private fun VolumeChip(v: JSONObject, saving: Boolean, modifier: Modifier) {
         }
         Gap(8)
         Column {
-            Text(if (saving) "$name · saving" else name, Modifier.basicMarquee(Int.MAX_VALUE), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(if (saving) "$name · $use" else name, Modifier.basicMarquee(Int.MAX_VALUE), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text("${bytes(used)} of ${bytes(total)}", Modifier.basicMarquee(Int.MAX_VALUE), fontSize = 11.sp, color = muted(), maxLines = 1)
-        }
-    }
-}
-
-/** A button that shows the current choice and opens the list of choices. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun <T> Drop(shown: String, options: List<Pair<T, String>>, modifier: Modifier, pick: (T) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        OutlinedButton({ open = true }, contentPadding = PaddingValues(horizontal = 10.dp), shape = RoundedCornerShape(8.dp)) {
-            Text("$shown ▾", Modifier.basicMarquee(Int.MAX_VALUE), fontSize = 12.sp, maxLines = 1)
-        }
-        DropdownMenu(open, { open = false }, Modifier.menuBorder()) {
-            options.forEach { (k, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { open = false; pick(k) }) }
         }
     }
 }
@@ -400,7 +423,9 @@ private fun TorrentDialog(t: JSONObject, cid: String, host: String, cats: List<S
 }
 
 @Composable
-private fun AddTorrentDialog(cats: List<String>, onDismiss: () -> Unit, add: (String, JSONObject) -> Unit) {
+private fun AddTorrentDialog(a: AddonCtx, torrents: List<JSONObject>, onDismiss: () -> Unit, add: (JSONObject) -> Unit) {
+    val cats = a.raw.a("categories").strs()
+    var picking by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     var link by remember { mutableStateOf("") }
     var cat by remember { mutableStateOf("") }
@@ -417,7 +442,15 @@ private fun AddTorrentDialog(cats: List<String>, onDismiss: () -> Unit, add: (St
             }
         } catch (e: Exception) { AppState.toast("Couldn't read that file: ${e.message}") }
     }
-    AppDialog(onDismissRequest = onDismiss, title = { Text("Add a torrent") }, text = {
+    AppDialog(onDismissRequest = onDismiss, title = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FitText("Add a torrent", Modifier.weight(1f), size = 20.sp, min = 14.sp, weight = FontWeight.Normal)
+            Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { paused = !paused }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(paused, { paused = it })
+                Text("Add paused", fontSize = 13.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(end = 4.dp))
+            }
+        }
+    }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (file == null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -435,26 +468,93 @@ private fun AddTorrentDialog(cats: List<String>, onDismiss: () -> Unit, add: (St
                 IconButton({ file = null }) { Icon(Icons.Outlined.Close, "Remove the file") }
             }
             if (cats.isNotEmpty()) SelectField("Category", cat, listOf("" to "None") + cats.map { it to it }) { cat = it }
-            if (file == null) OutlinedTextField(path, { path = it }, label = { Text("Save in (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.combinedClickableCompat { paused = !paused }) { Checkbox(paused, { paused = it }); Text("Add paused", fontSize = 14.sp) }
+            // where the download goes: picked, not typed; blank is qBittorrent's own choice
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                .clickable { picking = true }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Folder, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text("Save to folder", fontSize = 11.sp, color = muted())
+                    Text(path.ifEmpty { "Default" + a.raw.s("savePath").let { if (it.isEmpty()) "" else " ($it)" } }, fontSize = 14.sp)
+                }
+            }
         }
     }, confirmButton = {
         Button({
             val f = file
-            if (f != null) add("addFile", jobj("file" to f.second, "category" to cat)) else add("add", jobj("urls" to link.trim(), "category" to cat, "savepath" to path.trim(), "paused" to paused.toString()))
+            add(jobj("files" to if (f != null) AppState.jsonArr(listOf(f.second)).toString() else "", "urls" to if (f == null) link.trim() else "",
+                "category" to cat, "savepath" to path.trim(), "paused" to paused.toString()))
             onDismiss()
         }, enabled = file != null || link.isNotBlank()) { Text("Add") }
     }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+    if (picking) FolderPicker(a, torrents, path, { picking = false }) { path = it; picking = false }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.combinedClickableCompat(onClick: () -> Unit): Modifier = this.then(Modifier.combinedClickable(onClick = onClick))
+/**
+ * The folder a new torrent is saved to, in qBittorrent's own paths: the folders it already
+ * uses, and browsing (qBittorrent 5 and later lists folders). A path can still be typed.
+ */
+@Composable
+private fun FolderPicker(a: AddonCtx, torrents: List<JSONObject>, current: String, onDismiss: () -> Unit, pick: (String) -> Unit) {
+    val def = a.raw.s("savePath")
+    var at by remember { mutableStateOf(current.ifEmpty { def }) }
+    var typed by remember { mutableStateOf(current) }
+    var dirs by remember { mutableStateOf<List<String>?>(null) } // null: can't browse
+    var cats by remember { mutableStateOf<List<String>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(at) {
+        loading = true
+        try {
+            val d = AppState.api("GET", "/api/connector/detail?id=${enc(a.id)}&item=${enc(at)}&tab=dirs", null, a.host).o("data")
+            dirs = if (d.b("browse")) d.a("dirs").strs() else null
+            cats = d.a("known").strs()
+        } catch (_: Exception) { dirs = null }
+        loading = false
+    }
+    val known = (listOf(def) + cats + torrents.map { it.o("raw").s("savePath") }).map { trimDir(it) }.filter { it.isNotEmpty() }.distinct().sorted()
+    @Composable fun row(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, on: () -> Unit) =
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = on).padding(vertical = 9.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(text, Modifier.padding(start = 10.dp), fontSize = 14.sp)
+        }
+    AppDialog(onDismissRequest = onDismiss, title = { Text("Save to folder") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            row("Default folder" + if (def.isEmpty()) "" else " ($def)", Icons.Outlined.CheckCircle) { pick("") }
+            if (known.isNotEmpty()) {
+                Text("Folders qBittorrent already uses", Modifier.padding(top = 8.dp), fontSize = 12.sp, color = muted())
+                known.forEach { p -> row(p, Icons.Outlined.Folder) { pick(p) } }
+            }
+            val l = dirs
+            if (l != null && at.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Text(at, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Button({ pick(trimDir(at)) }, Modifier.fillMaxWidth().padding(vertical = 4.dp)) { Text("Use this folder") }
+                parentDir(at)?.let { p -> row("Up", Icons.Outlined.ArrowUpward) { at = p } }
+                if (loading) Text("Loading…", color = muted(), fontSize = 12.sp)
+                else l.forEach { p -> row(trimDir(p).replace('\\', '/').substringAfterLast('/'), Icons.Outlined.Folder) { at = p } }
+            } else if (!loading) Text("This qBittorrent can't list its folders (that needs version 5 or later).", Modifier.padding(top = 6.dp), fontSize = 12.sp, color = muted())
+            OutlinedTextField(typed, { typed = it }, label = { Text("Or type a folder path") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                trailingIcon = { if (typed.isNotBlank()) IconButton({ pick(typed.trim()) }) { Icon(Icons.Outlined.Check, "Use this path") } })
+        }
+    }, confirmButton = { TextButton(onDismiss) { Text("Cancel") } })
+}
+
+/** A folder path without its trailing slash (a bare root keeps it). */
+private fun trimDir(p: String) = p.trimEnd('/', '\\').let { if (it.isEmpty() || it.endsWith(":")) p else it }
+
+/** The folder above, in Windows or Unix form; null at the top. */
+private fun parentDir(p: String): String? {
+    val t = p.trimEnd('/', '\\')
+    val i = t.lastIndexOfAny(charArrayOf('/', '\\'))
+    if (i < 0) return null
+    val up = t.substring(0, i)
+    return if (up.isEmpty() || up.endsWith(":")) t.substring(0, i + 1) else up
+}
 
 @Composable
-private fun LimitsDialog(raw: JSONObject, onDismiss: () -> Unit, save: (JSONObject) -> Unit) =
-    FormDialog("Global speed limits", listOf(Field("down", "Download (KB/s, 0 = none)", "number", (raw.l("dlLimit") / 1024).toString()),
+private fun SettingsDialog(raw: JSONObject, onDismiss: () -> Unit, save: (JSONObject) -> Unit) =
+    FormDialog("qBittorrent settings", listOf(Field("down", "Download (KB/s, 0 = none)", "number", (raw.l("dlLimit") / 1024).toString()),
         Field("up", "Upload (KB/s, 0 = none)", "number", (raw.l("ulLimit") / 1024).toString())), "Save",
-        "These apply to all torrents. The turtle button switches to qBittorrent's alternative limits.", onDismiss = onDismiss) { v -> save(jobj("down" to v["down"], "up" to v["up"])) }
+        "Speed limits for all torrents. Alt speed switches to qBittorrent's alternative limits.", onDismiss = onDismiss) { v -> save(jobj("down" to v["down"], "up" to v["up"])) }
 
 
 @Composable
@@ -534,6 +634,5 @@ private fun TorrentTab(tab: String, data: Any?, err: String, can: Boolean, prio:
 /** qBittorrent's screen, full screen like every addon; the speeds sit in the title bar. */
 @Composable
 fun QbitAddon(a: AddonCtx) {
-    if (!a.connected || !a.view.has("raw")) { AddonPage(a) { GenericAddonBody(a) }; return }
-    AddonPage(a, center = { QbitRates(a.raw) }) { QbitScreen(a.c, a.view, a.reload) }
+    if (!a.connected || !a.view.has("raw")) AddonPage(a) { GenericAddonBody(a) } else QbitMain(a)
 }
