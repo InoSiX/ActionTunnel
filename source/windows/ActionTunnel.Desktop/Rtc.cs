@@ -41,6 +41,9 @@ namespace ActionTunnel.Desktop
         public bool Agent;
         // after 1.0.7: the viewer keeps a connection per tab; a hidden one captures and sends nothing
         volatile bool held;
+        // H.264 and H.265 change places while connected: what was asked for, taken up by the
+        // capture loop; switchedFrom is where to go back when the new one cannot be had
+        string nextCodec, switchedFrom = ""; volatile bool nextEco;
         readonly DeskThread desk = new DeskThread();
         // 0.8.0: DXGI Desktop Duplication first (fast, sees the lock screen); GDI when it cannot
         readonly DxgiCapture dx = new DxgiCapture();
@@ -312,6 +315,14 @@ namespace ActionTunnel.Desktop
                     if (co != null) await Note(new Dictionary<string, object> { { "clip", co.Length > 60000 ? co.Substring(0, 60000) : co } });
                     var pn = Interlocked.Exchange(ref padNote, null);
                     if (pn != null) await Note(new Dictionary<string, object> { { "padError", pn } });
+                    var nc = Interlocked.Exchange(ref nextCodec, null);
+                    if (nc != null)
+                    {
+                        while (encq.Count > 0) { try { var old = await encq.Dequeue(); if (old != null) await SendRaw(old, stop.Token); } catch { } }
+                        switchedFrom = nc != vcodec ? vcodec : "";
+                        zcEco = nextEco; zcSmooth = !zcEco;
+                        await UseCodec(nc, "");
+                    }
                     // after 1.0.4: the H.265 encoder takes one screen at a time: pictures while all are shown
                     if (hevcAll && monitor >= 0)
                     {
@@ -330,6 +341,13 @@ namespace ActionTunnel.Desktop
                     // wait while it reopens (the desktop switched), pictures when it never worked
                     if (h264 && vcodec == "h265")
                     {
+                        if (zcOff && switchedFrom == "h264")
+                        {
+                            // switched to it while connected: back to the H.264 that was working
+                            switchedFrom = "";
+                            await UseCodec("h264", zcWhy == "" ? "no hardware H.265 encoder" : zcWhy);
+                            continue;
+                        }
                         if (zcOff)
                         {
                             h264 = false; force = true;
@@ -416,6 +434,23 @@ namespace ActionTunnel.Desktop
             {
                 while (encq.Count > 0) try { var last = await encq.Dequeue(); if (last != null && ws.State == WebSocketState.Open) await SendRaw(last, CancellationToken.None); } catch { }
             }
+        }
+
+        /// <summary>
+        /// Lets the encoder go and carries on as <paramref name="codec"/> (H.264 or H.265). The
+        /// "switch" note goes out before the first picture in it, so the service sends it the right way.
+        /// </summary>
+        async Task UseCodec(string codec, string why)
+        {
+            { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => e0.Dispose()); }
+            if (zc != null) await desk.Run(() => { var z0 = zc; zc = null; try { z0?.Dispose(); } catch { } return 0; });
+            vcodec = codec; h264 = true;
+            zcOff = false; zcWorked = false; zcWhy = ""; zcNoPic = 0; zcRetry = DateTime.MinValue;
+            hevcAll = false; allOff = false; allWorked = false; allTold = "";
+            reinit = false; force = true; videoTold = false;
+            var note = new Dictionary<string, object> { { "switch", codec } };
+            if (why != "") note["why"] = why;
+            await Note(note);
         }
 
         /// <summary>
@@ -948,7 +983,7 @@ namespace ActionTunnel.Desktop
             var kind = Str(m, "t");
             // Play Together guests send a controller only: never a mouse, keys or the clipboard
             // ("src" and "sources" come from the host window through the service, which passes no guest input on)
-            if (play && kind != "pad" && kind != "kf" && kind != "src" && kind != "snd" && kind != "pq" && kind != "sources") return;
+            if (play && kind != "pad" && kind != "kf" && kind != "src" && kind != "snd" && kind != "pq" && kind != "sources" && kind != "codec") return;
             switch (kind)
             {
                 case "m": Move(D(m, "x"), D(m, "y")); break;
@@ -980,6 +1015,10 @@ namespace ActionTunnel.Desktop
                 case "mon": pairB = -1; monitor = (int)D(m, "i"); allOff = false; allTold = ""; force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
                 // 0.7.6: a fresh key frame (the viewer lost packets), relative mouse moves (games
                 // with the pointer locked), and game controllers
+                case "codec": // from the service only: another codec or mode, without reconnecting
+                    var nc = Str(m, "c");
+                    if (nc == "h264" || nc == "h265") { nextEco = Str(m, "m") == "eco"; Interlocked.Exchange(ref nextCodec, nc); }
+                    break;
                 case "kf": enc264?.KeyFrame(); ffc?.KeyFrame(); zc?.KeyFrame(); pipe?.KeyFrame(); force = true; break;
                 case "r":
                     {

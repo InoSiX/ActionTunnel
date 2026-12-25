@@ -365,7 +365,7 @@ func (m *mumbleConn) reader() error {
 				m.out(map[string]any{"t": "vstats", "session": binary.BigEndian.Uint32(b), "s": json.RawMessage(append([]byte(nil), b[4:]...))})
 			}
 		case mVideoCodec:
-			m.out(map[string]any{"t": "vcodec", "hevc": len(b) > 0 && b[0] == 1, "idle": len(b) > 1 && b[1] == 1})
+			m.out(map[string]any{"t": "vcodec", "hevc": len(b) > 0 && b[0] == 1, "idle": len(b) > 1 && b[1] == 1, "mixed": len(b) > 2 && b[2] == 1})
 		case mVideoKey:
 			m.out(map[string]any{"t": "vkey"})
 		case mReject:

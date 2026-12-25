@@ -51,6 +51,13 @@ func (v *dcVideo) open(dc *webrtc.DataChannel, ask func()) {
 	dc.OnOpen(ask)
 }
 
+// restart waits for a key frame again (the codec changed).
+func (v *dcVideo) restart() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.synced = false
+}
+
 // send passes one frame on, or leaves it out; ask requests a key frame from the encoder.
 func (v *dcVideo) send(frame []byte, ask func()) bool {
 	v.mu.Lock()

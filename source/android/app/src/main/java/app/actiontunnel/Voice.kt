@@ -330,7 +330,7 @@ object NativeVoice {
                 users[s] = n
                 people(); syncVideo(); VoiceService.refresh()
             }
-            "vcodec" -> { shareUnwatched = m.optBoolean("idle"); VoiceScreenShare.useHevc(m.optBoolean("hevc")) }
+            "vcodec" -> { shareUnwatched = m.optBoolean("idle"); VoiceScreenShare.useHevc(m.optBoolean("hevc"), m.optBoolean("mixed")) }
             "vstats" -> m.optJSONObject("s")?.let { ScreenViewer.senderStats(m.optLong("session"), it) }
             "userGone" -> {
                 val s = m.optLong("session")

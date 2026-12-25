@@ -144,6 +144,7 @@ object VoiceScreenShare {
             running = true
             announced = true
             sendingHevc = false
+            twinLive = false; hevcWanted = false; hevcMixed = false
             val label = ENGINES.firstOrNull { it.first == engine }?.second ?: engine
             main.post { active = true; err = ""; inUse = "$label · ${d.w}×${d.h}" + if (d.hardware) "" else " · software encoder" }
             NativeVoice.shareUnwatched = false
@@ -162,7 +163,7 @@ object VoiceScreenShare {
         pkt[0] = 0x10
         // a key frame says which format this and the following pictures are (it changes mid-share)
         if (key) sendingHevc = ScreenDup.startsWithParams(payload, "h265")
-        pkt[1] = ((if (key) 1 else 0) or (if (sendingHevc) 2 else 0)).toByte()
+        pkt[1] = ((if (key) 1 else 0) or (if (sendingHevc) 2 else 0) or (if (twinLive && !sendingHevc) 4 else 0)).toByte()
         System.arraycopy(payload, 0, pkt, 2, payload.size)
         NativeVoice.sendVoice(pkt)
         statFrames.incrementAndGet(); statBytes.addAndGet(pkt.size.toLong())
@@ -171,12 +172,39 @@ object VoiceScreenShare {
 
     @Volatile private var sendingHevc = false
 
-    /** Everyone watching plays H.265, or no longer: the encoder changes, the share goes on. */
-    fun useHevc(on: Boolean) {
+    // the second stream is out: the H.264 pictures are marked as one of a pair from here on
+    @Volatile private var twinLive = false
+    @Volatile private var hevcWanted = false
+    @Volatile private var hevcMixed = false
+
+    private fun sendTwin(payload: ByteArray, key: Boolean) {
+        if (!running || !NativeVoice.connected || payload.size + 2 > MAX_PACKET_BYTES) return
+        val pkt = ByteArray(payload.size + 2)
+        pkt[0] = 0x10
+        pkt[1] = ((if (key) 1 else 0) or 6).toByte()
+        System.arraycopy(payload, 0, pkt, 2, payload.size)
+        twinLive = true
+        NativeVoice.sendVoice(pkt)
+        statBytes.addAndGet(pkt.size.toLong())
+    }
+
+    /** Everyone watching plays H.265 ([on]), or only some do ([mixed]): the encoders follow, the share goes on. */
+    fun useHevc(on: Boolean, mixed: Boolean) {
+        hevcWanted = on; hevcMixed = mixed
+        applyCodec()
+    }
+
+    fun applyCodec() {
         val d = dup ?: return
         if (!running) return
         val o = optsFor(VoiceCfg.shareEngine)
-        d.change(if (on && ScreenDup.encoders(MediaFormat.MIMETYPE_VIDEO_HEVC).any { it.hw }) o.copy(codec = "h265", bitrate = o.bitrate * 13 / 20) else o)
+        val can = ScreenDup.encoders(MediaFormat.MIMETYPE_VIDEO_HEVC).any { it.hw }
+        val h265 = o.copy(codec = "h265", bitrate = o.bitrate * 13 / 20)
+        d.change(if (hevcWanted && can) h265 else o)
+        // one codec for all was not asked for, and only some can play H.265: both at once
+        val both = can && hevcMixed && !hevcWanted && !VoiceCfg.oneCodec
+        d.twin(if (both) h265 else null) { data, key, _ -> sendTwin(data, key) }
+        if (!both && twinLive) { twinLive = false; requestKeyFrame() }
     }
 
     /** The figures of what is being sent, as the remote screen shows them. */

@@ -2,6 +2,7 @@ package app.actiontunnel
 
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,11 @@ fun VoiceSharePicker() {
                         }
                     }
                 }
+                Row(Modifier.fillMaxWidth().clickable { VoiceCfg.set("voiceOneCodec", !VoiceCfg.oneCodec) }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(VoiceCfg.oneCodec, { VoiceCfg.set("voiceOneCodec", it) })
+                    Text("Use one video codec for everyone", fontSize = 14.sp)
+                }
+                Text(oneCodecNote(VoiceCfg.oneCodec), fontSize = 12.sp, color = muted())
                 Text("Android asks next whether to share the whole screen or one app.", fontSize = 12.sp, color = muted())
             }
         },

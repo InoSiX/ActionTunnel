@@ -2152,6 +2152,7 @@ namespace ActionTunnel.Desktop
                     return;
                 }
                 if (msg.StartsWith("vshare:hevc:")) { voiceShare?.SetHevc(msg.EndsWith("1")); return; }
+                if (msg.StartsWith("vshare:twin:")) { voiceShare?.SetTwin(msg.EndsWith("1")); return; }
                 if (msg.StartsWith("vshare:pause:")) { voiceShare?.SetPaused(msg.EndsWith("1")); return; }
                 if (msg == "vshare:key")
                 {

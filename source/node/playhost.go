@@ -337,7 +337,7 @@ func playStateLocked(l *playLink, sv string) map[string]any {
 			"connected": live && g.rtc != "", "ping": g.ping, "buttons": int(binary.LittleEndian.Uint16(st[0:])),
 			"lt": int(st[2]), "rt": int(st[3]), "axes": []int{ax(4), ax(6), ax(8), ax(10)}})
 	}
-	st := map[string]any{"v": l.ver, "sv": l.srcVer, "monitor2": l.Second - 1, "width": l.Width, "fps": l.FPS, "eco": l.Eco, "h264": l.H264, "id": l.ID, "url": l.URL, "token": l.token, "label": l.Label, "exp": l.Exp,
+	st := map[string]any{"v": l.ver, "sv": l.srcVer, "monitor2": l.Second - 1, "width": l.Width, "fps": l.FPS, "eco": l.Eco, "h264": l.H264, "mixed": l.Mixed, "id": l.ID, "url": l.URL, "token": l.token, "label": l.Label, "exp": l.Exp,
 		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "sound": l.Sound, "by": l.By, "padError": l.padErr, "guests": gs}
 	if sv != itoa(int(l.srcVer)) {
 		st["sources"] = l.sources
@@ -358,6 +358,7 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Monitor2        *int
 		Width, FPS      int
 		Eco, H264       bool
+		Mixed           *bool
 	}
 	if r.Method == http.MethodPost {
 		if !readJSON(w, r, &in) {
@@ -438,6 +439,10 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	case "video": // picture settings: size, rate and mode reach those connected at once
 		l.Width, l.FPS = clampInt(in.Width, 640, 3840, l.Width), clampInt(in.FPS, 1, 60, l.FPS)
 		l.Eco, l.H264 = in.Eco, in.H264
+		if in.Mixed != nil {
+			l.Mixed = *in.Mixed
+		}
+		go a.playRecodec(l.ID) // connected guests change codec and mode without reconnecting
 		mode := "smooth"
 		if l.Eco {
 			mode = "eco"

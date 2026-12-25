@@ -282,15 +282,18 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
 // H.265 encoder fail, see onScreen), connect again asking for H.264.
 let noHevc=false;
 function useH264(){if(noHevc)return;noHevc=true;connect()}
-function watchHevc(pc){let waited=0;const t=setInterval(async()=>{if(pc!==ST.pc)return clearInterval(t);if(pc.connectionState!=="connected")return;
- let n=0;try{(await pc.getStats()).forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video")n=r.framesDecoded||0})}catch(_){return}
- if(pc!==ST.pc||n>0)return clearInterval(t);if(++waited>=6){clearInterval(t);useH264()}},1000)}
+function watchHevc(pc){let waited=0,base=null;const count=async()=>{let n=0;(await pc.getStats()).forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video")n=r.framesDecoded||0});return n};
+ count().then(n=>base=n).catch(()=>base=0);const t=setInterval(async()=>{if(pc!==ST.pc||ST.codec!=="h265")return clearInterval(t);if(pc.connectionState!=="connected"||base===null)return;
+ let n=0;try{n=await count()}catch(_){return}
+ if(pc!==ST.pc||n>base)return clearInterval(t);if(++waited>=6){clearInterval(t);useH264()}},1000)}
 
 // the "screen" channel: notes (JSON) and, when the PC cannot send video, JPEG pictures in pieces
 let parts=[];
 function onScreen(e){if(typeof e.data==="string"){let m;try{m=JSON.parse(e.data)}catch(_){return}
   if(m.error)cover(`<b>${esc(m.error)}</b><button class="btn pri" data-retry type="button">Reconnect</button>`,true);
   if(m.padError){ST.padErr=m.padError;showLat()}
+  // the room changed codec: the same connection carries on
+  if(m.switch&&m.switch!==ST.codec){ST.codec=m.switch;if(m.switch==="h265")watchHevc(ST.pc)}
   if(m.perf)ST.perf=m.perf;if(m.video==="jpeg"&&ST.codec==="h265")useH264();return}
  const d=new Uint8Array(e.data);parts.push(d.subarray(1));if(d[0]===1)return;
  const blob=new Blob(parts,{type:"image/jpeg"});parts=[];ST.jpegs=(ST.jpegs||0)+1;ST.jpegBytes=(ST.jpegBytes||0)+blob.size;

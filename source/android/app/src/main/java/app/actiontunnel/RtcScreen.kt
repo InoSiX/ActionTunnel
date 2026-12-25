@@ -259,6 +259,10 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
     var videoShown by mutableStateOf(false)
     /** H.265 from the "video" data channel instead of a track (null: not used). */
     var dc by mutableStateOf<DcVideo?>(null)
+    /** The picture now comes from [dc] rather than the track (they change places while connected). */
+    var onDc by mutableStateOf(false)
+    /** The PC can change between H.264 and H.265 without reconnecting. */
+    var liveCodec = false
     var frame by mutableStateOf<ImageBitmap?>(null)
     var picW by mutableIntStateOf(0)
     var picH by mutableIntStateOf(0)
@@ -325,6 +329,7 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
         // after 1.0.3: H.265 Smooth when both ends have it; a choice this PC or phone lacks is sent as H.264 Smooth
         val want = RtcCodecs.wire(RtcPrefs.vcodec).let { c -> if (c != "h264" && c in pcCodecs && c in RtcLib.decodes) c else "h264" }
         asked = want
+        liveCodec = cfg.optBoolean("liveCodec", false)
         val direct = RtcPrefs.direct
         // "Direct only" leaves out the Cluster Master's relay (TURN), as in the web interface
         val ice = cfg.a("iceServers").objs().mapNotNull { s ->
@@ -371,7 +376,8 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             override fun onStateChange() { if (held) try { send(jobj("t" to "hold", "on" to 1)) } catch (_: Throwable) {} }
             override fun onMessage(b: DataChannel.Buffer) {}
         })
-        if (askedVideo && want == "h265") {
+        // (also when H.264 is chosen on a PC that can change codec while connected: it may go to H.265)
+        if (askedVideo && (want == "h265" || want == "h264" && liveCodec && "h265" in pcCodecs && "h265" in RtcLib.decodes)) {
             val v = DcVideo { send(jobj("t" to "kf")) }
             p.createDataChannel("video", DataChannel.Init().apply { ordered = true }).registerObserver(object : DataChannel.Observer {
                 override fun onBufferedAmountChange(l: Long) {}
@@ -406,7 +412,8 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             if (id.isNotEmpty()) { val i = id; id = ""; AppState.scope.launch { try { AppState.api("POST", "/api/rtc/close", jobj("id" to i), node) } catch (_: Exception) {} } }
             return
         }
-        if (dc != null && !a.b("dc265")) { dc?.close(); dc = null }
+        onDc = dc != null && a.b("dc265")
+        if (dc != null && !onDc && !liveCodec) { dc?.close(); dc = null }
         set { o -> p.setRemoteDescription(o, SessionDescription(SessionDescription.Type.ANSWER, a.s("sdp"))) }
         stats(p)
     }
@@ -482,6 +489,12 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
         }
         if (j.has("error")) { fail(j.s("error")); return }
         if (j.has("sound")) { soundWhy = if (j.s("sound") == "off") j.s("why").ifEmpty { "the PC could not capture its sound" } else ""; if (soundWhy.isNotEmpty()) RtcNotice.say("No sound from $name: $soundWhy"); return }
+        if (j.s("switch").isNotEmpty()) { // the PC changed codec on this connection
+            val c = j.s("switch"); asked = c; inUse = c; encoder = ""; onDc = dc != null && c == "h265"; lastPic = System.currentTimeMillis()
+            if (j.s("why").isNotEmpty()) RtcNotice.say("$name could not change to H.265 (${j.s("why")}); staying on ${RtcCodecs.name(c)}")
+            return
+        }
+        if (j.has("noswitch")) { RtcNotice.say("$name cannot change to ${RtcCodecs.name(j.s("noswitch"))} now: close and open the screen again"); return }
         if (j.s("video") == "jpeg") { videoShown = false; inUse = "jpeg"; if (j.s("why").isNotEmpty()) RtcNotice.say(j.s("why")); return }
         if (j.s("video").isNotEmpty()) { inUse = j.s("video"); encoder = j.s("encoder"); if (inUse != asked) RtcNotice.say("Asked for ${RtcCodecs.name(asked)}; $name sends ${RtcCodecs.name(inUse)}"); return }
         if (j.has("perf")) {
@@ -529,7 +542,7 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             val dt = (now - lastT) / 1000.0; lastT = now
             if (held) { frames = 0; bytesIn = 0; continue }
             if (decoded > lastDecoded) { lastDecoded = decoded; lastPic = now }
-            dc?.let { v -> val (n, size) = v.take(); vfps = n / dt; bytesIn += size; if (n > 0) lastPic = now }
+            dc?.let { v -> val (n, size) = v.take(); if (onDc) { vfps = n / dt; bytesIn += size; if (n > 0) lastPic = now } }
             val video = videoShown && vfps != null
             if (vb > vbLast) { bytesIn += vb - vbLast; vbLast = vb }
             val shown = if (video) vfps!!.roundToInt() else (frames / dt).roundToInt()
@@ -612,10 +625,18 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
 
     fun combo(codes: List<String>) { codes.forEach { key(it, "", true) }; codes.reversed().forEach { key(it, "", false) } }
 
+    /** Whether the codec chosen in the settings can be had on this connection. */
+    fun canSwitch(k: String): Boolean {
+        val c = RtcCodecs.wire(k)
+        return liveCodec && up && videoShown && k != "p" && (c == "h264" || c == "h265") && (inUse == "h264" || inUse == "h265") && (c != "h265" || dc != null)
+    }
+
+    fun switchCodec(k: String) = send(jobj("t" to "codec", "c" to RtcCodecs.wire(k), "m" to if (RtcPrefs.h264Mode() == "eco") "eco" else "smooth"))
+
     /** Switches screens on the open connection; false when it takes a new connection instead. */
     fun switchTo(i: Int): Boolean {
         // not connected yet, or H.265: WebRTC's Android decoder stops when the picture changes size
-        if (!up || dc != null) return false
+        if (!up || onDc) return false
         monitor = i
         send(jobj("t" to "mon", "i" to i))
         return true
@@ -975,7 +996,7 @@ private fun RtcPicture(s: RtcSession) {
                 .graphicsLayer { if (r.width > 0f && r.height > 0f) { scaleX = shown.width / r.width; scaleY = shown.height / r.height } }
             val t = s.track
             val v = s.dc
-            val source: Any? = v ?: t
+            val source: Any? = if (s.onDc) v else t
             // zoomed in, the video view is laid out larger (and scaled back down): it draws at its own size in
             // pixels, so at the fitted size a zoom only enlarged a picture already shrunk to the phone's width
             val k = if (r.width > 0f) min(ceil(zoom), maxOf(1f, s.picW / r.width)) else 1f
@@ -996,10 +1017,10 @@ private fun RtcPicture(s: RtcSession) {
                             }
                         })
                         setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-                        if (v != null) v.sink = this else t?.addSink(this)
+                        if (source === v) v?.sink = this else t?.addSink(this)
                     }
                 }, onRelease = { view ->
-                    try { t?.removeSink(view); v?.sink = null } catch (_: Exception) {}
+                    try { t?.removeSink(view); if (v?.sink === view) v.sink = null } catch (_: Exception) {}
                 })
             }
             val f = s.frame
@@ -1081,7 +1102,9 @@ private fun RtcSettings(s: RtcSession, dismiss: () -> Unit, reconnect: () -> Uni
     var direct by remember { mutableStateOf(RtcPrefs.direct) }
     var sound by remember { mutableStateOf(RtcPrefs.sound) }
     var mouse by remember { mutableStateOf(RtcPrefs.mouse) }
-    val again = codec != RtcPrefs.vcodec || direct != RtcPrefs.direct || sound != s.soundOn
+    // H.264 and H.265 change while connected; the rest reconnects
+    val live = codec != RtcPrefs.vcodec && s.canSwitch(codec)
+    val again = codec != RtcPrefs.vcodec && !live || direct != RtcPrefs.direct || sound != s.soundOn
     // after 1.0.3: drop-downs instead of rows of pills; what the PC or this phone cannot do stays listed, greyed, with why
     fun why(k: String): String? {
         val c = RtcCodecs.wire(k)
@@ -1126,7 +1149,7 @@ private fun RtcSettings(s: RtcSession, dismiss: () -> Unit, reconnect: () -> Uni
             if (s.perf.isNotEmpty()) Text(s.perf, fontSize = 11.sp, color = muted())
         }
     }, confirmButton = {
-        TextButton({ RtcPrefs.vcodec = codec; RtcPrefs.direct = direct; RtcPrefs.sound = sound; dismiss(); if (again) reconnect() }) { Text(if (again) "Reconnect" else "Done") }
+        TextButton({ RtcPrefs.vcodec = codec; RtcPrefs.direct = direct; RtcPrefs.sound = sound; dismiss(); if (again) reconnect() else if (live) s.switchCodec(codec) }) { Text(if (again) "Reconnect" else "Done") }
     })
 }
 
