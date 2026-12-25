@@ -1,5 +1,7 @@
 package app.actiontunnel
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,7 +35,8 @@ fun VoiceSharePicker() {
         onDismissRequest = { VoiceScreenShare.picking = false },
         title = { Text("Share your screen") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // scrolls: in landscape the choices are taller than the dialog
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 VoiceScreenShare.ENGINES.forEach { (k, label, sub) ->
                     Row(Modifier.fillMaxWidth().clickable { pick = k }.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
                         RadioButton(pick == k, { pick = k })

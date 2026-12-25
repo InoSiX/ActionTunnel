@@ -175,6 +175,8 @@ object NativeVoice {
     const val IDLE_TIMEOUT_MS = 20L * 60_000L
     @Volatile var lastSoundAt = 0L
     fun markSound() { lastSoundAt = System.currentTimeMillis() }
+    /** The server says nobody is watching what this phone shares (it only says when that changes). */
+    @Volatile var shareUnwatched = false
     // 0.9.5: latency, phone to the device it is connected to (timed here) and that device to the
     // voice server (it tells us); everyone's shows next to their name
     var rtt by mutableStateOf(0L)
@@ -328,7 +330,7 @@ object NativeVoice {
                 users[s] = n
                 people(); syncVideo(); VoiceService.refresh()
             }
-            "vcodec" -> VoiceScreenShare.useHevc(m.optBoolean("hevc"))
+            "vcodec" -> { shareUnwatched = m.optBoolean("idle"); VoiceScreenShare.useHevc(m.optBoolean("hevc")) }
             "vstats" -> m.optJSONObject("s")?.let { ScreenViewer.senderStats(m.optLong("session"), it) }
             "userGone" -> {
                 val s = m.optLong("session")
@@ -439,7 +441,8 @@ object NativeVoice {
             talking.keys.filter { (talking[it] ?: 0L) < now }.forEach { talking.remove(it) }
             if (!stay) continue
             if (connected) {
-                if (Rooms.isVideoPlaying()) {
+                // a share someone is watching is use of the channel too, however quiet it is
+                if (Rooms.isVideoPlaying() || (VoiceScreenShare.active || VoiceCamera.active) && !shareUnwatched) {
                     markSound()
                 } else if (lastSoundAt > 0L && now - lastSoundAt >= IDLE_TIMEOUT_MS) {
                     val msg = "Disconnected from voice after inactivity (no sound)"

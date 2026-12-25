@@ -408,7 +408,8 @@ function mbSoundNow(){MB.lastSoundAt=Date.now()}
 function mbIdleStart(){clearInterval(MB.idleT);MB.lastSoundAt=Date.now();
  MB.idleT=setInterval(()=>{
   if(!MB.me||!MB.ws||MB.ws.readyState>1){mbIdleStop();mbDock();return}
-  if(mbWatchPlaying()){MB.lastSoundAt=Date.now()}
+  // a share someone is watching is use of the channel too, however quiet it is
+  if(mbWatchPlaying()||(VK.share&&!VK.share.idle)){MB.lastSoundAt=Date.now()}
   else if(Date.now()-MB.lastSoundAt>=MB_IDLE_MS){
    mbIdleStop();
    if(typeof WT!=="undefined"&&WT.w)WT.w.voiceOn=false;
@@ -447,7 +448,7 @@ function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></sectio
 // 0.9.9: a shared screen in a window of its own; the page that is in voice feeds it
 VK.popFn=name=>ACT.popOut("share/"+VK.hex(name));
 VIEWS.share=V=>{document.body.classList.add("mediapop");const name=VK.unhex(POP?POP.arg:S.sub);
- V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="100" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
+ V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><button type="button" data-vk="snd">🔊</button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="100" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
  const el=$("#vkpv");el.querySelector('[data-vk="full"]').onclick=e=>{e.stopPropagation();VK.fullToggle(el)};el.querySelector(".vkvbar").ondblclick=e=>e.stopPropagation();el.ondblclick=()=>VK.fullToggle(el);VK.popView(el,name)};
 VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="margin:0;border-radius:0"></section></div>';
  // 0.7.7: the window takes over the session the main window had (or had last), rather than a second one
