@@ -103,7 +103,7 @@ async function vncWebConnect(v){const gen=++v.gen,n=v.n,scr=v.el.querySelector("
  rfb.scaleViewport=true;rfb.background="#000";
  rfb.showDotCursor=true; // a server with no mouse pointer of its own (or an empty one) still shows where you are
  rfb.addEventListener("desktopname",e=>{const t=(e.detail&&e.detail.name)||"";if(!stale()&&t.startsWith("AT-SCREENS:"))try{vncScreens(v,JSON.parse(t.slice(11)))}catch(x){}});
- rfb.addEventListener("connect",()=>{if(stale())return;up=true;say("");vncStats(v,rfb,stat);usbAutoPlug(v.usb);if(vncPicks(n))vncPick(v,vncScreen(n));rfb.focus()});
+ rfb.addEventListener("connect",()=>{if(stale())return;up=true;say("");vncStats(v,rfb,stat);if(vncPicks(n))vncPick(v,vncScreen(n));rfb.focus()});
  rfb.addEventListener("securityfailure",e=>{refused=(e.detail&&e.detail.reason)||"the password was not accepted"});
  rfb.addEventListener("credentialsrequired",async e=>{const want=(e.detail&&e.detail.types)||["password"];
   const r=await dialog({title:"Sign in to VNC on "+n.name,ok:"Connect",fields:(want.includes("username")?[{key:"username",label:"User name"}]:[]).concat([{key:"password",label:"Password",type:"password"}])});

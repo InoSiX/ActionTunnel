@@ -146,8 +146,7 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
   box.innerHTML=l.length||pads?pads+l.map(s=>`<div class="row nowrap" style="gap:8px;padding:4px 0"><span>${USB_ICON[s.category]||"🔌"}</span><span class="col grow" style="min-width:0;gap:0"><span class="small ell">${esc(s.name||s.busid)}</span><span class="xs muted ell">from ${esc(s.peerName||"a browser")}</span></span><button type="button" class="btn sm ghost crit" data-id="${esc(s.id)}">Disconnect</button></div>`).join(""):'<p class="xs muted">None.</p>';
   box.querySelectorAll("[data-id]").forEach(b=>b.onclick=async()=>{b.disabled=true;const s=l.find(x=>x.id===b.dataset.id);
    try{await api("/api/usb/share?id="+encodeURIComponent(s.id),"DELETE",undefined,n.id)}catch(e){toast(e.message,6000);b.disabled=false;return}
-   // as the USB picker's Unplug: not plugged in again next time
-   usbAutoPut(n.id,a=>a.filter(x=>!(x.src===s.peer&&x.name===s.name)));if(R.usb)R.usb.mine=R.usb.mine.filter(x=>!(x.node===s.peer&&x.busid===s.busid));
+   if(R.usb)R.usb.mine=R.usb.mine.filter(x=>!(x.node===s.peer&&x.busid===s.busid));
    draw();setTimeout(draw,2500)})};
  const add=el.querySelector("[data-fs=add]"),pick=el.querySelector("[data-fs=pick]");let pt=0;
  // the same picker as the title bar's USB button, inside the drawer
@@ -508,7 +507,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    try{pc.close()}catch(_){}stEl.textContent="Failed";say(why+(phone?"":` <button class="btn sm" type="button" data-rtcalt="${esc(n.id)}">Use Remote Desktop or VNC instead</button>`),true);
    const b=w.querySelector("[data-rtcalt]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}};
   R.giveUp=setTimeout(()=>giveUp(`The screen of ${esc(n.name)} did not connect within 25 seconds.`),25000);
-  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="connected"){R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);if(R.usb&&!R.held)usbAutoPlug(R.usb);if(tabs&&!R.held)tabs.up()}
+  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="connected"){R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);if(tabs&&!R.held)tabs.up()}
    if(s==="failed"){clearTimeout(R.giveUp);giveUp(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`);return}
    if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
   // 1.0.2: the PC's sound in stereo (a browser decodes Opus to mono unless its own offer asks for two channels)
