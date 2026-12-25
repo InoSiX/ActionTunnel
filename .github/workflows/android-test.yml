@@ -36,4 +36,4 @@ jobs:
         with:
           name: ActionTunnel-test-apk
           path: source/android/app/build/outputs/apk/debug/*.apk
-          retention-days: 14
+          retention-days: 1
