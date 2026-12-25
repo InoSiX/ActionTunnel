@@ -23,3 +23,28 @@
 - Save a PC's screen as a shortcut: under the gear in the screen's window (Save as shortcut), or on the new Shortcuts page. It keeps the PC, screen, codec, frame rate, quality, picture size, path, sound, full screen and game mode.
 - Shortcuts follow your account. They are listed on the Shortcuts page and under each PC on Remote Desktop, where they can be opened, edited, renamed or deleted.
 - In the Windows and Linux apps, Put on desktop makes an icon that opens just that screen, starting the app if needed. It can wake a sleeping PC first.
+
+## A button for each monitor on Remote Desktop
+- Remote Desktop shows a button for each monitor without opening the remote screen first.
+
+## Website backup saves videos from more sites
+- When a page has no plain video file, the backup asks yt-dlp, and offers to install it if it is missing. The saved page keeps its look, with the video in the player. **All comments** is an option, off by default.
+
+## Cluster Master updates say what they are doing
+- While the Primary and Secondary Cluster Masters update, every app shows a line at the top: which one is installing, which one holds the Cluster Master role meanwhile, and which one goes next. **Hide** closes it until the next step.
+- The update dialog says beforehand that the other Cluster Master installs the release too.
+- The "Updated" notification says whether the other Cluster Master still has to follow, and the second one reads **Both Cluster Masters now run X**.
+
+## Checking for updates
+- Android can check for a new release from the title bar. All apps look for new releases every hour.
+
+## Wake on LAN
+- Each device has a line with what last woke it (with the `powercfg /lastwake` result) and a link to the tasks that can wake it.
+- Android has a Wake on LAN screen under More.
+- The Android Wake on LAN widget asks first: it looks at the device, then offers Wake when it is off or Sleep when it is awake.
+
+## iPhone screen sharing
+- When Safari cannot produce H.265 in the form viewers read, a Voice screen share from an iPhone stays on H.264 (viewers saw no picture).
+
+## Windows installer
+- The Windows folder on Deployment holds just the installer.
