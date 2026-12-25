@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1861176338,
+  "expires": 1861239955,
   "files": {
     "linux-amd64": {
-      "sha256": "bc437d147c10f1b43bdaded9f2c3e470186c10e7532fc9bbbac4ff85308b456f",
-      "size": "35008672",
+      "sha256": "ea406729a3d294d3ed43c1bb26d03a6612346b2818c95993f1f8c035e01be801",
+      "size": "35094688",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "c1020f91ee4f3813e3f906de2a549a647546419a0f7bb6d94599567a1c4b326d",
-      "size": "32899232",
+      "sha256": "61539631ba9ecd8a505403cdfda621500cfea7250eb2f478c6c6563057fa2d18",
+      "size": "32964768",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "34f2800be4f56fecdcb8f7631dc2052371a7fa7be5854566eea7cd7c05929edd",
-      "size": "34673159",
-      "url": "android/ActionTunnel-1.0.8.apk"
+      "sha256": "8b91cf3d39a51fa944387ba0baded134f4a7f1793a941e93949aeee8c1757f7d",
+      "size": "34689241",
+      "url": "android/ActionTunnel-1.0.9.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "b4abf0d3f2bd5074a5136c7bd15ba65a559ccf0dfd2c6ef25716bdf387c14cb9",
-      "size": "11805596",
-      "url": "linux-x64/actiontunnel_1.0.8_amd64.deb"
+      "sha256": "88aeae4ae5e672f1124f3be3dc10a43a0dee7c8361b2269760eb2dc1aac5be1d",
+      "size": "11822460",
+      "url": "linux-x64/actiontunnel_1.0.9_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "b7f47904fdbe53294d8bd878f1269448d39bb447e6ef7714845bd0bf5cda6fe2",
-      "size": "10738580",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.8_arm64.deb"
+      "sha256": "96fdb89c2538822d377dfd76cc512f53f9181345fb82533938bbac296fc08b60",
+      "size": "10769130",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.9_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "aedbccc60095b10529a326ea3465f598cfabacf55cf2aea1d83773431be1cd86",
-      "size": "14325760",
-      "url": "synology/ActionTunnel-1.0.8-x86_64.spk"
+      "sha256": "3b2064bf4aed5735eca1cd81bd9179a02f74eeb44b04d7485703a6748cd04a7d",
+      "size": "14356480",
+      "url": "synology/ActionTunnel-1.0.9-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "3654a49942c478f04f8fa674279f8a5b7a43c313667116825ac309dab03e3cf1",
-      "size": "13126956",
-      "url": "windows/ActionTunnel-1.0.8-Setup.exe"
+      "sha256": "46fb7c70a708fe7d897f6111f4f1bb34092071f5fd1d0af2979c24025deab887",
+      "size": "16298458",
+      "url": "windows/ActionTunnel-1.0.9-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "3654a49942c478f04f8fa674279f8a5b7a43c313667116825ac309dab03e3cf1",
-      "size": "13126956",
-      "url": "windows/ActionTunnel-1.0.8-Setup.exe"
+      "sha256": "46fb7c70a708fe7d897f6111f4f1bb34092071f5fd1d0af2979c24025deab887",
+      "size": "16298458",
+      "url": "windows/ActionTunnel-1.0.9-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "3934a662046a0cff441b23f188a5b35d747c99a65f19c75a60e112232f2cedda",
-      "size": "35912704",
+      "sha256": "18873f046a0bdb63bc7c2981877809fa82a3b530d9954f980380fd96f4a9c5cc",
+      "size": "36009472",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "498d63397c52996d6ca0a7e35d6c709de1e2dcb676d2c87d196e914e98eb46f8",
-      "size": "601088",
+      "sha256": "b26b2de5e40a0ffd9363ada124d49a7a84a02496610d8a84386a614be06bf7aa",
+      "size": "611328",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "740776d7dd06cff5042747d345f069dca0ecf2683503a26dc7fd862f74612e4c",
+      "sha256": "9376f9233bc7fe5fd5fa561850959d5f366d6e023ea80ccf9c610ed86890d14f",
       "size": "120832",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Browse and download websites from your own browser, Play Together room window, Wake then install runs on the Cluster Master, PC backup browser, GPU % in Task Manager, faster phone backup messages",
-  "sig": "dM/Iu6aF9ofNgbuIrWoMuuLdbZwueEp4Oo3oAYH+KdoB0Kdmh3xzc4q3H7shDHqM5tzBQ7QTEdHHFOuJg5+HAw==",
-  "version": "1.0.8"
+  "notes": "Android remote screen monitor selector and overlay title bar, better Android video player, guest page volume and echo fix, Windows webcam sharing over USB, controllers over USB, cut-off device handling.",
+  "sig": "zA7R1PFLbRkI3P09yparCKyh6T8X/1la28NQj5Wiueg23YZuAqe5MRvf1zkaf9zN2/wDMVWgP7pk+E77McfTBg==",
+  "version": "1.0.9"
 }
