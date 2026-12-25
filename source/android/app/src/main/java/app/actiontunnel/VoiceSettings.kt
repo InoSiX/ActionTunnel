@@ -73,6 +73,7 @@ object VoiceCfg {
     var readAloud by mutableStateOf(Store.bool("voiceTts", false))
     var joinSounds by mutableStateOf(Store.bool("voiceJoinSounds", true))
     var shareSound by mutableStateOf(Store.bool("voiceShareSound", true)) // 1.0: send the shared screen's sound
+    var oneCodec by mutableStateOf(Store.bool("voiceOneCodec", true)) // one video codec for every viewer of my screen
     var shareEngine by mutableStateOf(Store.str("voiceShareEngine", "smooth")) // after 1.0.3: smooth, eco, classic
     fun changeShareEngine(v: String) { shareEngine = v; Store.putStr("voiceShareEngine", v) }
 
@@ -92,6 +93,7 @@ object VoiceCfg {
             "voiceTts" -> readAloud = v
             "voiceJoinSounds" -> joinSounds = v
             "voiceShareSound" -> shareSound = v
+            "voiceOneCodec" -> { oneCodec = v; VoiceScreenShare.applyCodec() }
         }
     }
     fun changeVad(v: Float) { vad = v; Store.putStr("voiceVad", v.toInt().toString()) }
@@ -195,6 +197,7 @@ fun VoiceSettingsScreen() {
             Slider(c.outVol, { c.changeOutVol((it * 20).toInt() / 20f) }, valueRange = 0.25f..3f)
             SwitchRow("Others quieter while I talk", null, c.duck) { c.set("voiceDuck", it) }
             SwitchRow("Send the sound of my shared screen", "Other apps' sound only: the voice chat is always left out, so nobody hears an echo.", c.shareSound) { c.set("voiceShareSound", it) }
+            SwitchRow("Use one video codec for everyone", oneCodecNote(c.oneCodec), c.oneCodec) { c.set("voiceOneCodec", it) }
             Text("Screen share capture", fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Tabs(VoiceScreenShare.ENGINES.map { it.first to it.second.substringAfter("· ") }, c.shareEngine) { c.changeShareEngine(it) }
             Text(VoiceScreenShare.ENGINES.firstOrNull { it.first == c.shareEngine }?.third ?: "", fontSize = 12.sp, color = muted())
@@ -302,3 +305,7 @@ private fun voiceDiagText(ctx: Context): String = buildString {
     appendLine("Available inputs: ${ins.size} (${ins.joinToString { it.second }})")
     append(Diag.section())
 }
+
+/** What "one video codec" means for someone sharing their screen. */
+fun oneCodecNote(one: Boolean) = if (one) "H.265 while everyone watching can play it. When someone who cannot joins or leaves, the picture pauses for a moment while it changes."
+    else "Those who can play H.265 get it and the rest get H.264. While both are watching, this phone makes two videos at once: more load, battery and upload. Not with Classic · 15."
