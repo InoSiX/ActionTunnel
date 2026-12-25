@@ -550,7 +550,7 @@ fun SourceBar(ctx: android.content.Context, onOk: () -> Unit, onRename: () -> Un
                         RemoteOpen.last = r.put("pc", pc.s("id")).put("pcName", pc.s("name"))
                     }
                 }
-            // 0.7.6: videos and music play in the app (ComposeMediaPlayer)
+            // 0.7.6: videos and music play in the app (PlayerActivity)
             if (one != null && !one.b("dir") && MediaPlay.playable(one.s("name")) && AppState.canAny("files.download"))
                 SmallIcon(Icons.Outlined.PlayArrow, "Play") { MediaPlay.play(st.src.loc.trimEnd('/') + "/" + one.s("name"), one.s("name")) }
             // 0.8.2: a room for this file (watch together), opened natively

@@ -1,49 +1,15 @@
 package app.actiontunnel
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import io.github.kdroidfilter.composemediaplayer.VideoPlayerSurface
-import io.github.kdroidfilter.composemediaplayer.rememberVideoPlayerState
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import kotlin.concurrent.thread
 
 /**
- * Playing videos and music from Files inside the app (0.7.6), with ComposeMediaPlayer.
+ * Playing videos and music from Files inside the app (0.7.6), in PlayerActivity (Media3 ExoPlayer).
  *
  * The player fetches plain URLs, but the cluster wants the session on every request and the
  * phone may be reaching it through the relay. So a tiny server on 127.0.0.1 hands the player
@@ -55,6 +21,7 @@ object MediaPlay {
     fun playable(name: String) = name.substringAfterLast('.', "").lowercase().let { it in VIDEO || it in AUDIO }
 
     var cur by mutableStateOf<Pair<String, String>?>(null) // loc to name
+    var owner: Any? = null // the player window that shows it
 
     private const val ROUTE_IDLE_MS = 6 * 3600_000L
     private class Route(val loc: String, @Volatile var touched: Long = System.currentTimeMillis())
@@ -62,7 +29,10 @@ object MediaPlay {
     private var server: ServerSocket? = null
     private val routes = java.util.concurrent.ConcurrentHashMap<String, Route>()
 
-    fun play(loc: String, name: String) { cur = loc to name }
+    fun play(loc: String, name: String) {
+        cur = loc to name
+        AppState.ctx.startActivity(android.content.Intent(AppState.ctx, PlayerActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 
     /** A local address for loc that lives until the player is closed or idle for 6 hours. */
     fun url(loc: String): String {
@@ -113,38 +83,5 @@ object MediaPlay {
                 out.flush()
             }
         } catch (_: Exception) { }
-    }
-}
-
-/** The player, over everything, while something plays. */
-@Composable
-fun MediaPlayerHost() {
-    val (loc, name) = MediaPlay.cur ?: return
-    Dialog({ MediaPlay.cur = null }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val st = rememberVideoPlayerState()
-        LaunchedEffect(loc) { st.openUri(MediaPlay.url(loc)) }
-        DisposableEffect(Unit) { onDispose { MediaPlay.forget() } }
-        val audio = name.substringAfterLast('.', "").lowercase() in MediaPlay.AUDIO
-        Column(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.systemBars)) {
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                IconButton({ MediaPlay.cur = null }) { Icon(Icons.Outlined.Close, "Close", tint = Color.White) }
-            }
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                VideoPlayerSurface(st, Modifier.fillMaxSize())
-                if (audio) Text("♪", color = Color.White, fontSize = 72.sp)
-                if (st.isLoading) CircularProgressIndicator(color = Color.White)
-                st.error?.let { e -> Text("Cannot play this file: $e", color = Color.White, modifier = Modifier.padding(24.dp)) }
-            }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Slider(st.sliderPos, { st.userDragging = true; st.sliderPos = it }, onValueChangeFinished = { st.userDragging = false; st.seekTo(st.sliderPos) }, valueRange = 0f..1000f)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ if (st.isPlaying) st.pause() else st.play() }) {
-                        Icon(if (st.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (st.isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(32.dp))
-                    }
-                    Text("${st.positionText} / ${st.durationText}", color = Color.White, fontSize = 13.sp)
-                }
-            }
-        }
     }
 }

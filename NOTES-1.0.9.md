@@ -29,8 +29,20 @@
 - A device still on 1.0.3 or earlier shows no warning of its own: update it first. A revoked one locks itself as soon as the other devices run this version.
 
 ## USB over IP
+- **Webcams shared from a Windows PC now work.** usbipd-win 5.3.0 has a fault with them; Action Tunnel carries a fixed copy and puts it in place by itself when no shared device is in use (the original stays beside it as `usbipd.exe.original`). A newer usbipd-win is left as it is.
 - A controller the Windows app sends as a virtual Xbox 360 controller now shows as **Plugged in** in every device list (remote screen windows, Tools, phones), with **Unplug**. Before, the list still offered to plug it in.
 - The full screen drawer lists virtual controllers in use on the PC.
+
+## Watch Together and Play Together guest pages
+- The two pages opened from an invite link now put shared things in the same place: **Leave** top right; **Mute** and **Full screen** under the picture; **Voice** at the top of the side column (same width, same buttons); the join and "you left" cards look and sit the same.
+- Play Together: there is now a volume slider like Watch Together's, "Sound on/off" now reads **Mute/Unmute**, and the "you left" card has **Join again**.
+- Android app, Watch Together room: a phone held upright now has the volume slider too (on the line with the time).
+- Play Together room window: a **Sound** list picks what guests hear: automatic, everything on the PC, one program only, or nothing. It can be changed while people play.
+- Voice screen share in the Windows app: the app now captures the sound itself and leaves Action Tunnel out, so viewers' voices no longer come back to them. A **Sound** list (at the start and while sharing) can send one program only, or nothing. The Native GPU share now has sound too. Sound played inside Action Tunnel is not part of a share.
+- Remote screen sound also leaves Action Tunnel's own sound (the voice chat) out.
+- Android app, Files video and music player: a mute button and a volume slider.
+- Android app, Files video and music player, now with the controls of the web and desktop player: 10 seconds back and forward, speed, bookmarks and loops, picture in picture, and full screen with controls that hide while it plays.
+- Android app, bookmarks in Watch Together rooms can now be edited and deleted.
 
 ## Window tabs
 - A tab of one window that drew nothing ("No picture") now shows that part of the screen instead, and a minimized or closed window is named as such.
@@ -47,3 +59,7 @@
 ## Play Together: keyboard, and saved controller layouts
 - A guest can tick **Play with the keyboard, as an Xbox controller**. Their keys move their own virtual controller; no keystroke reaches the host PC. WASD is the left stick, IJKL the right stick, arrows the D-pad, Space A, C B, R X, F Y, Q/E the bumpers, U/O the triggers, Enter Menu, Backspace View. **Change the keys** remaps them.
 - The button layout and keys are remembered in the browser. **Export layout** and **Import layout** carry them to another browser or Action Tunnel address (also on the USB guest page and the controller popup).
+
+## Remote screen on Android
+- A **screen selector** is in the title bar when the PC has more than one screen: a button for each, and **All**. It switches without reconnecting (H.265 reconnects).
+- The title bar now lies over the picture instead of pushing it down, and the remote screen is always full screen (swipe from an edge for the phone's own bars). The tab under the bar rolls it up and down; a touch on the picture while it is open only rolls it up. The **Screen** drop-down in Connection settings is gone.

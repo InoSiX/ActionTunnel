@@ -121,8 +121,7 @@ import kotlin.math.roundToInt
  * the web interface and the Windows app use (watch.go on the device that hosts chat): the host
  * chooses what plays and plays, pauses, seeks and sets the speed; everyone follows the room's
  * timeline on the shared clock (as views-watch.js does it) and each phone streams the file
- * itself, through MediaPlay's local address, into ExoPlayer (Media3, already in the app with
- * ComposeMediaPlayer), which also plays MKV and AVI.
+ * itself, through MediaPlay's local address, into ExoPlayer (Media3), which also plays MKV and AVI.
  */
 object Rooms {
     /** The device that keeps the rooms: the chat role's holder, else the Cluster Master. */
@@ -366,65 +365,14 @@ class RoomSession(val id: String) {
 
     val amHost get() = room?.b("amHost") == true
 
-    // Loops: a bookmark with an end can be ticked. The host's player plays the ticked ones one after
-    // the other, earliest first, and starts over after the last (the same rules as views-watch.js).
-    var marks by mutableStateOf<List<JSONObject>?>(null)
-    val loopOn = mutableStateListOf<String>()
-    private var loopCur: JSONObject? = null
-    private var loopLast = -1.0
-    private var loopJump = -1.0
-    private var loopJumpUntil = 0L
-
-    private fun loops() = marks.orEmpty().filter { it.d("end") > it.d("t") && it.s("id") in loopOn }
-        .sortedWith(compareBy<JSONObject>({ it.d("t") }, { it.d("end") }, { it.s("id") }))
-
-    /** The bookmarks as the device gave them last. */
-    fun takeMarks(list: List<JSONObject>) {
-        marks = list
-        loopOn.removeAll { id -> list.none { it.s("id") == id && it.d("end") > it.d("t") } }
-        loopCur = loopCur?.let { c -> list.firstOrNull { it.s("id") == c.s("id") && it.d("end") > it.d("t") } }
-        if (loopOn.isEmpty()) loopCur = null
-    }
-
-    /** Ticking the first box starts that loop; ticking another only puts it in the queue. */
-    fun tickLoop(m: JSONObject, on: Boolean) {
-        val idle = loops().isEmpty() && loopCur == null
-        if (!on) { loopOn.remove(m.s("id")); if (loopOn.isEmpty()) loopCur = null; return }
-        loopOn.add(m.s("id"))
-        if (!idle) return
-        loopCur = m; loopLast = -1.0
-        val pos = player.currentPosition / 1000.0
-        if (pos < m.d("t") || pos >= m.d("end")) loopTo(m)
-    }
-
-    /** The host went to a bookmark: a ticked one is the loop that plays now. */
-    fun loopFrom(m: JSONObject) { if (m.s("id") in loopOn) loopCur = m; loopLast = -1.0 }
-
-    private fun loopTo(m: JSONObject) {
-        loopCur = m; loopLast = -1.0; loopJump = m.d("t"); loopJumpUntil = android.os.SystemClock.elapsedRealtime() + 4000
-        ctl("seek", "pos" to m.d("t"))
-    }
+    // Bookmarks and their loops (Bookmarks.kt, shared with the Files player). Only the host's ticks loop.
+    val bm = Bookmarks(pos = { player.currentPosition / 1000.0 }, dur = { durMs / 1000.0 }, seek = { ctl("seek", "pos" to it) })
 
     private fun loopLook() {
         val r = room ?: return
         val over = player.playbackState == Player.STATE_ENDED
-        if (closed || !amHost || loopOn.isEmpty() || !r.b("playing") || (!player.isPlaying && !over)) return
-        val pos = player.currentPosition / 1000.0
-        if (loopJump >= 0) {
-            if (kotlin.math.abs(pos - loopJump) > 1.5 && android.os.SystemClock.elapsedRealtime() < loopJumpUntil) return
-            loopJump = -1.0; loopLast = pos; return
-        }
-        val last = loopLast; loopLast = pos
-        if (last < 0 || pos - last <= 0 || pos - last > 3) return // only playing on counts, not a jump by hand
-        fun stop(m: JSONObject) = if (durMs > 0) minOf(m.d("end"), durMs / 1000.0 - 0.3) else m.d("end")
-        fun passed(m: JSONObject) = last < stop(m) && pos >= stop(m)
-        val all = loops()
-        val c = loopCur
-        // inside the loop being played only its own end counts; elsewhere the end of any ticked loop
-        val done = (if (c != null && pos >= c.d("t") - 0.5 && last < stop(c)) c.takeIf { passed(it) } else all.firstOrNull { passed(it) }) ?: return
-        val next = all.firstOrNull { it.d("t") > done.d("t") || (it.d("t") == done.d("t") && (it.d("end") > done.d("end") || (it.d("end") == done.d("end") && it.s("id") > done.s("id")))) }
-            ?: all.firstOrNull() ?: return
-        loopTo(next)
+        if (closed || !amHost || !r.b("playing") || (!player.isPlaying && !over)) return
+        bm.look()
     }
 
     /** The file opened again at the room's spot (after a dropped stream, or Try again). */
@@ -526,7 +474,7 @@ class RoomSession(val id: String) {
 
     private fun load(r: JSONObject) {
         val l = r.s("loc")
-        if (l != loc && loc != null) { marks = null; loopOn.clear(); loopCur = null }
+        if (l != loc && loc != null) bm.reset()
         loc = l; playErr = ""; durMs = 0; posMs = 0; park = -1.0; parkJob?.cancel()
         if (l.isEmpty()) { player.stop(); player.clearMediaItems(); return }
         // each phone streams the file itself, from the device that has it
@@ -803,7 +751,8 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
             if (op == "host") ConfirmDialog("Make $n the host?", "They will play, pause and choose what plays for everyone; you will follow like the others.", "Make host", onDismiss = { memberAsk = null }) { memberAsk = null; s.ctl("host", "nick" to m.s("nick")) }
             else ConfirmDialog("Remove $n from the room?", "They leave its picture, chat and voice, and cannot come back to this room.", "Remove", danger = true, onDismiss = { memberAsk = null }) { memberAsk = null; s.ctl("kick", "nick" to m.s("nick")) }
         }
-        if (marks && r != null) RoomMarks(s, r) { marks = false }
+        if (marks && r != null) BookmarksDialog(r.s("loc"), s.bm, s.posMs / 1000.0, r.b("amHost"),
+            onGo = { s.ctl("seek", "pos" to it) }, refused = { RtcNotice.say("Only the host moves the playback for everyone") }) { marks = false }
     }
 }
 
@@ -821,13 +770,20 @@ private fun RoomBar(s: RoomSession, r: JSONObject, full: Boolean, modifier: Modi
                 disabledThumbColor = Color(0xCCFFFFFF), disabledActiveTrackColor = Color(0xCCFFFFFF), disabledInactiveTrackColor = Color(0x44FFFFFF)),
             modifier = Modifier.heightIn(max = 28.dp))
         // A phone held upright cannot fit the time and the volume slider beside the buttons (the time
-        // was squeezed to one character per line): there the time has its own line, and volume is
-        // the phone's own keys plus Mute.
+        // was squeezed to one character per line): there they share a line above the buttons.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wide = maxWidth >= 600.dp
             val time = "${Rooms.fmt((drag?.times(dur) ?: s.posMs.toFloat()) / 1000.0)} / ${Rooms.fmt(s.durMs / 1000.0)}"
             Column {
-                if (!wide) Text(time, color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                val volume: @Composable (Modifier) -> Unit = { m ->
+                    Slider(if (s.muted) 0f else s.vol, { s.setVolume(it); onTouch() },
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x55FFFFFF)),
+                        modifier = m.heightIn(max = 28.dp))
+                }
+                if (!wide) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(time, color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                    volume(Modifier.width(140.dp).padding(end = 8.dp))
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (host) {
                         IconButton({ s.skip(-10.0); onTouch() }) { Icon(Icons.Outlined.Replay10, "Back 10 seconds", tint = Color.White) }
@@ -844,9 +800,7 @@ private fun RoomBar(s: RoomSession, r: JSONObject, full: Boolean, modifier: Modi
                         }
                     } else if (rt != 1.0) Text("$rt×", color = Color.White, fontSize = 12.sp)
                     IconButton({ s.toggleMute(); onTouch() }) { Icon(if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, if (s.muted) "Unmute (only for you)" else "Mute (only for you)", tint = Color.White) }
-                    if (wide) Slider(if (s.muted) 0f else s.vol, { s.setVolume(it); onTouch() },
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x55FFFFFF)),
-                        modifier = Modifier.width(120.dp).heightIn(max = 28.dp))
+                    if (wide) volume(Modifier.width(120.dp))
                     IconButton(onFull) { Icon(if (full) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, if (full) "Leave full screen" else "Full screen", tint = Color.White) }
                 }
             }
@@ -905,65 +859,6 @@ private fun RoomPeople(s: RoomSession, r: JSONObject, onEnd: () -> Unit, onMembe
             else Text("${Rooms.who(r.s("host"))} plays and pauses; muting is yours.", fontSize = 12.sp, color = muted(), modifier = Modifier.padding(top = 8.dp))
         }
     }
-}
-
-/** Bookmarks: a time and a note, kept next to the video, so everyone who can open it sees the same ones. */
-@Composable
-private fun RoomMarks(s: RoomSession, r: JSONObject, onDismiss: () -> Unit) {
-    val loc = r.s("loc")
-    val list = s.marks
-    var err by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    val t0 = remember { s.player.currentPosition / 1000.0 }
-    val now = s.posMs / 1000.0
-    LaunchedEffect(loc) { try { s.takeMarks(AppState.api("GET", "/api/watch/marks?loc=" + enc(loc)).a("marks").objs()) } catch (e: Exception) { err = e.message ?: ""; s.takeMarks(emptyList()) } }
-    AppDialog(onDismissRequest = onDismiss, title = { Text("Bookmarks") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // 0.8.2: the note across the dialog, room for a few lines, and Add under it
-                OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().heightIn(min = 96.dp), placeholder = { Text("A note (optional)") }, minLines = 3, maxLines = 5)
-                androidx.compose.material3.Button({
-                    AppState.scope.launch {
-                        try { s.takeMarks(AppState.api("POST", "/api/watch/marks", jobj("loc" to loc, "op" to "add", "t" to t0, "note" to note)).a("marks").objs()); note = "" }
-                        catch (e: Exception) { err = e.message ?: "" }
-                    }
-                }, Modifier.fillMaxWidth()) { Text("Add at ${Rooms.fmt(t0)}") }
-                if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 13.sp)
-                val l = list
-                Box(Modifier.heightIn(max = 300.dp)) {
-                    when {
-                        l == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        l.isEmpty() -> Text("No bookmarks yet.", fontSize = 13.sp, color = muted())
-                        else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(l.sortedBy { it.d("t") }, key = { it.s("id") }) { m ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val loop = m.d("end") > m.d("t")
-                                    TextButton({ if (r.b("amHost")) { s.loopFrom(m); s.ctl("seek", "pos" to m.d("t")); onDismiss() } else RtcNotice.say("Only the host moves the playback for everyone") }) { Text(Rooms.fmt(m.d("t")) + if (loop) " – " + Rooms.fmt(m.d("end")) else "") }
-                                    // one line a bookmark; a long note scrolls in its own space
-                                    Box(Modifier.weight(1f).heightIn(max = 44.dp).verticalScroll(rememberScrollState())) {
-                                        Text(m.s("note").ifEmpty { "No note" }, fontSize = 14.sp, color = if (m.s("note").isEmpty()) muted() else MaterialTheme.colorScheme.onSurface)
-                                    }
-                                    if (loop) {
-                                        Checkbox(m.s("id") in s.loopOn, { s.tickLoop(m, it) }, enabled = r.b("amHost"))
-                                        Text("Loop", fontSize = 13.sp)
-                                    } else TextButton({
-                                        val end = s.player.currentPosition / 1000.0
-                                        AppState.scope.launch {
-                                            try {
-                                                val got = AppState.api("POST", "/api/watch/marks", jobj("loc" to loc, "op" to "edit", "id" to m.s("id"), "end" to end)).a("marks").objs()
-                                                s.takeMarks(got)
-                                                if (got.none { it.s("id") == m.s("id") && it.d("end") > 0 }) err = "The device that has this video needs an update to keep loop ends"
-                                            } catch (e: Exception) { err = e.message ?: "" }
-                                        }
-                                    }, enabled = now > m.d("t")) { Text("Set end") }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onDismiss) { Text("Close") } })
 }
 
 /**

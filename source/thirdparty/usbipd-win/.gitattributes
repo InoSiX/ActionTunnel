@@ -1,0 +1,2 @@
+# the patch keeps the CRLF line ends of the file it changes
+*.patch -text
