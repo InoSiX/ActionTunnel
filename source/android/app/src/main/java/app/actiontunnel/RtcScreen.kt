@@ -230,6 +230,9 @@ object RtcPrefs {
     /** How the picture fills the phone's screen, scaled here: "fit" (default), "stretch" or "fill" (crops). */
     var fit: String get() = p.getString("fit", "fit") ?: "fit"; set(v) { p.edit().putString("fit", v).apply() }
 
+    /** How touch drives the PC's mouse: "pointer" (default: it jumps to the finger) or "pad" (a trackpad). */
+    var mouse: String get() = p.getString("mouse", "pointer") ?: "pointer"; set(v) { p.edit().putString("mouse", v).apply() }
+
     fun preset(o: JSONObject): JSONObject {
         val (f, w, q) = when (q) { "l" -> Triple(10, 1280, 45); "h" -> Triple(30, 2560, 75); "x" -> Triple(30, 3840, 90); else -> Triple(24, 1600, 60) }
         val fps = when (rate) { "60" -> 60; "eco", "saver" -> 30; else -> f }
@@ -237,7 +240,7 @@ object RtcPrefs {
     }
 }
 
-class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean = false) {
+class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean = false, startHeld: Boolean = false) {
     /** The screen being shown (-1: all of them). */
     var monitor by mutableIntStateOf(monitor)
         private set
@@ -260,6 +263,9 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
     var picW by mutableIntStateOf(0)
     var picH by mutableIntStateOf(0)
     var monitors by mutableIntStateOf(0)
+    /** The screen on show is a phone's: touched directly, never with a trackpad. */
+    var isPhone = false
+        private set
     var stalled by mutableStateOf(false)
     var perf by mutableStateOf("")
     /** After 1.0.3: the network path (direct, through the Cluster Master) and the PC's capture path. */
@@ -279,6 +285,10 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
     fun applySound() { try { audio?.setVolume(if (muted) 0.0 else vol / 100.0) } catch (_: Exception) {} }
     fun toggleMute() { muted = !muted; if (!muted && vol == 0) vol = 50; RtcPrefs.mute = muted; RtcPrefs.vol = vol; applySound() }
     fun setVolume(v: Int) { vol = v; muted = false; RtcPrefs.vol = v; RtcPrefs.mute = false; applySound() }
+
+    /** The PC can hold a connection that is not on show (it captures and sends nothing for it). */
+    var tabs by mutableStateOf(false)
+    @Volatile private var held = startHeld
 
     private var pc: PeerConnection? = null
     private var inp: DataChannel? = null
@@ -308,6 +318,7 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
         val cfg = AppState.api("GET", "/api/rtc/config", null, node)
         if (!cfg.b("ok")) { fail(cfg.s("why").ifEmpty { "This PC cannot share its screen." }); return }
         monitors = cfg.i("monitors")
+        tabs = cfg.b("tabs")
         cfg.a("codecs").strs().takeIf { it.isNotEmpty() }?.let { pcCodecs = it }
         pcFfmpeg = cfg.optBoolean("ffmpeg", false)
         cfg.optJSONObject("codecWhy")?.let { o -> codecWhy = o.keys().asSequence().associateWith { o.optString(it) } }
@@ -338,7 +349,7 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             override fun onRenegotiationNeeded() {}
             override fun onAddTrack(r: RtpReceiver?, s: Array<out MediaStream>?) {
                 (r?.track() as? VideoTrack)?.let { t -> ui { track = t } }
-                (r?.track() as? org.webrtc.AudioTrack)?.let { t -> audio = t; t.setEnabled(true); applySound() }
+                (r?.track() as? org.webrtc.AudioTrack)?.let { t -> audio = t; t.setEnabled(!held); applySound() }
             }
             override fun onConnectionChange(s: PeerConnection.PeerConnectionState?) { ui { changed(s) } }
         }) ?: throw Exception("WebRTC could not start on this phone.")
@@ -354,6 +365,12 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             }
         })
         inp = p.createDataChannel("input", DataChannel.Init().apply { ordered = true })
+        // a connection made ahead of time says it is not on show as soon as it can
+        inp?.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(l: Long) {}
+            override fun onStateChange() { if (held) try { send(jobj("t" to "hold", "on" to 1)) } catch (_: Throwable) {} }
+            override fun onMessage(b: DataChannel.Buffer) {}
+        })
         if (askedVideo && want == "h265") {
             val v = DcVideo { send(jobj("t" to "kf")) }
             p.createDataChannel("video", DataChannel.Init().apply { ordered = true }).registerObserver(object : DataChannel.Observer {
@@ -480,7 +497,7 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             } + " · sent ${p.s("sent")} of ${p.s("want")} a second"
             return
         }
-        j.optJSONObject("screen")?.let { monitors = it.i("monitors", 1) }
+        j.optJSONObject("screen")?.let { monitors = it.i("monitors", 1); isPhone = it.b("phone") }
     }
 
     private suspend fun stats(p: PeerConnection) {
@@ -510,6 +527,7 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             }
             val now = System.currentTimeMillis()
             val dt = (now - lastT) / 1000.0; lastT = now
+            if (held) { frames = 0; bytesIn = 0; continue }
             if (decoded > lastDecoded) { lastDecoded = decoded; lastPic = now }
             dc?.let { v -> val (n, size) = v.take(); vfps = n / dt; bytesIn += size; if (n > 0) lastPic = now }
             val video = videoShown && vfps != null
@@ -561,6 +579,10 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
     fun down(p: Offset, b: Int = 0) = at("d", p, b)
     fun up(p: Offset, b: Int = 0) = at("u", p, b)
     fun click(p: Offset, b: Int = 0) { move(p); down(p, b); up(p, b) }
+    /** A trackpad's move and buttons: from wherever the PC's pointer is. */
+    fun moveBy(dx: Int, dy: Int) = send(jobj("t" to "r", "dx" to dx, "dy" to dy))
+    fun button(down: Boolean, b: Int = 0) = send(jobj("t" to if (down) "d" else "u", "b" to b, "rel" to 1))
+    fun clickHere(b: Int = 0) { button(true, b); button(false, b) }
     /** Positive scrolls down, as the browser's wheel does. */
     fun wheel(dy: Int) = send(jobj("t" to "w", "dy" to dy, "dx" to 0))
 
@@ -597,6 +619,17 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
         monitor = i
         send(jobj("t" to "mon", "i" to i))
         return true
+    }
+    /** Takes this screen off show, keeping its connection, or brings it back. */
+    fun hold(on: Boolean) {
+        if (on) releaseMods()
+        held = on
+        send(jobj("t" to "hold", "on" to if (on) 1 else 0))
+        try { audio?.setEnabled(!on) } catch (_: Exception) {}
+        if (on) { dc?.pause(); return }
+        muted = RtcPrefs.mute; vol = RtcPrefs.vol; fit = RtcPrefs.fit; applySound()
+        lastPic = System.currentTimeMillis(); pcSent = -1.0; stalled = false
+        send(jobj("t" to "kf"))
     }
     fun quality() = send(RtcPrefs.preset(jobj("t" to "q")))
     fun clip(text: String) = send(jobj("t" to "clip", "text" to text.take(60_000)))
@@ -673,17 +706,37 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
     // for pictures instead, once, without making the viewer find the setting
     var jpeg by remember(node) { mutableStateOf(false) }
     var mon by rememberSaveable(node, monitor) { mutableIntStateOf(monitor) }
-    val s = remember(node, monitor, gen) { RtcSession(node, mon, name, jpeg).also { it.start() } }
+    // as the Windows app's tabs: a connection for each screen, made ahead of time and held, so
+    // changing screens is near instant
+    val sessions = remember(node, monitor, gen) { HashMap<Int, RtcSession>() }
+    fun open(i: Int, held: Boolean) = RtcSession(node, i, name, jpeg, held).also { it.start() }
+    val s = remember(sessions, mon) { sessions.getOrPut(mon) { open(mon, false) } }
+    var warm by remember { mutableIntStateOf(0) }
     // the screen count is kept over a new connection, so the selector does not blink away
     var screens by remember(node) { mutableIntStateOf(0) }
     LaunchedEffect(s.monitors) { if (s.monitors > 0) screens = s.monitors }
-    val pick = { i: Int -> if (i != mon) { mon = i; if (!s.switchTo(i)) gen++ } }
+    val pick = { i: Int ->
+        if (i != mon) {
+            if (s.tabs) {
+                s.hold(true)
+                sessions[i]?.let { if (it.error.isNotEmpty()) { it.close(); sessions.remove(i) } else it.hold(false) }
+            } else if (s.switchTo(i)) { sessions.remove(mon); sessions[i] = s } // an older PC: the one connection
+            else gen++
+            mon = i
+        }
+    }
+    // the other screens connect in the background once this one is up (four at most)
+    LaunchedEffect(sessions, s.up, screens, warm) {
+        if (!s.up || !s.tabs || screens < 2) return@LaunchedEffect
+        delay(1200)
+        for (i in 0 until min(screens, 4)) if (sessions[i] == null) { sessions[i] = open(i, true); delay(300) }
+    }
     LaunchedEffect(s, s.error) {
         if (s.error.isNotEmpty() && s.askedVideo && s.frame == null && !s.videoShown && !jpeg) {
             jpeg = true; RtcNotice.say("$name stopped when asked for video: showing pictures (JPEG) instead"); gen++
         }
     }
-    DisposableEffect(s) { onDispose { s.close() } }
+    DisposableEffect(sessions) { onDispose { sessions.values.forEach { it.close() }; sessions.clear() } }
     var bars by remember { mutableStateOf(true) }
     var kb by remember { mutableStateOf(false) }
     var keysMenu by remember { mutableStateOf(false) }
@@ -782,11 +835,11 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                             RtcScreens(screens, mon, pick)
                         }
                     }
-                    Box(Modifier.size(width = 64.dp, height = 22.dp)
-                        .clip(RoundedCornerShape(bottomStart = 11.dp, bottomEnd = 11.dp)).background(if (bars) Color(0xEB15181D) else Color(0x59000000))
+                    Box(Modifier.size(width = 112.dp, height = 40.dp)
+                        .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)).background(if (bars) Color(0xEB15181D) else Color(0x59000000))
                         .clickable(onClickLabel = if (bars) "Roll up the title bar" else "Show the title bar") { bars = !bars }, contentAlignment = Alignment.Center) {
                         Icon(if (bars) Icons.Filled.ArrowDropUp else Icons.Filled.ArrowDropDown, if (bars) "Roll up the title bar" else "Show the title bar",
-                            tint = Color.White.copy(alpha = if (bars) 1f else 0.7f), modifier = Modifier.size(22.dp))
+                            tint = Color.White.copy(alpha = if (bars) 1f else 0.7f), modifier = Modifier.size(36.dp))
                     }
                 }
             }
@@ -802,7 +855,8 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                 confirmButton = { TextButton({ s.clip(text); clip = null; RtcNotice.say("On $name's clipboard: press Ctrl+V there") }) { Text("Send") } },
                 dismissButton = { TextButton({ s.clipGet(); clip = null; RtcNotice.say("Asking $name for its clipboard…") }) { Text("Get the PC's") } })
         }
-        if (settings) RtcSettings(s, { settings = false }) { gen++ }
+        // the held screens are connected again with the new choices
+        if (settings) RtcSettings(s, { settings = false; sessions.keys.filter { it != mon }.forEach { sessions.remove(it)?.close() }; warm++ }) { gen++ }
         if (usb) UsbPicker(node, { usb = false }) { RtcNotice.say(it) }
     }
 }
@@ -840,10 +894,15 @@ private fun RtcPicture(s: RtcSession) {
             var two = false; var twoMode = 0 // 0 not yet decided, 1 scroll, 2 pinch
             var span0 = 0f; var cent0 = Offset.Zero; var lastCent = Offset.Zero; var zoom0 = 1f; var pan0 = Offset.Zero
             var acc = 0f; var lastMove = 0L; var twoUpAt = 0L
+            // trackpad: the finger moves the pointer from where it is; a tap clicks there, holding
+            // and then moving drags, holding and letting go is a right click
+            val pad = RtcPrefs.mouse == "pad" && !s.isPhone
+            var last = first.position; var moved = false; var owed = Offset.Zero
+            val step = 1.6f / density.density // PC pixels for each pixel of the phone
             while (true) {
                 val ev = if (!dragging && !two && !longFired) withTimeoutOrNull(maxOf(1L, 500L - ((currentEvent.changes.firstOrNull()?.uptimeMillis ?: t0) - t0))) { awaitPointerEvent() } else awaitPointerEvent()
                 if (ev == null) { // held without moving: a right click
-                    longFired = true; haptic.performHapticFeedback(HapticFeedbackType.LongPress); s.click(norm(pos), 2); continue
+                    longFired = true; haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!pad) s.click(norm(pos), 2); continue
                 }
                 ev.changes.forEach { it.consume() }
                 val pressed = ev.changes.filter { it.pressed }
@@ -852,7 +911,7 @@ private fun RtcPicture(s: RtcSession) {
                     val cent = (a + b) / 2f; val span = (a - b).getDistance()
                     if (!two) {
                         two = true
-                        if (dragging) { s.up(norm(pos)); dragging = false }
+                        if (dragging) { if (pad) s.button(false) else s.up(norm(pos)); dragging = false }
                         span0 = span; cent0 = cent; lastCent = cent; zoom0 = zoom; pan0 = pan; twoUpAt = ev.changes.first().uptimeMillis
                     }
                     if (twoMode == 0) {
@@ -874,14 +933,30 @@ private fun RtcPicture(s: RtcSession) {
                 if (pressed.isEmpty()) {
                     val c = ev.changes.first()
                     when {
-                        two -> if (twoMode == 0 && c.uptimeMillis - twoUpAt < 350) s.click(norm(lastCent), 2) // a two-finger tap: a right click
-                        dragging -> s.up(norm(c.position))
+                        two -> if (twoMode == 0 && c.uptimeMillis - twoUpAt < 350) { if (pad) s.clickHere(2) else s.click(norm(lastCent), 2) } // a two-finger tap: a right click
+                        dragging -> if (pad) s.button(false) else s.up(norm(c.position))
+                        pad -> if (!moved) s.clickHere(if (longFired) 2 else 0)
                         !longFired -> s.click(norm(pos))
                     }
                     break
                 }
                 if (two) continue // one finger left after two: wait for it to lift
                 val c = pressed.first()
+                if (pad) {
+                    if (!moved && (c.position - first.position).getDistance() > slop) {
+                        moved = true
+                        if (longFired) { s.button(true); dragging = true }
+                        longFired = true // no right click for a finger that moved
+                    }
+                    if (moved) {
+                        owed += (c.position - last) * step
+                        last = c.position
+                        val t = c.uptimeMillis
+                        val dx = owed.x.toInt(); val dy = owed.y.toInt()
+                        if (t - lastMove >= 16 && (dx != 0 || dy != 0)) { lastMove = t; s.moveBy(dx, dy); owed -= Offset(dx.toFloat(), dy.toFloat()) }
+                    }
+                    continue
+                }
                 if (!dragging && !longFired && (c.position - first.position).getDistance() > slop) {
                     dragging = true; s.move(norm(first.position)); s.down(norm(first.position))
                 }
@@ -924,7 +999,7 @@ private fun RtcPicture(s: RtcSession) {
                         if (v != null) v.sink = this else t?.addSink(this)
                     }
                 }, onRelease = { view ->
-                    try { t?.removeSink(view); s.dc?.sink = null } catch (_: Exception) {}
+                    try { t?.removeSink(view); v?.sink = null } catch (_: Exception) {}
                 })
             }
             val f = s.frame
@@ -1005,6 +1080,7 @@ private fun RtcSettings(s: RtcSession, dismiss: () -> Unit, reconnect: () -> Uni
     var codec by remember { mutableStateOf(RtcPrefs.vcodec) }
     var direct by remember { mutableStateOf(RtcPrefs.direct) }
     var sound by remember { mutableStateOf(RtcPrefs.sound) }
+    var mouse by remember { mutableStateOf(RtcPrefs.mouse) }
     val again = codec != RtcPrefs.vcodec || direct != RtcPrefs.direct || sound != s.soundOn
     // after 1.0.3: drop-downs instead of rows of pills; what the PC or this phone cannot do stays listed, greyed, with why
     fun why(k: String): String? {
@@ -1033,6 +1109,10 @@ private fun RtcSettings(s: RtcSession, dismiss: () -> Unit, reconnect: () -> Uni
                 RtcOpt("l", "Low (slow connection)"), RtcOpt("m", "Medium"), RtcOpt("h", "High"), RtcOpt("x", "Very high (full size)")), q) { q = it; RtcPrefs.q = it; s.quality() }
             RtcDrop("Picture size", listOf(RtcOpt("fit", "Fit the screen"), RtcOpt("stretch", "Stretch to fill"), RtcOpt("fill", "Zoom to fill", "Crops the edges")),
                 s.fit) { s.fit = it; RtcPrefs.fit = it }
+            if (!s.isPhone) RtcDrop("Mouse", listOf(
+                RtcOpt("pointer", "Pointer", "The mouse jumps to where you touch"),
+                RtcOpt("pad", "Trackpad", "Drag to move, tap to click, hold then drag to drag, two fingers for right click and scroll")),
+                mouse) { mouse = it; RtcPrefs.mouse = it }
             // 1.0.2: the PC's sound (what its speakers play; they keep playing)
             RtcDrop("Sound", listOf(RtcOpt("on", "Play the PC's sound"), RtcOpt("off", "Off")), if (sound) "on" else "off") { sound = it == "on" }
             if (sound && s.soundOn) {

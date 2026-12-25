@@ -1013,6 +1013,39 @@ namespace ActionTunnel.Desktop
             grabTimer.Start();
         }
 
+        // Resizing a borderless window from the page works like moving it (above): the window follows
+        // the pointer itself while the button is held. Handing the drag to Windows (WM_NCLBUTTONDOWN)
+        // did not resize: the press belongs to WebView2's own process.
+        System.Windows.Forms.Timer sizeTimer;
+        int sizeEdge;
+        Point sizeAt;
+        Rectangle sizeFrom;
+        static bool PrimaryDown() => (GetAsyncKeyState(SystemInformation.MouseButtonsSwapped ? 2 : 1) & 0x8000) != 0;
+        void StartSize(int ht)
+        {
+            if (!borderless || WindowState != FormWindowState.Normal || fullScreen || !PrimaryDown()) return;
+            grabTimer?.Stop();
+            sizeEdge = ht; sizeAt = Cursor.Position; sizeFrom = Bounds;
+            if (sizeTimer == null)
+            {
+                sizeTimer = new System.Windows.Forms.Timer { Interval = 15 };
+                sizeTimer.Tick += (s, e) =>
+                {
+                    if (IsDisposed || !PrimaryDown() || WindowState != FormWindowState.Normal || fullScreen) { sizeTimer.Stop(); return; }
+                    var p = Cursor.Position;
+                    int dx = p.X - sizeAt.X, dy = p.Y - sizeAt.Y;
+                    var r = sizeFrom;
+                    // WM_NCHITTEST codes: 10 left, 11 right, 12 top, 13 top left, 14 top right, 15 bottom, 16 bottom left, 17 bottom right
+                    if (sizeEdge == 11 || sizeEdge == 14 || sizeEdge == 17) r.Width = Math.Max(MinimumSize.Width, sizeFrom.Width + dx);
+                    if (sizeEdge == 10 || sizeEdge == 13 || sizeEdge == 16) { r.Width = Math.Max(MinimumSize.Width, sizeFrom.Width - dx); r.X = sizeFrom.Right - r.Width; }
+                    if (sizeEdge == 15 || sizeEdge == 16 || sizeEdge == 17) r.Height = Math.Max(MinimumSize.Height, sizeFrom.Height + dy);
+                    if (sizeEdge == 12 || sizeEdge == 13 || sizeEdge == 14) { r.Height = Math.Max(MinimumSize.Height, sizeFrom.Height - dy); r.Y = sizeFrom.Bottom - r.Height; }
+                    if (r != Bounds) Bounds = r;
+                };
+            }
+            sizeTimer.Start();
+        }
+
         protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); ApplyPadding(); }
 
         protected override void OnResize(EventArgs e)
@@ -1620,11 +1653,7 @@ namespace ActionTunnel.Desktop
             // 0.9.3: the page asks to resize from an edge of a borderless window (a WM_NCHITTEST code)
             if (msg.StartsWith("win:size:"))
             {
-                if (borderless && WindowState == FormWindowState.Normal && !fullScreen && int.TryParse(msg.Substring(9), out var ht) && ht >= 10 && ht <= 17 && Control.MouseButtons == MouseButtons.Left)
-                {
-                    Native.ReleaseCapture();
-                    Native.SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)ht, IntPtr.Zero);
-                }
+                if (int.TryParse(msg.Substring(9), out var ht) && ht >= 10 && ht <= 17) StartSize(ht);
                 return true;
             }
             if (msg.StartsWith("win:bg:") && glass) return true;
