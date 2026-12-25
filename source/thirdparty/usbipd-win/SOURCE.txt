@@ -1,0 +1,10 @@
+usbipd.exe in this folder is usbipd-win 5.3.0 by Frans van Dorsselaer, changed by Action Tunnel.
+It is free software under the GNU GPL version 3 (COPYING.md), with no warranty.
+
+Change: highspeed.patch (usbipd-win pull request 1512), so webcams and other streaming USB
+devices work.
+
+Complete source:
+  https://github.com/dorssel/usbipd-win/tree/v5.3.0 plus highspeed.patch
+  The patch and the build steps are in https://github.com/InoSiX/ActionTunnel under
+  source/thirdparty/usbipd-win and .github/workflows/usbipd.yml

@@ -35,6 +35,12 @@ echo "== Windows tray app and sensor helper"
 dotnet build "$SRC/windows/ActionTunnel.Desktop" -c Release -p:Version="$VERSION" -o "$OUT/windows/app" -nologo -v q
 dotnet build "$SRC/windows/ActionTunnel.Sensors" -c Release -p:Version="$VERSION" -o "$OUT/windows/app" -nologo -v q
 rm -f "$OUT/windows/app/"*.pdb "$OUT/windows/app/"*.config.bak
+# the patched usbipd-win (built on Windows by .github/workflows/usbipd.yml); a build without it
+# keeps the copy from the last release
+if [ -f "$SRC/thirdparty/usbipd-win/bin/usbipd.exe" ]; then
+  mkdir -p "$OUT/windows/app/usbipd-patch"
+  cp "$SRC/thirdparty/usbipd-win/bin/"* "$OUT/windows/app/usbipd-patch/"
+fi
 # WebView2 loader next to the exe as well as in runtimes/
 cp "$OUT/windows/app/runtimes/win-x64/native/WebView2Loader.dll" "$OUT/windows/app/" 2>/dev/null || true
 rm -f "$OUT/windows/Install.cmd" "$OUT/windows/Uninstall.cmd" "$OUT/windows/"ActionTunnel-*-Setup.exe

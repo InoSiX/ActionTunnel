@@ -29,6 +29,7 @@
 - A device still on 1.0.3 or earlier shows no warning of its own: update it first. A revoked one locks itself as soon as the other devices run this version.
 
 ## USB over IP
+- **Webcams shared from a Windows PC now work.** usbipd-win 5.3.0 has a fault with them; Action Tunnel carries a fixed copy and puts it in place by itself when no shared device is in use (the original stays beside it as `usbipd.exe.original`). A newer usbipd-win is left as it is.
 - A controller the Windows app sends as a virtual Xbox 360 controller now shows as **Plugged in** in every device list (remote screen windows, Tools, phones), with **Unplug**. Before, the list still offered to plug it in.
 - The full screen drawer lists virtual controllers in use on the PC.
 
