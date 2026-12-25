@@ -44,8 +44,6 @@ import org.json.JSONObject
 // addon's page.
 
 object Shortcuts {
-    /** the addon to show when the Addons page opens from a shortcut */
-    var focus by mutableStateOf("")
     /** the cluster's addons, as last fetched (0.7.5: the apps footer offers each one) */
     var list by mutableStateOf<List<JSONObject>>(emptyList())
     fun addons() = list
@@ -80,7 +78,7 @@ fun ShortcutEdge(modifier: Modifier = Modifier) {
                 val asleep = AppState.nodeObj(c.s("host"))?.b("online") == false
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-                        .combinedClickable(onClick = { open = false; Shortcuts.focus = c.s("id"); AppState.go("more", "connectors") }, onLongClick = { removing = c }),
+                        .combinedClickable(onClick = { open = false; openAddon(c.s("id")) }, onLongClick = { removing = c }),
                         contentAlignment = Alignment.Center) {
                         if (c.s("type") == "qbittorrent") QbMark(34.dp, asleep)
                         else Text(c.s("name").split(" ").mapNotNull { it.firstOrNull()?.toString() }.joinToString("").take(2).uppercase(), fontWeight = FontWeight.Bold,

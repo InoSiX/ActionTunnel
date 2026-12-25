@@ -113,7 +113,7 @@ object Footer {
         if (AppState.canAny("users.manage") || AppState.canAny("devices.pair")) l += FooterApp("admin", "Admin", Icons.Outlined.AdminPanelSettings, more("admin"))
         if (AppState.canAny("connectors.view")) {
             l += FooterApp("connectors", "Addons", Icons.Outlined.Cable, more("connectors"))
-            Shortcuts.addons().forEach { c -> l += FooterApp("addon:" + c.s("id"), c.s("name"), Icons.Outlined.Cable) { Shortcuts.focus = c.s("id"); AppState.go("more", "connectors") } }
+            Shortcuts.addons().forEach { c -> l += FooterApp("addon:" + c.s("id"), c.s("name"), Icons.Outlined.Cable) { openAddon(c.s("id")) } }
         }
         return l
     }

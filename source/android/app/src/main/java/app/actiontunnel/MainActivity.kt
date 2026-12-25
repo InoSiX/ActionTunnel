@@ -722,6 +722,13 @@ fun MainScaffold() {
     WebPageHost()
     FileViewHost()
     SleepGuardHost()
+    // an open addon has the whole screen to itself
+    openAddonId()?.let { id ->
+        Scaffold(snackbarHost = { SnackbarHost(snack) }, contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0)) { p ->
+            Box(Modifier.padding(p).fillMaxSize()) { AddonHost(id) }
+        }
+        return
+    }
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
