@@ -2,6 +2,7 @@
 
 package app.actiontunnel
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.outlined.VideocamOff
 import androidx.compose.material.icons.outlined.Videocam
 import android.app.Activity
@@ -243,7 +244,11 @@ fun VoiceScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // too short for everything at once (landscape): the page scrolls, so the buttons keep their size
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val short = maxHeight < 480.dp
+    Column((if (short) Modifier.fillMaxWidth().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize())
+        .padding(horizontal = 10.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!v.connected) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -258,7 +263,7 @@ fun VoiceScreen() {
             }
             return@Column
         }
-        Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))) {
+        Column((if (short) Modifier else Modifier.weight(1f)).fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))) {
             // header: server/channel title, Invite and Leave
             Row(
                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
@@ -328,11 +333,11 @@ fun VoiceScreen() {
                 })
             }
             if (tab == 0) {
-                ChannelTree(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp, vertical = 6.dp))
+                ChannelTree(Modifier.fillMaxWidth().then(if (short) Modifier.height(200.dp) else Modifier.weight(1f)).padding(horizontal = 8.dp, vertical = 6.dp))
             } else {
                 InChannelStrip(curChan)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                VoiceChat(Modifier.fillMaxWidth().weight(1f))
+                VoiceChat(Modifier.fillMaxWidth().then(if (short) Modifier.height(240.dp) else Modifier.weight(1f)))
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             // spacious bottom controls: wide talk button + compact icon toggles
@@ -372,6 +377,7 @@ fun VoiceScreen() {
         VoiceSharePicker()
         if (v.err.isNotEmpty()) Text(v.err, fontSize = 12.sp, color = crit())
         if (v.lastDrop.isNotEmpty()) Text("Last dropped at ${v.lastDrop}", fontSize = 11.sp, color = muted())
+    }
     }
 }
 
