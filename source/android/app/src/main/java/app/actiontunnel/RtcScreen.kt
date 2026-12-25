@@ -782,11 +782,11 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                             RtcScreens(screens, mon, pick)
                         }
                     }
-                    Box(Modifier.size(width = 64.dp, height = 22.dp)
-                        .clip(RoundedCornerShape(bottomStart = 11.dp, bottomEnd = 11.dp)).background(if (bars) Color(0xEB15181D) else Color(0x59000000))
+                    Box(Modifier.size(width = 112.dp, height = 40.dp)
+                        .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)).background(if (bars) Color(0xEB15181D) else Color(0x59000000))
                         .clickable(onClickLabel = if (bars) "Roll up the title bar" else "Show the title bar") { bars = !bars }, contentAlignment = Alignment.Center) {
                         Icon(if (bars) Icons.Filled.ArrowDropUp else Icons.Filled.ArrowDropDown, if (bars) "Roll up the title bar" else "Show the title bar",
-                            tint = Color.White.copy(alpha = if (bars) 1f else 0.7f), modifier = Modifier.size(22.dp))
+                            tint = Color.White.copy(alpha = if (bars) 1f else 0.7f), modifier = Modifier.size(36.dp))
                     }
                 }
             }

@@ -137,7 +137,7 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
   <label class="f">Picture size<select data-fs="fit">${rtcFitOptions()}</select></label>
   ${phone?"":`<div><b class="small">USB devices in use here</b><div data-fs="usb"></div></div>
   <button type="button" class="btn sm" data-fs="add" aria-expanded="false">${svg("usb",14)} Connect a device</button><div data-fs="pick" class="rtcusb" hidden></div>`}</div>
-  <button type="button" class="rtcfstab" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="16" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button>`;
+  <button type="button" class="rtcfstab" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="28" height="18" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button>`;
  const d=el.querySelector(".rtcfsd"),tab=el.querySelector(".rtcfstab"),box=el.querySelector("[data-fs=usb]"),sel=el.querySelector("[data-fs=fit]");let t=0;
  const draw=async()=>{if(!box)return;let r;try{r=await api("/api/usb",undefined,undefined,n.id)}catch(e){box.innerHTML=`<p class="xs crit">${esc(e.message)}</p>`;return}
   const l=(r.sessions||[]).filter(s=>s.role!=="export");
