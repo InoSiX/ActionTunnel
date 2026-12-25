@@ -297,7 +297,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   kick:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Remove ${esc(m.nick.split("@")[0])} from the room? They leave its picture, chat and voice, and cannot come back to this room.`,"Remove",true))ctl("kick",{nick:m.nick})},
   mute:()=>{vid.muted=!vid.muted;box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1},
   full:()=>wtFull(g),
-  pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
+  pip:()=>{if(POP&&popPixel()){popMini(true,vid);return}if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
   marks:()=>wtMarks(W),
   invite:()=>wtInvite(W),diag:()=>ATD.open("Watch Together"),
   set:()=>ACT.mbAudio(null,null,true,{noShare:true}),
@@ -613,7 +613,7 @@ function wtSolo(host,o){
  const W={room:{loc:o.loc,name:o.name,amHost:true},solo:true,vid,ctl:(op,x)=>{if(op==="seek")vid.currentTime=x.pos;return Promise.resolve()}};
  const act={pp:()=>{vid.paused?vid.play().catch(()=>{}):vid.pause()},back:()=>{vid.currentTime=Math.max(0,vid.currentTime-10)},fwd:()=>{vid.currentTime=Math.min(vid.duration||1e9,vid.currentTime+10)},
   mute:()=>{vid.muted=!vid.muted;g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1},full:()=>wtFull(g),
-  pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
+  pip:()=>{if(POP&&popPixel()){popMini(true,vid);return}if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
   marks:()=>{if(o.loc&&o.loc.startsWith("n/"))wtMarks(W)},
   set:()=>dialog({title:"Player settings",cancel:"Close",body:wtHwHtml(),init:wtHwWire})};
  g.addEventListener("click",e=>{const b=e.target.closest("[data-ws]");if(!b)return;e.preventDefault();const f=act[b.dataset.ws];if(f)f(b)});
@@ -669,7 +669,8 @@ function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box
  cover.style.display="none"}
 const wtTitle=r=>(r.title||r.name||"Nothing chosen yet")+" · Watch Together";
 function wtHead(W){const r=W.room,b=W.box,t=wtTitle(r);
- if(POP){document.title=t+" · Action Tunnel";const pb=$("#popbar");if(pb!==NOWHERE){const tb=pb.querySelector(":scope>b");pb.dataset.t=t;if(tb)tb.textContent=t;
+ if(POP){document.title=t+" · Action Tunnel";const pb=$("#popbar");if(pb!==NOWHERE){const tb=pb.querySelector(":scope>b");pb.dataset.t=t;if(tb&&!POP.mini)tb.textContent=t;
+  else if(tb){const n=r.title||r.name||t;if(tb.textContent!==n){tb.classList.remove("scroll");tb.textContent=n}}
   // 0.8.2: the host renames the room from the title bar
   let rb=pb.querySelector("[data-pw=rename]");
   if(r.amHost&&!rb&&tb){rb=document.createElement("button");rb.dataset.pw="rename";rb.title="Rename the room";rb.setAttribute("aria-label","Rename the room");rb.innerHTML=svg("edit",14);rb.onclick=e=>{e.stopPropagation();wtRename(W)};tb.after(rb)}

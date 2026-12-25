@@ -512,6 +512,23 @@ body.popwin #popbar .pslide{display:flex;align-items:center;gap:4px;color:var(--
 body.popwin #popbar .pslide input{width:64px;accent-color:var(--accent)}
 body.popwin #popbar .pbtools{display:flex;align-items:center;gap:0;flex:none}body.popwin #popbar .pbtools:empty{display:none}body.popwin #popbar .pbtools .pbsub{font-size:11px;color:var(--accent);padding:0 6px}body.popwin #popbar .pbtools button{width:30px}body.popwin #popbar .pbtools .pbwarn{color:var(--warn)}
 /* what does not fit beside Close (after 1.0.2): a drop-down, one item per row */
+/* a viewed file's title bar: arrows and number in the middle, Watch together and Download by the settings */
+body.popwin #popbar .mpnav{display:flex;align-items:center;gap:2px;flex:none}body.popwin #popbar .mpnav.mid{position:absolute;left:50%;transform:translateX(-50%)}
+.mpnum{font-size:12px;color:var(--muted);white-space:nowrap;min-width:52px;text-align:center}.mpnext svg{transform:scaleX(-1)}body.popwin #popbar .mpnav button:disabled{opacity:.35}
+body.popwin #popbar>button.pbtx{width:auto;padding:0 8px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px}
+body.popwin #popbar .pbdl{flex:none;width:36px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--muted)}body.popwin #popbar .pbdl:hover{background:var(--raised);color:var(--text)}
+body.popwin #popbar .pbmenu .pbdl{width:100%;display:flex;align-items:center;gap:8px;padding:4px 10px;text-decoration:none}body.popwin #popbar .pbmenu .pbdl::after{content:attr(data-lbl);font-size:13px}
+/* the mini player (Windows app): the title, scrolling when long, restore, Close and the picture; its
+   controls show while the pointer is over it */
+body.popwin #popbar [data-pw=unmini]{display:none}body.popwin.popmini #popbar [data-pw=unmini]{display:grid}
+body.popwin.popmini #popbar>:not(.pbicon,b,[data-pw=unmini],[data-pw=close]){display:none!important}body.popwin.popmini #popbar>b{flex:1 1 0;min-width:0}
+#popbar>b.scroll{text-overflow:clip!important}#popbar>b.scroll>span{display:inline-block;animation:popmq var(--mqt,8s) linear infinite alternate}
+@keyframes popmq{0%,15%{transform:translateX(0)}85%,100%{transform:translateX(var(--mq,0))}}
+body.popmini .wtg{display:block}body.popmini .wtg .wtv{height:100%;position:relative}
+body.popmini :is(.wts,.wtpeople,.wtovtab,.wttab,.wtbmp){display:none!important}
+body.popmini .wtbar{position:absolute;left:0;right:0;bottom:0;z-index:6;flex-wrap:nowrap;opacity:0;transition:opacity .2s;background:color-mix(in srgb,var(--surface) 88%,transparent)}
+body.popmini .wtv:hover .wtbar,body.popmini .wtbar:focus-within{opacity:1}
+body.popmini .wtbar>:not(.wtseek,[data-ws=back],[data-ws=pp],[data-ws=fwd],span.wthostctl){display:none!important}
 body.popwin #popbar .pbmore[hidden],body.popwin #popbar .pbmenu[hidden]{display:none}
 body.popwin #popbar .pbmenu{position:fixed;top:40px;right:4px;z-index:80;display:flex;flex-direction:column;align-items:stretch;gap:4px;width:250px;max-width:calc(100vw - 8px);max-height:calc(100vh - 44px);overflow:hidden auto;padding:6px;background:var(--popsolid,var(--surface));border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.35);app-region:no-drag;-webkit-app-region:no-drag}
 body.popwin #popbar .pbmenu>*{flex:none;min-width:0;max-width:100%}

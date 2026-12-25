@@ -10,3 +10,5 @@
 - Windows app and web: **Ctrl+Alt+Right** goes to the next screen (not "All"). Change it or turn it off in the screen's connection settings.
 - Android: changing screens is near instant, as in the Windows app: the other screens stay connected and held.
 - Android: the connection settings have a **Mouse** choice: **Pointer** (the mouse jumps to your finger, as before) or **Trackpad**.
+- Viewing a file (Windows, Linux and web): the previous and next arrows, with the file's number between them, are in the middle of the title bar, and Watch together and Download sit beside the settings button. The row under the picture is gone.
+- Windows app: picture in picture turns the window itself into a small one on top of the others, titled with the media's name (it scrolls when too long) instead of localhost and the port. The restore button or a double-click on the title brings it back.
