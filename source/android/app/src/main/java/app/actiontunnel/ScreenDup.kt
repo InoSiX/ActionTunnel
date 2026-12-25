@@ -136,13 +136,100 @@ class ScreenDup(
 
     @Volatile var lastError = ""; private set
 
+    // ---- a second encoder of the same screen (voice share: H.265 beside H.264) ----
+    @Volatile private var tcodec: MediaCodec? = null
+    private var tsurface: Surface? = null
+    private var twinOpts: Opts? = null
+    private var twinSink: Sink? = null
+
+    /**
+     * Also encodes the screen as [o] into [s], or stops doing so (null). The one virtual display
+     * is drawn into both encoders by the app, so this needs the GL relay (not Classic · 15).
+     */
+    fun twin(o: Opts?, s: Sink?) {
+        handler.post {
+            synchronized(lock) {
+                if (!running || o == twinOpts) return@synchronized
+                closeTwin()
+                twinOpts = o; twinSink = s
+                openTwin()
+            }
+        }
+    }
+
+    private fun openTwin() {
+        val o = twinOpts ?: return
+        val sink2 = twinSink ?: return
+        val r = relay ?: return
+        val mime = mimeOf(o.codec)
+        val (rw, rh, _) = screenSize()
+        for (e in encoders(mime).filter { it.hw }) {
+            val vc = e.caps.videoCapabilities ?: continue
+            val (cw, ch) = fit(vc, rw, rh, o.maxSide, o.fps)
+            if (cw <= 0) continue
+            val rate = vc.bitrateRange.clamp(if (o.bitrate > 0) o.bitrate else autoRate(cw, ch, o.fps, o.codec))
+            for (tier in 0..2) {
+                val c = try { MediaCodec.createByCodecName(e.name) } catch (_: Exception) { break }
+                try {
+                    c.configure(format(mime, cw, ch, rate, e.caps, tier), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    val s = c.createInputSurface()
+                    c.start()
+                    tcodec = c; tsurface = s
+                    r.second(s, cw, ch)
+                    Thread({ twinLoop(c, s, o.codec, sink2) }, "screendup-enc2").apply { isDaemon = true; start() }
+                    VLog.i("screendup: also ${o.codec} ${cw}x$ch, ${rate / 1000} kbit/s, ${e.name}")
+                    return
+                } catch (x: Exception) {
+                    VLog.w("screendup: second encoder: $x")
+                    try { c.release() } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    // the drain thread frees the encoder once it sees it is no longer the one in use
+    private fun closeTwin() {
+        if (tcodec == null) return
+        relay?.second(null, 0, 0)
+        tcodec = null; tsurface = null
+    }
+
+    private fun twinLoop(c: MediaCodec, s: Surface, kind: String, sink2: Sink) {
+        val info = MediaCodec.BufferInfo()
+        var csd: ByteArray? = null
+        try {
+            while (running && tcodec === c) {
+                val i = c.dequeueOutputBuffer(info, 20_000)
+                if (i < 0) continue
+                try {
+                    if (info.size <= 0) continue
+                    val buf = c.getOutputBuffer(i) ?: continue
+                    buf.position(info.offset); buf.limit(info.offset + info.size)
+                    val b = ByteArray(info.size); buf.get(b)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) { csd = b; continue }
+                    val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                    val cs = csd
+                    if (tcodec === c) sink2.frame(if (key && cs != null && !startsWithParams(b, kind)) cs + b else b, key, info.presentationTimeUs)
+                } finally {
+                    try { c.releaseOutputBuffer(i, false) } catch (_: Exception) {}
+                }
+            }
+        } catch (e: Exception) {
+            VLog.w("screendup: second encoder stopped: $e")
+        } finally {
+            try { c.stop() } catch (_: Exception) {}
+            try { c.release() } catch (_: Exception) {}
+            try { s.release() } catch (_: Exception) {}
+        }
+    }
+
     /** A key frame as soon as possible (the viewer lost a packet, or someone new is watching). */
     fun keyFrame() {
         val now = System.currentTimeMillis()
         if (now - lastKeyAsk < 300) return
         lastKeyAsk = now
         relay?.nudge() // a still screen: the encoder needs a picture to make the key frame from
-        try { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) } catch (_: Exception) {}
+        for (c in listOfNotNull(codec, tcodec)) try { c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) } catch (_: Exception) {}
     }
 
     /** A new bitrate, at once (the path got slower or faster). */
@@ -171,6 +258,7 @@ class ScreenDup(
             unwatchDisplay()
             try { vd?.release() } catch (_: Exception) {}
             vd = null
+            closeTwin()
             relay?.release(); relay = null
             try { codec?.signalEndOfInputStream() } catch (_: Exception) {}
             try { codec?.stop() } catch (_: Exception) {}
@@ -319,6 +407,7 @@ class ScreenDup(
             codec = c; surface = s // the old drain loop sees it is no longer current and frees its encoder
             drain = Thread({ drainLoop(c, s) }, "screendup-enc").apply { isDaemon = true; start() }
             resized = w != oldW || h != oldH
+            if (resized) { closeTwin(); openTwin() } // the second encoder follows the screen's shape
             VLog.i("screendup: now ${w}x$h ≤${opts.fps} fps (floor ${opts.floor})")
         }
         if (resized) onResize?.invoke(w, h)

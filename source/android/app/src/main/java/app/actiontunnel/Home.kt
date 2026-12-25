@@ -162,7 +162,7 @@ data class TileDef(val kind: String, val label: String, val span: Int = 1)
 val TILE_KINDS = listOf(
     TileDef("cpu", "CPU"), TileDef("temp", "CPU temp"), TileDef("cpuGraph", "CPU graph"), TileDef("mem", "Memory"),
     TileDef("memGraph", "Memory graph"), TileDef("fan", "Fan"), TileDef("disk", "Fullest disk"), TileDef("net", "Network"),
-    TileDef("netGraph", "Network graph"), TileDef("tempGraph", "Temp graph"), TileDef("power", "Power buttons", 2), TileDef("wake", "Wake"),
+    TileDef("netGraph", "Network graph"), TileDef("tempGraph", "Temp graph"), TileDef("power", "Power buttons", 2), TileDef("wake", "Wake / Sleep"),
     TileDef("remote", "Remote desktop"), TileDef("web", "Web interface"),
     TileDef("cpuRing", "CPU ring"), TileDef("memRing", "Memory ring"), TileDef("fanSpin", "Fan (spinning)"), TileDef("rings", "Performance rings", 2),
     // 0.7.7: the busiest apps, as on the web
@@ -458,13 +458,22 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
         } else if (!online && AppState.me.length() > 0 && !AppState.can("power.wake", id)) TileBox {
             TileLabel("Asleep · ${ago(n.l("lastSeen"))}")
             Text("Your account can't wake devices", fontWeight = FontWeight.SemiBold, color = muted(), fontSize = 14.sp)
-        } else TileBox(onClick = if (!online) ({ wakeNow(id, n.s("name")) }) else null) {
-            TileLabel(if (online) "Awake" else "Asleep · ${ago(n.l("lastSeen"))}")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Bolt, null, Modifier.size(18.dp), tint = if (online) good() else MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(4.dp))
-                Text(if (online) "Online" else "Wake", fontWeight = FontWeight.SemiBold)
+        } else {
+            // awake: the same tile puts it to sleep, where the device can and the account may
+            val sleepAct = if (online && hasPower(n)) powerActs(n, all = true).find { it.id == "sleep" } else null
+            var ask by remember { mutableStateOf(false) }
+            TileBox(onClick = if (!online) ({ wakeNow(id, n.s("name")) }) else if (sleepAct != null) ({ ask = true }) else null) {
+                TileLabel(if (online) "Awake" else "Asleep · ${ago(n.l("lastSeen"))}")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (sleepAct != null) Icons.Outlined.Bedtime else Icons.Outlined.Bolt, null, Modifier.size(18.dp),
+                        tint = if (online && sleepAct == null) good() else MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (!online) "Wake" else if (sleepAct != null) "Sleep" else "Online", fontWeight = FontWeight.SemiBold)
+                }
             }
+            if (ask && sleepAct != null) ConfirmDialog("Sleep ${n.s("name")}?", "${n.s("name")} goes to sleep." +
+                (if (n.b("relay")) " It holds the relay right now, so phones away from home lose their connection until another device takes over." else ""),
+                "Sleep", onDismiss = { ask = false }) { ask = false; AppState.scope.launchSafe { sendPower(n, sleepAct) } }
         }
         "power" -> TileBox {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -655,10 +664,11 @@ fun setCollapsed(k: String, v: Boolean) {
 
 /** A section with a small header that folds it away; remembered with the account. */
 @Composable
-fun Fold(key: String, title: String, right: String = "", sub: Boolean = false, content: @Composable () -> Unit) {
-    val c = collapsed(key)
+fun Fold(key: String, title: String, right: String = "", sub: Boolean = false, closed: Boolean = false, content: @Composable () -> Unit) {
+    // [closed]: starts rolled up, and the stored flag then means it was opened
+    val c = collapsed(key) != closed
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { setCollapsed(key, !c) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { setCollapsed(key, !collapsed(key)) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (sub) Text(title, fontSize = 12.sp, color = muted(), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             else Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             if (right.isNotEmpty()) Text(right, fontSize = if (sub) 12.sp else 14.sp, fontWeight = FontWeight.SemiBold)

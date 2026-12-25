@@ -2,7 +2,7 @@
 // in a script world of its own, in a closed shadow root: the page cannot press its buttons.
 (function(){
 if(window!==window.top||window.atShow)return;
-var host,root,btn,sel,marks,picking=false,picks={},count=0,tick=0,box,list,head,msg,state={dst:"",jobs:[]},hidden=false,seen=0,msgT=0;
+var host,root,btn,sel,marks,picking=false,picks={},count=0,tick=0,box,list,head,msg,state={dst:"",jobs:[]},hidden=false,seen=0,msgT=0,heard=Date.now();
 var CSS=":host{all:initial}*{box-sizing:border-box;font-family:system-ui,Segoe UI,sans-serif}button{cursor:pointer;border:0;font:600 13px system-ui,Segoe UI,sans-serif}"+
 ".btn{position:fixed;right:18px;bottom:18px;background:#2f6fed;color:#fff;border-radius:22px;padding:11px 18px;box-shadow:0 6px 22px rgba(0,0,0,.4)}.btn:disabled{background:#5b6270}"+
 ".sel{position:fixed;right:18px;bottom:68px;background:#2a3040;color:#fff;border-radius:18px;padding:8px 14px;box-shadow:0 6px 22px rgba(0,0,0,.4)}.sel.on{background:#15803d}.mk{position:fixed;pointer-events:none;border:3px solid #22c55e;background:rgba(34,197,94,.24);border-radius:6px}.mk i{position:absolute;right:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#16a34a;color:#fff;font:700 15px/22px system-ui,sans-serif;text-align:center;font-style:normal}.box{position:fixed;right:18px;bottom:114px;width:min(380px,calc(100vw - 36px));max-height:60vh;display:flex;flex-direction:column;background:#171b24;color:#e8eaf0;border:1px solid #303747;border-radius:12px;box-shadow:0 10px 34px rgba(0,0,0,.5);font-size:12px}"+
@@ -44,9 +44,10 @@ addEventListener("scroll",function(){if(picking)mark()},true);addEventListener("
 function build(){
  if(host&&host.isConnected)return true;
  if(!document.documentElement||!document.body)return false;
+ var old;while((old=document.getElementById("at-browse-ui")))old.remove();
  host=el("div");host.id="at-browse-ui";host.style.cssText="position:fixed;z-index:2147483647;left:0;top:0;width:0;height:0";
  root=host.attachShadow({mode:"closed"});root.appendChild(el("style",null,CSS));
- btn=el("button","btn","⬇ Download this page");click(btn,function(){var links=Object.keys(picks);choose(false);btn.disabled=true;btn.textContent="Adding…";send({a:"download",links:links});setTimeout(function(){btn.disabled=false;label()},1500)});
+ btn=el("button","btn","⬇ Download this page");click(btn,function(){if(Date.now()-heard>8000){atSay("This window lost its connection to Action Tunnel. In Action Tunnel, press Browse and download to reconnect it.");return}var links=Object.keys(picks);choose(false);btn.disabled=true;btn.textContent="Adding…";send({a:"download",links:links});setTimeout(function(){btn.disabled=false;label()},1500)});
  sel=el("button","sel","☑ Choose linked pages");sel.title="Click links to save those pages too; they open from this page's saved copy";click(sel,function(){choose(!picking)});marks=el("div");
  box=el("div","box");head=el("div","h");head.appendChild(el("b",null,"Downloads"));
  var x=el("button","x","Hide");click(x,function(){hidden=true;draw()});head.appendChild(x);
@@ -78,7 +79,7 @@ function draw(){
   var w=words(j);d.appendChild(el("div",w[1],w[0]));list.appendChild(d)});
  label();
 }
-window.atShow=function(s){var same=JSON.stringify(s)===JSON.stringify(state)&&host&&host.isConnected;state=s;if(!same)draw()};
+window.atShow=function(s){heard=Date.now();var same=JSON.stringify(s)===JSON.stringify(state)&&host&&host.isConnected;state=s;if(!same)draw()};
 window.atSay=function(t){if(!build())return;msg.textContent=t;msg.hidden=false;clearTimeout(msgT);msgT=setTimeout(function(){msg.hidden=true},7000)};
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",draw);else draw();
 })();

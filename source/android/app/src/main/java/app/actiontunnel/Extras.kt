@@ -439,8 +439,8 @@ class InstallReceiver : BroadcastReceiver() {
                 confirm?.let { c.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
             PackageInstaller.STATUS_SUCCESS -> {}
-            PackageInstaller.STATUS_FAILURE_ABORTED -> AppState.toast("The update was not installed")
-            else -> AppState.toast("The update could not be installed: " + (i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "unknown reason"))
+            PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateJobs.appFailed("The update was not installed")
+            else -> UpdateJobs.appFailed("The update could not be installed: " + (i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "unknown reason"))
         }
     }
 }
@@ -450,29 +450,18 @@ class InstallReceiver : BroadcastReceiver() {
 fun UpdateOffer() {
     val ctx = LocalContext.current
     var offer by remember { mutableStateOf<JSONObject?>(null) }
-    var prog by remember { mutableStateOf(-1f) }
-    var err by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
     LaunchedEffect(AppState.conn) { if (AppState.conn != null) { kotlinx.coroutines.delay(4000); offer = AppUpdate.offer() } }
     val o = offer ?: return
-    AlertDialog(onDismissRequest = { if (!busy) offer = null },
+    AlertDialog(onDismissRequest = { offer = null },
         title = { Text("Action Tunnel ${o.s("latest")} is available") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("This app is $BuildConfigVersion.${if (o.s("notes").isNotEmpty()) " " + o.s("notes") else ""}", fontSize = 13.sp)
             Text("It is downloaded through your cluster, checked against the signed release, and installed by Android. You stay signed in.", fontSize = 12.sp, color = muted())
-            if (prog >= 0f) LinearProgressIndicator({ prog }, Modifier.fillMaxWidth())
-            if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 13.sp)
         } },
-        confirmButton = { Button({
-            busy = true; err = ""; prog = 0f
-            AppState.scope.launchSafe {
-                try { val f = AppUpdate.download(ctx, o.optJSONObject("pkg")!!) { prog = it }; AppUpdate.install(ctx, f); offer = null }
-                catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false; prog = -1f }
-            }
-        }, enabled = !busy) { Text(if (busy) "Downloading…" else "Download and install") } },
+        confirmButton = { Button({ UpdateJobs.app(ctx, o.optJSONObject("pkg")); offer = null }) { Text("Download and install") } },
         dismissButton = { Row {
-            TextButton({ Store.putStr("upd.skip", o.s("latest")); offer = null }, enabled = !busy) { Text("Skip this version") }
-            TextButton({ offer = null }, enabled = !busy) { Text("Later") }
+            TextButton({ Store.putStr("upd.skip", o.s("latest")); offer = null }) { Text("Skip this version") }
+            TextButton({ offer = null }) { Text("Later") }
         } })
 }
 

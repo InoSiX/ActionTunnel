@@ -593,6 +593,9 @@ func (r *asusConn) cfgMeta(name string) asusCfgMeta {
 // ---------- the Backups window (Detail "backups") ----------
 
 func (r *asusConn) Detail(item, tab string) (any, error) {
+	if item == "usage" {
+		return r.usageDetail(tab)
+	}
 	if item != "backups" {
 		return nil, errors.New("this addon has no details")
 	}

@@ -21,6 +21,7 @@ package main
 // every device of the site can issue them and the holder can check them.
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -61,9 +62,13 @@ type rtcSession struct {
 	drops   int    // 0.8.0: pictures skipped because the viewer's path was full
 	stopAgt func() // ends the SYSTEM agent (0.7.0); nil when the tray app serves it
 	// 0.7.6: the picture as H.264 video, when the viewer takes it and the PC can encode it
-	video *webrtc.TrackLocalStaticSample
+	video videoOut
 	vdc   *dcVideo // after 1.0.4: H.265 on a data channel instead of the track (nil: not used)
-	lastV time.Time
+	// rtc_switch.go: H.264 and H.265 change places while connected
+	switchable          bool   // started as H.264 or H.265
+	no265               bool   // a guest whose browser failed to decode H.265
+	wantCodec, wantMode string // what the helper was last asked for
+	lastV               time.Time
 	// 1.0.2: the PC's sound (Opus, 20 ms a packet) when the viewer asked for it
 	audio *webrtc.TrackLocalStaticSample
 	// after 1.0.2 (Play Together): controllers on their own unordered, never-resent channel
@@ -141,6 +146,9 @@ func (s *rtcSession) close(why string) {
 		}
 	}
 	rtcSessions.Delete(s.id)
+	if s.play != "" && s.pc != nil && rtcApp != nil {
+		go rtcApp.playRecodecSoon(s.play) // the room may go back to H.265 (rtc_switch.go)
+	}
 	logf("remote screen: session %s ended (%s) after %s, %d frames, %s", s.id, why, time.Since(s.started).Round(time.Second), s.frames.Load(), humanBytes(s.bytes.Load()))
 }
 
@@ -238,7 +246,7 @@ func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	mons := rtcMonitors.n
 	rtcMonitors.Unlock()
 	codecs, _, hasFF, codecWhy := a.rtcCodecsDetailed() // 0.9.3+: what this PC can send as video, best first
-	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs, "ffmpeg": hasFF, "codecWhy": codecWhy, "tabs": true})
+	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs, "ffmpeg": hasFF, "codecWhy": codecWhy, "tabs": true, "liveCodec": true})
 }
 
 // POST /api/rtc/offer {sdp, fps, width, quality}: the viewer's offer; answers with this PC's.
@@ -250,6 +258,7 @@ type rtcOfferIn struct {
 	Quality  int    `json:"quality"`
 	Monitor  int    `json:"monitor"`
 	Window   int64  `json:"-"`        // Play Together: one window instead of a screen
+	Second   int    `json:"-"`        // Play Together: 1 + a second screen shared with Monitor
 	Sound    int64  `json:"-"`        // Play Together: the host's choice of sound (playRoom.Sound)
 	Direct   bool   `json:"direct"`   // 0.7.1: never through the Cluster Master's relay (TURN)
 	Codec    string `json:"codec"`    // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
@@ -307,7 +316,11 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	se := webrtc.SettingEngine{}
 	se.SetICETimeouts(8*time.Second, 25*time.Second, 2*time.Second)
-	api := webrtc.NewAPI(webrtc.WithSettingEngine(se))
+	resendPlain := &atomic.Bool{} // set below for a track that can change codec
+	api, err := rtcSwitchAPI(se, resendPlain)
+	if err != nil {
+		return nil, 500, err.Error()
+	}
 	ice := a.rtcICE()
 	if in.Direct {
 		ice = iceDirectOnly(ice)
@@ -353,6 +366,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 					go s.close("the viewer closed it")
 					return
 				}
+				if strings.HasPrefix(string(m.Data), `{"t":"codec"`) {
+					go a.viewerSwitch(s, string(m.Data))
+					return
+				}
 				if strings.HasPrefix(string(m.Data), `{"t":"hold"`) {
 					s.held.Store(strings.Contains(string(m.Data), `"on":1`))
 				}
@@ -385,10 +402,25 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	// 0.9.3: or AV1, VP9, VP8 through ffmpeg on the PC, when the viewer asks and both have it
 	have, encs := a.rtcCodecs()
 	vcodec := rtcPickCodec(strings.ToLower(in.Codec), dcOfferSDP(in.SDP, in.DC265), have)
-	if in.DC265 && vcodec == "h265" {
+	s.switchable = vcodec == "h264" || vcodec == "h265"
+	track := vcodec
+	if in.DC265 && s.switchable {
+		// H.265 goes on the data channel; the track beside it carries H.264 when that is chosen
 		s.vdc = &dcVideo{}
-	} else if capab, ok := rtcCodecMime(vcodec); ok {
-		tr, err := webrtc.NewTrackLocalStaticSample(capab, "video", "screen")
+		track = "h264"
+		if !strings.Contains(strings.ToUpper(in.SDP), "H264/90000") {
+			track = ""
+		}
+	}
+	if capab, ok := rtcCodecMime(track); ok {
+		var tr videoOut
+		var err error
+		if s.switchable {
+			tr = newSwapTrack(track, "screen")
+			resendPlain.Store(true)
+		} else {
+			tr, err = webrtc.NewTrackLocalStaticSample(capab, "video", "screen")
+		}
 		if err == nil {
 			if snd, err := pc.AddTrack(tr); err == nil {
 				s.video = tr
@@ -442,6 +474,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	if play != "" {
 		ov["play"] = true
 	}
+	if in.Second > 0 {
+		ov["mon2"] = in.Second - 1
+	}
 	if in.Window != 0 {
 		ov["window"] = in.Window
 	}
@@ -456,6 +491,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	if s.video != nil || s.vdc != nil {
 		ov["codec"] = vcodec
+		s.wantCodec, s.wantMode = vcodec, "smooth"
+		if in.H264Mode == "eco" {
+			s.wantMode = "eco"
+		}
 		if (vcodec == "h264" || vcodec == "h265") && (in.H264Mode == "smooth" || in.H264Mode == "eco") {
 			ov["h264Mode"] = in.H264Mode
 		}
@@ -466,7 +505,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	a.rtcStartCapture(s, ov, who, play)
 	// waited for last: the capture helper above starts while the addresses are still being found
 	gathered()
-	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil, "codec": vcodec, "soundOnly": in.SoundOnly}, 0, ""
+	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil && vcodec == "h265", "codec": vcodec, "soundOnly": in.SoundOnly}, 0, ""
 }
 
 // rtcStartCapture starts the helper that captures (or, for a Play Together room, only takes
@@ -676,7 +715,7 @@ func rtcOfferHasAudio(sdp string) bool {
 // the gap as Duration stamped every frame one gap late: after a still screen the next
 // picture looked very late to the viewer, which then buffered more (a sluggish feel). An
 // empty sample moves the clock alone (no packet, no sequence number).
-func writeVideoFrame(t *webrtc.TrackLocalStaticSample, frame []byte, gap time.Duration) error {
+func writeVideoFrame(t videoOut, frame []byte, gap time.Duration) error {
 	if gap > 0 {
 		if err := t.WriteSample(media.Sample{Duration: gap}); err != nil {
 			return err
@@ -775,7 +814,10 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			// after 1.0.4: H.265 for a viewer that decodes it itself
-			if len(msg) > 1 && msg[0] == 'H' && s.vdc != nil {
+			s.mu.Lock()
+			onDC := s.vdc != nil && s.codec == "h265"
+			s.mu.Unlock()
+			if len(msg) > 1 && msg[0] == 'H' && onDC {
 				if s.vdc.send(msg[1:], askKeyFrame(s.input)) {
 					s.frames.Add(1)
 					s.bytes.Add(int64(len(msg)))
@@ -809,6 +851,9 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 					pdc.Send(msg)
 				}
 				continue
+			}
+			if bytes.HasPrefix(msg, []byte(`{"switch":`)) {
+				s.switched(msg) // and on to the viewer below
 			}
 			if s.onNote != nil && len(msg) > 0 && msg[0] == '{' {
 				s.onNote(msg)

@@ -249,13 +249,13 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         DisposableEffect(playing) { view.keepScreenOn = playing && !isAudio; onDispose { view.keepScreenOn = false } }
-        // in full screen the controls hide after 3 quiet seconds while it plays
-        LaunchedEffect(controls, touched, playing, immersive, rateMenu, drag == null) {
-            if (controls && immersive && playing && !rateMenu && drag == null) { delay(3000); controls = false }
+        // the controls lie over the video and hide after 5 quiet seconds while it plays; music has no picture to uncover
+        LaunchedEffect(controls, touched, playing, inPip, rateMenu, marks, drag == null) {
+            if (controls && !isAudio && playing && !inPip && !rateMenu && !marks && drag == null) { delay(5000); controls = false }
         }
         BackHandler { if (fullAsked == true) fullAsked = null else finishAndRemoveTask() }
         val touch = { touched = System.currentTimeMillis() }
-        val showOver = immersive && !inPip && (controls || !playing)
+        val showOver = !inPip && (controls || !playing || isAudio || err.isNotEmpty())
 
         val title: @Composable (Modifier) -> Unit = { m ->
             Row(m.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -313,19 +313,19 @@ class PlayerActivity : ComponentActivity() {
             }
         }
 
-        Column(Modifier.fillMaxSize().background(Color.Black).then(if (immersive || inPip) Modifier else Modifier.systemBarsPadding())) {
-            if (!immersive && !inPip) title(Modifier)
-            Box(Modifier.weight(1f).fillMaxWidth().clickable(interactionSource = null, indication = null) { controls = !controls; touch() }, contentAlignment = Alignment.Center) {
-                AndroidView({ c -> PlayerView(c).apply { useController = false; player = p } }, Modifier.fillMaxSize())
-                if (isAudio && err.isEmpty()) Icon(Icons.Outlined.MusicNote, null, Modifier.size(72.dp), tint = Color.White)
-                if (buffering && err.isEmpty()) CircularProgressIndicator(color = Color.White)
-                if (err.isNotEmpty()) Text(err, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
-                if (showOver) {
-                    title(Modifier.align(Alignment.TopCenter).background(Color(0x99000000)).windowInsetsPadding(WindowInsets.displayCutout))
-                    bar(Modifier.align(Alignment.BottomCenter).background(Color(0x99000000)).windowInsetsPadding(WindowInsets.displayCutout))
-                }
+        // a touch on the overlay itself keeps it up, rather than falling through to the video and hiding it
+        val overlay = Modifier.background(Color(0x99000000)).clickable(interactionSource = null, indication = null) { touch() }.windowInsetsPadding(WindowInsets.displayCutout)
+        // the video keeps the whole screen; the title and controls never take room from it
+        Box(Modifier.fillMaxSize().background(Color.Black).then(if (immersive || inPip) Modifier else Modifier.systemBarsPadding())
+            .clickable(interactionSource = null, indication = null) { controls = !controls; touch() }, contentAlignment = Alignment.Center) {
+            AndroidView({ c -> PlayerView(c).apply { useController = false; player = p } }, Modifier.fillMaxSize())
+            if (isAudio && err.isEmpty()) Icon(Icons.Outlined.MusicNote, null, Modifier.size(72.dp), tint = Color.White)
+            if (buffering && err.isEmpty()) CircularProgressIndicator(color = Color.White)
+            if (err.isNotEmpty()) Text(err, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
+            if (showOver) {
+                title(Modifier.align(Alignment.TopCenter).then(overlay))
+                bar(Modifier.align(Alignment.BottomCenter).then(overlay))
             }
-            if (!immersive && !inPip) bar(Modifier.padding(bottom = 8.dp))
         }
         if (marks && !inPip) BookmarksDialog(loc, bm, posMs / 1000.0, true, onGo = { p.seekTo((it * 1000).toLong()) }) { marks = false }
     }

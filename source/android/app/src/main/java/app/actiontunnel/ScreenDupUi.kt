@@ -1,5 +1,8 @@
 package app.actiontunnel
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,7 +26,7 @@ import androidx.compose.ui.unit.sp
 
 /**
  * after 1.0.3: where the phone's screen is shared into voice, pick the capture engine first
- * (Fast capture Smooth 60 / Eco 30, or Classic 15). The last choice is preselected.
+ * (Fast capture 60 fps / Eco 30, or Classic 15). The last choice is preselected.
  */
 @Composable
 fun VoiceSharePicker() {
@@ -33,7 +36,8 @@ fun VoiceSharePicker() {
         onDismissRequest = { VoiceScreenShare.picking = false },
         title = { Text("Share your screen") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // scrolls: in landscape the choices are taller than the dialog
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 VoiceScreenShare.ENGINES.forEach { (k, label, sub) ->
                     Row(Modifier.fillMaxWidth().clickable { pick = k }.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
                         RadioButton(pick == k, { pick = k })
@@ -43,6 +47,11 @@ fun VoiceSharePicker() {
                         }
                     }
                 }
+                Row(Modifier.fillMaxWidth().clickable { VoiceCfg.set("voiceOneCodec", !VoiceCfg.oneCodec) }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(VoiceCfg.oneCodec, { VoiceCfg.set("voiceOneCodec", it) })
+                    Text("Use one video codec for everyone", fontSize = 14.sp)
+                }
+                Text(oneCodecNote(VoiceCfg.oneCodec), fontSize = 12.sp, color = muted())
                 Text("Android asks next whether to share the whole screen or one app.", fontSize = 12.sp, color = muted())
             }
         },

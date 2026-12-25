@@ -544,7 +544,7 @@ fun ShortcutTile(title: String, sub: String, icon: ImageVector, modifier: Modifi
 // ---------- device version and update ----------
 
 @Composable
-fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
+fun UpdateDeviceDialog(n: JSONObject, onStarted: () -> Unit = {}, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var u by remember { mutableStateOf<JSONObject?>(null) }
     var err by remember { mutableStateOf("") }
@@ -630,7 +630,9 @@ fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
         } else if (canRemote)
             Button({
                 busy = true
-                AppState.scope.launchSafe { try { val r = AppState.api("POST", "/api/update/apply", JSONObject(), n.s("id")); AppState.toast(r.s("message", "Updating… ${n.s("name")} restarts in a moment")); installing = r.s("version", latest) } finally { busy = false } }
+                // the dialog goes away and the dock follows the update (UpdateDock.kt)
+                UpdateJobs.device(n.s("id"), n.s("name"), n.s("version"), latest)
+                onDismiss(); onStarted()
             }, enabled = !busy) { Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(18.dp)); Gap(); Text("Update now") }
         else TextButton(onDismiss) { Text("Close") }
     }, dismissButton = { if (canRemote && !(canWake && installing.isEmpty())) TextButton(onDismiss) { Text("Not now") } })
@@ -663,19 +665,6 @@ fun UpdatesDialog(onDismiss: () -> Unit) {
     val latest = AppState.site.s("latest")
     val ctx = LocalContext.current
     // this app: download and install from here (0.7.7), no trip through Settings to check again
-    var prog by remember { mutableStateOf(-1f) }
-    var appErr by remember { mutableStateOf("") }
-    fun installApp() {
-        appErr = ""; prog = 0f
-        AppState.scope.launchSafe {
-            try {
-                val r = AppUpdate.check()
-                val pkg = r.a("packages").objs().find { it.s("key") == "pkg-android" } ?: throw ApiError(0, "The release has no Android app.")
-                val f = AppUpdate.download(ctx, pkg) { prog = it }
-                AppUpdate.install(ctx, f)
-            } catch (e: Exception) { appErr = e.message ?: "Failed" } finally { prog = -1f }
-        }
-    }
     AppDialog(onDismissRequest = onDismiss, title = { Text("Action Tunnel $latest is available") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Updates.pending().forEach { n ->
@@ -684,16 +673,12 @@ fun UpdatesDialog(onDismiss: () -> Unit) {
                         Text(n.s("name"), fontWeight = FontWeight.Medium)
                         Text("${n.s("version")} → $latest" + if (n.s("id").isNotEmpty() && !n.b("online")) " · asleep" else "", color = muted(), fontSize = 12.sp)
                     }
-                    if (n.s("id").isEmpty()) {
-                        if (prog >= 0f) androidx.compose.material3.CircularProgressIndicator(progress = { prog }, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                        else TextButton({ installApp() }) { Icon(Icons.Outlined.Download, null, Modifier.size(18.dp)); Gap(4); Text("Download › Install") }
-                    } else TextButton({ dev = n }) { Text("Update…") }
+                    if (n.s("id").isEmpty()) TextButton({ UpdateJobs.app(ctx, null); onDismiss() }) { Icon(Icons.Outlined.Download, null, Modifier.size(18.dp)); Gap(4); Text("Download › Install") }
+                    else TextButton({ dev = n }) { Text("Update…") }
                 }
-                if (n.s("id").isEmpty() && prog >= 0f) Text("Downloading ${(prog * 100).toInt()}%… Android asks to confirm the update when it is ready.", color = muted(), fontSize = 12.sp)
-                if (n.s("id").isEmpty() && appErr.isNotEmpty()) Text(appErr, color = crit(), fontSize = 12.sp)
             }
             if (Updates.pending().isEmpty()) Text("Everything is up to date.", color = good())
         }
     }, confirmButton = { TextButton(onDismiss) { Text("Close") } })
-    dev?.let { n -> UpdateDeviceDialog(n) { dev = null } }
+    dev?.let { n -> UpdateDeviceDialog(n, onStarted = onDismiss) { dev = null } }
 }

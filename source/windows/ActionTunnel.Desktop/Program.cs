@@ -294,7 +294,56 @@ namespace ActionTunnel.Desktop
         ViewerTab viewerTab;
         System.Windows.Forms.Timer viewerTimer;
         /// <summary>Shows "Stop screen sharing" while someone sees this screen.</summary>
-        public void RtcChanged() => Ui(() => { var n = RtcStreamer.People; stopShare.Visible = n > 0; stopShare.Text = n > 1 ? $"Stop screen sharing ({n} viewers)" : "Stop screen sharing"; RtcDrop.Viewers(RtcStreamer.Controllers()); });
+        public void RtcChanged() => Ui(() => { ShowStopShare(); RtcDrop.Viewers(RtcStreamer.Controllers()); });
+
+        string sharing = "", tooltip = "Action Tunnel";
+        Icon liveIcon;
+
+        void ShowStopShare()
+        {
+            var n = RtcStreamer.People;
+            stopShare.Visible = n > 0 || sharing != "";
+            stopShare.Text = sharing == "camera" && n == 0 ? "Stop sending my camera (voice)" : sharing != "" && n == 0 ? "Stop sharing my screen (voice)" : n > 1 ? $"Stop screen sharing ({n} viewers)" : "Stop screen sharing";
+        }
+
+        /// <summary>A window's page started or stopped sending the screen or camera in voice: the tray
+        /// icon gets a red dot and the tab at the screen's edge shows, window minimised or not.</summary>
+        public void ShareChanged() => Ui(() =>
+        {
+            var kinds = Application.OpenForms.OfType<WebForm>().Where(f => !f.IsDisposed).Select(f => f.Sharing).ToList();
+            sharing = kinds.Contains("screen") ? "screen" : kinds.Contains("camera") ? "camera" : "";
+            if (liveIcon == null) liveIcon = LiveIcon(AppIcon);
+            icon.Icon = sharing == "" ? AppIcon : liveIcon;
+            ShowTooltip();
+            ShowStopShare();
+            viewerTab?.SetSharing(sharing);
+        });
+
+        static Icon LiveIcon(Icon from)
+        {
+            using (var bm = new Bitmap(32, 32))
+            {
+                using (var g = Graphics.FromImage(bm))
+                {
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using (var small = new Icon(from, 32, 32)) g.DrawIcon(small, new Rectangle(0, 0, 32, 32));
+                    g.FillEllipse(Brushes.White, 12, 12, 20, 20);
+                    g.FillEllipse(Brushes.Red, 14, 14, 17, 17);
+                }
+                return Icon.FromHandle(bm.GetHicon()); // made once, lives as long as the app
+            }
+        }
+
+        void ShowTooltip()
+        {
+            var t = sharing == "screen" ? "Action Tunnel · SHARING YOUR SCREEN" : sharing == "camera" ? "Action Tunnel · your camera is on" : tooltip;
+            icon.Text = t.Length > 63 ? t.Substring(0, 63) : t;
+        }
+
+        void StopAllSharing()
+        {
+            foreach (var f in Application.OpenForms.OfType<WebForm>().ToList()) f.StopSharing();
+        }
         public static bool Quitting;
         readonly Dictionary<string, PopForm> pops = new Dictionary<string, PopForm>();
         readonly Dictionary<string, DsmForm> dsms = new Dictionary<string, DsmForm>();
@@ -321,7 +370,7 @@ namespace ActionTunnel.Desktop
             menu.Items.Add(new ToolStripMenuItem("Send clipboard to my devices (Ctrl+Alt+C)", null, (o, e) => clip.SendNow()));
             menu.Items.Add(new ToolStripMenuItem("Show setup code (administrator)…", null, (o, e) => ShowSetupCode()));
             menu.Items.Add(new ToolStripMenuItem("Restart Action Tunnel (administrator)", null, (o, e) => RestartService()));
-            stopShare = new ToolStripMenuItem("Stop screen sharing", null, (o, e) => { RtcStreamer.StopAll(); helper?.StopAgents(); }) { Visible = false, ForeColor = Color.Firebrick, Font = boldMenuFont };
+            stopShare = new ToolStripMenuItem("Stop screen sharing", null, (o, e) => { StopAllSharing(); RtcStreamer.StopAll(); helper?.StopAgents(); }) { Visible = false, ForeColor = Color.Firebrick, Font = boldMenuFont };
             menu.Items.Insert(0, stopShare);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(status);
@@ -348,7 +397,7 @@ namespace ActionTunnel.Desktop
             clip = new ClipWindow(helper);
             helper.Start();
             // the quiet tab that shows who is viewing this screen (WebRTC and VNC)
-            viewerTab = new ViewerTab(AppIcon, async () => { RtcStreamer.StopAll(); helper.StopAgents(); try { await helper.StopViewersAsync(); } catch { } });
+            viewerTab = new ViewerTab(AppIcon, async () => { StopAllSharing(); RtcStreamer.StopAll(); helper.StopAgents(); try { await helper.StopViewersAsync(); } catch { } });
             var viewing = false;
             viewerTimer = new System.Windows.Forms.Timer { Interval = 2000 };
             viewerTimer.Tick += async (o, e) =>
@@ -498,7 +547,8 @@ namespace ActionTunnel.Desktop
             Ui(() =>
             {
                 status.Text = s;
-                icon.Text = tooltip.Length > 63 ? tooltip.Substring(0, 63) : tooltip;
+                this.tooltip = tooltip;
+                ShowTooltip();
             });
         }
 
@@ -674,6 +724,25 @@ namespace ActionTunnel.Desktop
         protected readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
         protected readonly bool frameless;
         public string Key = "";
+        /// <summary>What this window's page sends in voice: "screen", "camera" or "".</summary>
+        public string Sharing { get; private set; } = "";
+
+        void SetSharing(string kind)
+        {
+            if (Sharing == kind) return;
+            Sharing = kind;
+            TrayContext.Current?.ShareChanged();
+        }
+
+        /// <summary>Stop, chosen outside the page (tray menu, screen-edge tab).</summary>
+        public virtual void StopSharing()
+        {
+            if (Sharing == "") return;
+            try { web.CoreWebView2?.PostWebMessageAsString("vshare:stopui"); } catch { }
+        }
+
+        /// <summary>The page is gone or replaced: whatever it was sending has ended.</summary>
+        protected virtual void ShareLost() => SetSharing("");
 
         public WebForm(bool frameless)
         {
@@ -944,6 +1013,39 @@ namespace ActionTunnel.Desktop
             grabTimer.Start();
         }
 
+        // Resizing a borderless window from the page works like moving it (above): the window follows
+        // the pointer itself while the button is held. Handing the drag to Windows (WM_NCLBUTTONDOWN)
+        // did not resize: the press belongs to WebView2's own process.
+        System.Windows.Forms.Timer sizeTimer;
+        int sizeEdge;
+        Point sizeAt;
+        Rectangle sizeFrom;
+        static bool PrimaryDown() => (GetAsyncKeyState(SystemInformation.MouseButtonsSwapped ? 2 : 1) & 0x8000) != 0;
+        void StartSize(int ht)
+        {
+            if (!borderless || WindowState != FormWindowState.Normal || fullScreen || !PrimaryDown()) return;
+            grabTimer?.Stop();
+            sizeEdge = ht; sizeAt = Cursor.Position; sizeFrom = Bounds;
+            if (sizeTimer == null)
+            {
+                sizeTimer = new System.Windows.Forms.Timer { Interval = 15 };
+                sizeTimer.Tick += (s, e) =>
+                {
+                    if (IsDisposed || !PrimaryDown() || WindowState != FormWindowState.Normal || fullScreen) { sizeTimer.Stop(); return; }
+                    var p = Cursor.Position;
+                    int dx = p.X - sizeAt.X, dy = p.Y - sizeAt.Y;
+                    var r = sizeFrom;
+                    // WM_NCHITTEST codes: 10 left, 11 right, 12 top, 13 top left, 14 top right, 15 bottom, 16 bottom left, 17 bottom right
+                    if (sizeEdge == 11 || sizeEdge == 14 || sizeEdge == 17) r.Width = Math.Max(MinimumSize.Width, sizeFrom.Width + dx);
+                    if (sizeEdge == 10 || sizeEdge == 13 || sizeEdge == 16) { r.Width = Math.Max(MinimumSize.Width, sizeFrom.Width - dx); r.X = sizeFrom.Right - r.Width; }
+                    if (sizeEdge == 15 || sizeEdge == 16 || sizeEdge == 17) r.Height = Math.Max(MinimumSize.Height, sizeFrom.Height + dy);
+                    if (sizeEdge == 12 || sizeEdge == 13 || sizeEdge == 14) { r.Height = Math.Max(MinimumSize.Height, sizeFrom.Height - dy); r.Y = sizeFrom.Bottom - r.Height; }
+                    if (r != Bounds) Bounds = r;
+                };
+            }
+            sizeTimer.Start();
+        }
+
         protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); ApplyPadding(); }
 
         protected override void OnResize(EventArgs e)
@@ -975,7 +1077,7 @@ namespace ActionTunnel.Desktop
         /// <summary>Pop-out windows come back where they were (HKCU).</summary>
         void SaveBounds()
         {
-            if (Key == "" || WindowState != FormWindowState.Normal || Zoomed || !Visible || fullScreen) return;
+            if (Key == "" || WindowState != FormWindowState.Normal || Zoomed || !Visible || fullScreen || mini) return;
             WinStore.Set(Key, "bounds", $"{Left},{Top},{Width},{Height}");
         }
 
@@ -995,6 +1097,44 @@ namespace ActionTunnel.Desktop
             }
             Width = w; Height = h;
             StartPosition = FormStartPosition.CenterScreen;
+        }
+
+        // The mini player ("win:mini:W:H" in page pixels, "win:mini:0" to go back): the window
+        // shrinks into the screen's bottom right corner and stays on top, then returns as it was.
+        bool mini, miniWasTop, miniWasMax;
+        Rectangle miniFrom;
+        Size miniMinimum;
+        protected void SetMini(string arg)
+        {
+            var p = arg.Split(':');
+            if (p.Length == 2 && int.TryParse(p[0], out var w) && int.TryParse(p[1], out var h) && w >= 200 && w <= 1200 && h >= 100 && h <= 1200)
+            {
+                if (fullScreen) return;
+                if (!mini)
+                {
+                    mini = true; // before the window changes, so its remembered place stays the full one
+                    miniWasMax = WindowState == FormWindowState.Maximized; miniWasTop = TopMost; miniMinimum = MinimumSize;
+                    WindowState = FormWindowState.Normal;
+                    miniFrom = Bounds;
+                }
+                double k = (DeviceDpi > 0 ? DeviceDpi : 96) / 96.0;
+                MinimumSize = new Size((int)(220 * k), (int)(160 * k));
+                var wa = Screen.FromControl(this).WorkingArea;
+                int ww = Math.Min(wa.Width, (int)Math.Round(w * k) + (Width - ClientSize.Width));
+                int hh = Math.Min(wa.Height, (int)Math.Round(h * k) + (Height - ClientSize.Height));
+                int gap = (int)(16 * k);
+                Bounds = new Rectangle(Math.Max(wa.Left, wa.Right - ww - gap), Math.Max(wa.Top, wa.Bottom - hh - gap), ww, hh);
+                TopMost = true;
+            }
+            else if (arg == "0" && mini)
+            {
+                WindowState = FormWindowState.Normal;
+                Bounds = miniFrom;
+                MinimumSize = miniMinimum;
+                if (TopMost != miniWasTop) TopMost = miniWasTop;
+                mini = false;
+                if (miniWasMax) WindowState = FormWindowState.Maximized;
+            }
         }
 
         /// <summary>Only pop-outs follow the page's size request (see PopForm).</summary>
@@ -1054,6 +1194,7 @@ namespace ActionTunnel.Desktop
             }
             WebViewDiag.Attach(web.CoreWebView2, Describe());
             web.CoreWebView2.ProcessFailed += OnProcessFailed;
+            web.CoreWebView2.ContentLoading += (s, e) => ShareLost(); // a new document (not a page change inside it)
             var st = web.CoreWebView2.Settings;
             st.AreDevToolsEnabled = false;
             st.IsStatusBarEnabled = false;
@@ -1205,6 +1346,7 @@ namespace ActionTunnel.Desktop
         void OnProcessFailed(object s, CoreWebView2ProcessFailedEventArgs e)
         {
             if (IsDisposed || releasing) return;
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited || e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) ShareLost();
             switch (e.ProcessFailedKind)
             {
                 case CoreWebView2ProcessFailedKind.RenderProcessExited:
@@ -1270,6 +1412,7 @@ namespace ActionTunnel.Desktop
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            ShareLost();
             ReleaseWeb();
             base.OnFormClosed(e);
         }
@@ -1535,6 +1678,7 @@ namespace ActionTunnel.Desktop
                     if (TrayContext.Current != null) BeginInvoke((Action)(() => TrayContext.Current.QuitNow())); else Application.Exit();
                     return true;
             }
+            if (msg.StartsWith("win:share:")) { var k = msg.Substring(10); SetSharing(k == "screen" || k == "camera" ? k : ""); return true; }
             if (msg.StartsWith("win:pads:")) { WatchPads(msg.EndsWith("1")); return true; }
             if (msg.StartsWith("win:padrumble:"))
             {
@@ -1547,11 +1691,7 @@ namespace ActionTunnel.Desktop
             // 0.9.3: the page asks to resize from an edge of a borderless window (a WM_NCHITTEST code)
             if (msg.StartsWith("win:size:"))
             {
-                if (borderless && WindowState == FormWindowState.Normal && !fullScreen && int.TryParse(msg.Substring(9), out var ht) && ht >= 10 && ht <= 17 && Control.MouseButtons == MouseButtons.Left)
-                {
-                    Native.ReleaseCapture();
-                    Native.SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)ht, IntPtr.Zero);
-                }
+                if (int.TryParse(msg.Substring(9), out var ht) && ht >= 10 && ht <= 17) StartSize(ht);
                 return true;
             }
             if (msg.StartsWith("win:bg:") && glass) return true;
@@ -1584,6 +1724,7 @@ namespace ActionTunnel.Desktop
             }
             // 0.7.7: the page asks for the size its controls need ("win:fit:W:H", in page pixels)
             if (msg.StartsWith("win:fit:")) { FitTo(msg.Substring(8)); return true; }
+            if (msg.StartsWith("win:mini:")) { SetMini(msg.Substring(9)); return true; }
             if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8)); return true; }
             if (msg.StartsWith("win:main:")) { TrayContext.Current?.OpenMain(msg.Substring(9)); return true; }
             if (msg.StartsWith("win:dsm:")) { TrayContext.Current?.OpenDsm(msg.Substring(8)); return true; }
@@ -1740,6 +1881,24 @@ namespace ActionTunnel.Desktop
         readonly Label splash;
         bool showingExplain;
         VoiceNativeShare voiceShare;
+
+        void EndNativeShare()
+        {
+            var vs = voiceShare; voiceShare = null;
+            if (vs != null) _ = Task.Run(() => vs.Dispose());
+        }
+
+        public override void StopSharing()
+        {
+            base.StopSharing();
+            EndNativeShare(); // also when the page no longer answers
+        }
+
+        protected override void ShareLost()
+        {
+            EndNativeShare();
+            base.ShareLost();
+        }
         LoopbackAudio voiceSound;
 
         void StopVoiceSound()
@@ -1978,6 +2137,12 @@ namespace ActionTunnel.Desktop
                 return;
             }
             if (msg != null && msg.StartsWith("vsound:")) { VoiceSound(msg); return; }
+            // after 1.0.9: the screens and windows, with small pictures, for the share picker
+            if (msg == "vsrc:list")
+            {
+                _ = Task.Run(() => PostPage("vsrc:list:" + new JavaScriptSerializer { MaxJsonLength = 8 << 20 }.Serialize(PlaySources.List(true))));
+                return;
+            }
             if (msg != null && msg.StartsWith("vshare:"))
             {
                 if (msg == "vshare:stop")
@@ -1987,20 +2152,19 @@ namespace ActionTunnel.Desktop
                     return;
                 }
                 if (msg.StartsWith("vshare:hevc:")) { voiceShare?.SetHevc(msg.EndsWith("1")); return; }
+                if (msg.StartsWith("vshare:twin:")) { voiceShare?.SetTwin(msg.EndsWith("1")); return; }
+                if (msg.StartsWith("vshare:pause:")) { voiceShare?.SetPaused(msg.EndsWith("1")); return; }
                 if (msg == "vshare:key")
                 {
                     voiceShare?.KeyFrame();
                     return;
                 }
-                if (msg.StartsWith("vshare:start"))
+                // after 1.0.9: another screen, window or picture setting while sharing
+                if (msg.StartsWith("vshare:set:")) { voiceShare?.Change(VoiceNativeShare.Settings.Parse(msg.Substring(11).Split(':'))); return; }
+                if (msg.StartsWith("vshare:start:"))
                 {
                     var old = voiceShare; voiceShare = null;
                     if (old != null) _ = Task.Run(() => old.Dispose());
-                    int fps = 30, maxW = 1920, br = 4_000_000;
-                    var parts = msg.Split(':');
-                    if (parts.Length >= 3 && int.TryParse(parts[2], out var pFps)) fps = pFps;
-                    if (parts.Length >= 4 && int.TryParse(parts[3], out var pW)) maxW = pW;
-                    if (parts.Length >= 5 && int.TryParse(parts[4], out var pBr)) br = pBr;
                     int uiPending = 0;
                     Action<string> post = s =>
                     {
@@ -2043,7 +2207,7 @@ namespace ActionTunnel.Desktop
                             return false;
                         }
                     };
-                    var ns = new VoiceNativeShare(post, postFrame, fps, maxW, br);
+                    var ns = new VoiceNativeShare(post, postFrame, VoiceNativeShare.Settings.Parse(msg.Substring(13).Split(':')));
                     voiceShare = ns;
                     ns.Start();
                     return;
@@ -2128,7 +2292,7 @@ namespace ActionTunnel.Desktop
                     if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
                     web.CoreWebView2.DocumentTitleChanged += (s, a) => { if (!IsDisposed) Text = web.CoreWebView2.DocumentTitle; };
                     // a page that loads again hears the pointer and focus again
-                    web.CoreWebView2.NavigationCompleted += (s, a) => { lastHover = -1; lastFocus = -1; };
+                    web.CoreWebView2.NavigationCompleted += (s, a) => { lastHover = -1; lastFocus = -1; SetMini("0"); };
                     web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/#/pop/{route}");
                     hover.Tick += (s, a) => SendHover();
                     hover.Start();

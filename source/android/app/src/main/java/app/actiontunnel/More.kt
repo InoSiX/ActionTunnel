@@ -446,7 +446,7 @@ fun NotesScreen() {
                             Text(n.s("title"), fontWeight = FontWeight.SemiBold, color = if (n.s("level") == "info") androidx.compose.ui.graphics.Color.Unspecified else warnC())
                             Text(n.s("body"), fontSize = 14.sp)
                             Text("${AppState.nodeName(n.s("node"))} · ${ago(n.l("t"))}", color = muted(), fontSize = 12.sp)
-                            if (n.s("type") == "unexpected_wake") AppState.nodes().find { it.s("name") == n.s("node") || it.s("id") == n.s("node") }?.let { WakeTasksLink(it, n.s("body")) }
+                            if (n.s("type") == "unexpected_wake") AppState.nodes().find { it.s("name") == n.s("node") || it.s("id") == n.s("node") }?.let { WakeTasksLink(it) }
                         }
                         if (n.s("key").isNotEmpty()) androidx.compose.material3.IconButton({ AppState.scope.launchSafe { Notes.ack(n) } }, Modifier.size(32.dp)) {
                             Icon(androidx.compose.material.icons.Icons.Outlined.Check, "Acknowledge: hide it and its repeats until it changes", Modifier.size(18.dp), tint = muted())

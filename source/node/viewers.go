@@ -68,8 +68,11 @@ func viewersNow() []viewerInfo {
 		if s.pc == nil || s.soundOnly { // a controller helper, or the sound beside a VNC screen
 			return true
 		}
+		s.mu.Lock()
+		codec := s.codec // it can change while connected (rtc_switch.go)
+		s.mu.Unlock()
 		out = append(out, viewerInfo{ID: s.id, Kind: "webrtc", Who: s.user, Seconds: int(time.Since(s.started).Seconds()),
-			Codec: s.codec, Screen: s.monitor, Window: s.window != 0, Held: s.held.Load(), Play: s.play != "",
+			Codec: codec, Screen: s.monitor, Window: s.window != 0, Held: s.held.Load(), Play: s.play != "",
 			Relay: rtcRelayed(s.pc), Frames: s.frames.Load(), Bytes: s.bytes.Load()})
 		return true
 	})

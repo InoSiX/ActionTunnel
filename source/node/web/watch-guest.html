@@ -76,6 +76,8 @@ function note(m){ATD.log("watch",m);if(!W.sid||(W.notes=(W.notes||0)+1)>40)retur
 const vstate=v=>`ready=${v.readyState} net=${v.networkState} err=${v.error?v.error.code:0} t=${v.currentTime.toFixed(1)} mse=${W.mse?1:0} ${W.room&&W.room.name||""}`;
 function gone(why,permanent){if(W.ended)return;if(W.mse){W.mse.stop();W.mse=null}W.gen=(W.gen||0)+1;clearInterval(W.ts);clearTimeout(W.startT);leaveVoice();W.ended=why||"You are no longer in the room.";W.sid="";W.userLeft=!!permanent;try{sessionStorage.removeItem("at_wg_sid")}catch(_){}
  const v=$("video");if(v){try{v.pause()}catch(_){}v.removeAttribute("src");v.load()}draw()}
+// the host removed this guest: a large box, and no button to walk straight back in
+function removed(msg){W.removed=true;gone(msg,true);VK.kickBox("You were removed from the room",msg)}
 // if mobile OS suspended this tab long enough for the server to prune the session, silently rejoin instead of kicking.
 // The room and chat loops both hear of it: they share one rejoin, and an answer to a request made
 // under an earlier session id says nothing about the present one (1.0.3: either ended the page).
@@ -83,6 +85,7 @@ function tryRejoin(msg,errObj){
  if(W.rejoinP)return W.rejoinP;
  if(errObj&&errObj.sid&&W.sid&&errObj.sid!==W.sid)return Promise.resolve(true);
  const data=(errObj&&errObj.data)||{};
+ if(data.removed&&!W.ended){removed(msg);return Promise.resolve(false)}
  if(W.userLeft||W.ended||!TOKEN||!W.name||data.kicked||data.ended){gone(msg,!!(data.kicked||data.ended));return Promise.resolve(false)}
  return W.rejoinP=(async()=>{
   try{const j=await call("join","POST",{token:TOKEN,name:W.name,devId:DEV_ID});W.sid=j.sid;W.name=j.name;try{sessionStorage.setItem("at_wg_sid",j.sid)}catch(_){}
@@ -92,7 +95,7 @@ function tryRejoin(msg,errObj){
   finally{W.rejoinP=null}})()}
 
 function draw(){const el=$("#app");
- if(W.ended){el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Watch Together</h1><p>${esc(W.ended)}</p>${TOKEN?`<button class="btn" id="again">Join again</button>`:""}</div>`;
+ if(W.ended){el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Watch Together</h1><p>${esc(W.ended)}</p>${TOKEN&&!W.removed?`<button class="btn" id="again">Join again</button>`:""}</div>`;
   const a=$("#again");if(a)a.onclick=()=>{W.ended="";W.room=null;W.ver=0;W.seq=0;W.msgs=[];W.loc=null;draw()};return}
  if(!TOKEN&&!W.sid){el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Watch Together</h1><p class="small muted">This link is incomplete. Ask for a new one.</p></div>`;return}
  if(!W.room){if(W.sid&&!W.joining){resume();el.innerHTML='<p class="small"><span class="spin"></span> Joining the room…</p>';return}
@@ -158,7 +161,7 @@ async function join(){W.joining=true;W.userLeft=false;W.err="";draw();
 // is waited out; a session the server no longer has is replaced by joining again
 async function resume(){W.joining=true;try{const r=await call("room","GET",null,"ver=0&wait=0");W.joining=false;apply(r);note("page reloaded")}
  catch(e){if(e.status!==410&&e.status!==403){setTimeout(resume,3000);return}
-  const again=e.status===410&&!(e.data&&e.data.ended)&&TOKEN&&W.name;W.joining=false;W.sid="";try{sessionStorage.removeItem("at_wg_sid")}catch(_){}if(again)join();else{W.err=e.message;draw()}}}
+  const again=e.status===410&&!(e.data&&e.data.ended)&&TOKEN&&W.name;W.joining=false;W.sid="";try{sessionStorage.removeItem("at_wg_sid")}catch(_){}if(again)join();else if(e.data&&e.data.removed){removed(e.message)}else{W.err=e.message;draw()}}}
 function apply(r){if(!r||(W.room&&r.ver<W.ver))return;const first=!W.room;W.room=r;W.ver=r.ver;if(first){draw();return}if(r.loc!==W.loc)load();head();follow(true)}
 
 async function roomLoop(){const gen=W.gen;while(!W.ended&&gen===W.gen){let r;

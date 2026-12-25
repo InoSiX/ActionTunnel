@@ -682,13 +682,50 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	// the first page answers first: a site that cannot be reached from here fails at once,
 	// so the app can offer to try from another device
 	// 0.9.4: through a hidden browser unless asked not to (or the device has none)
+	var yt []string
+	var tools youtubeTools
+	var captured *browseCapture
 	if j.Capture != "" { // 1.0.7: a page sent from the browsing window
-		c := takeCapture(j.Capture, j.Owner)
-		if c == nil {
+		if captured = takeCapture(j.Capture, j.Owner); captured == nil {
 			finish("failed", "the page is no longer held (Action Tunnel restarted); press Download on it again")
 			return
 		}
-		c.attach(m)
+	}
+	if !j.NoVideos && q.a != nil {
+		var picked []*url.URL
+		if captured != nil {
+			picked = captured.links
+		}
+		if yt = youtubeIDs(root, picked); len(yt) > 0 {
+			if tools = q.a.youtubeTools(); tools.ytdlp == "" || tools.deno == "" {
+				dstStore.Remove(m.base) // nothing goes in it
+				finish("failed", "saving a YouTube video needs yt-dlp on "+j.NodeName+": press Install next to yt-dlp in the programs of that device, then download again")
+				return
+			}
+		}
+	}
+	if len(yt) > 0 {
+		start, n, err := m.youtube(tools, q.a.dir, yt)
+		if q.isCanceled(j) {
+			finish("canceled", "")
+			return
+		}
+		if err != nil {
+			finish("failed", err.Error())
+			return
+		}
+		m.finishVideos("")
+		indexDirty.Store(true)
+		q.set(j, func() {
+			j.Speed, j.TotalEst, j.Current, j.Files = 0, false, "", j.FilesDone
+			j.logf("%d videos saved", n)
+		})
+		m.listCopy(dstStore, dst, start, n)
+		finish("done", "")
+		return
+	}
+	if captured != nil {
+		captured.attach(m)
 		defer m.closeBrowser()
 	} else if !j.Direct {
 		if name, err := m.openBrowser(); err != nil {
@@ -880,14 +917,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		nVideos = m.finishVideos(ff)
 	}
 	stopRate()
-	// a page at the top that opens the saved site
 	start := m.localPath(m.root, "text/html")
-	redirect := fmt.Sprintf(`<!doctype html><meta charset="utf-8"><title>%s (saved)</title><meta http-equiv="refresh" content="0; url=%s"><p>Saved by Action Tunnel on %s. <a href="%s">Open the saved %s</a>.</p>`,
-		html.EscapeString(root.Host), rel(m.base+"/x", m.base+"/"+start), time.Now().Format("2 January 2006 15:04"), rel(m.base+"/x", m.base+"/"+start), html.EscapeString(root.Host))
-	if w, err := dstStore.Create(m.base+"/Open "+unsafeName.ReplaceAllString(root.Hostname(), "_")+".html", 0); err == nil {
-		w.Write([]byte(redirect))
-		w.Close()
-	}
 	indexDirty.Store(true)
 	if q.isCanceled(j) {
 		finish("canceled", "")
@@ -925,9 +955,24 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	if failed > 0 {
 		q.set(j, func() { j.logf("%d files could not be saved; last: %s", failed, lastErr) })
 	}
+	m.listCopy(dstStore, dst, start, nVideos)
+	finish("done", "")
+}
+
+// listCopy writes the page at the top that opens the copy and lists it for the offline viewer.
+func (m *mirror) listCopy(dstStore Store, dst Loc, start string, nVideos int) {
+	q, j, root := m.q, m.j, m.root
+	// a page at the top that opens the saved site
+	redirect := fmt.Sprintf(`<!doctype html><meta charset="utf-8"><title>%s (saved)</title><meta http-equiv="refresh" content="0; url=%s"><p>Saved by Action Tunnel on %s. <a href="%s">Open the saved %s</a>.</p>`,
+		html.EscapeString(root.Host), rel(m.base+"/x", m.base+"/"+start), time.Now().Format("2 January 2006 15:04"), rel(m.base+"/x", m.base+"/"+start), html.EscapeString(root.Host))
+	if w, err := dstStore.Create(m.base+"/Open "+unsafeName.ReplaceAllString(root.Hostname(), "_")+".html", 0); err == nil {
+		w.Write([]byte(redirect))
+		w.Close()
+	}
 	// the saved copy, for the offline viewer on every device (0.7.1)
 	if a := q.a; a != nil {
 		m.mu.Lock()
+		total := m.bytes
 		title := m.title
 		m.mu.Unlock()
 		if title == "" {
@@ -941,7 +986,6 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		}
 		a.mu.Unlock()
 	}
-	finish("done", "")
 }
 
 // videoClaim: a video file being downloaded, or saved, that other addresses may turn out to be.

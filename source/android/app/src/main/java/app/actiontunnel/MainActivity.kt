@@ -705,6 +705,7 @@ fun MainScaffold() {
     // push alerts are on unless turned off; start the connection to the Cluster Master's gateway (0.8.9)
     LaunchedEffect(Unit) { if (Store.bool("push", true)) PushService.start(AppState.ctx) }
     UpdateOffer()
+    KickNotice.Box()
     Notes.popup?.let { n ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { Notes.popup = null }, title = { Text(n.s("title")) },
             text = { Text(n.s("body")) }, confirmButton = { androidx.compose.material3.TextButton({ Notes.popup = null }) { Text("OK") } })
@@ -721,6 +722,13 @@ fun MainScaffold() {
     WebPageHost()
     FileViewHost()
     SleepGuardHost()
+    // an open addon has the whole screen to itself
+    openAddonId()?.let { id ->
+        Scaffold(snackbarHost = { SnackbarHost(snack) }, contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0)) { p ->
+            Box(Modifier.padding(p).fillMaxSize()) { AddonHost(id) }
+        }
+        return
+    }
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
@@ -775,6 +783,7 @@ fun MainScaffold() {
                 AppFooter() // 0.7.5: the apps the person chose, above the navigation
                 UsbDockBar()
                 VoiceDockBar()
+                UpdateDockBar()
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
                     modifier = Modifier.background(MaterialTheme.colorScheme.surface).navigationBarsPadding().height(64.dp)) {
                     NAV.forEach { n -> NavigationBarItem(AppState.tab == n.key, { AppState.go(n.key) }, { Icon(n.icon, n.label) }, label = { Text(n.label, fontSize = 11.sp) }) }
@@ -808,6 +817,7 @@ fun MainScaffold() {
                 }
                 if (wide) UsbDockBar()
                 if (wide) VoiceDockBar()
+                if (wide) UpdateDockBar()
                 if (wide) AppFooter()
             }
         }

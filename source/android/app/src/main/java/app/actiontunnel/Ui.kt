@@ -2,6 +2,8 @@
 
 package app.actiontunnel
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.text.AnnotatedString
@@ -452,13 +454,14 @@ fun SelectField(label: String, value: String, options: List<Pair<String, String>
 }
 
 @Composable
-fun FormDialog(title: String, fields: List<Field>, ok: String, text: String = "", danger: Boolean = false, onDismiss: () -> Unit, onOk: suspend (Map<String, String>) -> Unit) {
+fun FormDialog(title: String, fields: List<Field>, ok: String, text: String = "", danger: Boolean = false, onDismiss: () -> Unit, big: Boolean = false, onOk: suspend (Map<String, String>) -> Unit) {
     val vals = remember { mutableStateMapOf<String, String>().apply { fields.forEach { put(it.key, it.value) } } }
     var err by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    AppDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
+    // big: a question that must not be missed or misread (removing someone)
+    AppDialog(onDismissRequest = onDismiss, title = { Text(title, fontSize = if (big) 28.sp else androidx.compose.ui.unit.TextUnit.Unspecified, fontWeight = if (big) FontWeight.Bold else null, lineHeight = if (big) 34.sp else androidx.compose.ui.unit.TextUnit.Unspecified) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (text.isNotEmpty()) Text(text, fontSize = 14.sp)
+            if (text.isNotEmpty()) Text(text, fontSize = if (big) 19.sp else 14.sp)
             fields.forEach { f ->
                 when (f.type) {
                     "select" -> SelectField(f.label, vals[f.key] ?: "", f.options) { vals[f.key] = it }
@@ -475,13 +478,29 @@ fun FormDialog(title: String, fields: List<Field>, ok: String, text: String = ""
         }
     }, confirmButton = {
         Button({ if (!busy) { busy = true; AppState.scope.launchSafe { try { onOk(vals.toMap()); onDismiss() } catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false } } } },
-            colors = if (danger) ButtonDefaults.buttonColors(containerColor = crit()) else ButtonDefaults.buttonColors()) { Text(ok) }
-    }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+            colors = if (danger) ButtonDefaults.buttonColors(containerColor = crit()) else ButtonDefaults.buttonColors(),
+            modifier = if (big) Modifier.heightIn(min = 52.dp) else Modifier) { Text(ok, fontSize = if (big) 18.sp else androidx.compose.ui.unit.TextUnit.Unspecified) }
+    }, dismissButton = { TextButton(onDismiss) { Text("Cancel", fontSize = if (big) 18.sp else androidx.compose.ui.unit.TextUnit.Unspecified) } })
 }
 
 @Composable
-fun ConfirmDialog(title: String, text: String, ok: String, danger: Boolean = false, onDismiss: () -> Unit, onOk: suspend () -> Unit) =
-    FormDialog(title, emptyList(), ok, text, danger, onDismiss) { onOk() }
+fun ConfirmDialog(title: String, text: String, ok: String, danger: Boolean = false, onDismiss: () -> Unit, big: Boolean = false, onOk: suspend () -> Unit) =
+    FormDialog(title, emptyList(), ok, text, danger, onDismiss, big) { onOk() }
+
+/** Removed from voice or a room: a large box that stays until OK (a short toast was easy to miss). */
+object KickNotice {
+    private var shown by mutableStateOf<Pair<String, String>?>(null)
+    fun show(title: String, detail: String) { shown = title to detail }
+
+    @Composable
+    fun Box() {
+        val (title, detail) = shown ?: return
+        AppDialog(onDismissRequest = {}, icon = { Icon(Icons.Outlined.Warning, null, Modifier.size(64.dp), tint = crit()) },
+            title = { Text(title, Modifier.fillMaxWidth(), fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) },
+            text = if (detail.isEmpty()) null else ({ Text(detail, Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), fontSize = 18.sp, textAlign = TextAlign.Center) }),
+            confirmButton = { Button({ shown = null }, Modifier.fillMaxWidth().heightIn(min = 56.dp), colors = ButtonDefaults.buttonColors(containerColor = crit())) { Text("OK", fontSize = 20.sp) } })
+    }
+}
 
 @Composable
 fun FlowChips(content: @Composable () -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }

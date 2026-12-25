@@ -173,7 +173,7 @@ async function folderPick(inp,cfg){const base=cfg.loc||(cfg.base?((document.getE
 function formValues(root){const o={};root.querySelectorAll("[name]").forEach(e=>{if(e.type==="radio"){if(e.checked)o[e.name]=e.value;return}o[e.name]=e.type==="checkbox"?e.checked:e.type==="number"?(e.value===""?0:+e.value):e.value});return o}
 // dialog({title, body, fields, ok, okDanger, wide, onOk(values, dlg) -> close?})
 function dialog(o){
- const d=$("#dlg");d.className=o.wide?"wide":"";
+ const d=$("#dlg");d.className=o.wide?"wide":o.big?"big":"";
  // abort listeners from any previous dialog on the singleton #dlg before replacing it
  if(d._ac){d._ac.abort();d._ac=null}
  d.onpaste=null;
@@ -239,7 +239,7 @@ ACT.copy=a=>copyText(a);
 ACT.qrZoom=a=>{const o=document.createElement("dialog");o.className="qrzoom";o.innerHTML=`<img src="${esc(safeUrl(a))}" alt="QR code, enlarged"><p>Tap anywhere or press Esc to close</p>`;
  o.onclick=()=>o.close();o.onclose=()=>o.remove();document.body.appendChild(o);o.showModal()};
 document.addEventListener("click",e=>{const s=e.target.closest(".sel");if(s){const r=document.createRange();r.selectNodeContents(s);const g=getSelection();g.removeAllRanges();g.addRange(r)}});
-async function confirmDo(text,ok,danger){return !!(await dialog({title:"Confirm",body:`<p>${text}</p>`,ok:ok||"Continue",okDanger:danger}))}
+async function confirmDo(text,ok,danger,big){return !!(await dialog({big,title:"Confirm",body:`<p>${text}</p>`,ok:ok||"Continue",okDanger:danger}))}
 
 // ---------- charts ----------
 // 0.7.1: graphs with a soft gradient under the line (each graph has its own gradient id)
@@ -1021,7 +1021,7 @@ ACT.mobileBarEdit=async()=>{const cur=mobileTabs(),opts=NAV.filter(n=>navVisible
 // Critical events (0.6.5): an administrator sees each one as a popup on whichever device they
 // use. It stays until it is dismissed, then fades away. Dismissed ones are remembered.
 function noteAction(n){const nd=(S.site&&S.site.nodes||[]).find(x=>x.name===n.node||x.id===n.node),nq=nd?"?node="+encodeURIComponent(nd.id):"";
- switch(n.type){case"unexpected_wake":return nd&&wakeByTask(n.body)?["Change or disable wake tasks",wakePath(nd.id)]:null;case"memory":return ["Open Task Manager","tasks"+nq];case"temp":case"cpu":case"fan":case"disk_free":return ["Open Monitor","monitor"+nq];case"transfer":return ["Open Transfers","transfers"];case"website_human":return ["Open Backups › Websites","backups/websites"];case"offline":case"online":return ["Network map","map"];case"crash":return ["Open Logs","tools/logs"+nq];default:return null}}
+ switch(n.type){case"unexpected_wake":return nd?["See what can wake it",wakePath(nd.id)]:null;case"memory":return ["Open Task Manager","tasks"+nq];case"temp":case"cpu":case"fan":case"disk_free":return ["Open Monitor","monitor"+nq];case"transfer":return ["Open Transfers","transfers"];case"website_human":return ["Open Backups › Websites","backups/websites"];case"offline":case"online":return ["Network map","map"];case"crash":return ["Open Logs","tools/logs"+nq];default:return null}}
 function critPopups(notes){if(!S.me||!(S.me.master||S.me.role==="admin"||can("users.manage","*")))return;
  let seen=[];try{seen=JSON.parse(localStorage.getItem("at_crit")||"[]")}catch(e){}
  const fresh=(notes||[]).filter(n=>n.level==="critical"&&!seen.includes(n.id)&&Date.now()/1000-n.t<7*86400);if(!fresh.length)return;
@@ -1141,15 +1141,15 @@ function offPill(n){if(n.online||(n.waking&&(n.waking.state==="waking"||n.waking
  return `<span class="pill ${t==="Asleep"||t==="Restarting"?"warn":"crit"} xs" title="${esc(nodeState(n))}">${esc(t)}</span>`}
 // ---------- wake-ups nobody asked for, and the power history ----------
 // a wake-up by a scheduled task or wake timer links to where it is changed or disabled
-const wakeByTask=m=>/scheduled task|wake timer/i.test(m||"");
 const wakePath=id=>"tools/wol?node="+encodeURIComponent(id)+"&at=wake";
-const wakeLink=(id,m)=>wakeByTask(m)&&can("metrics.view",id)?`<a href="#/${esc(wakePath(id))}" data-act="go" data-arg="${esc(wakePath(id))}">Change or disable wake tasks</a>`:"";
-function wokeBanners(){const seen=(S.prefs&&S.prefs.wakeSeen)||{};return (S.site.nodes||[]).filter(n=>n.woke&&!(seen[n.id]>=n.woke.t)).map(n=>`<div class="banner warn" style="flex-wrap:wrap"><span>${svg("warn",18)}</span><div class="grow" style="flex:1 1 220px"><b>${esc(n.name)} woke up by itself</b><div class="small">${esc(n.woke.msg||"")} <span class="muted">${esc(ago(n.woke.t))}</span></div><div class="small">${wakeLink(n.id,n.woke.msg)}</div></div><button class="btn sm" data-act="powerHistory" data-arg="${esc(n.id)}">History</button><button class="btn sm ghost" data-act="wokeSeen" data-arg="${esc(n.id)}">Dismiss</button></div>`).join("")}
+const wakeWinText=w=>w?`<div class="xs muted mono" style="white-space:pre-line;overflow-wrap:anywhere;margin-top:4px">powercfg /lastwake\n${esc(w)}</div>`:"";
+const wakeLink=id=>can("metrics.view",id)?`<a href="#/${esc(wakePath(id))}" data-act="go" data-arg="${esc(wakePath(id))}">See what can wake it</a>`:"";
+function wokeBanners(){const seen=(S.prefs&&S.prefs.wakeSeen)||{};return (S.site.nodes||[]).filter(n=>n.woke&&!(seen[n.id]>=n.woke.t)).map(n=>`<div class="banner warn" style="flex-wrap:wrap"><span>${svg("warn",18)}</span><div class="grow" style="flex:1 1 220px"><b>${esc(n.name)} woke up by itself</b><div class="small">${esc(n.woke.msg||"")} <span class="muted">${esc(ago(n.woke.t))}</span></div><div class="small">${wakeLink(n.id)}${wakeWinText(n.woke.win)}</div></div><button class="btn sm" data-act="powerHistory" data-arg="${esc(n.id)}">History</button><button class="btn sm ghost" data-act="wokeSeen" data-arg="${esc(n.id)}">Dismiss</button></div>`).join("")}
 ACT.wokeSeen=async a=>{const n=nodeById(a);if(!n||!n.woke)return;S.prefs.wakeSeen=Object.assign({},S.prefs.wakeSeen,{[a]:n.woke.t});await savePrefs();route()};
 const PL_RESULT={blocked:"Blocked",ignored:"Did not happen",cancelled:"Cancelled",failed:"Failed",woke:"Woke by itself"};
 ACT.powerHistory=async id=>{const r=await api("/api/power/history?node="+encodeURIComponent(id));const n=nodeById(id),es=r.entries||[];
  const d=$("#dlg");if(d!==NOWHERE&&d.open)d.close();
- await dialog({title:"Power history · "+(n?n.name:id),cancel:"Close",wide:true,body:es.length?`<div class="col" style="gap:0">${es.map(e=>`<div class="trow"><div class="row between nowrap" style="gap:8px"><b class="small">${esc(e.action==="wake"?"Wake":PW_ACT[e.action]||e.action)} <span class="pill ${e.result==="failed"?"crit":"warn"} xs">${esc(PL_RESULT[e.result]||e.result)}</span></b><span class="xs muted" style="white-space:nowrap">${esc(when(e.t))}</span></div>${e.holders&&e.holders.length?`<ul class="small" style="margin:4px 0 0 18px">${e.holders.map(h=>`<li><b>${esc(h.name)}</b>${h.reason?` <span class="muted">(${esc(h.reason)})</span>`:""}</li>`).join("")}</ul>`:`<div class="small">${esc(e.msg||"")}</div>${e.result==="woke"?`<div class="small">${wakeLink(id,e.msg)}</div>`:""}`}${e.by?`<div class="xs muted">Asked by ${esc(e.by)}</div>`:""}</div>`).join("")}</div>`:'<p class="small muted">Nothing yet: every request has been followed, and every wake-up was asked for.</p>'})};
+ await dialog({title:"Power history · "+(n?n.name:id),cancel:"Close",wide:true,body:es.length?`<div class="col" style="gap:0">${es.map(e=>`<div class="trow"><div class="row between nowrap" style="gap:8px"><b class="small">${esc(e.action==="wake"?"Wake":PW_ACT[e.action]||e.action)} <span class="pill ${e.result==="failed"?"crit":"warn"} xs">${esc(PL_RESULT[e.result]||e.result)}</span></b><span class="xs muted" style="white-space:nowrap">${esc(when(e.t))}</span></div>${e.holders&&e.holders.length?`<ul class="small" style="margin:4px 0 0 18px">${e.holders.map(h=>`<li><b>${esc(h.name)}</b>${h.reason?` <span class="muted">(${esc(h.reason)})</span>`:""}</li>`).join("")}</ul>`:`<div class="small">${esc(e.msg||"")}</div>${e.result==="woke"?`<div class="small">${wakeLink(id)}</div>${wakeWinText(e.win)}`:""}`}${e.by?`<div class="xs muted">Asked by ${esc(e.by)}</div>`:""}</div>`).join("")}</div>`:'<p class="small muted">Nothing yet: every request has been followed, and every wake-up was asked for.</p>'})};
 ACT.cancelpower=async a=>{await api("/api/power","POST",{action:"cancel"},a);toast("Pending action cancelled");pwWatch(a)};
 // ---------- power status (0.7.0) ----------
 // Every power action sent from here is followed in a small panel in the corner: the delay,

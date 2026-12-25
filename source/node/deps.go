@@ -43,6 +43,7 @@ var depCatalog = []depSpec{
 	{ID: "tightvnc", Name: "TightVNC Server", Adds: "Remote desktop through a VNC viewer (Windows Home has no Remote Desktop)", Lic: "GPL", URL: "https://www.tightvnc.com/download.php", OS: []string{"windows"}},
 	{ID: "vncserver", Name: "VNC server", Adds: "Remote desktop through a VNC viewer", Lic: "GPL", URL: "https://www.raspberrypi.com/documentation/computers/remote-access.html#vnc", OS: []string{"linux", "raspberrypi"}, Desktop: true},
 	{ID: "ffmpeg", Name: "ffmpeg", Adds: "Playing AVI, MKV and other videos in Watch Together, and video thumbnails in Files", Lic: "GPL", URL: "https://ffmpeg.org/download.html", OS: []string{"windows", "linux", "raspberrypi", "synology"}},
+	{ID: "ytdlp", Name: "yt-dlp", Adds: "Saving YouTube videos in website backups (installs Deno with it, which yt-dlp needs for YouTube)", Lic: "Unlicense", URL: "https://github.com/yt-dlp/yt-dlp", OS: []string{"windows", "linux", "raspberrypi", "synology"}, Optional: true},
 	{ID: "pawnio", Name: "PawnIO", Adds: "Temperatures, fan speeds and GPU data", Lic: "GPL", URL: "https://pawnio.eu", OS: []string{"windows"}},
 	{ID: "rclone", Name: "rclone", Adds: "Cloud storage accounts (Google Drive, OneDrive, Dropbox…)", Lic: "MIT", URL: "https://rclone.org/downloads/", OS: []string{"windows", "linux", "raspberrypi", "synology"}, Where: "master"},
 	{ID: "smartctl", Name: "smartmontools", Adds: "Disk health (SMART) in Monitor", Lic: "GPL", URL: "https://www.smartmontools.org/", OS: []string{"linux", "raspberrypi"}},
@@ -283,6 +284,14 @@ func (a *App) depState(d *depSpec) (installed bool, detail string, canInstall bo
 		if err != nil {
 			why = err.Error()
 		}
+	case "ytdlp":
+		t := a.youtubeTools()
+		installed = t.ytdlp != "" && t.deno != ""
+		_, _, err := ytAssets(runtime.GOOS, runtime.GOARCH)
+		canInstall = err == nil
+		if err != nil {
+			why = err.Error()
+		}
 	case "pawnio":
 		installed = pawnIOState() == "ok"
 		canInstall = a.helper.connected()
@@ -402,6 +411,8 @@ func (a *App) depInstallPath(id string, installed bool) string {
 			return filepath.Join(bin, "rclone.exe")
 		}
 		return filepath.Join(bin, "rclone")
+	case "ytdlp":
+		return a.toolPath("yt-dlp")
 	case "tightvnc":
 		if p := programFilesPath(`TightVNC\tvnserver.exe`); p != "" {
 			return p
@@ -702,6 +713,8 @@ func (a *App) runDepInstall(id, pw string) (string, error) {
 		depStep(id, "Downloading rclone")
 		line, _, _, err := a.installRclone()
 		return line, err
+	case "ytdlp":
+		return a.installYtdlp()
 	case "tightvnc":
 		return a.installTightVNC(pw)
 	case "vlc":

@@ -101,8 +101,9 @@ func TestWatchGuestLink(t *testing.T) {
 	if code, _ := do("DELETE", "/api/watch/guests?id="+id+"&device=n1&guest="+sid, "", auth...); code != 200 {
 		t.Fatalf("remove: %d", code)
 	}
-	if code, _ := do("GET", "/api/guest/watch/room", "", g...); code != 410 {
-		t.Fatalf("removed guest still in: %d", code)
+	// their page is told they were removed, so it says so and does not join again by itself
+	if code, r := do("GET", "/api/guest/watch/room", "", g...); code != 410 || r["removed"] != true || r["ended"] != true {
+		t.Fatalf("removed guest still in: %d %v", code, r)
 	}
 	time.Sleep(50 * time.Millisecond)
 	endedMu.Lock()

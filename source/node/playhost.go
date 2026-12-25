@@ -22,6 +22,9 @@ import (
 type playRoom struct {
 	URL, token string
 	Window     int64 // the window shared, 0 = the screen l.Monitor
+	Second     int   // 1 + the second screen shared with l.Monitor, 0 = one screen
+	Eco, H264  bool  // picture sent on change only; H.265 not offered to those who join
+	srcVer     int64 // counts new lists of screens and windows (they carry pictures)
 	Sound      int64 // the sound that goes with it: 0 automatic, -1 the whole PC, -2 none, else a window's program
 	ver        int64 // counts changes the host window has to show
 	hostSeen   time.Time
@@ -246,6 +249,7 @@ func playNote(id string, msg []byte) {
 	if l := playHub.links[id]; l != nil {
 		if n.Sources != nil {
 			l.sources = n.Sources
+			l.srcVer++
 			l.ver++
 		}
 		if n.PadError != "" {
@@ -321,7 +325,9 @@ func playTellLocked(l *playLink, m map[string]any) {
 }
 
 // playStateLocked: what the host window shows.
-func playStateLocked(l *playLink) map[string]any {
+// The list of screens and windows carries pictures, so it goes only to a window that does not
+// have it yet (sv is the one it has).
+func playStateLocked(l *playLink, sv string) map[string]any {
 	gs := []map[string]any{}
 	for _, g := range playPlayersLocked(l.ID) {
 		_, live := rtcSessions.Load(g.rtc)
@@ -331,8 +337,12 @@ func playStateLocked(l *playLink) map[string]any {
 			"connected": live && g.rtc != "", "ping": g.ping, "buttons": int(binary.LittleEndian.Uint16(st[0:])),
 			"lt": int(st[2]), "rt": int(st[3]), "axes": []int{ax(4), ax(6), ax(8), ax(10)}})
 	}
-	return map[string]any{"v": l.ver, "id": l.ID, "url": l.URL, "token": l.token, "label": l.Label, "exp": l.Exp,
-		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "sound": l.Sound, "by": l.By, "sources": l.sources, "padError": l.padErr, "guests": gs}
+	st := map[string]any{"v": l.ver, "sv": l.srcVer, "monitor2": l.Second - 1, "width": l.Width, "fps": l.FPS, "eco": l.Eco, "h264": l.H264, "mixed": l.Mixed, "id": l.ID, "url": l.URL, "token": l.token, "label": l.Label, "exp": l.Exp,
+		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "sound": l.Sound, "by": l.By, "padError": l.padErr, "guests": gs}
+	if sv != itoa(int(l.srcVer)) {
+		st["sources"] = l.sources
+	}
+	return st
 }
 
 // /api/play/host (the link's maker, the master or an administrator):
@@ -345,6 +355,10 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Link, Op, Guest string
 		Slot, Monitor   int
 		Window, Sound   int64
+		Monitor2        *int
+		Width, FPS      int
+		Eco, H264       bool
+		Mixed           *bool
 	}
 	if r.Method == http.MethodPost {
 		if !readJSON(w, r, &in) {
@@ -395,7 +409,7 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				return
 			}
 			if have == "" || itoa(int(l.ver)) != have || time.Now().After(end) {
-				st := playStateLocked(l)
+				st := playStateLocked(l, r.URL.Query().Get("sv"))
 				playHub.Unlock()
 				writeJSON(w, 200, st)
 				return
@@ -416,8 +430,24 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 		}
 	case "source":
-		l.Monitor, l.Window = max(in.Monitor, 0), max(in.Window, 0)
-		playTellLocked(l, map[string]any{"t": "src", "mon": l.Monitor, "win": l.Window})
+		l.Monitor, l.Window, l.Second = max(in.Monitor, 0), max(in.Window, 0), 0
+		if l.Window == 0 && in.Monitor2 != nil && *in.Monitor2 >= 0 && *in.Monitor2 != l.Monitor {
+			l.Second = *in.Monitor2 + 1
+		}
+		playTellLocked(l, map[string]any{"t": "src", "mon": l.Monitor, "win": l.Window, "mon2": l.Second})
+		l.ver++
+	case "video": // picture settings: size, rate and mode reach those connected at once
+		l.Width, l.FPS = clampInt(in.Width, 640, 3840, l.Width), clampInt(in.FPS, 1, 60, l.FPS)
+		l.Eco, l.H264 = in.Eco, in.H264
+		if in.Mixed != nil {
+			l.Mixed = *in.Mixed
+		}
+		go a.playRecodec(l.ID) // connected guests change codec and mode without reconnecting
+		mode := "smooth"
+		if l.Eco {
+			mode = "eco"
+		}
+		playTellLocked(l, map[string]any{"t": "pq", "width": l.Width, "fps": l.FPS, "h264Mode": mode})
 		l.ver++
 	case "sound":
 		l.Sound = max(in.Sound, -2)

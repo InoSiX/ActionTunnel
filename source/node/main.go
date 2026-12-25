@@ -967,6 +967,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/rejoin/approve", site("devices.pair", a.hRejoinDecide))
 	m.HandleFunc("POST /api/rejoin/deny", site("devices.pair", a.hRejoinDecide))
 	m.HandleFunc("POST /api/wake", site("", a.hWake))
+	m.HandleFunc("POST /api/wake/sent", site("", a.hWakeSent))
 	m.HandleFunc("POST /api/waketask", site("", a.hWakeTask))
 	m.HandleFunc("GET /api/notifications", site("", a.hNotes))
 	m.HandleFunc("POST /api/notifications/read", site("", a.hNotesRead))

@@ -8,7 +8,9 @@ const VK={prefs:{},gains:{},heardAt:0,rtt:0,srv:0,share:null,views:{},hidden:{},
 VK.noteErr=(src,msg)=>{try{VK.errs.push(`${new Date().toISOString()} [${src}] ${String(msg||"")}`);if(VK.errs.length>25)VK.errs.shift()}catch(_){}};
 try{VK.prefs=JSON.parse(localStorage.getItem("at_vkp")||"{}")||{}}catch(e){}
 // the settings of this browser: noise removal ("off" | "normal" | "strong") and the echo guard
-VK.cfg=Object.assign({ns:"normal",echo:true,echoDb:14,shareSound:true,preview:true,shareQ:"m",shareFps:0,stay:true},(()=>{try{return JSON.parse(localStorage.getItem("at_vkc")||"{}")}catch(e){return {}}})());
+VK.cfg=Object.assign({ns:"normal",echo:true,echoDb:14,shareSound:true,preview:true,shareQ:"m",shareFps:0,shareCodec:"h265",shareMode:"smooth",oneCodec:true,stay:true},(()=>{try{return JSON.parse(localStorage.getItem("at_vkc")||"{}")}catch(e){return {}}})());
+// after 1.0.9: shares start at H.265, Smooth, 60 fps; what was saved before is moved to that once
+if(!VK.cfg.v2){VK.cfg.v2=true;VK.cfg.shareFps=60}
 VK.cfgSave=()=>{try{localStorage.setItem("at_vkc",JSON.stringify(VK.cfg))}catch(e){}};
 VK.asset=p=>window.AT_BASE?window.AT_BASE+"?p=/assets/"+p:"/assets/"+p;
 VK.esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -59,7 +61,7 @@ VK.micChain=async(ctx,stream,capture)=>{const src=ctx.createMediaStreamSource(st
 VK.cfgHTML=opt=>{const noShare=!!(opt&&opt.noShare);return (VK.isMobile()&&!noShare?`<label class="vkchk"><input type="checkbox" id="vkstay"${VK.cfg.stay!==false?" checked":""}> Stay connected when you leave this page (keeps the microphone ready; nothing is sent unless you talk)</label>`:"")+`<label class="fld vkf"><span>Noise removal</span><select id="vkns"><option value="off"${VK.cfg.ns==="off"?" selected":""}>Off</option><option value="normal"${VK.cfg.ns==="normal"?" selected":""}>Normal (the browser's own)</option><option value="strong"${VK.cfg.ns==="strong"?" selected":""}>Strong (RNNoise: keyboards, fans, background talk)</option></select></label>
  <label class="vkchk"><input type="checkbox" id="vkecho"${VK.cfg.echo?" checked":""}> Echo guard: while others are heard, the open microphone needs a louder voice, so their voice coming back from your speakers is not sent back to them</label>`+(noShare?"":`
  <label class="vkchk"><input type="checkbox" id="vkssnd"${VK.cfg.shareSound?" checked":""}> Send the sound of what I share (the voice chat itself is always left out, so nobody hears an echo)</label>
- ${VK.isMobile()?"":`<label class="fld"><span>Quality of what I share</span><select id="vkshq">${[["l","Low (slow connection)"],["m","Medium"],["h","High (sharpest, uses the most upload)"]].map(o=>`<option value="${o[0]}"${VK.cfg.shareQ===o[0]?" selected":""}>${o[1]}</option>`).join("")}</select></label>
+ ${VK.isMobile()?"":`<label class="fld"><span>Quality of what I share</span><select id="vkshq">${[["l","Low (slow connection)"],["m","Medium"],["h","High (sharpest, uses the most upload)"],["f","Full resolution (up to 4K)"]].map(o=>`<option value="${o[0]}"${VK.cfg.shareQ===o[0]?" selected":""}>${o[1]}</option>`).join("")}</select></label>
  <label class="fld"><span>Frames per second I share</span><select id="vkshf"><option value="0">Auto</option>${[10,15,20,30,45,60].map(f=>`<option value="${f}"${+VK.cfg.shareFps===f?" selected":""}>${f} fps${f===30?" (games, video)":""}</option>`).join("")}</select></label>`}
  <label class="vkchk"><input type="checkbox" id="vksprev"${VK.cfg.preview?" checked":""}> Show a small preview of what I share</label>`)};
 // ---- staying connected on phones ----
@@ -91,9 +93,21 @@ VK.cfgRead=d=>{const st=d.querySelector("#vkstay");if(st)VK.cfg.stay=st.checked;
 // voice server (it tells us) ----
 VK.pingStart=send=>{clearInterval(VK.pingT);const go=()=>send({t:"ping",ts:performance.now(),rtt:Math.round(VK.rtt)});VK.pingT=setInterval(go,5000);setTimeout(go,300)};
 VK.pingStop=()=>{clearInterval(VK.pingT);VK.rtt=VK.srv=0};
+// kickBox: the person who was removed gets a large box that stays until they press OK (a toast or a
+// small line was easy to miss). Its own <dialog>, so it works on every page and over full screen.
+// open(true/false) lets the room-voice frame grow while it shows.
+VK.kickBox=(title,detail,open)=>{let d=document.getElementById("kickbox");if(d)d.remove();d=document.createElement("dialog");d.id="kickbox";d.setAttribute("role","alertdialog");d.setAttribute("aria-label",title);
+ d.style.cssText="box-sizing:border-box;width:min(640px,94vw);max-width:94vw;max-height:94vh;overflow:auto;padding:28px 24px;border:3px solid #e5484d;border-radius:16px;background:var(--surface,#1c1f26);color:var(--text,#f2f2f2);text-align:center;box-shadow:0 20px 70px rgba(0,0,0,.6)";
+ const el=(tag,text,css)=>{const x=document.createElement(tag);x.textContent=text;x.style.cssText=css;d.appendChild(x);return x};
+ el("div","\u26A0","font-size:52px;line-height:1;color:#e5484d");el("div",title,"font-size:clamp(22px,5vw,32px);font-weight:700;line-height:1.25;margin:12px 0 0");
+ if(detail)el("div",detail,"font-size:18px;line-height:1.4;margin:12px 0 0;overflow-wrap:anywhere");
+ const b=el("button","OK","font:inherit;font-size:18px;font-weight:700;margin-top:22px;min-width:180px;min-height:52px;border:0;border-radius:12px;background:#e5484d;color:#fff;cursor:pointer");b.type="button";b.onclick=()=>d.close();
+ d.addEventListener("close",()=>{d.remove();if(open&&!document.getElementById("kickbox"))open(false)});
+ document.body.appendChild(d);if(open)open(true);d.showModal();b.focus()};
+VK.kickVoice=(m,open)=>VK.kickBox("You were removed from voice",[m.by?"By "+m.by:"",m.reason?"Reason: "+m.reason:""].filter(Boolean).join(" \u00B7 "),open);
 // userGone when someone was removed (not just left): the line everyone reads; "" for a plain leave
 VK.gone=(m,name,me)=>m.by||m.reason?(me?"You were":name+" was")+" removed from voice"+(m.by?" by "+m.by:"")+(m.reason?": "+m.reason:""):"";
-VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
+VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc,!!m.mixed);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
 VK.myLat=()=>VK.rtt||VK.srv?Math.round(VK.rtt+VK.srv):0;
 VK.latCls=ms=>ms<100?"good":ms<250?"warn":"crit";
 VK.latHTML=ms=>ms?`<span class="vklat ${VK.latCls(ms)}" title="Latency: ${ms} ms">${ms} ms</span>`:"";
@@ -128,23 +142,26 @@ VK.canNativeShare=()=>!!(window.chrome&&window.chrome.webview&&typeof window.chr
 VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeShare())throw new Error("Native GPU sharing is only available in the Windows Action Tunnel app.");
  return new Promise((resolve,reject)=>{let settled=false;
   const S2={native:true,ws,send,onEnd,codec:"",mode:"native-dxgi-h264",scale:1,stopped:false,sound:"No sound: native GPU share sends video only.",lastSent:0,lastKeyReq:0,key:true};
-  const askKey=()=>{const now=performance.now();if(now-S2.lastKeyReq>1200){S2.lastKeyReq=now;S2.key=true;try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}};
+  const askKey=()=>{const now=performance.now();if(now-S2.lastKeyReq>1200){S2.lastKeyReq=now;S2.key=S2.key2=true;try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}};
   const onMsg=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(!m.startsWith("vshare:"))return;
-   if(m.startsWith("vshare:ok:")){const c=m.slice(10)||"avc1.42E032";S2.codec=c;send({t:"share",name:c});if(!settled){settled=true;if(VK.apps&&VK.cfg.shareSound)VK.appSound(S2,VK.sndChoice);resolve(S2)}return}
+   if(m.startsWith("vshare:ok:")){const c=m.slice(10)||"avc1.42E032";S2.codec=c;send({t:"share",name:c});if(!settled){settled=true;if(VK.apps&&VK.cfg.shareSound)VK.appSound(S2,VK.sndChoice);resolve(S2);VK.setOpen()}return}
    if(m.startsWith("vshare:err:")){const msg=m.slice(11)||"native share failed";VK.noteErr("share-native",msg);if(!settled){settled=true;VK.shareStop();reject(new Error(msg))}else{VK.shareStop()}return}
    if(m==="vshare:ended"){if(!S2.stopped)VK.shareStop();return}
    if(m.startsWith("vshare:f:")){if(S2.stopped||!S2.ws||S2.ws.readyState!==1)return;
-    const flags=+m[9]||0,key=flags&1,b64=m.slice(11);S2.isHevc=!!(flags&2);if(!b64)return;
+    const flags=+m[9]||0,key=flags&1,b64=m.slice(11),second=(flags&6)===6,gate=second?"key2":"key";if(!second)S2.isHevc=!!(flags&2);if(!b64)return;
     if(S2.ws.bufferedAmount>1.5e6){S2.skNet=1;askKey();return}
-    if(S2.key&&!key)return;
+    if(S2[gate]&&!key)return;
     let raw;try{raw=atob(b64)}catch(_){return}
     if(raw.length+2>1000000){VK.noteErr("share-native-big",`key=${key} bytes=${raw.length}`);askKey();return}
-    if(key)S2.key=false;
+    if(key)S2[gate]=false;
     const d=new Uint8Array(raw.length+2);d[0]=0x10;d[1]=flags;for(let i=0;i<raw.length;i++)d[i+2]=raw.charCodeAt(i);
-    S2.ws.send(d);S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}};
-  S2.onNativeMsg=onMsg;VK.share=S2;
+    S2.ws.send(d);if(!second)S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}};
+  S2.onNativeMsg=onMsg;VK.share=S2;VK.shareMark();
   window.chrome.webview.addEventListener("message",onMsg);
-  try{window.chrome.webview.postMessage((()=>{const q=VK.shareQ(),f=q.pick||(VK.cfg.shareQ==="l"?15:30);S2.want=f;return `vshare:start:${f}:${q.w}:${f>30?Math.min(8e6,q.cap*1.5):q.cap}`})())}catch(e){VK.shareStop();reject(e)}})};
+  try{window.chrome.webview.postMessage("vshare:start:"+VK.nativeArgs(S2))}catch(e){VK.shareStop();reject(e)}})};
+// what the Windows app captures and how: fps:width:bitrate:screen:second screen:window:eco
+VK.nativeArgs=S2=>{const q=VK.shareQ(),f=q.pick||(VK.cfg.shareQ==="l"?15:30),s=VK.sel;S2.want=f;
+ return [VK.cfg.shareMode==="eco"?Math.min(30,f):f,q.w,Math.round((f>30?Math.min(8e6,q.cap*1.5):q.cap)*(s.mon2>=0?1.5:1)),s.win?-1:s.mon,s.win?-1:s.mon2,s.win,VK.cfg.shareMode==="eco"?1:0].join(":")};
 // ---- the screen's sound, captured by the Windows app ----
 // The browser's own-audio filter does not reliably keep the voice chat out, so in the Windows app
 // the app captures the sound: everything the PC plays but Action Tunnel, or one program alone.
@@ -211,28 +228,36 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
  const track=stream.getVideoTracks()[0];const S2={cam,camId:cam?((track.getSettings&&track.getSettings().deviceId)||src.cam||""):"",stream,track,key:true,ws,send,onEnd,enc:null,codec:"",w:0,h:0,lastKey:0,lastSent:0,lastTs:0,encErrAt:0,busy:false,scale:1,stopped:false,sound:"",mode:typeof MediaStreamTrackProcessor!=="undefined"&&!(cam&&VK.isMobile())?"processor":"video-worker"};
  // a phone's camera frames can be sideways with the turn only noted beside them (iPhone), which the
  // encoder drops; a <video> shows them upright, so they are taken from one through a canvas
- const upright=cam&&VK.isMobile();VK.share=S2;
+ const upright=cam&&VK.isMobile();VK.share=S2;VK.shareMark();
  if(!cam&&VK.apps&&VK.cfg.shareSound){VK.appSound(S2,VK.sndChoice)}else if(noSnd)S2.sound=noSnd;else VK.shareSound(S2);VK.previewOpen(S2);
  // the WebAssembly encoder (Firefox for Android) runs on the phone's main thread: a smaller picture
  const maxEdge=window.AT_H264ENC_SHIM?640:cam||VK.isMobile()?1280:0;
  const fit=(rw,rh)=>{const mx=Math.max(rw,rh),edge=maxEdge||VK.shareQ().w;const sc=Math.min(1,mx>edge?edge/mx:1)*(S2.scale||1);return [Math.max(2,Math.round(rw*sc)&~1),Math.max(2,Math.round(rh*sc)&~1)]};
- const pick=async(w,h)=>{const q=VK.shareQ(),fps=cam?15:q.fps,br=Math.min(VK.isMobile()?25e5:cam?4e6:q.cap,Math.max(6e5,w*h*1.4*Math.pow(fps/15,.75)));
-  const hevc=S2.wantHevc&&!S2.noHevc?["hev1.1.6.L150.B0","hev1.1.6.L120.B0"].map(codec=>({codec,hevc:{format:"annexb"},bitrate:Math.round(br*.65)})):[];
-  const codecs=[...hevc,...(w*h*fps>15e7?[{codec:"avc1.42E034",avc:{format:"annexb"}}]:[]),{codec:"avc1.42E032",avc:{format:"annexb"}},{codec:"avc1.42E028",avc:{format:"annexb"}},{codec:"avc1.42E01F",avc:{format:"annexb"}},{codec:"avc1.42001f",avc:{format:"annexb"}},{codec:"vp8"},{codec:"vp09.00.10.08"}];
+ const pick=async(w,h,only265)=>{const q=VK.shareQ(),fps=cam?15:q.fps,br=Math.min(VK.isMobile()?25e5:cam?4e6:q.cap,Math.max(6e5,w*h*1.4*Math.pow(fps/15,.75)));
+  const hevc=(S2.wantHevc||only265)&&!S2.noHevc?["hev1.1.6.L150.B0","hev1.1.6.L120.B0"].map(codec=>({codec,hevc:{format:"annexb"},bitrate:Math.round(br*.65)})):[];
+  const codecs=only265?hevc:[...hevc,...(w*h*fps>15e7?[{codec:"avc1.42E034",avc:{format:"annexb"}}]:[]),{codec:"avc1.42E032",avc:{format:"annexb"}},{codec:"avc1.42E028",avc:{format:"annexb"}},{codec:"avc1.42E01F",avc:{format:"annexb"}},{codec:"avc1.42001f",avc:{format:"annexb"}},{codec:"vp8"},{codec:"vp09.00.10.08"}];
   for(const lat of ["realtime",null]){for(const c of codecs){const cfg=Object.assign({width:w,height:h,bitrate:br,framerate:fps},lat?{latencyMode:lat}:{},c);
    try{const r=await VideoEncoder.isConfigSupported(cfg);if(r.supported)return cfg}catch(e){}}}return null};
  const setup=async(w,h)=>{w=Math.max(2,w&~1);h=Math.max(2,h&~1);const cfg=await pick(w,h);if(!cfg)throw new Error("This browser has no video encoder for screen sharing.");
   if(S2.stopped)return;
   if(S2.enc){try{S2.enc.close()}catch(e){}}
   const isHevc=/^hev/.test(cfg.codec);
-  S2.enc=new VideoEncoder({output:ch=>{if(S2.stopped)return;const key=ch.type==="key",d=new Uint8Array(ch.byteLength+2);ch.copyTo(d.subarray(2));d[0]=0x10;d[1]=(key?1:0)|(isHevc?2:0);
+  S2.enc=new VideoEncoder({output:ch=>{if(S2.stopped)return;const key=ch.type==="key",d=new Uint8Array(ch.byteLength+2);ch.copyTo(d.subarray(2));d[0]=0x10;d[1]=(key?1:0)|(isHevc?2:0)|(!isHevc&&S2.twinOk?4:0);
     if(d.length>1000000){VK.noteErr("share-big",`key=${key} bytes=${d.length} ${S2.w}x${S2.h}`);S2.key=true;if(key&&S2.scale>0.5){S2.scale=Math.max(0.5,S2.scale*0.75);const old=S2.enc;S2.enc=null;try{old&&old.close()}catch(_){}}return} // too large for one message: downscale & send a smaller keyframe
     if(S2.ws&&S2.ws.readyState===1){S2.ws.send(d);S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}},
    error:e=>{console.warn("encoder",e);VK.noteErr("share-enc",(e&&e.message)||e);if(S2.stopped)return;if(isHevc){S2.noHevc=true;S2.enc=null;S2.key=true;return}const now=performance.now();
     if(now-S2.encErrAt>5000){S2.encErrAt=now;try{S2.enc&&S2.enc.close()}catch(_){}S2.enc=null;S2.key=true;return} // recover once from transient iOS tab-switch encoder reset
     VK.shareStop()}});
   S2.enc.configure(cfg);S2.w=w;S2.h=h;S2.key=true;S2.isHevc=isHevc;if(isHevc&&S2.codec)return;if(cfg.codec!==S2.codec){S2.codec=cfg.codec;send({t:"share",name:cfg.codec,cam})}};
- const frame=async f=>{if(S2.stopped||S2.busy){if(S2.busy)S2.skEnc=(S2.skEnc||0)+1;try{f.close()}catch(_){}return}S2.busy=true;let src=f,extra=null;
+ // the second stream (H.265 beside H.264), when the one-codec choice is off and only some can
+ // play H.265: its pictures and the first stream's are marked as two of a pair (flag 4)
+ const setup2=async(w,h)=>{VK.twinClose(S2);const cfg=await pick(w,h,true);if(!cfg){S2.noHevc=true;return}if(S2.stopped||!S2.wantTwin)return;
+  const off=e=>{console.warn("second encoder",e);VK.noteErr("share-enc2",(e&&e.message)||e);S2.noHevc=true;VK.twinClose(S2);S2.key=true};
+  const enc=S2.enc2=new VideoEncoder({output:ch=>{if(S2.stopped||S2.enc2!==enc)return;const key=ch.type==="key",d=new Uint8Array(ch.byteLength+2);ch.copyTo(d.subarray(2));d[0]=0x10;d[1]=(key?1:0)|6;
+    if(d.length>1000000){S2.key=true;return}
+    if(S2.ws&&S2.ws.readyState===1){S2.twinOk=true;S2.ws.send(d);S2.nb=(S2.nb||0)+d.length}},error:off});
+  try{enc.configure(cfg);S2.w2=w;S2.h2=h;S2.key2=true}catch(e){off(e)}};
+ const frame=async f=>{if(S2.stopped||S2.busy||S2.idle){if(S2.busy)S2.skEnc=(S2.skEnc||0)+1;try{f.close()}catch(_){}return}S2.busy=true;let src=f,extra=null;
   try{if(S2.track.readyState==="ended"){VK.shareStop();return}
    if(!f.displayWidth||!f.displayHeight)return;
    const [w,h]=fit(f.displayWidth,f.displayHeight);
@@ -244,7 +269,9 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
    if(f.displayWidth!==w||f.displayHeight!==h){const cv=S2.scaleCv||(S2.scaleCv=document.createElement("canvas"));if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
     cv.getContext("2d").drawImage(f,0,0,w,h);extra=new VideoFrame(cv,{timestamp:f.timestamp});src=extra}
    const now=performance.now();if(S2.lastSent&&now-S2.lastSent>2000)S2.key=true;
-   const k=S2.key||now-S2.lastKey>5000;if(k){S2.key=false;S2.lastKey=now}S2.enc.encode(src,{keyFrame:k})}
+   const k=S2.key||now-S2.lastKey>5000;if(k){S2.key=false;S2.lastKey=now}S2.enc.encode(src,{keyFrame:k});
+   if(S2.wantTwin&&!S2.noHevc){if(!S2.enc2||S2.enc2.state!=="configured"||Math.abs(w-S2.w2)>2||Math.abs(h-S2.h2)>2)await setup2(w,h);
+    if(S2.enc2&&S2.enc2.state==="configured"&&S2.enc2.encodeQueueSize<=2){const k2=k||S2.key2;S2.key2=false;S2.enc2.encode(src,{keyFrame:k2})}}}
   catch(e){console.warn(e);VK.noteErr("share-frame",(e&&e.message)||e);if(S2.enc&&S2.enc.state!=="configured"){S2.enc=null;S2.key=true}}
   finally{S2.busy=false;if(extra)try{extra.close()}catch(_){}try{f.close()}catch(_){}}};
  const wake=()=>{if(S2.stopped)return;if(S2.track.readyState==="ended"){VK.shareStop();return}
@@ -273,8 +300,108 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
     vf=new VideoFrame(pic,{timestamp:ts})}catch(e){VK.noteErr("share-vf",(e&&e.message)||e);return}
    frame(vf)})}};
  await S2.feed();
+ if(!cam&&VK.share===S2)VK.setOpen();
  return S2};
-VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;VK.appSoundEnd(S2);if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
+// whatever page is open, a bar says that something of yours is going out, with Stop; the Windows
+// app is told too, for its tray icon and the tab at the screen's edge
+VK.shareMark=()=>{const S2=VK.share,kind=S2?(S2.cam?"camera":"screen"):"";
+ const w=window.chrome&&window.chrome.webview;if(w&&w.postMessage)try{w.postMessage("win:share:"+kind)}catch(e){}
+ let el=document.getElementById("vklive");if(!S2){if(el)el.remove();return}
+ if(!el){el=document.createElement("div");el.id="vklive";el.className="vklive";el.setAttribute("role","status");el.innerHTML='<i></i><span></span><button type="button" data-l="set">Settings</button><button type="button" data-l="stop">Stop sharing</button>';el.querySelector('[data-l="stop"]').onclick=()=>VK.shareStop();el.querySelector('[data-l="set"]').onclick=()=>VK.setToggle();document.body.appendChild(el)}
+ el.querySelector('[data-l="set"]').hidden=!!S2.cam;
+ el.querySelector("span").textContent=(S2.cam?"Your camera is on":"You are sharing your screen")+(S2.idle?" · nobody is watching":"")};
+// nobody there to see it: nothing is captured or coded until someone is
+VK.shareIdle=idle=>{const S2=VK.share;if(!S2||!!S2.idle===idle)return;S2.idle=idle;if(!idle)S2.key=true;
+ if(S2.native)try{window.chrome.webview.postMessage("vshare:pause:"+(idle?1:0))}catch(e){}VK.shareMark()};
+// Stop chosen in the Windows app's tray or screen-edge tab
+if(window.chrome&&window.chrome.webview&&window.chrome.webview.addEventListener)window.chrome.webview.addEventListener("message",ev=>{if(ev.data==="vshare:stopui")VK.shareStop()});
+VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;VK.twinClose(S2);VK.setClose();VK.shareMark();VK.appSoundEnd(S2);if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
+
+// ---- choosing what to share (after 1.0.9) ----
+// Tabs of Windows and Screens with a small picture of each, as a browser's own picker has.
+// The Windows app gives the list; Play Together's room window uses the same picker.
+VK.sel={mon:-1,mon2:-1,win:0};
+VK.srcList=()=>new Promise(res=>{const w=window.chrome&&window.chrome.webview;if(!w||!w.addEventListener)return res(null);
+ const done=v=>{clearTimeout(t);w.removeEventListener("message",on);res(v)};
+ const on=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(m.startsWith("vsrc:list:"))try{done(JSON.parse(m.slice(10)))}catch(e){done(null)}};
+ const t=setTimeout(()=>done(null),6000);w.addEventListener("message",on);w.postMessage("vsrc:list")});
+// two screens go together only side by side: with a third between them it would be shown too
+VK.pairOK=(screens,a,b)=>{const A=screens[a],B=screens[b];if(!A||!B||a===b)return false;if(A.x===undefined)return true;
+ const x=Math.min(A.x,B.x),y=Math.min(A.y,B.y),r=Math.max(A.x+A.w,B.x+B.w),d=Math.max(A.y+A.h,B.y+B.h);
+ return !screens.some((s,i)=>i!==a&&i!==b&&s.x<r&&s.x+s.w>x&&s.y<d&&s.y+s.h>y)};
+// el is filled with the picker; o.sel is {mon,mon2,win}, o.pick(sel) is told of a choice
+VK.picker=(el,o)=>{let src=null,sel=Object.assign({mon:-1,mon2:-1,win:0},o.sel),tab=sel.win?"window":"screen";
+ el.classList.add("vksrc");el.innerHTML='<div class="vktabs" role="tablist"><button type="button" role="tab" data-t="window">Windows</button><button type="button" role="tab" data-t="screen">Screens</button></div><p class="vkhint"></p><div class="vkgrid"></div>';
+ const grid=el.querySelector(".vkgrid"),hint=el.querySelector(".vkhint");
+ const main=()=>Math.max(0,src.screens.findIndex(s=>s.primary));
+ const card=(key,on,img,name,extra)=>`<button type="button" class="vkcard${on?" on":""}" data-k="${key}" aria-pressed="${on}" title="${esc(name+(extra?" · "+extra:""))}"><span class="vkthumb">${/^data:image\/jpeg;base64,/.test(img||"")?`<img src="${esc(img)}" alt="">`:`<span>No picture</span>`}</span><span class="vkname">${esc(name)}</span><span class="vkextra">${esc(extra||"")}</span></button>`;
+ const draw=()=>{el.querySelectorAll("[data-t]").forEach(b=>{const on=b.dataset.t===tab;b.classList.toggle("on",on);b.setAttribute("aria-selected",on)});
+  hint.textContent=tab==="screen"?(src&&src.screens.length>1?"Hold Ctrl and click a second screen to share both together.":""):"Only this window is shared, also while others cover it. Minimised or closed, the picture stands still.";
+  if(!src){grid.innerHTML='<p class="vkhint"><span class="spin"></span> Looking for windows and screens…</p>';return}
+  const mon=sel.mon<0?main():sel.mon,at=document.activeElement&&grid.contains(document.activeElement)?document.activeElement.dataset.k:"",top=grid.scrollTop;
+  grid.innerHTML=tab==="screen"?src.screens.map((s,i)=>card("s"+i,!sel.win&&(i===mon||i===sel.mon2),s.img,"Screen "+(i+1)+(s.primary?" (main)":""),s.w+" × "+s.h)).join("")
+   :src.windows.map(w=>card("w"+w.h,sel.win===w.h,w.img,w.title,w.app+(w.min?" · minimised":""))).join("")||'<p class="vkhint">No window is open.</p>';
+  grid.scrollTop=top;if(at){const b=grid.querySelector(`[data-k="${at}"]`);if(b)b.focus({preventScroll:true})}};
+ el.querySelector(".vktabs").onclick=e=>{const b=e.target.closest("[data-t]");if(b){tab=b.dataset.t;draw()}};
+ grid.onclick=e=>{const b=e.target.closest("[data-k]");if(!b||!src)return;const n=+b.dataset.k.slice(1);
+  if(b.dataset.k[0]==="w")sel={mon:-1,mon2:-1,win:n};
+  else{const first=sel.win?-1:sel.mon<0?main():sel.mon;
+   if((e.ctrlKey||e.metaKey)&&first>=0){
+    if(n===sel.mon2)sel={mon:first,mon2:-1,win:0};
+    else if(n===first){if(sel.mon2>=0)sel={mon:sel.mon2,mon2:-1,win:0}}
+    else if(VK.pairOK(src.screens,first,n))sel={mon:first,mon2:n,win:0};
+    else{hint.textContent="Those two have another screen between them: pick two that are side by side.";return}}
+   else sel={mon:n,mon2:-1,win:0}}
+  draw();o.pick(Object.assign({},sel))};
+ draw();
+ return {set(s,cur){if(cur)sel=Object.assign({mon:-1,mon2:-1,win:0},cur);const k=JSON.stringify([s,sel]);if(k===el._k)return;el._k=k;const first=!src;src=s;if(first&&src)tab=sel.win?"window":"screen";draw()},
+  none(t){grid.innerHTML=`<p class="vkhint">${esc(t)}</p>`}}};
+// the sound follows a chosen window, unless the person chose otherwise: the new choice, or null
+VK.sndFollow=(snd,s,was)=>{const cur=+snd.value,want=s.win||0;if(!(cur===0||(was&&cur===was))||cur===want)return null;
+ if(![...snd.options].some(o=>+o.value===want))snd.add(new Option("Only the shared window's program",want));snd.value=String(want);return want};
+// the picture settings, as selects named codec, mode, fps and q
+VK.vidHTML=(v,sizes)=>{const sel=(k,label,opts)=>`<label class="vkfld"><span>${label}</span><select name="${k}" data-v="${k}">${opts.map(([val,t])=>`<option value="${val}"${String(v[k])===String(val)?" selected":""}>${t}</option>`).join("")}</select></label>`;
+ return '<div class="vkvid">'+sel("codec","Video",[["h265","H.265"],["h264","H.264"]])+sel("mode","Mode",[["smooth","Smooth"],["eco","Eco (on change)"]])+sel("fps","Frame rate",[[60,"60 fps"],[45,"45 fps"],[30,"30 fps"],[20,"20 fps"],[15,"15 fps"],[10,"10 fps"],[0,"Auto"]])+sel("q","Size",sizes||[["l","1280 wide"],["m","1920 wide"],["h","2560 wide"],["f","Full (up to 4K)"]])+'</div>'};
+VK.vidNow=()=>({codec:VK.cfg.shareCodec,mode:VK.cfg.shareMode,fps:+VK.cfg.shareFps||0,q:VK.cfg.shareQ});
+VK.vidSet=(k,val)=>{VK.cfg[{codec:"shareCodec",mode:"shareMode",fps:"shareFps",q:"shareQ"}[k]]=k==="fps"?+val:val;VK.cfgSave();
+ if(!VK.share)return;if(k==="codec"){VK.share.noHevc=false;VK.shareHevc(!!VK.share.hevcOk)}else VK.shareApply()};
+VK.h265Note="H.265 is used while everyone watching can play it, H.264 otherwise.";
+// one video codec for everyone (the usual), or each viewer's best with two at once
+VK.oneNote=one=>one?"H.265 while everyone watching can play it. When someone who cannot joins or leaves, the picture pauses for a moment while it changes.":"Those who can play H.265 get it and the rest get H.264. While both are watching, this device makes two videos at once: more graphics load and upload.";
+VK.oneHTML=()=>`<label class="vkchk2"><input type="checkbox" name="one" data-one${VK.cfg.oneCodec?" checked":""}> Use one video codec for everyone</label><p class="vkhint" data-onenote>${VK.oneNote(VK.cfg.oneCodec)}</p>`;
+VK.oneBind=(el,apply)=>{const c=el.querySelector("[data-one]");if(c)c.onchange=()=>{el.querySelector("[data-onenote]").textContent=VK.oneNote(c.checked);if(apply){VK.cfg.oneCodec=c.checked;VK.cfgSave();if(VK.share)VK.shareHevc(!!VK.share.hevcOk)}}};
+
+// ---- the settings of a share that is running: a small window on this computer ----
+VK.setClose=()=>{clearInterval(VK.setT);const el=document.getElementById("vkset");if(el)el.remove()};
+VK.setToggle=()=>{if(document.getElementById("vkset"))VK.setClose();else VK.setOpen()};
+VK.setOpen=()=>{const S2=VK.share;VK.setClose();if(!S2||S2.cam||VK.isMobile())return;
+ const el=document.createElement("div");el.id="vkset";el.className="vkset";el.setAttribute("role","dialog");el.setAttribute("aria-label","Share settings");
+ const app=!!(VK.apps&&(S2.native||S2.app)),cur=S2.snd===undefined?-2:S2.snd;
+ el.innerHTML=`<div class="vkphead" title="Drag to move"><b>Share settings</b><button type="button" data-p="close" aria-label="Close" title="Close (sharing goes on)">✕</button></div><div class="vkpbody">${S2.native?'<div data-p="pick"></div>':'<button type="button" class="btn sm" data-p="other">Share another screen or window…</button>'}
+  ${VK.vidHTML(VK.vidNow())}${app?`<label class="vkfld"><span>Sound</span><select data-p="snd">${VK.sndOptions(cur).map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("")}</select></label>`:`<label class="vkchk2"><input type="checkbox" data-p="mute"${S2.muteSnd?"":" checked"}${S2.sound==="on"?"":" disabled"}> Send the sound</label>`}
+  ${VK.oneHTML()}<p class="vkhint">Changes reach viewers at once.</p><div class="vkpend"><button type="button" class="btn sm pri" data-p="stop">Stop sharing</button></div></div>`;
+ document.body.appendChild(el);
+ el.querySelector('[data-p="close"]').onclick=()=>VK.setClose();el.querySelector('[data-p="stop"]').onclick=()=>VK.shareStop();
+ el.querySelectorAll("[data-v]").forEach(s=>s.onchange=()=>VK.vidSet(s.dataset.v,s.value));VK.oneBind(el,true);
+ const snd=el.querySelector('[data-p="snd"]');if(snd)snd.onchange=()=>{VK.sndChoice=+snd.value;VK.appSound(S2,+snd.value)};
+ const mute=el.querySelector('[data-p="mute"]');if(mute)mute.onchange=()=>{S2.muteSnd=!mute.checked;VK.previewNote(S2)};
+ const other=el.querySelector('[data-p="other"]');if(other)other.onclick=()=>VK.shareOther();
+ const box=el.querySelector('[data-p="pick"]');
+ if(box){const pk=VK.picker(box,{sel:VK.sel,pick:s=>{const was=VK.sel.win;VK.sel=s;VK.shareApply();
+    const want=snd?VK.sndFollow(snd,s,was):null;if(want!==null){VK.sndChoice=want;VK.appSound(S2,want)}}});
+  let busy=false;const look=async()=>{if(busy||!el.isConnected||document.hidden)return;busy=true;const s=await VK.srcList();busy=false;if(s)pk.set(s,VK.sel)};
+  look();VK.setT=setInterval(look,4000)}
+ const bar=el.querySelector(".vkphead");bar.onpointerdown=e=>{if(e.target.closest("button"))return;e.preventDefault();bar.setPointerCapture(e.pointerId);const r=el.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
+  bar.onpointermove=m=>{el.style.left=Math.max(0,Math.min(innerWidth-r.width,m.clientX-dx))+"px";el.style.top=Math.max(0,Math.min(innerHeight-32,m.clientY-dy))+"px";el.style.right="auto"};
+  bar.onpointerup=()=>{bar.onpointermove=bar.onpointerup=null}}};
+// a browser only changes what is shared through its own picker: the new picture takes the old
+// one's place in the same share
+VK.shareOther=async()=>{const S2=VK.share;if(!S2||S2.native||S2.cam)return;let st;
+ try{st=await navigator.mediaDevices.getDisplayMedia(VK.shareOpts())}catch(e){return}
+ if(VK.share!==S2){st.getTracks().forEach(t=>t.stop());return}
+ S2.unfeed();S2.stream.getTracks().forEach(t=>t.stop());S2.stream=st;S2.track=st.getVideoTracks()[0];S2.key=true;
+ if(!(VK.apps&&VK.cfg.shareSound)){VK.appSoundEnd(S2);try{S2.areader&&S2.areader.cancel()}catch(e){}try{S2.aenc&&S2.aenc.state!=="closed"&&S2.aenc.close()}catch(e){}S2.areader=S2.atrack=S2.aenc=null;S2.afail=false;VK.shareSound(S2)}
+ await S2.feed();if(VK.prev){const v=VK.prev.querySelector("video");if(v){v.srcObject=new MediaStream([S2.track]);v.play().catch(()=>{})}}VK.setOpen()};
 
 // ---- camera (1.0.3) ----
 // A camera goes out as a shared screen does (same picture channel, same codecs), so every viewer
@@ -340,12 +467,12 @@ VK.previewCams=async S2=>{const el=VK.prev;if(!el)return;const b=el.querySelecto
 // picked). When the browser cannot do that, the screen's sound is not sent at all.
 // Quality and frame rate of a computer's screen share, like the remote screen's. w: longest side
 // sent; fps: the rate on Auto; cap: most bits a second at 15 fps (more frames get half as much again).
-VK.shareQ=()=>{const P={l:{w:1280,h:800,fps:15,cap:2.5e6},m:{w:1920,h:1080,fps:15,cap:4e6},h:{w:2560,h:1600,fps:30,cap:6e6}};
- const mob=VK.isMobile(),p=(!mob&&P[VK.cfg.shareQ])||P.m,pick=mob?0:+VK.cfg.shareFps||0,fps=pick||p.fps;
+VK.shareQ=()=>{const P={l:{w:1280,h:800,fps:15,cap:2.5e6},m:{w:1920,h:1080,fps:15,cap:4e6},h:{w:2560,h:1600,fps:30,cap:6e6},f:{w:3840,h:2160,fps:30,cap:8e6}};
+ const mob=VK.isMobile(),p=(!mob&&P[VK.cfg.shareQ])||P.m,pick=mob?0:+VK.cfg.shareFps||0,fps=VK.cfg.shareMode==="eco"&&!mob?Math.min(30,pick||p.fps):pick||p.fps;
  return Object.assign({},p,{pick,fps,cap:fps>15?Math.min(8e6,p.cap*1.5):p.cap})};
-// a change while sharing from a browser takes effect at once (the Windows app's Native GPU
-// capture picks it up the next time)
-VK.shareApply=()=>{const S2=VK.share;if(!S2||S2.cam||S2.native||VK.isMobile())return;
+// a change while sharing takes effect at once, and nobody watching has to do anything
+VK.shareApply=()=>{const S2=VK.share;if(!S2||S2.cam||VK.isMobile())return;
+ if(S2.native){try{window.chrome.webview.postMessage("vshare:set:"+VK.nativeArgs(S2))}catch(e){}return}
  const again=()=>{if(S2.stopped)return;if(S2.enc){try{S2.enc.close()}catch(e){}S2.enc=null}S2.key=true;if(S2.vid){S2.unfeed();S2.feed()}};
  S2.track.applyConstraints(VK.shareOpts().video).then(again,again)};
 VK.shareOpts=()=>{const sup=(navigator.mediaDevices.getSupportedConstraints&&navigator.mediaDevices.getSupportedConstraints())||{};
@@ -442,7 +569,12 @@ VK.fmt=(v,codec,hevc,key,data)=>{const size=hevc&&key?rtcHevcSize(data):null,dim
  try{v.dec.configure(Object.assign({codec:hevc?VK_HEVC:codec,optimizeForLatency:true,hardwareAcceleration:"no-preference"},size?{codedWidth:size.w,codedHeight:size.h}:{}))}catch(e){return false}
  return true};
 // the sharer's side: the server's word on H.265 (the Windows app's native capture is told too)
-VK.shareHevc=on=>{const S2=VK.share;if(!S2||S2.cam||S2.wantHevc===on)return;S2.wantHevc=on;
+VK.twinClose=S2=>{const e=S2.enc2;S2.enc2=null;S2.twinOk=false;if(e)try{e.close()}catch(_){}};
+// mixed: only some of those watching play H.265. With the one-codec choice off, both are sent.
+VK.shareHevc=(on,mixed)=>{const S2=VK.share;if(!S2||S2.cam)return;S2.hevcOk=on;if(mixed!==undefined)S2.mixed=mixed;
+ const twin=!!S2.mixed&&!on&&!VK.cfg.oneCodec&&VK.cfg.shareCodec!=="h264";
+ if(!!S2.wantTwin!==twin){S2.wantTwin=twin;S2.key=true;if(S2.native){try{window.chrome.webview.postMessage("vshare:twin:"+(twin?1:0))}catch(e){}}else if(!twin)VK.twinClose(S2)}
+ on=on&&VK.cfg.shareCodec!=="h264";if(!!S2.wantHevc===on)return;S2.wantHevc=on;
  if(S2.native){try{window.chrome.webview.postMessage("vshare:hevc:"+(on?1:0))}catch(e){}return}
  if(S2.noHevc)return;if(S2.enc){try{S2.enc.close()}catch(e){}S2.enc=null}S2.key=true};
 
@@ -471,6 +603,12 @@ VK.statAt=Date.now();
 setInterval(()=>{const secs=(Date.now()-VK.statAt)/1000;VK.statAt=Date.now();if(!(secs>0))return;VK.shareStat(secs);
  for(const s of Object.keys(VK.views||{})){const v=VK.views[s];if(v.cam||!v.got)continue;VK.statShow(v.el,VK.viewStat(v,v.codec,VK.sent[s],secs,v.dec&&v.dec.decodeQueueSize>5))}},2000);
 
+// the bars over a shared screen hide after 3 quiet seconds, as the video player's do; moving or
+// tapping brings them back. They stay while the pointer rests on them or one of them has the keys.
+VK.idleWire=el=>{let t=0;const bars=()=>el.querySelectorAll(":scope>.vkvbar,:scope>.vkstat"),wake=()=>{el.classList.remove("vkidle");clearTimeout(t);t=setTimeout(rest,3000)};
+ const rest=()=>{if(!el.isConnected)return;if([...bars()].some(b=>b.matches(":hover")&&matchMedia("(hover:hover)").matches||b.querySelector(":focus-visible")))return wake();el.classList.add("vkidle")};
+ ["pointermove","pointerdown","wheel","keyup","focusin"].forEach(x=>el.addEventListener(x,wake,{passive:true}));
+ el.addEventListener("pointerleave",e=>{if(e.pointerType==="mouse"){clearTimeout(t);t=setTimeout(rest,600)}});wake()};
 // viewing: a tile for each person sharing in my channel, inside box
 VK.videoIn=b=>{const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(4),key=b[8]&1,data=b.subarray(9),hevc=!!(b[8]&2),v=VK.views[s];VK.popFwd(s,key,data,hevc);if(v)v.nb=(v.nb||0)+data.length;if(!v||!v.dec||v.dec.state==="closed")return;
  if(v.dec.decodeQueueSize>30){VK.viewReset(s);return}
@@ -500,7 +638,7 @@ VK.sync=(box,users,me,chan,send)=>{VK.send=send;VK.last=box?{box,users,me,chan,s
   if(!u.cam)el.querySelector('[data-vk="snd"]').onclick=e=>{const s=u.session;VK.sndOff[s]=!VK.sndOff[s];if(VK.sndOff[s])VK.sndDrop(String(s));else VK.unlock();e.currentTarget.textContent=VK.sndOff[s]?"🔇":"🔊";VK.apply()};
   const sv=el.querySelector('[data-vk="svol"]');if(sv){sv.oninput=e=>{e.stopPropagation();VK.screenVol(u.name,+sv.value/100)};sv.onclick=e=>e.stopPropagation();sv.ondblclick=e=>e.stopPropagation()}
   el.ondblclick=()=>VK.fullToggle(el);
-  box.appendChild(el);VK.viewDec(u.session);send({t:"vkey",session:u.session})}
+  VK.idleWire(el);box.appendChild(el);VK.viewDec(u.session);send({t:"vkey",session:u.session})}
  box.classList.toggle("on",want.length>0)};
 VK.reset=()=>{VK.last=null;VK.popNote([]);for(const s of Object.keys(VK.views)){try{VK.views[s].dec&&VK.views[s].dec.close()}catch(e){}VK.maxDrop(VK.views[s].el)}VK.views={};VK.want=false;VK.pingStop();VK.sndReset();if(VK.share){VK.share.stopped=true;VK.shareEnd(VK.share);try{VK.share.track.onended=VK.share.track.onunmute=null;VK.share.track.stop()}catch(e){}try{VK.share.enc&&VK.share.enc.close()}catch(e){}const e=VK.share.onEnd;VK.share=null;if(e)e()}};
 
@@ -519,9 +657,11 @@ VK.resync=()=>{const L=VK.last;if(L)VK.sync(L.box,L.users,L.me,L.chan,L.send)};
 VK.sharer=name=>{const L=VK.last;if(!L)return null;return Object.values(L.users).find(u=>u.name===name&&u.session!==L.me&&(u.channel||0)===L.chan&&u.share)||null};
 // the voice page's side
 VK.bcIn=m=>{if(!m.name||m.viewer!==true||!VK.last)return;const u=VK.sharer(m.name);
- if(m.t==="hello"){const isNew=!VK.pops[m.name];VK.pops[m.name]=Date.now();if(isNew){VK.popLive[m.name]=false;VK.resync()}if(u&&(isNew||m.key))VK.send({t:"vkey",session:u.session});if(!u)VK.bcPost({t:"gone",name:m.name})}
+ if(m.t==="hello"){const isNew=!VK.pops[m.name];VK.pops[m.name]=Date.now();if(isNew){VK.popLive[m.name]=false;VK.resync()}if(u&&(isNew||m.key))VK.send({t:"vkey",session:u.session});if(!u)VK.bcPost({t:"gone",name:m.name});else VK.sndTell(u)}
+ else if(m.t==="mute"){if(u){VK.sndOff[u.session]=!!m.v;if(m.v)VK.sndDrop(String(u.session));else{VK.unlock();if(!VK.svol(m.name))VK.screenVol(m.name,1)}const el=VK.views[u.session]&&VK.views[u.session].el,bt=el&&el.querySelector('[data-vk="snd"]');if(bt)bt.textContent=m.v?"🔇":"🔊";VK.apply();VK.sndTell(u)}}
  else if(m.t==="vol"){VK.screenVol(m.name,Math.max(0,Math.min(2,+m.v||0)))}
  else if(m.t==="bye"){if(VK.pops[m.name]){delete VK.pops[m.name];VK.resync()}}};
+VK.sndTell=u=>VK.bcPost({t:"snd",name:u.name,off:!!VK.sndOff[u.session],vol:VK.svol(u.name)});
 VK.popFwd=(s,key,data,hevc)=>{const L=VK.last;if(!L||!VK.bc)return;const u=L.users[s];if(!u||!VK.pops[u.name])return;VK.bcPost({t:"f",name:u.name,codec:u.share,cam:!!u.cam,key:!!key,hevc,data:data.slice()})};
 // tell windows whose person stopped sharing (or left the channel)
 VK.popNote=want=>{for(const n of new Set([...Object.keys(VK.popLive),...want.filter(u=>VK.pops[u.name]).map(u=>u.name)])){const u=want.find(x=>x.name===n),live=!!u;if(live!==!!VK.popLive[n]){VK.popLive[n]=live;if(!live)VK.bcPost({t:"gone",name:n});else if(VK.send)VK.send({t:"vkey",session:u.session})}}};
@@ -530,21 +670,32 @@ VK.popView=(el,name)=>{const P={cv:el.querySelector("canvas"),w:el.querySelector
  if(!VK.canView()){P.w.textContent="This browser cannot show shared screens.";return}
  if(typeof BroadcastChannel==="undefined"){P.w.textContent="This browser cannot show a shared screen in its own window.";return}
  // the title says whether this is their screen or their webcam (known once pictures arrive)
- const vs=el.querySelector('[data-vk="svol"]');if(vs){vs.value=Math.round(VK.svol(name)*100);vs.oninput=()=>{try{bc.postMessage({t:"vol",name,viewer:true,v:+vs.value/100})}catch(e){}};vs.onclick=vs.ondblclick=e=>e.stopPropagation()}
- const label=cam=>{if(vs)vs.hidden=!!cam;if(!!cam===!!VK.popCam)return;VK.popCam=!!cam;const t=el.querySelector(".vkvn");if(t)t.textContent=String(name).split("@")[0]+"'s "+(cam?"webcam":"screen");if(typeof popShell==="function"&&typeof POP!=="undefined"&&POP)popShell()};
- const bc=new BroadcastChannel("at_vkshare"),say=(t,key)=>{try{bc.postMessage({t,name,viewer:true,key:!!key})}catch(e){}};
- const idle=t=>{el.classList.remove("live");P.got=false;P.cv.width=P.cv.width;P.w.innerHTML=t};
+ // mute, volume and the connection figures sit in the window's title bar; in full screen, where
+ // there is no title bar, the bar over the picture has them
+ const vs=el.querySelector('[data-vk="svol"]'),tb=document.createElement("span");tb.className="vktb";tb.innerHTML=`<button type="button" data-vk="snd"></button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" aria-label="Screen sound volume" title="Screen sound volume"><span class="vkfig"></span>`;
+ const both=q=>[el.querySelector(q),tb.querySelector(q)].filter(Boolean);
+ let off=false,vol=VK.svol(name);
+ const drawSnd=()=>{const q=off||!vol;both('[data-vk="snd"]').forEach(b=>{b.textContent=q?"🔇":"🔊";b.title=q?"Screen sound is off: click to hear it":"Turn their screen's sound off";b.setAttribute("aria-label",q?"Unmute screen sound":"Mute screen sound")});both('[data-vk="svol"]').forEach(s=>{if(document.activeElement!==s)s.value=Math.round(vol*100)})};
+ both('[data-vk="svol"]').forEach(s=>{s.oninput=()=>{vol=+s.value/100;off=!vol;drawSnd();try{bc.postMessage({t:"vol",name,viewer:true,v:vol})}catch(e){}};s.onclick=s.ondblclick=e=>e.stopPropagation()});
+ both('[data-vk="snd"]').forEach(b=>{b.onclick=e=>{e.stopPropagation();off=!(off||!vol);if(!off&&!vol)vol=1;drawSnd();say("mute",false,off)};b.ondblclick=e=>e.stopPropagation()});
+ const place=()=>{const pb=document.getElementById("popbar");if(!pb||!pb.querySelector(":scope>b"))return;el.classList.add("intitle");if(!pb.contains(tb))pb.insertBefore(tb,pb.querySelector(":scope>.pbfill")||pb.querySelector(":scope>#pbtools"))};
+ const figures=t=>{const s=tb.querySelector(".vkfig"),short=t.replace(/^through the Cluster Master · /,"");if(s.textContent!==short){s.textContent=short;s.title=t}};
+ drawSnd();setTimeout(place);VK.idleWire(el);
+ const label=cam=>{tb.querySelectorAll("button,input").forEach(x=>x.hidden=!!cam);both('[data-vk="snd"]').forEach(x=>x.hidden=!!cam);if(vs)vs.hidden=!!cam;if(!!cam===!!VK.popCam)return;VK.popCam=!!cam;const t=el.querySelector(".vkvn");if(t)t.textContent=String(name).split("@")[0]+"'s "+(cam?"webcam":"screen");if(typeof popShell==="function"&&typeof POP!=="undefined"&&POP)popShell()};
+ const bc=new BroadcastChannel("at_vkshare"),say=(t,key,v)=>{try{bc.postMessage({t,name,viewer:true,key:!!key,v})}catch(e){}};
+ const idle=t=>{figures("");el.classList.remove("live");P.got=false;P.cv.width=P.cv.width;P.w.innerHTML=t};
  const mk=codec=>{try{P.dec&&P.dec.close()}catch(e){}P.codec=codec;P.wait=true;P.ts=0;P.hevc=false;P.dim="";
   P.dec=new VideoDecoder({output:f=>{const c=P.cv;if(c.width!==f.displayWidth||c.height!==f.displayHeight){c.width=f.displayWidth;c.height=f.displayHeight}c.getContext("2d").drawImage(f,0,0);f.close();P.nf=(P.nf||0)+1;P.last=Date.now();if(!P.got){P.got=true;el.classList.add("live")}},
    error:()=>{P.dec=null;P.codec="";say("hello",true)}});
   try{P.dec.configure({codec,optimizeForLatency:true,hardwareAcceleration:"no-preference"})}catch(e){P.dec=null}};
  bc.onmessage=e=>{const m=e.data||{};if(m.name!==name||m.viewer)return;P.owner=Date.now();
   if(m.t==="vs"){P.sent={o:m.o,at:Date.now()}}
+  else if(m.t==="snd"){off=m.off;vol=m.vol;drawSnd()}
   else if(m.t==="f"){P.nb=(P.nb||0)+m.data.byteLength;label(m.cam);if(!P.dec||P.dec.state==="closed"||m.codec!==P.codec)mk(m.codec);if(!P.dec)return;if(P.wait&&!m.key)return;if(!VK.fmt(P,P.codec,!!m.hevc,m.key,m.data))return;P.wait=false;
    try{P.dec.decode(new EncodedVideoChunk({type:m.key?"key":"delta",timestamp:(P.ts+=66666),data:m.data}))}catch(_){P.wait=true;say("hello",true)}}
   else if(m.t==="gone"){try{P.dec&&P.dec.close()}catch(_){}P.dec=null;P.codec="";idle(`${who} is not sharing their ${VK.popCam?"webcam":"screen"} right now. It shows here again when they do.`)}
   else if(m.t==="close"){const w=typeof WV!=="undefined"&&WV;if(w)w.postMessage("win:close");else window.close()}};
- say("hello",true);let at=Date.now();const t=setInterval(()=>{const secs=(Date.now()-at)/1000;at=Date.now();if(P.got&&!VK.popCam&&secs>0)VK.statShow(el,VK.viewStat(P,P.codec,P.sent,secs,P.dec&&P.dec.decodeQueueSize>5));else{const x=el.querySelector(":scope>.vkstat");if(x)x.remove()}say("hello");if(!P.got&&!P.owner)P.w.textContent=`Waiting for ${who}'s screen… Join voice in Action Tunnel to see it.`},2000);
+ say("hello",true);let at=Date.now();const t=setInterval(()=>{const secs=(Date.now()-at)/1000;at=Date.now();place();if(P.got&&!VK.popCam&&secs>0){const line=VK.viewStat(P,P.codec,P.sent,secs,P.dec&&P.dec.decodeQueueSize>5);VK.statShow(el,line);figures(line)}else{figures("");const x=el.querySelector(":scope>.vkstat");if(x)x.remove()}say("hello");if(!P.got&&!P.owner)P.w.textContent=`Waiting for ${who}'s screen… Join voice in Action Tunnel to see it.`},2000);
  addEventListener("pagehide",()=>{clearInterval(t);say("bye")})};
 
 // ---- diagnostics export (copy + .txt download for Voice and Watch Together) ----
@@ -724,6 +875,9 @@ VK.diagWire=(root,getExtra)=>{
 .vkv{position:relative;flex:1 1 220px;min-width:160px;min-height:0;background:#000;border-radius:10px;overflow:hidden}
 .vkv.vkmax{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;z-index:9999;border-radius:0;min-width:0;margin:0;padding:0}.vkv.vkmax canvas{width:100%;height:100%;object-fit:contain}
 .vkv canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}.vkv:fullscreen,.vkv:-webkit-full-screen{border-radius:0;width:100%;height:100%}
+.vkvbar,.vkv>.vkstat{transition:opacity .25s}.vkv.live.vkidle>.vkvbar,.vkv.live.vkidle>.vkstat{opacity:0;pointer-events:none}.vkv.live.vkidle,.vkv.live.vkidle canvas{cursor:none}
+.vkv.intitle:not(:fullscreen):not(.vkmax)>.vkstat,.vkv.intitle:not(:fullscreen):not(.vkmax)>.vkvbar :is([data-vk="snd"],[data-vk="svol"]){display:none}
+.vktb{display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0}.vktb .vksvol{width:80px;flex:none}.vktb .vkfig{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-variant-numeric:tabular-nums}
 .vkvout{flex:none;align-self:flex-start;width:100%;display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px dashed var(--line);border-radius:10px;font-size:13px;color:var(--muted)}.vkvout .vkvn{flex:1;min-width:0}
 .vkshares:has(.vkvout):not(:has(.vkv)){height:auto;min-height:0;resize:none}
 .vkpop{height:calc(100vh - 48px);display:flex}.vkpop .vkv{flex:1;border-radius:0}
@@ -737,6 +891,18 @@ VK.diagWire=(root,getExtra)=>{
 .vkchk{display:flex;gap:8px;align-items:flex-start;font-size:13px}.vkchk input{margin-top:3px}
 .vkprev{position:fixed;right:16px;bottom:16px;z-index:190;width:300px;max-width:calc(100vw - 16px);background:#000;border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 12px 34px rgba(0,0,0,.4);display:flex;flex-direction:column}
 .vkprev.big{width:min(640px,calc(100vw - 16px))}
+.vklive{position:fixed;width:max-content;left:50%;transform:translateX(-50%);bottom:max(10px,env(safe-area-inset-bottom));z-index:400;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 16px);padding:6px 6px 6px 12px;border-radius:999px;background:#b3261e;color:#fff;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.vksrc{min-width:0}.vktabs{display:flex;gap:4px;border-bottom:1px solid var(--line)}.vktabs button{flex:1;background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:8px;font:inherit;cursor:pointer}.vktabs button.on{color:var(--text);border-bottom-color:var(--accent);font-weight:600}
+.vkhint{margin:6px 0;font-size:12px;color:var(--muted)}.vkgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;max-height:min(330px,40vh);overflow:auto;padding:2px}
+.vkcard{display:flex;flex-direction:column;gap:2px;min-width:0;text-align:center;background:none;color:inherit;font:inherit;border:2px solid var(--line);border-radius:10px;padding:6px;cursor:pointer}.vkcard.on{border-color:var(--accent);background:var(--raised)}
+.vkthumb{display:grid;place-items:center;aspect-ratio:16/10;background:#000;border-radius:6px;overflow:hidden;color:#999;font-size:11px}.vkthumb img{width:100%;height:100%;object-fit:contain;display:block}
+.vkname,.vkextra{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vkextra{font-size:11px;color:var(--muted)}
+.vkvid{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin-top:8px}.vkfld{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:12px;color:var(--muted)}.vkfld select{min-width:0;width:100%}
+.vkset{position:fixed;right:12px;top:64px;z-index:401;width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 140px);display:flex;flex-direction:column;background:var(--surface,var(--card));color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px #0006}
+.vkphead{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);cursor:move;touch-action:none}.vkphead button{background:none;border:0;color:inherit;cursor:pointer}.vkpbody{padding:8px 12px 12px;overflow:auto}.vkpbody .vkfld{margin-top:8px}.vkpbody .vkvid .vkfld{margin-top:0}.vkchk2{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:13px}.vkpend{display:flex;justify-content:flex-end}
+.vklive i{flex:none;width:9px;height:9px;border-radius:50%;background:#fff;animation:vklive 1.6s infinite}@keyframes vklive{50%{opacity:.25}}
+.vklive span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vklive button{flex:none;border:0;border-radius:999px;padding:4px 12px;background:#fff;color:#8c1d18;font-weight:700;cursor:pointer}
+@media(max-width:760px){.vklive{bottom:calc(70px + env(safe-area-inset-bottom))}}
 .vkprev video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#000}
 .vkpbar{display:flex;align-items:center;gap:4px;padding:4px 6px;background:var(--surface,var(--card,#171a21));color:var(--text,#fff);font-size:12px;cursor:move;user-select:none;touch-action:none}
 .vkpbar .vkpt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}

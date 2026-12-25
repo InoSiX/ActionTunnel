@@ -111,7 +111,7 @@ async function chgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/
 // in a viewer window that works without the internet.
 async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.innerHTML='<p class="empty">Loading…</p>';el.dataset.wv="1";let r,jobs=[],copies=[];
  let flt=null,uscr=null;
- try{[r,jobs,copies,flt,uscr]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[]),api("/api/websites/filters").catch(()=>null),api("/api/websites/userscripts").catch(()=>null)])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
+ try{[r,jobs,copies,flt,uscr]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[]),api("/api/websites/filters").catch(()=>null),api("/api/websites/userscripts").catch(()=>null)])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;else websitesNext(el,true);return}
  if(!el.isConnected)return;S.webcopies=copies;const scroll=document.querySelector(".mainwrap")?document.querySelector(".mainwrap").scrollTop:0;
  S.websites=r.websites;const mn=nodeName(r.master||roleId("websites"));
  const last=id=>jobs.filter(j=>j.mode==="website"&&j.website===id).sort((a,b)=>(b.created||0)-(a.created||0))[0];
@@ -141,16 +141,19 @@ async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.inn
        if(meta)meta.innerHTML=`<b class="ell" title="${esc(item.copy.title)}">${esc(item.copy.title)}</b><span class="xs muted ell">${esc(item.copy.url)}</span><span class="xs muted">${day(item.copy.saved)} · ${item.copy.files} files · ${bytes(item.copy.bytes)}${item.copy.videos?` · ${item.copy.videos} video${item.copy.videos>1?"s":""}`:""}</span>`}}})}
   }
   gc.dataset.sig=galSig}
- wc.innerHTML=`<details class="card wsrc" ${busy||wasOpen||!copies.length?"open":""}><summary class="row between" style="cursor:pointer"><span><b>Websites to save</b> <span class="pill">${r.websites.length}</span>${busy?' <span class="pill acc">saving…</span>':""}</span><span class="xs muted">Addresses, where the copies go, Save now</span></summary><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p>
+ const list=`<details class="card wsrc" ${busy||wasOpen||!copies.length?"open":""}><summary class="row between" style="cursor:pointer"><span><b>Websites to save</b> <span class="pill">${r.websites.length}</span>${busy?' <span class="pill acc">saving…</span>':""}</span><span class="xs muted">Addresses, where the copies go, Save now</span></summary><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p>
   ${r.websites.length?`<div class="col" style="gap:8px;margin-top:8px">${r.websites.map(w=>{const x=w.site,j=last(w.id),st=j?j.status:"";
    return `<div class="card" style="padding:12px"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0">${svg("globe",22)}<div style="min-width:0"><b class="ell" style="display:block">${esc(x.name)}</b><a class="xs ell" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer" style="display:block">${esc(x.url)}</a></div></div>
     <div class="row nowrap" style="gap:6px">${canAny("files.transfer")?`<button class="btn sm pri" data-act="webOpenRun" data-arg="${esc(w.id)}" title="Open it in your browser and press Download on the pages you want">${svg("download",14)}Save now</button><button class="btn sm" data-act="webRun" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""} title="Download by itself, with this website's settings">In background</button><button class="btn sm icon ghost" data-act="webAssist" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""} aria-label="Open in a visible browser and save" title="Open in a visible browser: use the page yourself first (a check, an age question), then save it">${svg("eye",14)}</button><button class="btn sm icon ghost" data-act="webAdd" data-arg="${esc(w.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="webDel" data-arg="${esc(w.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button>`:""}</div></div>
     <p class="xs muted" style="margin-top:6px">Into ${esc(locLabel(x.dst))} · on ${esc(x.exec?nodeName(x.exec):mn)} · ${(x.depth??0)?(x.depth??0)+" links deep":"this page only"}, ${x.maxPages||500} pages and ${bytes((x.maxMb||4096)*1048576)} at most${x.subs?" · subdomains too":""}</p>
     ${j?webJobLine(j,x):""}</div>`}).join("")}</div>`
    :`<p class="small muted">None yet.</p>`}</details>`;
+ if(wc.websList!==list){wc.websList=list;wc.innerHTML=list}
  const mw=document.querySelector(".mainwrap");if(mw&&again)mw.scrollTop=scroll;
- // follow running ones
- if(jobs.some(j=>j.mode==="website"&&!j.finished)){clearTimeout(S.webT);S.webT=setTimeout(()=>{if(S.view==="backups"&&S.sub==="websites")websitesView(el)},3000)}}
+ websitesNext(el,busy)}
+// The page keeps itself current while it is open: a download can also start somewhere else (the
+// browsing window, another device), and its copy is listed a moment after it finishes.
+function websitesNext(el,busy){clearTimeout(S.webT);S.webT=setTimeout(()=>{if(!el.isConnected||S.view!=="backups"||S.sub!=="websites")return;if(document.hidden)websitesNext(el,busy);else websitesView(el)},busy?3000:5000)}
 // the ad filters, at the top of the page: on/off, update, and your own lists
 function webFiltersHTML(f){const edit=canAny("files.transfer"),on=f.on;
  return `<section class="card" style="padding:12px"><div class="row between"><div><b>Ad filters</b> <span class="pill${on?" acc":""}">${on?"On":"Off"}</span><div class="xs muted">${on?"Backups leave out ads and trackers.":"Backups keep ads and trackers."}</div></div>
@@ -408,7 +411,8 @@ function mbSoundNow(){MB.lastSoundAt=Date.now()}
 function mbIdleStart(){clearInterval(MB.idleT);MB.lastSoundAt=Date.now();
  MB.idleT=setInterval(()=>{
   if(!MB.me||!MB.ws||MB.ws.readyState>1){mbIdleStop();mbDock();return}
-  if(mbWatchPlaying()){MB.lastSoundAt=Date.now()}
+  // a share someone is watching is use of the channel too, however quiet it is
+  if(mbWatchPlaying()||(VK.share&&!VK.share.idle)){MB.lastSoundAt=Date.now()}
   else if(Date.now()-MB.lastSoundAt>=MB_IDLE_MS){
    mbIdleStop();
    if(typeof WT!=="undefined"&&WT.w)WT.w.voiceOn=false;
@@ -447,7 +451,7 @@ function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></sectio
 // 0.9.9: a shared screen in a window of its own; the page that is in voice feeds it
 VK.popFn=name=>ACT.popOut("share/"+VK.hex(name));
 VIEWS.share=V=>{document.body.classList.add("mediapop");const name=VK.unhex(POP?POP.arg:S.sub);
- V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="100" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
+ V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><button type="button" data-vk="snd">🔊</button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="100" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
  const el=$("#vkpv");el.querySelector('[data-vk="full"]').onclick=e=>{e.stopPropagation();VK.fullToggle(el)};el.querySelector(".vkvbar").ondblclick=e=>e.stopPropagation();el.ondblclick=()=>VK.fullToggle(el);VK.popView(el,name)};
 VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="margin:0;border-radius:0"></section></div>';
  // 0.7.7: the window takes over the session the main window had (or had last), rather than a second one
@@ -526,17 +530,31 @@ function mbMenu(s,x,y){const u=MB.users[s];if(!u)return;const redraw=()=>{mbDraw
  if(MB.mod){it.push(null);Object.values(MB.chans).filter(c=>c.id!==(u.channel||0)).sort((a,b)=>(a.position-b.position)||String(a.name).localeCompare(b.name)).slice(0,15).forEach(c=>it.push({label:"Move to "+(c.name||"Root"),fn:()=>mbSend({t:"move",session:s,channel:c.id})}));
   if((u.channel||0)!==cur)it.push({label:"Move to my channel",fn:()=>mbSend({t:"move",session:s,channel:cur})});
   it.push({label:u.mute?"Let them talk again":"Mute for everyone",fn:()=>mbSend({t:"smute",session:s,on:!u.mute})},{label:u.deaf?"Undeafen for everyone":"Deafen for everyone",fn:()=>mbSend({t:"sdeaf",session:s,on:!u.deaf})})}
- if(MB.mod||mine)it.push(null,{label:u.guestBy?"Remove this guest from voice…":"Remove from voice…",cls:"crit",fn:async()=>{const r=await dialog({title:"Remove "+u.name+" from voice?",body:u.guestBy?`<p class="small muted">They came in by ${mine?"your":esc(u.guestBy)+"'s"} guest link. They can join again by it while it lasts: end the link under Invite to keep them out.</p>`:"",fields:[{key:"why",label:"Reason (everyone sees it; optional)"}],ok:"Remove",okDanger:true});if(r)mbSend({t:"kick",session:s,text:r.why||""})}});
+ if(MB.mod||mine)it.push(null,{label:u.guestBy?"Remove this guest from voice…":"Remove from voice…",cls:"crit",fn:async()=>{const r=await dialog({big:true,title:"Remove "+u.name+" from voice?",body:u.guestBy?`<p class="small muted">They came in by ${mine?"your":esc(u.guestBy)+"'s"} guest link. They can join again by it while it lasts: end the link under Invite to keep them out.</p>`:"",fields:[{key:"why",label:"Reason (everyone sees it; optional)"}],ok:"Remove",okDanger:true});if(r)mbSend({t:"kick",session:s,text:r.why||""})}});
  VK.menu(x,y,u.name,it)}
+// the Windows app: its own picker (Windows and Screens with pictures); a browser asks for itself
+// after the picture settings. Answers "native", "standard" or "" (cancelled).
+async function mbShareDialog(){const app=VK.canNativeShare();let sel={mon:-1,mon2:-1,win:0};
+ const snd=app&&VK.apps&&VK.cfg.shareSound?`<label class="vkfld" style="margin-top:8px"><span>Sound</span><select name="snd">${VK.sndOptions(0).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join("")}</select></label>`:"";
+ const r=await dialog({title:"Share your screen",wide:app,ok:"Start sharing",
+  body:(app?'<div id="vkpick"></div>':'<p class="small muted">Your browser asks which screen, window or tab next.</p>')+VK.vidHTML(VK.vidNow())+snd+VK.oneHTML()+`<p class="xs muted">You can change these while sharing.</p>`+(app?'<label class="vkchk"><input type="checkbox" name="own"> Use the browser\'s own picker instead (to share a single tab)</label>':""),
+  init:(d,sig)=>{VK.oneBind(d);if(!app)return;const list=d.querySelector('[name="snd"]');
+   const pk=VK.picker(d.querySelector("#vkpick"),{sel,pick:s=>{const was=sel.win;sel=s;if(list)VK.sndFollow(list,s,was)}});
+   let busy=false;const look=async()=>{if(busy||document.hidden)return;busy=true;const src=await VK.srcList();busy=false;if(sig.aborted)return;if(src)pk.set(src);else pk.none("The list of windows did not come. The main screen is shared.")};
+   look();const t=setInterval(look,3000);sig.addEventListener("abort",()=>clearInterval(t))}});
+ if(!r)return "";
+ for(const k of ["codec","mode","fps","q"])if(r[k]!==undefined)VK.vidSet(k,r[k]);
+ VK.cfg.oneCodec=!!r.one;VK.cfgSave();
+ VK.sel=sel;VK.sndChoice=+r.snd||0;
+ return app&&!r.own?"native":"standard"}
 ACT.mbShare=async()=>{if(mbInWatch()){toast("Screen sharing is not available in Watch Together");return}if(VK.share&&!VK.share.cam){VK.shareStop();mbDraw();return}
  if(!VK.canShare()&&!VK.canNativeShare()){toast(VK.noShareWhy(),8000);return}
  if(VK.share)VK.shareStop();
  let mode="standard";
  // the Windows app captures the sound itself, without Action Tunnel's voice chat
  VK.sndChoice=0;if(VK.canNativeShare())await VK.appList();else VK.apps=null;
- const sndSel=VK.apps&&VK.cfg.shareSound?`<label class="fld" style="margin-top:8px"><span>Sound</span><select name="snd">${VK.sndOptions(0).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join("")}</select></label>`:"";
- if(VK.canNativeShare()){const r=await dialog({title:"Share your screen",body:`<p class="small muted">Choose how to capture and encode your screen for this voice channel.</p><label class="fld" style="margin-top:8px"><span>Capture method</span><select name="mode"><option value="standard" selected>Standard (browser capture — window, tab or screen, with sound)</option><option value="native">Native GPU H.264 (DXGI + Media Foundation, up to 30 fps, full screen)</option></select></label>${sndSel}`,ok:"Start sharing"});if(!r)return;mode=r.mode||"standard";VK.sndChoice=+r.snd||0}
- try{if(mode==="native"){await VK.nativeShareStart(MB.ws,mbSend,()=>mbDraw());toast("Sharing your screen with your channel (Native GPU H.264)")}else{await VK.shareStart(MB.ws,mbSend,()=>mbDraw());toast("Sharing your screen with your channel")}mbDraw()}catch(e){if(e&&e.name!=="NotAllowedError")toast(e.message,6000)}};
+ if(!VK.isMobile()){const r=await mbShareDialog();if(!r)return;mode=r}
+ try{if(mode==="native"){await VK.nativeShareStart(MB.ws,mbSend,()=>mbDraw());toast("Sharing your screen with your channel")}else{await VK.shareStart(MB.ws,mbSend,()=>mbDraw());toast("Sharing your screen with your channel")}mbDraw()}catch(e){if(e&&e.name!=="NotAllowedError")toast(e.message,6000)}};
 ACT.mbShareSnd=(a,b)=>VK.sndMenu(b&&b.getBoundingClientRect?b:document.getElementById("mbshare"));
 // 1.0.3: the camera, in place of a shared screen (with a list when there is more than one camera)
 ACT.mbCam=async(a,b)=>{if(mbInWatch()){toast("Cameras are not available in Watch Together");return}if(VK.share&&VK.share.cam){VK.shareStop();mbDraw();return}
@@ -622,7 +640,7 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
    if(hand){const hh=hand;hand=null;if(hh.channel)setTimeout(()=>mbSend({t:"join",channel:hh.channel}),150);if(hh.deaf){MB.deaf=true;MB.muted=true;mbSend({t:"deaf",on:true})}else if(hh.muted){MB.muted=true;mbSend({t:"mute",on:true})}if(hh.open&&!MB.muted){MB.open=true;mbTalk(true,"open")}}if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;delete MB.cfg.password;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
    case"state":m.users.forEach(u=>MB.users[u.session]=u);m.channels.forEach(c=>MB.chans[c.id]=c);break;
    case"user":{const old=MB.users[m.session];if(MB.me&&!old)MB.log.push({sys:1,text:m.name+" connected"});else if(old&&MB.me&&old.channel!==m.channel&&m.session!==MB.me&&(m.channel===(MB.users[MB.me]||{}).channel))MB.log.push({sys:1,text:m.name+" joined the channel"});MB.users[m.session]=Object.assign(old||{},m);break}
-   case"userGone":{const u=MB.users[m.session];if(m.session===MB.me){mbRemoved(VK.gone(m,"",true)||"You were removed from voice");break}
+   case"userGone":{const u=MB.users[m.session];if(m.session===MB.me){mbRemoved(VK.gone(m,"",true)||"You were removed from voice");VK.kickVoice(m);break}
     if(u){const why=VK.gone(m,u.name);MB.log.push({sys:1,text:why||u.name+" left"});if(why)toast(why,8000)}delete MB.users[m.session];break}
    case"channel":MB.chans[m.id]=Object.assign(MB.chans[m.id]||{},m);break;case"channelGone":delete MB.chans[m.id];break;
    case"text":MB.log.push({from:m.welcome?"":m.from,text:m.text,html:1,sys:m.welcome,id:m.id});break;
@@ -641,7 +659,7 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
  const el=$("#mberr");if(el!==NOWHERE)el.innerHTML='<span class="spin"></span> Connecting…'}
 // a moderator removed this person: say why, and do not join again by itself
 function mbRemoved(why){MB.rejoin=null;mbIdleStop();MB.wantChan="";MB.noRetry=true;MB.resume=null;if(typeof WT!=="undefined"&&WT.w){WT.w.voiceOn=false;WT.w.voiceLeft=true}
- try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false);VK.reset();MB.err=why;MB.log.push({sys:1,text:why});toast(why,10000);
+ try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false);VK.reset();MB.err=why;MB.log.push({sys:1,text:why});
  if(typeof WT!=="undefined"&&WT.w&&typeof wtPeople==="function")wtPeople(WT.w,true)}
 // voice in: [session 4 bytes][last 1 byte][opus]
 function mbVoice(b){if(b.length>=6)mbSoundNow();if(MB.deaf||!MB.ctx||typeof AudioDecoder==="undefined")return;const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(0);

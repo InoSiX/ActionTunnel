@@ -2,6 +2,7 @@
 
 package app.actiontunnel
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.outlined.VideocamOff
 import androidx.compose.material.icons.outlined.Videocam
 import android.app.Activity
@@ -92,6 +93,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -239,7 +244,11 @@ fun VoiceScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // too short for everything at once (landscape): the page scrolls, so the buttons keep their size
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val short = maxHeight < 480.dp
+    Column((if (short) Modifier.fillMaxWidth().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize())
+        .padding(horizontal = 10.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!v.connected) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -254,7 +263,7 @@ fun VoiceScreen() {
             }
             return@Column
         }
-        Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))) {
+        Column((if (short) Modifier else Modifier.weight(1f)).fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))) {
             // header: server/channel title, Invite and Leave
             Row(
                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
@@ -324,11 +333,11 @@ fun VoiceScreen() {
                 })
             }
             if (tab == 0) {
-                ChannelTree(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp, vertical = 6.dp))
+                ChannelTree(Modifier.fillMaxWidth().then(if (short) Modifier.height(200.dp) else Modifier.weight(1f)).padding(horizontal = 8.dp, vertical = 6.dp))
             } else {
                 InChannelStrip(curChan)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                VoiceChat(Modifier.fillMaxWidth().weight(1f))
+                VoiceChat(Modifier.fillMaxWidth().then(if (short) Modifier.height(240.dp) else Modifier.weight(1f)))
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             // spacious bottom controls: wide talk button + compact icon toggles
@@ -368,6 +377,7 @@ fun VoiceScreen() {
         VoiceSharePicker()
         if (v.err.isNotEmpty()) Text(v.err, fontSize = 12.sp, color = crit())
         if (v.lastDrop.isNotEmpty()) Text("Last dropped at ${v.lastDrop}", fontSize = 11.sp, color = muted())
+    }
     }
 }
 
@@ -446,27 +456,65 @@ private fun VoiceScreenShares(sharers: List<JSONObject>, onFullscreen: (Long) ->
             val name = u.s("name").substringBefore("@")
             val what = if (u.b("cam")) "webcam" else "screen"
             val st = ScreenViewer.state(s, codec)
+            val bars = rememberShareBars(st.live)
             Box(Modifier.fillMaxWidth().heightIn(max = 210.dp).aspectRatio(st.aspect.coerceIn(0.5f, 3f), matchHeightConstraintsFirst = false)
-                .clip(RoundedCornerShape(10.dp)).background(Color.Black).clickable { onFullscreen(s) }) {
+                .clip(RoundedCornerShape(10.dp)).background(Color.Black).then(bars.touches).clickable { if (bars.shown) onFullscreen(s) else bars.show() }) {
                 ScreenSurface(s, codec, Modifier.fillMaxSize())
                 if (!st.live) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(st.err.ifEmpty { "Waiting for the picture…" }, color = Color(0xFFCCCCCC), fontSize = 13.sp)
                     }
                 }
-                Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 4.dp),
+                if (bars.shown) Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("$name's $what", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     IconButton({ onFullscreen(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.OpenInFull, "Full screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
                     IconButton({ onHide(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, "Hide screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
                 }
-                if (!u.b("cam")) Column(Modifier.align(Alignment.BottomCenter)) {
+                if (bars.shown && !u.b("cam")) Column(Modifier.align(Alignment.BottomCenter)) {
                     ShareStats(st.stats)
                     ShareVolume(s, u.s("name"), Modifier)
                 }
             }
         }
     }
+}
+
+/** Turns a shared screen's sound off or on here. */
+@Composable
+private fun ShareMute(session: Long, heard: Boolean, modifier: Modifier) {
+    val on = session !in NativeVoice.shareSoundOff
+    IconButton({ NativeVoice.setShareSound(session, !on) }, modifier) {
+        Icon(if (heard) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
+            if (on) "Turn off screen sound" else "Turn on screen sound", tint = Color.White, modifier = Modifier.size(18.dp))
+    }
+}
+
+/**
+ * The bars over a shared screen go away after 5 seconds without a touch, as the video player's
+ * do. [touches] restarts the wait; they stay until there is a picture.
+ */
+private class ShareBars(val shown: Boolean, val show: () -> Unit, val hide: () -> Unit, val touches: Modifier)
+
+@Composable
+private fun rememberShareBars(live: Boolean): ShareBars {
+    var shown by remember { mutableStateOf(true) }
+    var touched by remember { mutableIntStateOf(0) }
+    var down by remember { mutableStateOf(false) }
+    LaunchedEffect(touched, down, live, shown) {
+        if (live && shown && !down) { delay(5_000); shown = false }
+    }
+    // Initial pass: a touch on a button or the slider counts too, and still reaches it
+    val touches = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val e = awaitPointerEvent(PointerEventPass.Initial)
+                down = e.changes.any { it.pressed }
+                if (e.changes.any { it.pressed != it.previousPressed }) touched++
+            }
+        }
+    }
+    return ShareBars(shown, { shown = true; touched++ }, { shown = false }, touches)
 }
 
 /** Over a shared screen: its figures. */
@@ -478,7 +526,7 @@ private fun ShareStats(text: String) {
 
 /** Over a shared screen: how loud its sound is here, kept by the sharer's name. */
 @Composable
-private fun ShareVolume(session: Long, name: String, modifier: Modifier) {
+private fun ShareVolume(session: Long, name: String, modifier: Modifier, muteButton: Boolean = true) {
     val v = NativeVoice
     @Suppress("UNUSED_VARIABLE") val ticks = v.tick + VoicePeople.tick
     var vol by remember(name) { mutableFloatStateOf(VoicePeople.get(name).screenVol) }
@@ -486,10 +534,7 @@ private fun ShareVolume(session: Long, name: String, modifier: Modifier) {
     fun save() { VoicePeople.put(name, VoicePeople.get(name).copy(screenVol = vol)) }
     Row(modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        IconButton({ v.setShareSound(session, !on) }, Modifier.size(32.dp)) {
-            Icon(if (on && vol > 0f) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
-                if (on) "Turn off screen sound" else "Turn on screen sound", tint = Color.White, modifier = Modifier.size(18.dp))
-        }
+        if (muteButton) ShareMute(session, on && vol > 0f, Modifier.size(32.dp))
         Slider(if (on) vol else 0f, {
             vol = (it * 20).toInt() / 20f
             if (!on && vol > 0f) v.setShareSound(session, true)
@@ -563,12 +608,14 @@ private fun FullscreenShareDialog(session: Long, name: String, codec: String, wh
                 }
             }
         }
+        val bars = rememberShareBars(st.live)
+        val tap by rememberUpdatedState { if (bars.shown) bars.hide() else bars.show() }
         Box(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
                 .pointerInput(Unit) {
-                    detectTapGestures(onDoubleTap = { scale = 1f; offset = Offset.Zero })
+                    detectTapGestures(onDoubleTap = { scale = 1f; offset = Offset.Zero }, onTap = { tap() })
                 }
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, zoom, _ ->
@@ -598,9 +645,15 @@ private fun FullscreenShareDialog(session: Long, name: String, codec: String, wh
                     Text(st.err.ifEmpty { "Waiting for the picture…" }, color = Color(0xFFCCCCCC), fontSize = 14.sp)
                 }
             }
-            Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 12.dp, vertical = 8.dp),
+            val sharer = NativeVoice.users[session]
+            val screen = sharer != null && !sharer.b("cam")
+            if (bars.shown) Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.6f)).then(bars.touches).padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("$name's $what", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f)) {
+                    Text("$name's $what", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (screen && st.stats.isNotEmpty()) Text(st.stats.removePrefix("through the Cluster Master · "), color = Color(0xFFDDDDDD), fontSize = 10.sp, lineHeight = 13.sp)
+                }
+                if (screen) ShareMute(session, session !in NativeVoice.shareSoundOff && VoicePeople.get(sharer!!.s("name")).screenVol > 0f, Modifier)
                 IconButton({ landscape = !landscape }) {
                     Icon(Icons.Outlined.ScreenRotation, if (landscape) "Portrait" else "Landscape", tint = Color.White)
                 }
@@ -609,11 +662,7 @@ private fun FullscreenShareDialog(session: Long, name: String, codec: String, wh
             Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(16.dp), horizontalArrangement = Arrangement.Center) {
                 TalkButton(Modifier.fillMaxWidth(0.75f), onDark = true)
             }
-            val sharer = NativeVoice.users[session]
-            if (sharer != null && !sharer.b("cam")) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp)) {
-                ShareStats(st.stats)
-                ShareVolume(session, sharer.s("name"), Modifier)
-            }
+            if (bars.shown && screen) ShareVolume(session, sharer!!.s("name"), Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp).then(bars.touches), muteButton = false)
         }
     }
 }
@@ -754,7 +803,7 @@ fun VoiceUserSheet(session: Long, openChat: (() -> Unit)? = null, close: () -> U
     var kicking by remember { mutableStateOf(false) }
     if (moving) { MovePicker(session, ch) { moving = false }; return }
     if (kicking) {
-        FormDialog("Remove $name from voice?", listOf(Field("why", "Reason (everyone sees it; optional)")), "Remove", danger = true, onDismiss = { kicking = false; close() }) { f ->
+        FormDialog("Remove $name from voice?", listOf(Field("why", "Reason (everyone sees it; optional)")), "Remove", danger = true, big = true, onDismiss = { kicking = false; close() }) { f ->
             v.kick(session, f["why"].orEmpty())
         }
         return

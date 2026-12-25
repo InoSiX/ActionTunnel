@@ -424,6 +424,7 @@ object VoiceCamera {
                     Thread({ drain(c, s) }, "voice-camera-enc").apply { isDaemon = true; start() }
                     if (!announced && VoiceCamera.run === this) {
                         announced = true
+                        NativeVoice.shareUnwatched = false
                         NativeVoice.send(jobj("t" to "share", "name" to CODEC_NAME, "cam" to true))
                     }
                     VLog.i("voice camera: ${w}x$h, ${e.name}")

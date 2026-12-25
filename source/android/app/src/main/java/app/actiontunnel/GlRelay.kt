@@ -39,6 +39,8 @@ class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
     /** Give this to the virtual display. */
     lateinit var input: Surface; private set
     private var w = 0; private var hgt = 0
+    private var out2: EGLSurface = EGL14.EGL_NO_SURFACE // a second encoder's surface (ScreenDup.twin)
+    private var w2 = 0; private var h2 = 0
     private val mtx = FloatArray(16)
     private var fresh = false
     private var have = false
@@ -78,6 +80,24 @@ class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
         done.await()
     }
 
+    /** A second encoder that gets every picture too, at its own size; null takes it away. */
+    fun second(s: Surface?, width: Int, height: Int) {
+        val done = java.util.concurrent.CountDownLatch(1)
+        h.post {
+            try {
+                if (out2 != EGL14.EGL_NO_SURFACE) { EGL14.eglMakeCurrent(dpy, pbuf, pbuf, ctx); EGL14.eglDestroySurface(dpy, out2); out2 = EGL14.EGL_NO_SURFACE }
+                if (s != null) {
+                    out2 = EGL14.eglCreateWindowSurface(dpy, cfg, s, intArrayOf(EGL14.EGL_NONE), 0)
+                    w2 = width; h2 = height
+                    fresh = have
+                    left = if (have) BURST else 0
+                }
+            } catch (e: Exception) { VLog.w("screendup: GL second target failed: $e"); out2 = EGL14.EGL_NO_SURFACE }
+            done.countDown()
+        }
+        done.await()
+    }
+
     /** Draw the last picture once more soon (a key frame was asked for). */
     fun nudge() { h.post { if (left < 1) left = 1 } }
 
@@ -87,6 +107,7 @@ class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
             try {
                 EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
                 if (out != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(dpy, out)
+                if (out2 != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(dpy, out2)
                 if (pbuf != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(dpy, pbuf)
                 st?.release(); input.release()
                 EGL14.eglDestroyContext(dpy, ctx); EGL14.eglTerminate(dpy)
@@ -148,9 +169,16 @@ class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
 
     private fun draw(repeat: Boolean) {
         if (out == EGL14.EGL_NO_SURFACE) return
+        if (out2 != EGL14.EGL_NO_SURFACE) paint(out2, w2, h2)
+        if (!paint(out, w, hgt)) return
+        lastDraw = SystemClock.uptimeMillis(); fresh = false
+        drawn++; if (repeat) repeated++
+    }
+
+    private fun paint(to: EGLSurface, width: Int, height: Int): Boolean {
         try {
-            EGL14.eglMakeCurrent(dpy, out, out, ctx)
-            GLES20.glViewport(0, 0, w, hgt)
+            EGL14.eglMakeCurrent(dpy, to, to, ctx)
+            GLES20.glViewport(0, 0, width, height)
             GLES20.glUseProgram(prog)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, tex)
@@ -158,11 +186,10 @@ class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
             GLES20.glEnableVertexAttribArray(aPos)
             GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, quad)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-            EGLExt.eglPresentationTimeANDROID(dpy, out, System.nanoTime())
-            EGL14.eglSwapBuffers(dpy, out)
-            lastDraw = SystemClock.uptimeMillis(); fresh = false
-            drawn++; if (repeat) repeated++
-        } catch (_: Exception) {}
+            EGLExt.eglPresentationTimeANDROID(dpy, to, System.nanoTime())
+            EGL14.eglSwapBuffers(dpy, to)
+            return true
+        } catch (_: Exception) { return false }
     }
 
     private var aPos = 0; private var uTex = 0
