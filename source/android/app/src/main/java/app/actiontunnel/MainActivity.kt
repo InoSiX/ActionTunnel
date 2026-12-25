@@ -719,7 +719,6 @@ fun MainScaffold() {
     var showUpdates by remember { mutableStateOf(false) }
     CriticalPopup()
     WebPageHost()
-    MediaPlayerHost()
     FileViewHost()
     SleepGuardHost()
     Scaffold(

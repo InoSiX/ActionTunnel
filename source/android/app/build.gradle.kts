@@ -82,15 +82,13 @@ dependencies {
     // WireGuard tunnel library (Apache 2.0), the VPN to the relay holder
     implementation("com.wireguard.android:tunnel:1.0.20230706")
     implementation("androidx.documentfile:documentfile:1.0.1")
-    // 0.7.6: videos and music from Files play inside the app
-    implementation("io.github.kdroidfilter:composemediaplayer:0.7.10")
     // 0.8.2: a PC's remote screen natively over WebRTC (Stream's build of libwebrtc, BSD/Apache 2.0)
     implementation("io.getstream:stream-webrtc-android:1.3.10")
     implementation("io.getstream:stream-webrtc-android-ui:1.3.10")
-    // 0.8.2: the media player rooms natively (Media3 ExoPlayer, already in the app through ComposeMediaPlayer)
+    // videos and music from Files (0.7.6) and the media player rooms (0.8.2): Media3 ExoPlayer
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
     // Dolby (AC-3/E-AC-3), DTS and TrueHD sound, which most phones cannot decode (the picture
-    // played with no sound): Jellyfin's build of the Media3 FFmpeg audio decoder (LGPL), same Media3 version (1.8.0: ComposeMediaPlayer already pulled 1.7.1)
+    // played with no sound): Jellyfin's build of the Media3 FFmpeg audio decoder (LGPL), same Media3 version
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
 }
