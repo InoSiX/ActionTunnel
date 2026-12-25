@@ -66,7 +66,9 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
  function drawVideo(){const el=q("#plvid"),st=R.st,v={codec:st.h264?"h264":"h265",mode:st.eco?"eco":"smooth",fps:st.fps||60,q:st.width||3840};
   if(el.contains(document.activeElement))return;
   el.innerHTML=VK.vidHTML(v,[[1280,"1280 wide"],[1920,"1920 wide"],[2560,"2560 wide"],[3840,"Full (up to 4K)"]]).replace(/<option value="(45|20|15|10|0)"[^>]*>[^<]*<\/option>/g,"")
-   +'<p class="xs muted" style="margin:6px 0 0">Size, frame rate and mode change for everyone at once. A change of video applies to people who join from then on; two screens together are sent as H.264.</p>';
+   +`<label class="row small" style="gap:8px;margin:8px 0 0"><input type="checkbox" data-one${st.mixed?"":" checked"}> Use one video codec for everyone</label>`
+   +`<p class="xs muted" style="margin:4px 0 0">${st.mixed?"Each guest gets the best codec their browser plays, so your PC may make H.265 and H.264 at the same time.":"H.265 while every guest can play it. When a guest who cannot joins or leaves, everyone's picture pauses for a moment while it changes."} Changes here reach guests without reconnecting; two screens together are sent as H.264.</p>`;
+  const one=el.querySelector("[data-one]");one.onchange=()=>{one.blur();post({op:"video",width:v.q,fps:v.fps,eco:v.mode==="eco",h264:v.codec==="h264",mixed:!one.checked})};
   el.querySelectorAll("[data-v]").forEach(i=>i.onchange=()=>{const g=k=>el.querySelector(`[data-v="${k}"]`).value;i.blur();post({op:"video",width:+g("q"),fps:+g("fps"),eco:g("mode")==="eco",h264:g("codec")==="h264"})})}
 // what the guests hear. Action Tunnel's own sound (the voice chat) is never part of it
  function drawSound(){const el=q("#plsnd"),s=R.st.sources;if(!el||!s)return;const cur=R.st.sound||0;
@@ -114,7 +116,7 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
   if(st.sources!==undefined){R.src=st.sources;R.sv=String(st.sv)}
   st.sources=R.src; // sent only when the list is new
   const sk=JSON.stringify([R.sv,st.monitor,st.monitor2,st.window,st.sound]);if(sk!==R.srcKey){R.srcKey=sk;drawSources();drawSound()}
-  const vk=[st.width,st.fps,st.eco,st.h264].join();if(vk!==R.vidKey){R.vidKey=vk;drawVideo()}
+  const vk=[st.width,st.fps,st.eco,st.h264,st.mixed].join();if(vk!==R.vidKey){R.vidKey=vk;drawVideo()}
   people();lights()}
  function people(){if(!R.st||R.over)return;
   const k=JSON.stringify([R.edit,R.pick,(R.st.guests||[]).map(g=>[g.sid,g.name,g.slot,g.connected]),locals().map(g=>g.index)]);
