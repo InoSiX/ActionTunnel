@@ -147,7 +147,7 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
   box.querySelectorAll("[data-id]").forEach(b=>b.onclick=async()=>{b.disabled=true;const s=l.find(x=>x.id===b.dataset.id);
    try{await api("/api/usb/share?id="+encodeURIComponent(s.id),"DELETE",undefined,n.id)}catch(e){toast(e.message,6000);b.disabled=false;return}
    // as the USB picker's Unplug: not plugged in again next time
-   usbAutoPut(n.id,a=>a.filter(x=>!(x.src===s.peer&&x.name===s.name)));if(R.usb)R.usb.mine=R.usb.mine.filter(x=>!(x.node===s.peer&&x.busid===s.busid));
+   usbForget(n.id,s.peer,s.name);if(R.usb)R.usb.mine=R.usb.mine.filter(x=>!(x.node===s.peer&&x.busid===s.busid));
    draw();setTimeout(draw,2500)})};
  const add=el.querySelector("[data-fs=add]"),pick=el.querySelector("[data-fs=pick]");let pt=0;
  // the same picker as the title bar's USB button, inside the drawer
