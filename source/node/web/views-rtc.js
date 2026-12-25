@@ -399,20 +399,20 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
   if(act==="sleep"){const g=await sleepGuard(n.id,"sleep");if(g===null)return;if(g&&g.close.length){body.close=g.close;body.force=true}}
   await sendPower(n.id,body);toast((act==="sleep"?"Sleep":"Shut down")+" sent to "+n.name)}));
  // The title bar's places are fixed, the same in every window, so nothing moves under the pointer:
- // this window's tools beside the title, the screens in the middle, then full screen, sound,
- // settings and the window's own buttons at the right. The controller button appears late, so it
+ // this window's tools beside the title, the screens in the middle, then sound, pop out, settings,
+ // full screen and the window's own buttons at the right (the order of the video bars). The controller button appears late, so it
  // is last of the tools.
  {const hd=w.querySelector(".awh"),ctl=hd.querySelector(":scope > .rtcbtns"),stx=hd.querySelector(".rtcst"),q1=s=>ctl.querySelector(s);
   const snd=q1(".rtcsnd"),popB=q1("[data-rw=pop]"),full=q1("[data-rw=full]"),set=q1("[data-rw=set]"),shut=q1("[data-rw=close]"),pad=q1("[data-rw=pad]");
   if(pad)ctl.append(pad);scr.classList.add("pbmid");
   if(!pop){const l=document.createElement("span"),rt=document.createElement("span");l.className="rtchl";rt.className="row nowrap rtchr";
-   l.append(hd.querySelector(".awt"),ctl);rt.append(...[stx,popB,full,snd,set,shut].filter(Boolean));hd.append(l,scr,rt)}
+   l.append(hd.querySelector(".awt"),ctl);rt.append(...[stx,snd,popB,set,full,shut].filter(Boolean));hd.append(l,scr,rt)}
   else{ctl.classList.add("rtcctl");stx.classList.add("rtcctl");scr.classList.add("rtcctl");snd.classList.add("rtcctl");
-   const mine=[ctl,stx,scr,full,snd,set];
+   const mine=[ctl,stx,scr,snd,set,full];
    const place=()=>{const pb=$("#popbar");if(pb===NOWHERE||R.held)return;const g=pb.querySelector("[data-pw=gear]");if(g&&g.style.display!=="none")g.style.display="none";
     if(mine.every(x=>pb.contains(x)))return;popUnroll(pb);
     const here=s=>pb.querySelector(":scope>"+s),fill=here(".pbfill"),end=here("[data-pw=gear]")||here("[data-pw=close]"),right=here(".pslide")||here("[data-pw=top]")||end;
-    pb.insertBefore(ctl,fill);pb.insertBefore(stx,fill);pb.insertBefore(scr,right);pb.insertBefore(full,right);pb.insertBefore(snd,right);pb.insertBefore(set,end)};
+    pb.insertBefore(ctl,fill);pb.insertBefore(stx,fill);pb.insertBefore(scr,right);pb.insertBefore(snd,right);pb.insertBefore(set,end);pb.insertBefore(full,end)};
    hd.remove();w.classList.add("nohead");place();R.place=place;R.unplace=()=>{const pb=$("#popbar");if(pb!==NOWHERE)popUnroll(pb); // rolled-up items go home first
     mine.forEach(x=>x.remove())}}}
  if(tabs){
