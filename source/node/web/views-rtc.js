@@ -253,7 +253,9 @@ function rtcTabs(n,cfg,first){let kept={};try{kept=JSON.parse(sessionStorage.get
  open(T.cur);T.draw()}
 function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
  // opened from a shortcut (views-shortcuts.js): its settings, in this window
- if(sc)Object.assign(st,{q:sc.q,fps:sc.fps,codec:sc.codec,direct:sc.direct});let winFit=sc?sc.fit:null;const fitGet=()=>winFit!=null?winFit:rtcFitGet();
+ if(sc)Object.assign(st,{q:sc.q,fps:sc.fps,codec:sc.codec,direct:sc.direct});
+ // an H.265 shortcut on a computer that can't play it opens as H.264, and stays H.265 when saved
+ let kept265="";if(sc&&RTC_VC[sc.codec]==="h265"&&!rtcCanH265()){kept265=sc.codec;st.codec="vs"}let winFit=sc?sc.fit:null;const fitGet=()=>winFit!=null?winFit:rtcFitGet();
  // a window's tab is H.264 or H.265 (the other encoders take whole screens)
  // All screens went over to H.265 for its width (this session only, the saved choice stays)
  const all265=()=>{try{return sessionStorage.getItem("at_all265:"+n.id)==="1"}catch(e){return false}};
@@ -337,7 +339,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   b.onblur=stop;l.querySelector("[data-nkoff]").onclick=()=>set("");drop.appendChild(l)}
  // Save as shortcut; in a shortcut's own window, "Save changes" once something here changed
  if(!phone){fitSel.value=fitGet();
-  const now=()=>({mon:tabs&&/^-?\d+$/.test(tabs.cur)?+tabs.cur:fixed!=null?fixed:+mon.value,q:qs.value,fps:fp.value?+fp.value:0,codec:cdc?cdc.value:st.codec||"",fit:fitGet(),direct:pth?pth.value==="d":!!st.direct,sound:!SND.off});R.now=now;
+  const now=()=>({mon:tabs&&/^-?\d+$/.test(tabs.cur)?+tabs.cur:fixed!=null?fixed:+mon.value,q:qs.value,fps:fp.value?+fp.value:0,codec:kept265||(cdc?cdc.value:st.codec||""),fit:fitGet(),direct:pth?pth.value==="d":!!st.direct,sound:!SND.off});R.now=now;
   const btn=(label,cls)=>{const b=document.createElement("button");b.type="button";b.className="btn sm "+cls;b.innerHTML=label;drop.appendChild(b);return b};
   if(sc){const up=btn(svg("check",14)+" Save changes to shortcut","pri");up.hidden=!sc.changed;
    drop.addEventListener("change",()=>{up.hidden=false});
@@ -396,7 +398,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const fitObs=new ResizeObserver(fit);fitObs.observe(awb);
  rtcFsDrawer(w,n,R,phone,setFit,()=>{const v=w.querySelector("video");(v.style.display!=="none"?v:cv).focus()});
  w.querySelector("[data-rw=full]").onclick=()=>{document.fullscreenElement?document.exitFullscreen():w.requestFullscreen&&w.requestFullscreen().then(()=>cv.focus()).catch(()=>{})};
- qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};if(cdc)cdc.onchange=()=>{if(sc)st.codec=cdc.value;else try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
+ qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};if(cdc)cdc.onchange=()=>{kept265="";if(sc)st.codec=cdc.value;else try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
   // H.264 and H.265 change while connected; anything else (and an older PC) reconnects
   const c=RTC_VC[cdc.value];if(rtcLive(cfg,R,c)){send({t:"codec",c,m:cdc.value==="he"||cdc.value==="v"?"eco":"smooth"});return}
   reopen()};if(pth)pth.onchange=()=>{if(sc)st.direct=pth.value==="d";else try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.direct=st.direct=pth.value==="d";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The path applies the next time you open this screen.")};fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};

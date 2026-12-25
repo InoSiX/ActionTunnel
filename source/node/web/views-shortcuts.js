@@ -23,6 +23,18 @@ function scDesktop(id,on){const s=scGet(id);if(!s)return;
 // ---------- what a shortcut says ----------
 const SC_Q={l:"Low",m:"Medium",h:"High"};
 const SC_CODEC={"":"Auto codec",hs:"H.265 Smooth",he:"H.265 Eco",av1:"AV1",vp9:"VP9",vs:"H.264 Smooth",v:"H.264 Eco",vp8:"VP8",p:"Pictures"};
+// The codecs a shortcut can keep: whatever the PC can send. What this window plays says nothing
+// about the window that opens it (in the Windows app the main window never decodes on the
+// graphics card, so it can't play H.265 while the screen windows can), and shortcuts are
+// opened on other computers too.
+function scCodecOptions(cfg,cur){const pc=cfg&&cfg.codecs;
+ return Object.keys(SC_CODEC).map(v=>{const c=RTC_VC[v],no=!!(c&&pc&&!pc.includes(c)),why=!no?"":c==="h265"||cfg.ffmpeg!==false?" — not on this PC":" — needs ffmpeg on PC",
+  name=v===""?"Auto (best the computer plays)":v==="p"?"Pictures (JPEG)":"Video ("+SC_CODEC[v].replace(/ (Smooth|Eco)$/," · $1")+")";
+  return `<option value="${v}" ${v===cur?"selected":""} ${no&&v!==cur?"disabled":""}>${name}${why}</option>`}).join("")}
+function scCodecNote(codec){if(RTC_VC[codec]!=="h265")return"";
+ if(!WV)return rtcCanH265()?"":"This browser can't play H.265, so here the shortcut opens with H.264.";
+ if(window.AT_DESKTOP==="linux")return"The Linux app can't play H.265, so here the shortcut opens with H.264.";
+ return localStorage.getItem("at_hwdec")==="1"?"":"On this PC, H.265 needs “Graphics card decodes video” (under the gear in a screen window). Until it is on, the shortcut opens with H.264."}
 const scScreen=m=>m===-1?"All screens":"Screen "+(m+1);
 const scSummary=s=>[scScreen(s.mon),SC_CODEC[s.codec]||s.codec,SC_Q[s.q],s.fps?s.fps+" fps":"",s.full?"full screen":"",s.game?"game mode":"",s.sound?"":"no sound"].filter(Boolean).join(" · ");
 const scName=n=>n?n.name:"a removed device";
@@ -45,7 +57,7 @@ async function scForm(old,title){const pcs=scPCs();if(!pcs.length){toast("No PC 
  const cfgs={};
  const r=await dialog({title,ok:"Save",wide:true,body:`<div class="scform">${scNameField(s.name)}${sel("node","Device",pcs.map(n=>[n.id,n.name]),s.node)}${sel("mon","Screen",[[s.mon,scScreen(+s.mon)]],s.mon)}
   ${sel("codec","Video codec",[[s.codec,SC_CODEC[s.codec]||s.codec]],s.codec)}${sel("fps","Frame rate",[[0,"Auto"]].concat([5,10,15,20,30,45,60].map(f=>[f,f+" fps"])),s.fps)}${sel("q","Picture quality",[["l","Low (slow connection)"],["m","Medium"],["h","High"]],s.q)}
-  ${sel("fit","Picture size",RTC_FITS,s.fit)}${sel("direct","Path",[["","Auto"],["d","Direct only"]],s.direct?"d":"")}</div>${scChecks(s,!WV||old&&old.id?null:{on:true})}`,
+  ${sel("fit","Picture size",RTC_FITS,s.fit)}${sel("direct","Path",[["","Auto"],["d","Direct only"]],s.direct?"d":"")}</div><p class="xs muted sccodecnote"></p>${scChecks(s,!WV||old&&old.id?null:{on:true})}`,
   init:d=>{const q=k=>d.querySelector(`[name=${k}]`);
    // the screens and codecs of the chosen PC (all of them while it is asleep and can't say)
    const fill=async()=>{const id=q("node").value,mon=q("mon"),codec=q("codec"),keepM=+mon.value,keepC=codec.value;
@@ -53,7 +65,8 @@ async function scForm(old,title){const pcs=scPCs();if(!pcs.length){toast("No PC 
     if(q("node").value!==id||!mon.isConnected)return;
     const m=Math.max((cfg&&cfg.monitors)||S.rdMon[id]||(cfg?1:4),keepM+1);
     mon.innerHTML=Array.from({length:m},(_,i)=>`<option value="${i}">Screen ${i+1}</option>`).join("")+(m>1?'<option value="-1">All screens</option>':"");mon.value=String(keepM);
-    codec.innerHTML=cfg&&cfg.codecs?rtcCodecOptions(cfg,keepC):Object.entries(SC_CODEC).map(([v,t])=>`<option value="${v}">${t}</option>`).join("");codec.value=keepC;if(codec.selectedIndex<0)codec.selectedIndex=0};
+    codec.innerHTML=scCodecOptions(cfg,keepC);note()};
+   const note=()=>{const p=d.querySelector(".sccodecnote"),t=scCodecNote(q("codec").value);p.textContent=t;p.hidden=!t};q("codec").onchange=note;
    q("node").onchange=fill;fill()},
   onOk:async v=>{await scSave({id:s.id||"",name:v.name,node:v.node,mon:+v.mon,codec:v.codec,fps:+v.fps,q:v.q,fit:v.fit,direct:v.direct==="d",sound:v.sound,full:v.full,game:v.game,wake:v.wake},v.desk===undefined?undefined:v.desk?true:undefined);return true}});
  if(r)scRedraw()}
