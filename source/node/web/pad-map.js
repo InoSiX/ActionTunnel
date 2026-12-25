@@ -46,5 +46,5 @@ function view(el,getPads){let cfg=false,sel=-1,armed=false,t=0;
   el.querySelectorAll("[data-b]").forEach(n=>{const i=+n.dataset.b,c=n.querySelector(".h");c.setAttribute("fill",i===sel?"#f59e0b":on.has(i)?"#4ade80":"transparent")});
   el.querySelectorAll("[data-s]").forEach(n=>{const k=+n.dataset.s,a=g?g.axes:[];n.setAttribute("cx",+n.dataset.x+(a[k]||0)*9);n.setAttribute("cy",+n.dataset.y+(a[k+1]||0)*9)})};
  const timer=setInterval(tick,30);words()}
-window.ATMap={apply,view,assign,DRAWING,configuring:()=>configuring>0,reset:()=>{map={};save()}};
+window.ATMap={apply,view,assign,get:()=>JSON.stringify(map),set:j=>{try{const m=JSON.parse(j||"{}");if(JSON.stringify(m)!==JSON.stringify(map)){map=m;save()}}catch(e){}},DRAWING,configuring:()=>configuring>0,reset:()=>{map={};save()}};
 })();

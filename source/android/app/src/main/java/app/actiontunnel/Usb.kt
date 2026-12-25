@@ -1,5 +1,7 @@
 package app.actiontunnel
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,6 +53,52 @@ private val USB_EMOJI = mapOf("securitykey" to "🔑", "gamepad" to "🎮", "sto
 private val USB_COMMON = setOf("securitykey", "gamepad", "storage", "smartcard", "dongle", "keyboard", "input")
 
 private class UsbSrc(val node: JSONObject, val data: JSONObject?, val err: String)
+
+// The USB dock: docked above the navigation while something this phone plugged in is still
+// connected (a phone is never an end of USB over IP itself).
+private fun usbDockPrefs() = AppState.ctx.getSharedPreferences("usbdock", android.content.Context.MODE_PRIVATE)
+private fun usbDockSources(): Set<String> = usbDockPrefs().getStringSet("nodes", emptySet()) ?: emptySet()
+private fun usbDockNote(node: String) { usbDockPrefs().edit().putStringSet("nodes", usbDockSources() + node).apply() }
+
+private class UsbLink(val node: String, val s: JSONObject)
+
+@Composable
+fun UsbDockBar() {
+    val scope = rememberCoroutineScope()
+    var links by remember { mutableStateOf<List<UsbLink>>(emptyList()) }
+    var open by remember { mutableStateOf(false) }
+    var gen by remember { mutableIntStateOf(0) }
+    LaunchedEffect(gen) {
+        while (true) {
+            val saved = usbDockSources()
+            val ids = AppState.nodes().filter { it.s("id") in saved && it.b("online") && AppState.can("remote.desktop", it.s("id")) }.map { it.s("id") }
+            links = ids.map { id -> async { try { AppState.api("GET", "/api/usb/sessions", null, id).a("sessions").objs().filter { it.s("role") == "export" }.map { UsbLink(id, it) } } catch (e: Exception) { emptyList() } } }.awaitAll().flatten()
+            delay(6000)
+        }
+    }
+    if (links.isEmpty()) return
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 12.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("USB over IP · ${links.size}", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (open) "Hide" else "Show", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+        }
+        if (open) Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+            links.forEach { l ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(USB_EMOJI[l.s.s("category")] ?: "🔧", fontSize = 18.sp); Gap(8)
+                    Column(Modifier.weight(1f)) {
+                        Text(l.s.s("name").ifEmpty { l.s.s("busid") }, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${AppState.nodeName(l.node) ?: "PC"} → ${l.s.s("peerName")}", fontSize = 11.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    TextButton({ scope.launch {
+                        try { AppState.api("DELETE", "/api/usb/share?id=${l.s.s("id")}", null, l.node) } catch (e: Exception) { android.widget.Toast.makeText(AppState.ctx, e.message ?: "Could not unplug it", android.widget.Toast.LENGTH_LONG).show() }
+                        gen++
+                    } }) { Text("Unplug", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
@@ -135,7 +183,7 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
                                     }
                                     OutlinedButton({
                                         busy = key; scope.launch {
-                                            try { AppState.api("POST", "/api/usb/share", jobj("busid" to x.s("busid"), "target" to target, "mode" to m), s.node.s("id")); tell("${x.s("name")} is plugged in to $tname") }
+                                            try { AppState.api("POST", "/api/usb/share", jobj("busid" to x.s("busid"), "target" to target, "mode" to m), s.node.s("id")); usbDockNote(s.node.s("id")); tell("${x.s("name")} is plugged in to $tname") }
                                             catch (e: Exception) { tell(e.message ?: "Could not plug it in") }
                                             busy = ""; gen++
                                         }
