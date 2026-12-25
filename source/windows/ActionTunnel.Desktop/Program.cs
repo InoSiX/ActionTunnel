@@ -168,6 +168,8 @@ namespace ActionTunnel.Desktop
             // its browser to end, so the new one starts a fresh browser that reads the new setting
             var rl = Array.IndexOf(args, "--relaunch");
             if (rl >= 0 && rl < args.Length - 1 && int.TryParse(args[rl + 1], out var oldPid)) Relaunch.WaitFor(oldPid);
+            TaskbarId.UseForApp(); // before any window
+            if (args.Contains("--stamp-links")) { DeskShortcuts.StampAppLinks(); return; } // the installer
             var shortcut = DeskShortcuts.FromArgs(args); // a desktop icon: open that screen only
             using (var m = new Mutex(true, @"Local\ActionTunnelDesktop", out bool first))
             {
@@ -435,7 +437,7 @@ namespace ActionTunnel.Desktop
                 catch { }
             }) { IsBackground = true }.Start();
             StartUpdateWatch();
-            System.Threading.Tasks.Task.Run(() => DeskShortcuts.Refresh());
+            System.Threading.Tasks.Task.Run(() => { DeskShortcuts.Refresh(); DeskShortcuts.StampAppLinks(); });
             if (!startHidden) ShowWindow();
             // pop-out windows that were open when the app last closed
             foreach (var r in WinStore.Get("pops", "open").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)) OpenPop(r);
@@ -2407,6 +2409,8 @@ namespace ActionTunnel.Desktop
             Controls.Remove(splash);
             splash.Dispose();
             splashFont.Dispose();
+            // a browser that was hidden has no keyboard focus, and without it the page is refused full screen
+            if (ContainsFocus || Form.ActiveForm == this) web.Focus();
         }
 
         readonly bool saved;

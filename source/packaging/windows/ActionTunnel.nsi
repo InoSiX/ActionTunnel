@@ -143,6 +143,8 @@ Section "Action Tunnel" SecMain
   ${EndIf}
 
   CreateShortcut "$SMPROGRAMS\Action Tunnel.lnk" "$INSTDIR\ActionTunnel.Desktop.exe" "" "$INSTDIR\ActionTunnel.Desktop.exe"
+  ; its taskbar ID, so the app's windows go under this entry and pins made from it
+  ExecWait '"$INSTDIR\ActionTunnel.Desktop.exe" --stamp-links'
   WriteUninstaller "$INSTDIR\Uninstall Action Tunnel.exe"
 
   WriteRegStr HKLM "${REGKEY}" "DisplayName" "Action Tunnel"

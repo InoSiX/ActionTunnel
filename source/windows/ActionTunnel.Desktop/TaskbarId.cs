@@ -11,6 +11,15 @@ namespace ActionTunnel.Desktop
     {
         public static string For(string shortcutId) => "ActionTunnel.Screen." + shortcutId;
 
+        /// <summary>
+        /// Every other window. Without an ID of its own they would go under a pinned shortcut,
+        /// which starts the same program.
+        /// </summary>
+        public const string App = "ActionTunnel.Desktop";
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+        public static void UseForApp() { try { SetCurrentProcessExplicitAppUserModelID(App); } catch { } }
+
         [StructLayout(LayoutKind.Sequential, Pack = 4)]
         struct Key { public Guid fmtid; public int pid; }
 

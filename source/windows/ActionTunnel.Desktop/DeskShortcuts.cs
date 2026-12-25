@@ -114,6 +114,40 @@ namespace ActionTunnel.Desktop
             catch { }
         }
 
+        /// <summary>
+        /// The Start menu entry, pins and desktop icons of the app itself get the app's taskbar ID,
+        /// so its windows still go under them. The all-users Start menu is writable only by the installer.
+        /// </summary>
+        public static void StampAppLinks()
+        {
+            try
+            {
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                Func<Environment.SpecialFolder, string> at = Environment.GetFolderPath;
+                foreach (var dir in new[]
+                {
+                    at(Environment.SpecialFolder.CommonPrograms), at(Environment.SpecialFolder.Programs),
+                    Path.Combine(at(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"),
+                    Desktop, at(Environment.SpecialFolder.CommonDesktopDirectory),
+                })
+                {
+                    if (!Directory.Exists(dir)) continue;
+                    foreach (var f in Directory.GetFiles(dir, "*.lnk"))
+                    {
+                        try
+                        {
+                            var link = shell.CreateShortcut(f);
+                            string target = link.TargetPath, args = link.Arguments;
+                            if (!string.Equals(target, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase)) continue;
+                            if (!IdArg.IsMatch(args ?? "")) TaskbarId.Link(f, TaskbarId.App);
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
         static string Desktop => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
         /// <summary>This app's icons on the desktop: file path and shortcut ID.</summary>
