@@ -91,10 +91,10 @@ function rtcPhoneCapOptions(cur,enc265){
  const wv=!!(window.chrome&&window.chrome.webview),h265=rtcCanH265(),why=enc265===false?" (the phone has no H.265 encoder)":wv?` (${RTC_DC265_WHY})`:" (this browser has no H.265 video)",off=!h265||enc265===false;
  if(off&&(cur==="hs"||cur==="he"))cur="vs";
  const o=(v,t,ti,dis)=>`<option value="${v}" title="${esc(ti)}" ${cur===v?"selected":""} ${dis?"disabled":""}>${esc(t)}</option>`;
- return o("vs","Fast capture · H.264 Smooth 60","The phone's screen goes straight to its hardware video encoder: up to 60 frames a second, a still screen is sharpened, then sends little.")
-  +o("ve","Fast capture · H.264 Eco 30","Up to 30 frames a second: less data and battery on the phone.")
-  +o("hs","Fast capture · H.265 Smooth 60"+(off?why:""),"H.265 needs fewer bits for the same picture. Needs a hardware H.265 encoder on the phone (else H.264 is sent) and H.265 video here.",off)
-  +o("he","Fast capture · H.265 Eco 30"+(off?why:""),"H.265 at up to 30 frames a second.",off)
+ return o("vs","Fast capture · H.264 60 fps","The phone's screen goes straight to its hardware video encoder: up to 60 frames a second, a still screen is sharpened, then sends little.")
+  +o("ve","Fast capture · H.264 Eco 30","Sends when the screen changes, up to 30 frames a second: less data and battery on the phone.")
+  +o("hs","Fast capture · H.265 60 fps"+(off?why:""),"H.265 needs fewer bits for the same picture. Needs a hardware H.265 encoder on the phone (else H.264 is sent) and H.265 video here.",off)
+  +o("he","Fast capture · H.265 Eco 30"+(off?why:""),"H.265, sent when the screen changes, up to 30 frames a second.",off)
   +o("p","Classic · Pictures (JPEG)","JPEG pictures, up to 15 a second, only when the screen changes (the way before 1.0.4). Works with every phone app version.")}
 const RTC_VC={hs:"h265",he:"h265",vs:"h264",v:"h264",h264:"h264",av1:"av1",vp9:"vp9",vp8:"vp8"},RTC_MIME={h265:/h265/i,h264:/h264/i,av1:/av1/i,vp9:/vp9/i,vp8:/vp8/i};
 function rtcVideoCodecs(cfg){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities("video")||{codecs:[]}).codecs.map(c=>c.mimeType.toLowerCase())}catch(e){}
@@ -106,7 +106,7 @@ function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVid
  const opt=(k,l,t,off)=>`<option value="${k}" ${cur===k?"selected":""} ${off?"disabled":""}${t?` title="${esc(t)}"`:""}>${esc(l)}</option>`;
  const inApp=!!(window.chrome&&window.chrome.webview);
  return opt("",inApp?"Auto (JPEG here)":"Auto (H.264)","Auto: video (H.264) in a browser; pictures (JPEG) in the Windows app, where some graphics drivers stall on video. Pick a video codec to use video in the Windows app.")
-  +[["hs","H.265 · Smooth","the graphics card's HEVC encoder, up to 60 fps as the screen changes, about half the bits of H.264"],["he","H.265 · Eco","up to 30 fps, skips unchanged frames to save data"],["av1","AV1","needs the fewest bits for the same picture"],["vp9","VP9","fewer bits than H.264 for the same picture"],["vp8","VP8","works almost everywhere"],["vs","H.264 · Smooth","constant 60 fps on the GPU, prioritizes smooth pacing over data saving"],["v","H.264 · Eco","up to 30 fps, skips unchanged frames to save data"]].map(([k,l,why])=>{const c=RTC_VC[k],name="Video ("+l+")";
+  +[["hs","H.265 · Smooth","the graphics card's HEVC encoder, steady at the chosen frame rate even on a still screen, about half the bits of H.264"],["he","H.265 · Eco","sends only when the screen changes, up to 30 fps"],["av1","AV1","needs the fewest bits for the same picture"],["vp9","VP9","fewer bits than H.264 for the same picture"],["vp8","VP8","works almost everywhere"],["vs","H.264 · Smooth","steady at the chosen frame rate (60 unless you pick one), even on a still screen"],["v","H.264 · Eco","sends only when the screen changes, up to 30 fps"]].map(([k,l,why])=>{const c=RTC_VC[k],name="Video ("+l+")";
    if(ok.includes(k))return opt(k,name,name+": "+why+".");
    if(!pc.includes(c)){
     const reason=cwhy[c]||"";

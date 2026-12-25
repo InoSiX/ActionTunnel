@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.sp
 
 /**
  * after 1.0.3: where the phone's screen is shared into voice, pick the capture engine first
- * (Fast capture Smooth 60 / Eco 30, or Classic 15). The last choice is preselected.
+ * (Fast capture 60 fps / Eco 30, or Classic 15). The last choice is preselected.
  */
 @Composable
 fun VoiceSharePicker() {

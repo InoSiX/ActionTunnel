@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 /**
  * Shares this Android device's screen into the active voice channel using MediaProjection and
  * hardware H.264 (Annex B, avc1.640C32, or avc1.42E032 where the encoder has no High profile) over the voice WebSocket: `[0x10][flags][data]`.
- * After 1.0.3 the capture is ScreenDup (Fast capture: Smooth 60 / Eco 30, or Classic 15).
+ * After 1.0.3 the capture is ScreenDup (Fast capture: 60 fps / Eco 30, or Classic 15).
  */
 object VoiceScreenShare {
     private val codecName get() = if (dup?.highProfile == true) "avc1.640C32" else "avc1.42E032"
@@ -68,9 +68,9 @@ object VoiceScreenShare {
      * every voice viewer decodes (browsers, the Windows app, phones); they differ in frame rate and size.
      */
     val ENGINES = listOf(
-        Triple("smooth", "Fast capture · Smooth 60", "Up to 60 frames a second, straight to the hardware encoder. A still screen is sharpened, then sends little."),
-        Triple("sharp", "Fast capture · Full size 60", "Like Smooth 60 at the screen's full resolution: crisper text, about a third more data."),
-        Triple("eco", "Fast capture · Eco 30", "Up to 30 frames a second: less data and battery."),
+        Triple("smooth", "Fast capture · 60 fps", "Up to 60 frames a second, straight to the hardware encoder. A still screen is sharpened, then sends little."),
+        Triple("sharp", "Fast capture · Full size 60", "Like 60 fps at the screen's full resolution: crisper text, about a third more data."),
+        Triple("eco", "Fast capture · Eco 30", "Sends when the screen changes, up to 30 frames a second: less data and battery."),
         Triple("classic", "Classic · 15", "15 frames a second, only when the screen changes (the engine before 1.0.4)."),
     )
 
