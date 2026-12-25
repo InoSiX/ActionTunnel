@@ -191,7 +191,12 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wol" />
         </receiver>
-        <receiver android:name=".WolWakeReceiver" android:exported="false" />
+        <activity
+            android:name=".WolPromptActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
             android:name=".WolConfigActivity"
             android:exported="true"

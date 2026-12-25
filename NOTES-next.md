@@ -11,3 +11,9 @@
 
 - Each device has a line with what last woke it (with the `powercfg /lastwake` result) and a link to the tasks that can wake it.
 - Android has a Wake on LAN screen under More.
+
+# Next release
+
+## Android Wake-on-LAN widget
+
+- A press asks first. It looks at the device, then offers Wake when it is off or Sleep when it is awake.
