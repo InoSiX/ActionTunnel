@@ -20,3 +20,8 @@
 
 - Windows app: starting sizes now follow the display scaling, so at 125% or 150% a window is no longer smaller than designed. A window still at the old starting size is enlarged once; a size you chose is kept.
 - Play Together room: two columns, opened just tall enough for everything, with no scroll bar.
+
+
+## Windows app
+- Opening Action Tunnel while a pop-up (remote screen, video player) is open now brings the main window to the front, or opens it. This includes clicking the pinned taskbar icon, so pop-ups now have taskbar buttons of their own.
+- Each kind of pop-up (Chat, Voice, Monitor, Files, the viewer and the rest) has its own icon and taskbar button, in the style of the Remote Desktop icon.
