@@ -13,3 +13,4 @@
 ## Pick a computer from the title bar
 - The title of a remote screen window is a drop-down of the computers you may see. Picking one shows its screen in the same window. A shortcut's window becomes an ordinary screen window when you do.
 - In a shortcut's window, Ctrl+Alt+Right now changes screens, with the same screen tabs as other screen windows.
+- A full screen window that gets moved goes back over its monitor.
