@@ -60,7 +60,7 @@ namespace ActionTunnel.Desktop
         SharedDup dup; // the screen's one duplication, shared by everyone watching it
         long seenFrame;
         IntPtr videoDev, videoCtx, videoCtx1, vpEnum, vp;
-        IntPtr bgraClean, bgraCursor; // only allocated when DrawCursor is true
+        IntPtr bgraClean, bgraCursor; // only allocated when DrawCursor is true (bgraClean for H.265 too)
         IntPtr[] nv12Pool;
         IntPtr[] vpOutViews;
         int texW, texH;
@@ -132,6 +132,7 @@ namespace ActionTunnel.Desktop
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void D_DescV(IntPtr self, IntPtr desc);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int D_Tex(IntPtr self, IntPtr desc, IntPtr init, out IntPtr tex);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void D_Copy(IntPtr self, IntPtr dst, IntPtr src);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void D_Update(IntPtr self, IntPtr dst, uint sub, IntPtr box, IntPtr data, uint rowPitch, uint depthPitch);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int D_SetBool(IntPtr self, int val);
 
         // ID3D11VideoDevice
@@ -482,10 +483,13 @@ namespace ActionTunnel.Desktop
                     Check(Fn<D_CreateVPOV>(videoDev, 9)(videoDev, nv12Pool[i], vpEnum, ovd, out vpOutViews[i]), "CreateVideoProcessorOutputView");
                 }
 
-                if (DrawCursor)
+                if (DrawCursor || Hevc)
                 {
                     FillTexDesc(td, srcW, srcH, 87, 0, 0x28, 0, 0); // BGRA clean copy (no cursor)
                     Check(Fn<D_Tex>(device, 5)(device, td, IntPtr.Zero, out bgraClean), "CreateTexture2D(BGRA clean)");
+                }
+                if (DrawCursor)
+                {
                     FillTexDesc(td, srcW, srcH, 87, 0, 0x28, 0, 0x200); // D3D11_RESOURCE_MISC_GDI_COMPATIBLE
                     Check(Fn<D_Tex>(device, 5)(device, td, IntPtr.Zero, out bgraCursor), "CreateTexture2D(BGRA cursor)");
                 }
@@ -741,6 +745,18 @@ namespace ActionTunnel.Desktop
 
                 if (got == 0)
                 {
+                    // H.265 has no other capture to turn to, so until Desktop Duplication hands over
+                    // its first picture (none comes from a still or sleeping screen), GDI's is encoded
+                    if (Hevc && (Seeded || !HasFrame && (DateTime.UtcNow - openedAt).TotalMilliseconds >= SeedAfterMs))
+                    {
+                        if ((DateTime.UtcNow - lastSeed).TotalMilliseconds >= SeedEveryMs && Seed(cp))
+                        {
+                            Fresh = true;
+                            CapMs = CapMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
+                            return 1;
+                        }
+                        if (Seeded && !repeatStatic) return 0;
+                    }
                     // Before the first desktop frame arrives, keep waiting rather than tearing down the pipeline.
                     if (!HasFrame) return 0;
                     if (!force && !moved && !keepalive && !repeatStatic) return 0;
@@ -763,6 +779,7 @@ namespace ActionTunnel.Desktop
                     return -1;
                 }
                 Fresh = true;
+                Seeded = false;
                 if (DrawCursor)
                 {
                     Fn<D_Copy>(context, 47)(context, bgraClean, dup.Latest);
@@ -784,6 +801,42 @@ namespace ActionTunnel.Desktop
             HasFrame = true;
             CapMs = CapMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
             return 1;
+        }
+
+        /// <summary>The picture being sent is GDI's: Desktop Duplication has handed over none yet.</summary>
+        public bool Seeded { get; private set; }
+        const int SeedAfterMs = 1000, SeedEveryMs = 100;
+        readonly DateTime openedAt = DateTime.UtcNow;
+        DateTime lastSeed;
+
+        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+        [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);
+
+        /// <summary>Takes the screen with GDI into the clean copy and queues it. False when GDI cannot.</summary>
+        bool Seed(Point cursorPos)
+        {
+            if (bgraClean == IntPtr.Zero) return false;
+            lastSeed = DateTime.UtcNow;
+            var b = Bounds;
+            using (var bm = new Bitmap(b.Width, b.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+            {
+                using (var g = Graphics.FromImage(bm))
+                {
+                    var dst = g.GetHdc();
+                    var src = GetDC(IntPtr.Zero);
+                    bool ok;
+                    try { ok = BitBlt(dst, 0, 0, b.Width, b.Height, src, b.X, b.Y, 0x00CC0020); }
+                    finally { ReleaseDC(IntPtr.Zero, src); g.ReleaseHdc(dst); }
+                    if (!ok) return false;
+                }
+                var d = bm.LockBits(new Rectangle(0, 0, b.Width, b.Height), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                try { Fn<D_Update>(context, 48)(context, bgraClean, 0, IntPtr.Zero, d.Scan0, (uint)d.Stride, 0); }
+                finally { bm.UnlockBits(d); }
+            }
+            if (ConvertBgraToPool(bgraClean, cursorPos) < 0) return false;
+            Seeded = HasFrame = true;
+            return true;
         }
 
         /// <summary><see cref="Capture"/> for one window's own picture.</summary>
