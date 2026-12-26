@@ -110,10 +110,24 @@ VK.kickVoice=(m,open)=>VK.kickBox("You were removed from voice",[m.by?"By "+m.by
 // userGone when someone was removed (not just left): the line everyone reads; "" for a plain leave
 VK.gone=(m,name,me)=>m.by||m.reason?(me?"You were":name+" was")+" removed from voice"+(m.by?" by "+m.by:"")+(m.reason?": "+m.reason:""):"";
 // Optional standalone Windows desktop applet (ActionTunnelApplet.exe).
-// Hidden on non-Windows browsers and when already running inside WebView2/the applet.
-VK.canOfferApplet=()=>!VK.isMobile()&&/Windows/i.test(navigator.userAgent||"")&&!window.ATApplet&&!(window.chrome&&window.chrome.webview);
+// Strictly hidden on non-Windows browsers (macOS, Linux, ChromeOS, mobile) and when already running inside WebView2/the applet.
+VK.canOfferApplet=()=>{if(VK.isMobile()||window.ATApplet||(window.chrome&&window.chrome.webview))return false;const p=(navigator.userAgentData&&navigator.userAgentData.platform)||"";if(p)return /^Windows$/i.test(p);const ua=navigator.userAgent||"",plat=navigator.platform||"";return /Windows NT/i.test(ua)&&/^Win/i.test(plat)&&!/Android|iPhone|iPad|iPod|CrOS|Linux|Macintosh|X11/i.test(ua)};
 VK.appletLinks=(pageUrl)=>{const u=pageUrl||location.href;return {open:"actiontunnel-applet://open?url="+encodeURIComponent(u),dl:"/guest/applet/ActionTunnelApplet.exe"+new URL(u).search}};
-VK.appletHintHTML=(pageUrl)=>{if(!VK.canOfferApplet())return "";const l=VK.appletLinks(pageUrl);return `<p class="xs muted" style="margin:10px 0 0">Windows optional: <a href="${VK.esc(l.open)}">Open in desktop applet</a> · <a href="${VK.esc(l.dl)}" download="ActionTunnelApplet.exe">Download ActionTunnelApplet.exe</a> (no tab throttling)</p>`};
+VK.appletIcon={
+  desk:`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>`,
+  open:`<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+  dl:`<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`
+};
+VK.appletBenefitsHTML=()=>`<ul class="at-ap-list"><li><span>✓</span><div><b>Global Push-to-Talk</b><br>Works in fullscreen games</div></li><li><span>✓</span><div><b>No tab throttling</b><br>Steady audio in background</div></li><li><span>✓</span><div><b>Native controllers</b><br>Direct gamepad input for Play</div></li><li><span>✓</span><div><b>No install required</b><br>Single portable .exe file</div></li></ul>`;
+VK.appletHintHTML=(pageUrl)=>{if(!VK.canOfferApplet())return "";const l=VK.appletLinks(pageUrl);return `<div class="at-ap-card"><div class="at-ap-hd"><div class="at-ap-title">${VK.appletIcon.desk}<span>Better on Windows with the desktop applet</span></div><span class="at-ap-badge">Optional</span></div>${VK.appletBenefitsHTML()}<div class="at-ap-acts"><a class="btn sm soft" href="${VK.esc(l.open)}">${VK.appletIcon.open} Open in Applet</a><a class="btn sm" href="${VK.esc(l.dl)}" download="ActionTunnelApplet.exe">${VK.appletIcon.dl} Download .exe</a></div><p class="at-ap-note">Already downloaded? Click <b>Open in Applet</b> to launch straight in.</p></div>`};
+VK.appletSwitchDialog=(pageUrl,onLeave)=>{if(!VK.canOfferApplet())return;const l=VK.appletLinks(pageUrl);const bg=document.createElement("div");bg.className="dlg";
+ bg.innerHTML=`<div><div class="row"><div class="row grow" style="gap:7px">${VK.appletIcon.desk}<h2 style="font-size:16px;margin:0">Switch to Desktop Applet?</h2></div><button type="button" class="btn sm" data-ap-close aria-label="Close">×</button></div><p class="small muted" style="margin:0">This will <b>leave your browser voice session</b> and open this exact room in <b>ActionTunnelApplet</b> so you don't appear twice.</p><div class="at-ap-box">${VK.appletBenefitsHTML()}</div><div style="display:flex;flex-direction:column;gap:8px"><button type="button" class="btn pri" data-ap-go style="width:100%">Leave Browser &amp; Open in Applet</button><div class="row" style="gap:8px"><a class="btn grow" href="${VK.esc(l.dl)}" download="ActionTunnelApplet.exe" style="text-decoration:none">${VK.appletIcon.dl} Download .exe</a><button type="button" class="btn grow" data-ap-close>Stay in Browser</button></div></div><p class="xs muted" style="margin:0;text-align:center">Don't have the applet yet? Download the portable <code>.exe</code> first, run it once, then click <b>Open in Applet</b>.</p></div>`;
+ const close=()=>{removeEventListener("keydown",onKey);bg.remove()};
+ const onKey=e=>{if(e.key==="Escape")close()};
+ addEventListener("keydown",onKey);
+ bg.onclick=e=>{if(e.target===bg||e.target.closest("[data-ap-close]"))close()};
+ bg.querySelector("[data-ap-go]").onclick=()=>{close();if(onLeave)onLeave();location.href=l.open};
+ document.body.appendChild(bg)};
 
 // ---- WebRTC UDP voice transport (optional fast path with silent TCP/WS fallback) ----
 // Signaling rides on the existing WebSocket (works through zero-account tunnels too).
