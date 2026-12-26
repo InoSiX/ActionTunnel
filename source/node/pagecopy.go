@@ -23,10 +23,51 @@ import (
 )
 
 // pageStylesJS writes into the markup the style rules a page added by script, so that a copy of
-// the markup looks like the page did.
-const pageStylesJS = `for(const s of document.querySelectorAll("style")){try{if(!s.textContent.trim()&&s.sheet&&s.sheet.cssRules.length)s.textContent=[...s.sheet.cssRules].map(r=>r.cssText).join("\n")}catch(e){}}
-for(const o of document.querySelectorAll("style[data-at-adopted]"))o.remove();
-for(const a of document.adoptedStyleSheets||[]){try{const s=document.createElement("style");s.setAttribute("data-at-adopted","1");s.textContent=[...a.cssRules].map(r=>r.cssText).join("\n");document.head.appendChild(s)}catch(e){}}`
+// the markup looks like the page did: style elements that are empty or were added to by rule,
+// and constructed style sheets, in the page and in the shadow roots of its components.
+const pageStylesJS = `(()=>{const roots=[document];for(let i=0;i<roots.length;i++)for(const e of roots[i].querySelectorAll("*"))if(e.shadowRoot)roots.push(e.shadowRoot);
+for(const root of roots){
+for(const s of root.querySelectorAll("style")){try{const have=s.sheet&&s.sheet.cssRules;if(!have||!have.length)continue;
+let more=!s.textContent.trim();if(!more){const t=new CSSStyleSheet();t.replaceSync(s.textContent);more=have.length>t.cssRules.length}
+if(more)s.textContent=[...have].map(r=>r.cssText).join("\n")}catch(e){}}
+for(const o of root.querySelectorAll("style[data-at-adopted]"))o.remove();
+for(const a of root.adoptedStyleSheets||[]){try{const s=document.createElement("style");s.setAttribute("data-at-adopted","1");s.textContent=[...a.cssRules].map(r=>r.cssText).join("\n");(root===document?document.head:root).appendChild(s)}catch(e){}}}})()`
+
+// pageMarkupJS is the page as drawn, written so that reading it again gives the same page.
+// A page's scripts can build what HTML cannot say (a button in a button, a link in a link, a
+// block in a paragraph); written as it is, the reader closes the outer one early and the rest of
+// the page moves to the wrong place, so such an element is written under another name. What
+// components draw in their shadow roots is written as declarative shadow DOM, which a browser
+// shows again without the page's scripts. The page itself is not changed.
+const pageMarkupJS = `(()=>{const HTML="http://www.w3.org/1999/xhtml";
+const VOID=/^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr|param|keygen)$/,RAW=/^(style|script|xmp|iframe|noembed|noframes|noscript)$/;
+const BLOCK="address,article,aside,blockquote,center,details,dialog,dir,div,dl,fieldset,figcaption,figure,footer,header,hgroup,main,menu,nav,ol,p,search,section,summary,ul,h1,h2,h3,h4,h5,h6,pre,form,li,dd,dt,hr,table";
+const text=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\u00a0/g,"&nbsp;");
+const value=s=>s.replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/\u00a0/g,"&nbsp;");
+const out=[];let renamed=false;
+const write=(n,open,raw)=>{
+if(n.nodeType===3){out.push(raw?n.data:text(n.data));return}
+if(n.nodeType===8){out.push("<!--"+n.data+"-->");return}
+if(n.nodeType!==1)return;
+const html=n.namespaceURI===HTML,name=n.localName;let tag=name,as="";
+if(html){if((name==="button"&&open.button)||(name==="a"&&open.a))as="span";
+else if((name==="form"&&open.form)||(name==="li"&&open.li)||(name==="p"&&n.querySelector(BLOCK)))as="div";
+if(as){tag=as;renamed=true}}
+out.push("<"+tag);
+for(const a of n.attributes)if(!/[\s"'>\/=<]/.test(a.name))out.push(" "+a.name+'="'+value(a.value)+'"');
+if(as)out.push(' data-at-tag="'+name+'"');
+out.push(">");
+if(html&&VOID.test(name))return;
+const inner=Object.assign({},open);
+if(!as){if(name==="button"||name==="a"||name==="form"||name==="li")inner[name]=true;if(name==="ul"||name==="ol")inner.li=false}
+if(html&&(name==="pre"||name==="textarea")&&n.firstChild&&n.firstChild.nodeType===3&&n.firstChild.data[0]==="\n")out.push("\n");
+if(n.shadowRoot){out.push('<template shadowrootmode="open">');for(const c of n.shadowRoot.childNodes)write(c,{},false);out.push("</template>")}
+for(const c of (html&&name==="template"?n.content:n).childNodes)write(c,inner,html&&RAW.test(name));
+out.push("</"+tag+">")};
+write(document.documentElement,{},false);
+let page=out.join("");
+if(renamed)page=page.replace(/<head[^>]*>/,m=>m+'<style data-at-renamed="1">:where([data-at-tag=p]){display:block;margin:1em 0}:where([data-at-tag=button]){display:inline-block;cursor:pointer}:where([data-at-tag=li]){display:list-item}</style>');
+return (document.doctype?new XMLSerializer().serializeToString(document.doctype):"")+page})()`
 
 type videoComment struct {
 	ID        string `json:"id"`

@@ -69,6 +69,7 @@ func (a *App) voiceGuestHandler() http.Handler {
 	m.HandleFunc("GET /assets/{name}", hAsset)
 	m.HandleFunc("GET /voice", a.hGuestPage)
 	m.HandleFunc("GET /guest", a.hGuestPage)
+	m.HandleFunc("GET /guest/applet/ActionTunnelApplet.exe", a.hGuestApplet)
 	m.HandleFunc("GET /api/guest/voice", a.hGuestVoice)
 	m.HandleFunc("GET /api/guest/voice/meta", a.hGuestVoiceMeta)
 	m.HandleFunc("POST /api/guest/voice/claim", a.hGuestVoiceClaim)

@@ -69,6 +69,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -737,6 +738,10 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
     // the screen count is kept over a new connection, so the selector does not blink away
     var screens by remember(node) { mutableIntStateOf(0) }
     LaunchedEffect(s.monitors) { if (s.monitors > 0) screens = s.monitors }
+    val asking = rememberCoroutineScope()
+    val identify: () -> Unit = {
+        asking.launch { try { AppState.api("POST", "/api/rtc/identify", jobj(), node) } catch (e: Exception) { AppState.toast(e.message ?: "The numbers could not be shown") } }
+    }
     val pick = { i: Int ->
         if (i != mon) {
             if (s.tabs) {
@@ -821,7 +826,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                                 Text((if (mon > 0) "Screen ${mon + 1} · " else if (mon < 0) "All screens · " else "") + name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(s.status, color = Color(0xFFAAB0B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            if (landscape && screens > 1) RtcScreens(screens, mon, pick)
+                            if (landscape && screens > 1) RtcScreens(screens, mon, pick, identify)
                             if (s.soundOn) IconButton({ s.toggleMute() }) { Icon(if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, if (s.muted) "Unmute the PC's sound" else "Mute the PC's sound", tint = if (s.soundWhy.isNotEmpty()) Color(0xFFAAB0B8) else Color.White) }
                             val paste = { clip = try { AppState.ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(AppState.ctx)?.toString() ?: "" } catch (_: Exception) { "" } }
                             @Composable fun keys() = DropdownMenu(keysMenu, { keysMenu = false }) {
@@ -856,7 +861,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                             }
                         }
                         if (!landscape && screens > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.Center) {
-                            RtcScreens(screens, mon, pick)
+                            RtcScreens(screens, mon, pick, identify)
                         }
                     }
                     Box(Modifier.size(width = 112.dp, height = 40.dp)
@@ -1032,9 +1037,10 @@ private fun RtcPicture(s: RtcSession) {
     }
 }
 
-/** A button for each screen (a monitor with its number inside, as on the web) and one for all of them. */
+/** A button for each screen (a monitor with its number inside, as on the web), one for all of them,
+ *  and one that shows each screen's number on the PC. */
 @Composable
-private fun RtcScreens(count: Int, current: Int, pick: (Int) -> Unit) {
+private fun RtcScreens(count: Int, current: Int, pick: (Int) -> Unit, identify: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         ((0 until count) + -1).forEach { i ->
             val on = i == current
@@ -1050,6 +1056,17 @@ private fun RtcScreens(count: Int, current: Int, pick: (Int) -> Unit) {
                     Box(Modifier.size(width = 2.dp, height = 3.dp).background(c))
                     Box(Modifier.size(width = 12.dp, height = 1.5.dp).background(c))
                 }
+            }
+        }
+        Box(Modifier.height(40.dp).widthIn(min = 40.dp).clip(RoundedCornerShape(8.dp))
+            .clickable(onClickLabel = "Identify screens") { identify() }.semantics { contentDescription = "Identify screens" }.padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(width = 26.dp, height = 19.dp).border(1.5.dp, Color(0xFFAAB0B8), RoundedCornerShape(3.dp)), contentAlignment = Alignment.Center) {
+                    Text("?", color = Color.White, fontSize = 11.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(Modifier.size(width = 2.dp, height = 3.dp).background(Color(0xFFAAB0B8)))
+                Box(Modifier.size(width = 12.dp, height = 1.5.dp).background(Color(0xFFAAB0B8)))
             }
         }
     }

@@ -79,9 +79,11 @@ type rtcSession struct {
 	// the Play Together room's controller helper (playhost.go): no viewer, only pads and notes
 	onNote, onRumble func([]byte)
 	pad              chan []byte
+	padSlots         *padSlotBuf // Play Together padHost: latest state per slot, no cross-player eviction
 	padDC            *webrtc.DataChannel
 	padSeq           [4]uint16
 	padHas           [4]bool
+	padAt            [4]time.Time
 	padN             atomic.Int64 // controller packets passed on
 	// after 1.0.7: a viewer's tabs keep one connection per screen or window; the hidden ones
 	// are held (nothing captured or sent)
@@ -249,6 +251,17 @@ func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	rtcMonitors.Unlock()
 	codecs, _, hasFF, codecWhy := a.rtcCodecsDetailed() // 0.9.3+: what this PC can send as video, best first
 	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs, "ffmpeg": hasFF, "codecWhy": codecWhy, "tabs": true, "liveCodec": true})
+}
+
+// POST /api/rtc/identify: every screen of this PC shows its number for a few seconds, so
+// that a screen can be told apart wherever one is picked. The tray app draws them.
+func (a *App) hRTCIdentify(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !rtcOS || !a.helper.connected() {
+		fail(w, 409, "The numbers cannot be shown: nobody is signed in to this PC's desktop, or the Action Tunnel tray app is not running there.")
+		return
+	}
+	a.helper.add(HelperCmd{Type: "identify"})
+	okJSON(w)
 }
 
 // POST /api/rtc/offer {sdp, fps, width, quality}: the viewer's offer; answers with this PC's.
@@ -646,6 +659,57 @@ func rtcNoticeName(who, play string) string {
 	return who
 }
 
+// padSlotBuf holds the latest 20-byte controller state for each Play Together guest slot
+// (slots 2-4 -> indices 0-2). Keeping one cell per slot prevents one player's stick spam
+// from evicting another player's button press when the loopback socket stalls.
+type padSlotBuf struct {
+	mu    sync.Mutex
+	data  [3][20]byte
+	dirty uint8
+	rr    int
+	wake  chan struct{}
+}
+
+func newPadSlotBuf() *padSlotBuf {
+	return &padSlotBuf{wake: make(chan struct{}, 1)}
+}
+
+func (ps *padSlotBuf) set(idx int, b []byte) {
+	if idx < 0 || idx > 2 || len(b) < 20 {
+		return
+	}
+	ps.mu.Lock()
+	copy(ps.data[idx][:], b[:20])
+	ps.dirty |= 1 << idx
+	ps.mu.Unlock()
+	select {
+	case ps.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *rtcSession) nextPadSlot() ([]byte, bool) {
+	ps := s.padSlots
+	if ps == nil {
+		return nil, false
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if ps.dirty == 0 {
+		return nil, false
+	}
+	for n := 0; n < 3; n++ {
+		i := (ps.rr + n) % 3
+		if ps.dirty&(1<<i) != 0 {
+			ps.dirty &^= 1 << i
+			ps.rr = (i + 1) % 3
+			b := ps.data[i]
+			return b[:], true
+		}
+	}
+	return nil, false
+}
+
 // onPad: one message on the "pad" channel. [P]: a controller's state (20 bytes), passed on
 // unless an older one than the last arrived (the channel is unordered); [T]: a ping, sent
 // straight back so the viewer sees the delay to this PC.
@@ -667,10 +731,19 @@ func (s *rtcSession) onPad(dc *webrtc.DataChannel, m webrtc.DataChannelMessage) 
 		}
 		i := d[1] & 3
 		seq := uint16(d[2]) | uint16(d[3])<<8
-		if s.padHas[i] && int16(seq-s.padSeq[i]) <= 0 && d[16]&1 == 0 {
-			return // late or a repeat
+		now := time.Now()
+		gone := d[16]&1 != 0
+		if gone {
+			// Reset sequence tracking on disconnect so a replugged controller starting
+			// from a fresh sequence number is never dropped as stale.
+			s.padHas[i] = false
+			s.padAt[i] = time.Time{}
+		} else {
+			if s.padHas[i] && now.Sub(s.padAt[i]) < time.Second && int16(seq-s.padSeq[i]) <= 0 {
+				return // late or a repeat
+			}
+			s.padHas[i], s.padSeq[i], s.padAt[i] = true, seq, now
 		}
-		s.padHas[i], s.padSeq[i] = true, seq
 		if s.play != "" { // the room decides which controller this is (playhost.go)
 			playPad(s.play, d[:20])
 			s.padN.Add(1)
@@ -796,7 +869,17 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 		close(s.ready)
 		done := make(chan struct{})
 		go func() { // input from the viewer to the helper (controllers first, as binary)
+			var slotWake <-chan struct{}
+			if s.padSlots != nil {
+				slotWake = s.padSlots.wake
+			}
 			for {
+				if p, ok := s.nextPadSlot(); ok {
+					if websocket.Message.Send(ws, p) != nil {
+						return
+					}
+					continue
+				}
 				select {
 				case p := <-s.pad:
 					if websocket.Message.Send(ws, p) != nil {
@@ -806,6 +889,12 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				default:
 				}
 				select {
+				case <-slotWake:
+					if p, ok := s.nextPadSlot(); ok {
+						if websocket.Message.Send(ws, p) != nil {
+							return
+						}
+					}
 				case p := <-s.pad:
 					if websocket.Message.Send(ws, p) != nil {
 						return

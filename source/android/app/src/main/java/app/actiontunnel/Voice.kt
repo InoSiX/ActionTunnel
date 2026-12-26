@@ -586,6 +586,7 @@ internal object Speaker {
         var last = 0L; var pts = 0L
         val q = java.util.ArrayDeque<ShortArray>()
         var primed = false // has a small cushion of frames before it starts to play
+        var emptyTicks = 0
     }
     private val voices = HashMap<Long, Voice>()
     private val lock = Object()
@@ -688,7 +689,7 @@ internal object Speaker {
                 else AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
                 val t = AudioTrack.Builder().setAudioAttributes(attrs)
                     .setAudioFormat(AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                    .setBufferSizeInBytes(maxOf(min, FRAME * 2 * 2 * 6)) // about 120 ms stereo
+                    .setBufferSizeInBytes(maxOf(min, FRAME * 2 * 2 * 4)) // about 80 ms stereo
                     .setTransferMode(AudioTrack.MODE_STREAM).build()
                 t.play(); stream = VoiceCfg.callStream
                 VLog.i("player started (${if (stream) "call" else "media"} audio)")
@@ -709,9 +710,13 @@ internal object Speaker {
                 java.util.Arrays.fill(acc, 0)
                 synchronized(lock) {
                     for ((s, v) in voices) {
-                        if (!v.primed) { if (v.q.size >= 3) v.primed = true else continue } // a 60 ms cushion before playing
+                        if (!v.primed) { if (v.q.size >= 2) { v.primed = true; v.emptyTicks = 0 } else continue } // a 40 ms cushion before playing
                         val f = v.q.pollFirst()
-                        if (f == null) { v.primed = false; continue }
+                        if (f == null) {
+                            if (++v.emptyTicks > 1) v.primed = false // tolerate one jitter tick before re-priming
+                            continue
+                        }
+                        v.emptyTicks = 0
                         val g = gain(s)
                         val stereo = (s and SHARE_SOUND) != 0L
                         if (stereo) {

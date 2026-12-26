@@ -27,14 +27,25 @@ const PLAY_CSS=`.plslots{display:grid;grid-template-columns:repeat(4,minmax(0,1f
 .plc svg{width:100%;height:auto;display:block}.plc.empty{border-style:dashed;font-size:34px;cursor:pointer}.plc.off{opacity:.45}
 .plslot.sel,.plchip.sel{outline:2px solid var(--acc,#5b8cff)}.plslot.over,.plun.over{outline:2px dashed var(--acc,#5b8cff)}
 .plun{border:1px dashed var(--line);border-radius:12px;padding:10px;margin-top:10px;min-height:52px}
-.plchip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:4px 12px;margin:0 6px 6px 0}.plchip svg{width:44px}`;
+.plchip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:4px 12px;margin:0 6px 6px 0}.plchip svg{width:44px}
+@media (min-width:1000px){body.popwin #plr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto 1fr;align-items:start}body.popwin #plr>.plshare{grid-column:2;grid-row:1/span 2}}`;
+// the room's window in the two-column size: wide enough for two columns, as tall as they need
+// (Windows and Linux apps; a browser popup is opened at PLAY_POP)
+const PLAY_W=1180,PLAY_POP="popup,width="+PLAY_W+",height=860";
+function playFit(root){requestAnimationFrame(()=>{const bar=$("#popbar"),m=root.closest("main");if(!WV||!POP||!m)return;
+ const pad=parseFloat(getComputedStyle(m).paddingTop)+parseFloat(getComputedStyle(m).paddingBottom);
+ // the window may still be narrower than two columns: measured at the width asked for
+ const was=root.style.cssText;root.style.width=(PLAY_W-26)+"px";root.style.display="grid";root.style.gridTemplateColumns="repeat(2,minmax(0,1fr))";root.style.alignItems="start";root.style.gridTemplateRows="auto 1fr";
+ const sh=root.querySelector(".plshare");sh.style.gridColumn="2";sh.style.gridRow="1/span 2";
+ const h=Math.ceil(root.offsetHeight+pad+(bar!==NOWHERE?bar.offsetHeight:40)+48);root.style.cssText=was;sh.style.cssText="";
+ WV.postMessage("win:fit:"+PLAY_W+":"+h)})}
 VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node);
  const R={st:null,v:"",sv:"",src:null,edit:false,pick:"",key:"",srcKey:"",me:0,over:false};
  try{R.me=+localStorage.getItem("at_playme")||0}catch(e){}
  V.innerHTML=`<style>${PLAY_CSS}</style><div class="col" style="gap:12px" id="plr">
   <section class="card"><div class="row between"><h3 class="ell" id="pltitle">Play Together on ${esc(pc)}</h3></div><div id="pllink"><p class="small muted"><span class="spin"></span> Opening the room…</p></div>
    <p class="xs muted">This window is the room: closing it ends the link and stops the sharing.</p><p class="small warn hide" id="plwarn"></p><div id="plvoicebox"></div></section>
-  <section class="card"><div class="row between"><h3>Shared with the room</h3><div class="row" style="gap:6px"><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div></div><div id="plsrc"></div><div id="plvid"></div><label class="f" style="margin-top:10px">Sound<select id="plsnd"></select></label><p class="xs muted" style="margin:4px 0 0">What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer).</p></section>
+  <section class="card plshare"><div class="row between"><h3>Shared with the room</h3><div class="row" style="gap:6px"><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div></div><div id="plsrc"></div><div id="plvid"></div><label class="f" style="margin-top:10px">Sound<select id="plsnd"></select></label><p class="xs muted" style="margin:4px 0 0">What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer).</p></section>
   <section class="card"><div class="row between"><h3>Players</h3><button class="btn sm" type="button" id="pledit">Edit</button></div><p class="xs muted" id="plhint"></p><div id="plpeople"></div></section></div>`;
  const q=s=>V.querySelector(s),root=q("#plr");
  const post=async body=>{try{await api("/api/play/host","POST",{link,...body},node)}catch(e){toast(e.message,6000)}};
@@ -61,7 +72,7 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
  // the same picker as a voice share: Windows and Screens with pictures, two screens with Ctrl
  let picker=null;
  const srcSel=()=>({mon:R.st.monitor,mon2:R.st.window?-1:R.st.monitor2,win:R.st.window||0});
- function drawSources(){const el=q("#plsrc");if(!picker)picker=VK.picker(el,{sel:srcSel(),pick:s=>post(s.win?{op:"source",window:s.win}:{op:"source",monitor:s.mon,monitor2:s.mon2})});
+ function drawSources(){const el=q("#plsrc");if(!picker)picker=VK.picker(el,{sel:srcSel(),identify:()=>rtcIdentify(node),pick:s=>post(s.win?{op:"source",window:s.win}:{op:"source",monitor:s.mon,monitor2:s.mon2})});
   picker.set(R.src,srcSel())}
  function drawVideo(){const el=q("#plvid"),st=R.st,v={codec:st.h264?"h264":"h265",mode:st.eco?"eco":"smooth",fps:st.fps||60,q:st.width||3840};
   if(el.contains(document.activeElement))return;
@@ -117,7 +128,9 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
   st.sources=R.src; // sent only when the list is new
   const sk=JSON.stringify([R.sv,st.monitor,st.monitor2,st.window,st.sound]);if(sk!==R.srcKey){R.srcKey=sk;drawSources();drawSound()}
   const vk=[st.width,st.fps,st.eco,st.h264,st.mixed].join();if(vk!==R.vidKey){R.vidKey=vk;drawVideo()}
-  people();lights()}
+  people();lights()
+  // once, when the pictures of the screens and windows are in, so the height is the real one
+  if(!R.fitted&&R.src){R.fitted=true;playFit(root)}}
  function people(){if(!R.st||R.over)return;
   const k=JSON.stringify([R.edit,R.pick,(R.st.guests||[]).map(g=>[g.sid,g.name,g.slot,g.connected]),locals().map(g=>g.index)]);
   if(k!==R.key){R.key=k;drawPeople()}}

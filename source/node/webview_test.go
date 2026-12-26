@@ -55,8 +55,8 @@ func TestMarkMissingLinks(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(out, `id="at-missing-style"`) {
-		t.Fatalf("missing style in\n%s", out)
+	if strings.Contains(out, "<style") {
+		t.Fatalf("nothing is drawn on a saved page:\n%s", out)
 	}
 	if strings.Count(out, "data-at-missing=") != 3 {
 		t.Fatalf("want 3 marked:\n%s", out)
@@ -179,6 +179,19 @@ func TestWebCopyServeRangeAndHide(t *testing.T) {
 	a.hWebCopyServe(rw, req)
 	if rw.Code != http.StatusRequestedRangeNotSatisfiable {
 		t.Fatalf("bad range: code=%d, want 416", rw.Code)
+	}
+
+	// A style sheet saved without .css on its name still applies, and fonts may be read by the
+	// sandboxed page.
+	if err := os.WriteFile(filepath.Join(siteDir, "load.php"), []byte("p{color:red}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest("GET", "/webcopy/"+tok+"/ex.com/load.php", nil)
+	req.Header.Set("Sec-Fetch-Dest", "style")
+	rw = httptest.NewRecorder()
+	a.hWebCopyServe(rw, req)
+	if ct := rw.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/css") || rw.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("style sheet: type %q, allow %q", ct, rw.Header().Get("Access-Control-Allow-Origin"))
 	}
 
 	// 4. Hide an element via hWebCopyHide and verify it persists in served HTML with no-cache.

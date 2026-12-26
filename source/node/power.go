@@ -875,7 +875,7 @@ func (a *App) hWolWakeDisable(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 type HelperCmd struct {
 	ID      string            `json:"id"`
-	Type    string            `json:"type"` // toast, warn, warn-cancel, lock, displayoff, launch, script
+	Type    string            `json:"type"` // toast, warn, warn-cancel, lock, displayoff, identify, launch, script
 	Text    string            `json:"text,omitempty"`
 	Action  string            `json:"action,omitempty"`
 	Seconds int               `json:"seconds,omitempty"`

@@ -55,7 +55,7 @@ async function scForm(old,title){const pcs=scPCs();if(!pcs.length){toast("No PC 
  if(!pcs.some(n=>n.id===s.node))pcs.push(nodeById(s.node)||{id:s.node,name:"A removed device"});
  const sel=(k,label,opts,cur)=>`<label class="f">${label}<select name="${k}">${opts.map(([v,t])=>`<option value="${esc(v)}" ${String(cur)===String(v)?"selected":""}>${esc(t)}</option>`).join("")}</select></label>`;
  const cfgs={};
- const r=await dialog({title,ok:"Save",wide:true,body:`<div class="scform">${scNameField(s.name)}${sel("node","Device",pcs.map(n=>[n.id,n.name]),s.node)}${sel("mon","Screen",[[s.mon,scScreen(+s.mon)]],s.mon)}
+ const r=await dialog({title,ok:"Save",wide:true,body:`<div class="scform">${scNameField(s.name)}${sel("node","Device",pcs.map(n=>[n.id,n.name]),s.node)}<div class="row nowrap" style="gap:6px;align-items:flex-end"><div class="grow" style="min-width:0">${sel("mon","Screen",[[s.mon,scScreen(+s.mon)]],s.mon)}</div><button type="button" class="btn sm" data-ident title="${RTC_IDENT}" hidden>Identify</button></div>
   ${sel("codec","Video codec",[[s.codec,SC_CODEC[s.codec]||s.codec]],s.codec)}${sel("fps","Frame rate",[[0,"Auto"]].concat([5,10,15,20,30,45,60].map(f=>[f,f+" fps"])),s.fps)}${sel("q","Picture quality",[["l","Low (slow connection)"],["m","Medium"],["h","High"]],s.q)}
   ${sel("fit","Picture size",RTC_FITS,s.fit)}${sel("direct","Path",[["","Auto"],["d","Direct only"]],s.direct?"d":"")}</div><p class="xs muted sccodecnote"></p>${scChecks(s,!WV||old&&old.id?null:{on:true})}`,
   init:d=>{const q=k=>d.querySelector(`[name=${k}]`);
@@ -65,7 +65,8 @@ async function scForm(old,title){const pcs=scPCs();if(!pcs.length){toast("No PC 
     if(q("node").value!==id||!mon.isConnected)return;
     const m=Math.max((cfg&&cfg.monitors)||S.rdMon[id]||(cfg?1:4),keepM+1);
     mon.innerHTML=Array.from({length:m},(_,i)=>`<option value="${i}">Screen ${i+1}</option>`).join("")+(m>1?'<option value="-1">All screens</option>':"");mon.value=String(keepM);
-    codec.innerHTML=scCodecOptions(cfg,keepC);note()};
+    codec.innerHTML=scCodecOptions(cfg,keepC);d.querySelector("[data-ident]").hidden=!(cfg&&m>1);note()};
+   d.querySelector("[data-ident]").onclick=()=>rtcIdentify(q("node").value);
    const note=()=>{const p=d.querySelector(".sccodecnote"),t=scCodecNote(q("codec").value);p.textContent=t;p.hidden=!t};q("codec").onchange=note;
    q("node").onchange=fill;fill()},
   onOk:async v=>{await scSave({id:s.id||"",name:v.name,node:v.node,mon:+v.mon,codec:v.codec,fps:+v.fps,q:v.q,fit:v.fit,direct:v.direct==="d",sound:v.sound,full:v.full,game:v.game,wake:v.wake},v.desk===undefined?undefined:v.desk?true:undefined);return true}});

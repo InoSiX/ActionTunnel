@@ -335,7 +335,8 @@ VIEWS.remote=async V=>{
    // called "Screen"), Windows Remote Desktop, VNC. 0.8.8: the (i) or link sits on the left of
    // the buttons, and the buttons stretch over the rest of the row
    const rr=(k,ic,btns,hint,side)=>`<div class="rdrow"><span class="rdk" ${hint?`title="${esc(hint)}"`:""}>${svg(ic,15)} ${k}</span><span class="rdbs"><span class="rdside">${side||""}</span>${btns}</span></div>`;
-   if(rtc&&on)rows.push(rr("WebRTC","pc",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${esc(n.id)}/${i}" title="${m>1?"Screen "+(i+1)+": o":"O"}pens in a window of its own (or brings it to the front), nothing to install">${m>1?svg("pc",14)+" "+(i+1):"Open"}</button>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install"));
+   if(rtc&&on)rows.push(rr("WebRTC","pc",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${esc(n.id)}/${i}" title="${m>1?"Screen "+(i+1)+": o":"O"}pens in a window of its own (or brings it to the front), nothing to install">${m>1?svg("pc",14)+" "+(i+1):"Open"}</button>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install",
+     m>1?`<button type="button" class="btn sm ghost icon" data-act="rtcIdentify" data-arg="${esc(n.id)}" title="${RTC_IDENT}" aria-label="Identify screens of ${esc(n.name)}">${rtcIdentIcon}</button>`:""));
    if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="3389">Connect</button>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
    // after 1.0.3: Action Tunnel VNC (the device's own, built in); the capture rate is in the viewer's bar
    const vb=n.vnc&&n.vnc.builtin;
