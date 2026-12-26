@@ -15,3 +15,8 @@
 - Android, Voice: a portrait camera or screen stays in its own box, also in full screen.
 - Remote screen: "The screen sharing ended" and similar messages sit on a solid panel (Android,
   web and desktop apps).
+
+## Pop-out windows open at a size that fits them
+
+- Windows app: starting sizes now follow the display scaling, so at 125% or 150% a window is no longer smaller than designed. A window still at the old starting size is enlarged once; a size you chose is kept.
+- Play Together room: two columns, opened just tall enough for everything, with no scroll bar.

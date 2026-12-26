@@ -1139,13 +1139,29 @@ namespace ActionTunnel.Desktop
                 var r = new Rectangle(p[0], p[1], p[2], p[3]);
                 if (Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(new Rectangle(r.X + 40, r.Y + 10, Math.Max(1, r.Width - 80), 40))))
                 {
+                    // still the unscaled starting size of before, so never resized by hand: scale it now
+                    if (r.Width == w && r.Height == h)
+                    {
+                        var wa = Screen.FromRectangle(r).WorkingArea;
+                        r.Size = Scaled(w, h, wa);
+                        r.X = Math.Max(wa.Left, Math.Min(r.X, wa.Right - r.Width));
+                        r.Y = Math.Max(wa.Top, Math.Min(r.Y, wa.Bottom - r.Height));
+                    }
                     StartPosition = FormStartPosition.Manual;
                     Bounds = r;
                     return;
                 }
             }
-            Width = w; Height = h;
+            var full = Scaled(w, h, Screen.FromPoint(Cursor.Position).WorkingArea);
+            Width = full.Width; Height = full.Height;
             StartPosition = FormStartPosition.CenterScreen;
+        }
+
+        /// <summary>A starting size is in page pixels: larger on a scaled display, never larger than the screen.</summary>
+        Size Scaled(int w, int h, Rectangle screen)
+        {
+            double k = (DeviceDpi > 0 ? DeviceDpi : 96) / 96.0;
+            return new Size(Math.Min(screen.Width, (int)Math.Round(w * k)), Math.Min(screen.Height, (int)Math.Round(h * k)));
         }
 
         // The mini player ("win:mini:W:H" in page pixels, "win:mini:0" to go back): the window
@@ -2365,7 +2381,7 @@ namespace ActionTunnel.Desktop
             MinimumSize = new Size(300, 220);
             saved = WinStore.Get(Key, "bounds") != "";
             // voice opens at the size its controls need (0.7.7), the others at a fixed default
-            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else PlaceWindow(760, 620);
+            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else if (route.StartsWith("playhost/")) PlaceWindow(1180, 820); else PlaceWindow(760, 620);
             ShowInTaskbar = true;
             if (route.StartsWith("shortcut/"))
             {
