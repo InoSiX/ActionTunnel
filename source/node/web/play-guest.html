@@ -82,16 +82,17 @@ const off=new Set();let lostAt=0;
 let KB=false;try{KB=localStorage.getItem("at_padkb")==="1"}catch(_){}
 ATMap.keyboard(KB);
 const pads=()=>(navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[]).concat(KB?[ATMap.kbPad]:[]);
+const slotSeq=[0,0,0,0];
 function use(g){const used=new Set([...slots.values()].map(x=>x.slot));let k=0;while(used.has(k))k++;if(k>3)return;
- off.delete(g.index);slots.set(g.index,{slot:k,seq:0,last:"",sent:0,twice:false,g});drawPads();poll()}
-function drop(i){const s=slots.get(i);if(!s)return;slots.delete(i);send(packet(s.slot,++s.seq,null,true));drawPads()}
+ off.delete(g.index);slots.set(g.index,{slot:k,seq:slotSeq[k],last:"",sent:0,twice:false,g});drawPads();poll()}
+function drop(i){const s=slots.get(i);if(!s)return;slots.delete(i);slotSeq[s.slot]=++s.seq;send(packet(s.slot,s.seq,null,true));drawPads()}
 let BG=true;try{BG=localStorage.getItem("at_padbg")!=="0"}catch(_){}
 const allowed=()=>(BG||(!document.hidden&&document.hasFocus()))&&!ATMap.configuring();
 const IDLE=[0,0,0,0,0,0,0];
 function packet(slot,seq,st,gone){const b=new ArrayBuffer(20),d=new DataView(b);d.setUint8(0,80);d.setUint8(1,slot);d.setUint16(2,seq&65535,true);
  if(!gone){d.setUint16(4,st[0],true);d.setUint8(6,st[1]);d.setUint8(7,st[2]);d.setInt16(8,st[3],true);d.setInt16(10,st[4],true);d.setInt16(12,st[5],true);d.setInt16(14,st[6],true)}
  d.setUint8(16,gone?1:0);return b}
-function send(b){const c=ST.pad;if(c&&c.readyState==="open"&&c.bufferedAmount<4096)try{c.send(b)}catch(_){}}
+function send(b){const c=ST.pad;if(c&&c.readyState==="open"&&c.bufferedAmount<4096){try{c.send(b);return true}catch(_){}}return false}
 // polled every 4 ms (and on every frame): a change goes out at once and again on the next poll
 // (in case it was lost), and the state at least every 50 ms; nothing is ever resent later or waited for
 function poll(){const now=performance.now(),list=pads(),seen=new Map(list.map(g=>[g.index,g]));
@@ -100,8 +101,8 @@ function poll(){const now=performance.now(),list=pads(),seen=new Map(list.map(g=
  // (the wait lets the PC's copy of an unplugged controller go away before one is picked again)
  if(!slots.size&&!off.size&&list.length&&(!lostAt||now-lostAt>2000))return use(list[0]);
  for(const [i,s] of slots){s.g=seen.get(i);const st=allowed()?padState(ATMap.apply(s.g)):IDLE,key=st.join(",");
-  if(key!==s.last){s.last=key;s.st=st;s.seq++;send(packet(s.slot,s.seq,st));s.sent=now;s.twice=true}
-  else if(s.twice||now-s.sent>50){s.twice=false;s.seq++;send(packet(s.slot,s.seq,s.st||st));s.sent=now}}
+  if(key!==s.last){const nextSeq=s.seq+1;if(send(packet(s.slot,nextSeq,st))){s.seq=nextSeq;slotSeq[s.slot]=nextSeq;s.last=key;s.st=st;s.sent=now;s.twice=true}}
+  else if(s.twice||now-s.sent>50){const nextSeq=s.seq+1;if(send(packet(s.slot,nextSeq,s.st||st))){s.seq=nextSeq;slotSeq[s.slot]=nextSeq;s.twice=false;s.sent=now}}}
  const k=list.map(g=>g.index).join();if(k!==poll.k){poll.k=k;drawPads()}}
 setInterval(poll,4);(function raf(){poll();requestAnimationFrame(raf)})();
 addEventListener("gamepadconnected",()=>{poll();drawPads()});addEventListener("gamepaddisconnected",()=>{poll();drawPads()});
@@ -250,7 +251,7 @@ addEventListener("keydown",talkKey(true));addEventListener("keyup",talkKey(false
 
 // H.265 then H.264 first, and two channels of sound (browsers decode Opus to mono unless their offer asks)
 const stereo=sdp=>sdp.replace(/a=fmtp:(\d+) (.*useinbandfec=1.*)/g,(m,pt,p)=>/stereo=1/.test(p)?m:`a=fmtp:${pt} ${p};stereo=1;sprop-stereo=1`);
-async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;ST.last=null;if(old)try{old.close()}catch(_){}
+async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;ST.last=null;clearTimeout(ST.discT);clearTimeout(ST.retryT);if(old)try{old.close()}catch(_){}
  stopView();cover(`<span class="spin"></span><span>Connecting to ${esc(ST.j.host)}…</span>`);
  const pc=new RTCPeerConnection({iceServers:ST.j.ice||[]});ST.pc=pc;
  const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onScreen;
@@ -268,9 +269,11 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
   if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);a.play().catch(()=>{a.muted=true;$("#bmute").textContent="Unmute"});return}
   ST.video=true;showTrack(e.track)};
  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(pc!==ST.pc)return;
-  if(s==="connected"){ST.up=true;clearTimeout(ST.giveUp);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
-  if(s==="failed")cover(`<b>No path to ${esc(ST.j.host)} was found.</b><span class="small">The PC's network may block it. Ask the host to check that the Cluster Master's router forwards the relay's UDP port (UPnP does it when it is on).</span><button class="btn pri" data-retry type="button">Try again</button>`,true);
-  if(s==="disconnected")cover(`<span class="spin"></span><span>Reconnecting…</span>`)};
+  if(s==="connected"){ST.up=true;ST.retry=0;clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
+  if(s==="failed"){clearTimeout(ST.discT);const n=(ST.retry||0)+1;ST.retry=n;
+   if(n<=5){const wait=Math.min(5000,1000*Math.pow(2,n-1));cover(`<span class="spin"></span><span>Connection lost. Reconnecting in ${Math.round(wait/1000)} s…</span><button class="btn pri" data-retry type="button">Try now</button>`,true);ST.retryT=setTimeout(()=>{if(pc===ST.pc&&ST.sid)connect()},wait)}
+   else cover(`<b>No path to ${esc(ST.j.host)} was found.</b><span class="small">The PC's network may block it. Ask the host to check that the Cluster Master's router forwards the relay's UDP port (UPnP does it when it is on).</span><button class="btn pri" data-retry type="button">Try again</button>`,true)}
+  if(s==="disconnected"){clearTimeout(ST.discT);cover(`<span class="spin"></span><span>Reconnecting…</span>`);ST.discT=setTimeout(()=>{if(pc===ST.pc&&ST.sid&&pc.connectionState==="disconnected")connect()},3000)}};
  const o=await pc.createOffer();o.sdp=stereo(o.sdp);await pc.setLocalDescription(o);
  await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
  try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp,nohevc:noHevc});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
@@ -317,7 +320,7 @@ function showLat(){showQual();const el=$("#lat");if(!el)return;const r=ST.rtt,c=
  ${ST.jb?`<br>Picture held ${Math.round(ST.jb)} ms before showing`:""}${ST.via?`<br><span class="xs muted">Connected ${esc(ST.via)}</span>`:""}
  ${ST.padErr?`<br><span class="crit small">${esc(ST.padErr)}</span>`:""}`}
 
-async function leave(){try{if(ST.pad&&ST.pad.readyState==="open")for(const s of slots.values())send(packet(s.slot,++s.seq,null,true))}catch(_){}
+async function leave(){clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);try{if(ST.pad&&ST.pad.readyState==="open")for(const s of slots.values())send(packet(s.slot,++s.seq,null,true))}catch(_){}
  try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";stopView();if(lock)lock.release().catch(()=>{});sessionStorage.removeItem("at_play_sid");
  $("#app").innerHTML=lone(`<h1>Play Together</h1><p>You left the game.</p><button class="btn" type="button" id="again">Join again</button>`);$("#again").onclick=()=>location.reload()}
 addEventListener("pagehide",()=>{if(ST.sid&&ST.pc)navigator.sendBeacon&&navigator.sendBeacon("/api/guest/play/leave?n="+encodeURIComponent(NODE),new Blob([JSON.stringify({sid:ST.sid})],{type:"application/json"}))});
