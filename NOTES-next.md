@@ -15,3 +15,8 @@
 - Android, Voice: a portrait camera or screen stays in its own box, also in full screen.
 - Remote screen: "The screen sharing ended" and similar messages sit on a solid panel (Android,
   web and desktop apps).
+
+
+## Windows app
+- Opening Action Tunnel while a pop-up (remote screen, video player) is open now brings the main window to the front, or opens it. This includes clicking the pinned taskbar icon, so pop-ups now have taskbar buttons of their own.
+- Each kind of pop-up (Chat, Voice, Monitor, Files, the viewer and the rest) has its own icon and taskbar button, in the style of the Remote Desktop icon.
