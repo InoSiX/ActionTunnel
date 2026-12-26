@@ -16,8 +16,10 @@ import (
 	"image"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // vncInput is where the viewer's keys and pointer go (atvnc_input_linux.go: uinput).
@@ -33,7 +35,12 @@ type vncClient struct {
 	in    vncInput
 	mode  string // "smooth" or "eco"
 	name  string
-	trust bool // came through Action Tunnel's tunnel: no password asked
+	trust bool              // came through Action Tunnel's tunnel: no password asked
+	clip  func(string) bool // puts the viewer's clipboard text on this desktop's
+	// watch calls got with each new text copied on this desktop, until stop is closed
+	watch   func(stop <-chan struct{}, got func(string))
+	cut     *string // copied here, waiting to go to the viewer (mu)
+	cutSame string  // what both ends already have, so it is not sent back (mu)
 
 	mu       sync.Mutex
 	pf       vncPixFmt
@@ -88,6 +95,33 @@ func (c *vncClient) poke() {
 	}
 }
 
+// copied queues text copied on this desktop for the viewer (the writer sends it).
+func (c *vncClient) copied(text string) {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	c.mu.Lock()
+	if text == "" || len(text) > vncClipMax || text == c.cutSame {
+		c.mu.Unlock()
+		return
+	}
+	c.cut, c.cutSame = &text, text
+	c.mu.Unlock()
+	c.poke()
+}
+
+// vncCutText is a ServerCutText message. The protocol says Latin-1; text that does not fit goes
+// as UTF-8, which the page's viewer tells apart (views-vnc.js).
+func vncCutText(text string) []byte {
+	b := make([]byte, 0, len(text))
+	for _, r := range text {
+		if r > 0xff {
+			b = []byte(text)
+			break
+		}
+		b = append(b, byte(r))
+	}
+	return append(binary.BigEndian.AppendUint32([]byte{3, 0, 0, 0}, uint32(len(b))), b...)
+}
+
 // serve runs the session until the viewer leaves; password is asked only when !trust.
 func (c *vncClient) serve(password string) error {
 	defer c.conn.Close()
@@ -126,6 +160,9 @@ func (c *vncClient) serve(password string) error {
 	}
 	done := make(chan struct{})
 	go c.writer(done)
+	if c.watch != nil {
+		go c.watch(done, c.copied)
+	}
 	err = c.reader()
 	close(done)
 	return err
@@ -301,7 +338,7 @@ func (c *vncClient) reader() error {
 				c.poke()
 				c.fb.kick()
 			}
-		case 6: // ClientCutText: the viewer's clipboard (not passed on yet)
+		case 6: // ClientCutText: the viewer's clipboard goes on this desktop's
 			if _, err := io.ReadFull(c.r, buf[:7]); err != nil {
 				return err
 			}
@@ -309,8 +346,22 @@ func (c *vncClient) reader() error {
 			if n > 10<<20 {
 				return errors.New("clipboard text too long")
 			}
-			if _, err := io.CopyN(io.Discard, c.r, n); err != nil {
+			var text []byte
+			if n <= vncClipMax && buf[3]&0x80 == 0 {
+				text = make([]byte, n)
+				if _, err := io.ReadFull(c.r, text); err != nil {
+					return err
+				}
+			} else if _, err := io.CopyN(io.Discard, c.r, n); err != nil {
 				return err
+			}
+			// set before the next message is read, so that a Ctrl+V sent after it finds the text
+			if len(text) > 0 && c.clip != nil {
+				t := vncClipText(text)
+				c.mu.Lock()
+				c.cutSame = strings.ReplaceAll(t, "\r\n", "\n")
+				c.mu.Unlock()
+				c.clip(t)
 			}
 		default:
 			return fmt.Errorf("unknown VNC message %d", t)
@@ -352,6 +403,17 @@ func (c *vncClient) writer(done chan struct{}) {
 			return
 		case <-c.wake:
 		case <-tick.C:
+		}
+		c.mu.Lock()
+		cut := c.cut
+		c.cut = nil
+		c.mu.Unlock()
+		if cut != nil {
+			c.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			if _, err := c.conn.Write(vncCutText(*cut)); err != nil {
+				c.conn.Close()
+				return
+			}
 		}
 		c.fb.mu.RLock()
 		w, h := c.fb.w, c.fb.h
@@ -537,4 +599,20 @@ func vncCursor(b *bytes.Buffer, pf vncPixFmt) {
 		}
 		b.Write(m)
 	}
+}
+
+// vncClipMax: longer clipboard texts are not taken.
+const vncClipMax = 1 << 20
+
+// vncClipText: the protocol's clipboard text is Latin-1; the page's viewer sends UTF-8 to this
+// server (views-vnc.js), which is told apart by being valid UTF-8.
+func vncClipText(b []byte) string {
+	if utf8.Valid(b) {
+		return string(b)
+	}
+	r := make([]rune, len(b))
+	for i, c := range b {
+		r[i] = rune(c)
+	}
+	return string(r)
 }

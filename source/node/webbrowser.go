@@ -918,7 +918,7 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 	var dom string
 	// styles a script added by rule are not in the markup: written into it first
 	t.eval(ctx, pageStylesJS, nil)
-	t.eval(ctx, `(document.doctype?new XMLSerializer().serializeToString(document.doctype):"")+document.documentElement.outerHTML`, &dom)
+	t.eval(ctx, pageMarkupJS, &dom)
 	p.dom = []byte(dom)
 	t.mu.Lock()
 	doc := t.reqs[t.docID]

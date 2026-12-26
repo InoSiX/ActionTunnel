@@ -1,13 +1,7 @@
 # Next release
 
-- File Drop Send: the "I'm Done" button is gone from the recipient page. Your job tiles say Sent,
-  Received, Saved or Assumed received, and show the recipient's own progress. When their browser
-  cannot confirm the save, the link closes 15 minutes after the last byte.
-- File Drop Send: a resumed or partial download no longer counts as finished just because it
-  fetched the end of the file.
-
-## File Drop, Send files
-- Video thumbnails show in the file picker again. They were missing because pictures were asked for before the folder listing had said it could make them for videos.
+- Fixed: times and dates showed as "[object Observable]" (guest link expiry and many other places), or broke the page in Firefox and Safari.
+- New: "Share clipboard" tick on remote screens and VNC. While connected, text copied on either side can be pasted on the other, without the universal clipboard. The tick is remembered, and a shortcut keeps its own. In the screen's gear menu (also its Clipboard button and full screen drawer), the VNC title bar, the shortcut form and the Android app. The PC needs this version to send its copies back. Firefox and Safari send your clipboard when you press Ctrl+V.
 
 ## Raspberry Pi and Linux PCs (test build)
 - Remote Desktop has a WebRTC button for a Raspberry Pi or Linux PC with a desktop and ffmpeg.

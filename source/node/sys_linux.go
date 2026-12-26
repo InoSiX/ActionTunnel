@@ -1081,7 +1081,6 @@ func helperSession(r *http.Request) (int, error) { return 0, nil }
 func activeSession() int                         { return 0 }
 func showMessage(title, text string)             { fmt.Println(text) }
 func attachConsole()                             {}
-func setClipboard(text string) bool              { return false }
 
 func pawnIOState() string       { return "" } // sensors come from the kernel; no driver to install
 func netProfileWarning() string { return "" }

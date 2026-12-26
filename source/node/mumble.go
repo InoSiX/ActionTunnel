@@ -198,6 +198,7 @@ type mumbleConn struct {
 	wmu     sync.Mutex
 	session atomic.Uint32
 	seq     uint64
+	seqMu   sync.Mutex     // voiceOut: the WebSocket and the UDP channel both send
 	out     func(v any)    // JSON to the page
 	voice   func(b []byte) // a voice frame to the page
 	users   map[uint32]map[string]any
@@ -626,6 +627,8 @@ func (m *mumbleConn) voiceIn(b []byte) {
 
 // voiceOut: a frame from the page's microphone.
 func (m *mumbleConn) voiceOut(frame []byte, last bool) {
+	m.seqMu.Lock()
+	defer m.seqMu.Unlock()
 	if len(frame) > 0x1FFF {
 		return
 	}
@@ -709,7 +712,19 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 			wmu.Unlock()
 		}
 		var mc *mumbleConn
+		var vrtc *voiceRTCPeer
+		var vrtcMu sync.Mutex
+		closeVRTC := func() {
+			vrtcMu.Lock()
+			p := vrtc
+			vrtc = nil
+			vrtcMu.Unlock()
+			if p != nil {
+				p.close()
+			}
+		}
 		defer func() {
+			closeVRTC()
 			if mc != nil {
 				mc.close()
 			}
@@ -761,12 +776,14 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				RTT      float64         `json:"rtt"`     // 0.9.5: the page's last measured round trip (ms)
 				ID       uint64          `json:"id"`      // "textdel": the chat line
 				Ref      uint64          `json:"ref"`     // "text": the page's own number for the line
+				SDP      string          `json:"sdp"`     // "vrtc": optional WebRTC UDP voice offer
 			}
 			if json.Unmarshal([]byte(txt), &in) != nil {
 				continue
 			}
 			switch in.T {
 			case "connect":
+				closeVRTC()
 				if mc != nil {
 					mc.close()
 				}
@@ -781,7 +798,30 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 					mc = nil
 					continue
 				}
-				mc.out, mc.voice = sendJSON, sendBin
+				// Voice frames go on their own prioritized queue (or UDP DataChannel when open),
+				// so large screen-share keyframes never block voice or stall m.reader().
+				voiceQ := make(chan []byte, 64)
+				mc.out = sendJSON
+				mc.voice = func(b []byte) {
+					vrtcMu.Lock()
+					p := vrtc
+					vrtcMu.Unlock()
+					if p != nil && p.send(b) {
+						return
+					}
+					select {
+					case voiceQ <- b:
+					default:
+						select {
+						case <-voiceQ:
+						default:
+						}
+						select {
+						case voiceQ <- b:
+						default:
+						}
+					}
+				}
 				// 0.9.5: screen-share frames go to the page by a queue of their own, so a slow
 				// page skips frames (until the sharer's next keyframe) and voice never waits
 				vq := make(chan []byte, 48) // 1.0.2: was 16; screen sound (50 packets a second) shares it now
@@ -811,11 +851,21 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				}
 				go func() {
 					for {
+						// Always drain queued voice frames before screen-share video/audio.
 						select {
 						case <-m.closed:
 							return
-						case b := <-vq:
+						case b := <-voiceQ:
 							sendBin(b)
+						default:
+							select {
+							case <-m.closed:
+								return
+							case b := <-voiceQ:
+								sendBin(b)
+							case b := <-vq:
+								sendBin(b)
+							}
 						}
 					}
 				}()
@@ -912,6 +962,33 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				if mc != nil && in.Session != 0 {
 					mc.send(mVideoKey, binary.BigEndian.AppendUint32(nil, in.Session))
 				}
+			case "vrtc": // optional WebRTC UDP voice DataChannel; falls back silently to WS/TCP if it fails
+				if mc == nil || in.SDP == "" {
+					continue
+				}
+				m := mc
+				go func(sdp string) {
+					p, ans, err := a.voiceRTCOpen(sdp, func(b []byte) {
+						m.voiceOut(b[1:], b[0] == 1)
+					})
+					if err != nil {
+						return
+					}
+					select {
+					case <-m.closed:
+						p.close()
+						return
+					default:
+					}
+					vrtcMu.Lock()
+					old := vrtc
+					vrtc = p
+					vrtcMu.Unlock()
+					if old != nil {
+						old.close()
+					}
+					sendJSON(map[string]any{"t": "vrtc", "sdp": ans})
+				}(in.SDP)
 			case "bye":
 				return
 			}

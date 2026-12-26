@@ -20,9 +20,9 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.grow{flex:1;min-width:0}
 .g{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:12px}
 .top{display:flex;align-items:center;gap:8px;max-width:1376px;margin:0 auto 10px}.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.vw{flex:0 0 auto;width:var(--w,min(1044px,calc(100% - 332px)));max-width:100%}.box{position:relative}
+.vw{flex:1 1 auto;min-width:0;max-width:100%}.box{position:relative}
 .bar{display:flex;align-items:center;justify-content:flex-end;gap:6px;padding:8px 2px}.vol{accent-color:var(--accent);cursor:pointer}.bar .vol{flex:0 1 110px;min-width:48px}#volv{min-width:34px;text-align:right}
-.stage{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}
+.stage{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;max-width:100%}
 .stage canvas{width:100%;height:100%;object-fit:contain;background:#000}
 /* the video element only feeds the canvas where the browser cannot hand out frames: no player is ever shown */
 .stage video{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
@@ -39,6 +39,13 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .card.voice{padding:0;overflow:hidden}.hd{padding:6px 10px;border-bottom:1px solid var(--line);font-weight:600;font-size:13px}.voice iframe{width:100%;height:260px;border:0;display:block;background:transparent;color-scheme:dark light}.voice iframe.tall{height:min(560px,80vh)}
 .chk{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
 .side{display:flex;flex-direction:column;gap:10px;flex:0 0 320px;max-width:100%}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid var(--line);background:var(--raised);color:var(--muted);white-space:nowrap}
+.pill.fast{color:var(--good);border-color:rgba(74,222,128,.35);background:rgba(74,222,128,.08)}
+.helpq{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--raised);color:var(--muted);font:600 12px/1 system-ui,sans-serif;cursor:pointer;flex:0 0 auto}
+.helpq:hover,.helpq:focus-visible{color:var(--text);border-color:var(--accent)}
+.appbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.appbar a.btn{text-decoration:none}
+.hlist{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
 .pad{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:7px 8px}
 .fsw{display:none;position:absolute;left:50%;top:0;transform:translateX(-50%);z-index:5;flex-direction:column;align-items:center}
 .stage:fullscreen>.fsw{display:flex}.stage:fullscreen .hud{top:8px}
@@ -48,6 +55,17 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .dlg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:1000;padding:16px}
 .dlg>div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;max-width:460px;width:100%;display:flex;flex-direction:column;gap:12px}
 .lat{font-variant-numeric:tabular-nums}.card.lone{max-width:460px;margin:8vh auto 0;padding:20px}
+@media (min-width:901px){
+ body.in-room,body.in-room html{height:100%;overflow:hidden}
+ html:has(body.in-room){height:100%;overflow:hidden}
+ body.in-room main{height:100vh;display:flex;flex-direction:column;padding:10px 12px;overflow:hidden}
+ body.in-room .top{width:100%;max-width:none;flex:0 0 auto;margin:0 0 8px}
+ body.in-room .g{flex:1 1 auto;min-height:0;flex-wrap:nowrap;align-items:stretch;justify-content:flex-start;overflow:hidden}
+ body.in-room .side{order:-1;flex:0 0 328px;min-height:0;max-height:100%;overflow-y:auto;overscroll-behavior:contain;padding-right:4px;scrollbar-gutter:stable}
+ body.in-room .vw{order:0;flex:1 1 auto;width:var(--w,auto);max-width:calc(100% - 340px);min-height:0;display:flex;flex-direction:column;justify-content:flex-start;overflow:hidden}
+ body.in-room .vw .box{min-height:0;display:flex;flex-direction:column}
+ body.in-room .stage{max-height:calc(100vh - 112px);width:100%}
+}
 @media (max-width:900px){.vw{width:var(--w,100%)}.side{flex:1 1 100%}.voice iframe{height:290px}}
 @media (max-width:480px){.bar .btn.sm{padding:0 8px;font-size:12px}.bar .vol{flex:1 1 50px;min-width:42px}#volv{display:none}}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}@keyframes sp{to{transform:rotate(360deg)}}
@@ -67,13 +85,35 @@ const API=(op,body)=>fetch("/api/guest/play/"+op+"?n="+encodeURIComponent(NODE),
  .then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(j.error||("Error "+r.status)),{status:r.status});return j});
 const ST={sid:sessionStorage.getItem("at_play_sid")||"",name:localStorage.getItem("at_play_name")||"",pc:null,pad:null,up:false};
 
-// ---------- controllers: the browser's standard layout → XInput's ----------
+// ---------- controllers: native XInput (when opened in the Windows app) or browser Gamepad API ----------
 // buttons 0 A,1 B,2 X,3 Y,4 LB,5 RB,6 LT,7 RT,8 Back,9 Start,10 LS,11 RS,12 Up,13 Down,14 Left,15 Right,16 Guide
 const BIT=[1<<12,1<<13,1<<14,1<<15,1<<8,1<<9,0,0,1<<5,1<<4,1<<6,1<<7,1<<0,1<<1,1<<2,1<<3,1<<10];
 const s16=v=>{v=Math.max(-1,Math.min(1,+v||0));return Math.abs(v)<0.08?0:Math.round(v*32767)}; // a resting stick's drift stays out
 function padState(g){let b=0;const B=g.buttons;for(let i=0;i<BIT.length&&i<B.length;i++)if(BIT[i]&&(B[i].pressed||B[i].value>0.5))b|=BIT[i];
  const t=i=>Math.round(Math.max(0,Math.min(1,B[i]?B[i].value:0))*255),A=g.axes;
  return [b,t(6),t(7),s16(A[0]),-s16(A[1]),s16(A[2]),-s16(A[3])]}
+const IS_WIN=/Windows/i.test(navigator.userAgent||"");
+const NATIVE_DL="/guest/applet/ActionTunnelApplet.exe"+(NODE?"?n="+encodeURIComponent(NODE):"");
+const verOlder=(a,b)=>{const p=s=>String(s||"").split(".").map(x=>parseInt(x,10)||0),A=p(a),B=p(b);for(let i=0;i<3;i++){if(A[i]<B[i])return true;if(A[i]>B[i])return false}return false};
+const appOutdated=()=>!!(window.ATNativePad&&window.ATNativePadVersion&&ST.j&&ST.j.appVersion&&verOlder(window.ATNativePadVersion,ST.j.appVersion));
+const roomURL=()=>{const u=new URL(location.href);if(TOKEN)u.hash=encodeURIComponent(TOKEN);return u.toString()};
+const NATIVE={on:!!window.ATNativePad,at:0,err:"",pads:[],mode:"browser"};
+const nativeActive=()=>!NATIVE.err&&NATIVE.at>0&&performance.now()-NATIVE.at<1000;
+function nativeToGp(row){const [idx,btn,lt,rt,lx,ly,rx,ry]=row;
+ const b=Array.from({length:17},()=>({pressed:false,value:0}));
+ const map=[[12,0],[13,1],[14,2],[15,3],[8,4],[9,5],[5,8],[4,9],[6,10],[7,11],[0,12],[1,13],[2,14],[3,15],[10,16]];
+ for(const [bit,gi] of map)if(btn&(1<<bit)){b[gi].pressed=true;b[gi].value=1}
+ b[6]={pressed:lt>30,value:lt/255};b[7]={pressed:rt>30,value:rt/255};
+ return {index:idx,id:"Xbox Controller (Fast USB / XInput)",mapping:"standard",connected:true,native:true,raw:[btn,lt,rt,lx,ly,rx,ry],
+  buttons:b,axes:[lx/32767,-ly/32767,rx/32767,-ry/32767]}}
+function onNativeMsg(m){if(typeof m!=="string"||!m.startsWith("xpad:"))return;
+ NATIVE.on=true;NATIVE.at=performance.now();
+ if(m.startsWith("xpad:error:")){NATIVE.err=m.slice(11)||"XInput error";drawMode();return}
+ try{const rows=JSON.parse(m.slice(5));if(Array.isArray(rows)){NATIVE.err="";NATIVE.pads=rows.map(nativeToGp);poll()}}catch(_){}}
+if(window.chrome&&window.chrome.webview&&window.chrome.webview.addEventListener)
+ window.chrome.webview.addEventListener("message",e=>onNativeMsg(e.data));
+addEventListener("at-xpad",e=>onNativeMsg(e.detail));
+function postNative(m){try{if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage(m)}catch(_){}}
 const slots=new Map(); // gamepad index → {slot,seq,last,sent,twice}: the controllers being sent
 // Only the first controller is sent by itself. Where this browser runs on the PC that shares, each
 // controller made there shows up here as a new one: sending those too would multiply them (up to 4).
@@ -81,37 +121,44 @@ const off=new Set();let lostAt=0;
 // the keyboard, played as one more controller (pad-map.js): only controller input leaves this page
 let KB=false;try{KB=localStorage.getItem("at_padkb")==="1"}catch(_){}
 ATMap.keyboard(KB);
-const pads=()=>(navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[]).concat(KB?[ATMap.kbPad]:[]);
+const pads=()=>{const list=nativeActive()?NATIVE.pads:(navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[]);return list.concat(KB?[ATMap.kbPad]:[])};
+function drawMode(){const p=$("#padmode");if(!p)return;const fast=nativeActive();
+ p.textContent=fast?"Fast USB · 250 Hz":"Browser mode";p.classList.toggle("fast",fast);
+ const ab=$("#appbar");if(ab)ab.hidden=!IS_WIN||fast;
+ const ub=$("#appupd");if(ub)ub.hidden=!appOutdated()}
+const slotSeq=[0,0,0,0];
 function use(g){const used=new Set([...slots.values()].map(x=>x.slot));let k=0;while(used.has(k))k++;if(k>3)return;
- off.delete(g.index);slots.set(g.index,{slot:k,seq:0,last:"",sent:0,twice:false,g});drawPads();poll()}
-function drop(i){const s=slots.get(i);if(!s)return;slots.delete(i);send(packet(s.slot,++s.seq,null,true));drawPads()}
+ off.delete(g.index);slots.set(g.index,{slot:k,seq:slotSeq[k],last:"",sent:0,twice:false,g});drawPads();poll()}
+function drop(i){const s=slots.get(i);if(!s)return;slots.delete(i);slotSeq[s.slot]=++s.seq;send(packet(s.slot,s.seq,null,true));drawPads()}
 let BG=true;try{BG=localStorage.getItem("at_padbg")!=="0"}catch(_){}
 const allowed=()=>(BG||(!document.hidden&&document.hasFocus()))&&!ATMap.configuring();
 const IDLE=[0,0,0,0,0,0,0];
 function packet(slot,seq,st,gone){const b=new ArrayBuffer(20),d=new DataView(b);d.setUint8(0,80);d.setUint8(1,slot);d.setUint16(2,seq&65535,true);
  if(!gone){d.setUint16(4,st[0],true);d.setUint8(6,st[1]);d.setUint8(7,st[2]);d.setInt16(8,st[3],true);d.setInt16(10,st[4],true);d.setInt16(12,st[5],true);d.setInt16(14,st[6],true)}
  d.setUint8(16,gone?1:0);return b}
-function send(b){const c=ST.pad;if(c&&c.readyState==="open"&&c.bufferedAmount<4096)try{c.send(b)}catch(_){}}
+function send(b){const c=ST.pad;if(c&&c.readyState==="open"&&c.bufferedAmount<4096){try{c.send(b);return true}catch(_){}}return false}
 // polled every 4 ms (and on every frame): a change goes out at once and again on the next poll
 // (in case it was lost), and the state at least every 50 ms; nothing is ever resent later or waited for
-function poll(){const now=performance.now(),list=pads(),seen=new Map(list.map(g=>[g.index,g]));
+function poll(){const now=performance.now(),mode=nativeActive()?"native":"browser";
+ if(mode!==NATIVE.mode){NATIVE.mode=mode;for(const s of slots.values())s.last="";drawMode()}
+ const list=pads(),seen=new Map(list.map(g=>[g.index,g]));
  for(const i of off)if(!seen.has(i)){off.delete(i);drawPads()}
  for(const i of [...slots.keys()])if(!seen.has(i)){drop(i);lostAt=now}
  // (the wait lets the PC's copy of an unplugged controller go away before one is picked again)
  if(!slots.size&&!off.size&&list.length&&(!lostAt||now-lostAt>2000))return use(list[0]);
- for(const [i,s] of slots){s.g=seen.get(i);const st=allowed()?padState(ATMap.apply(s.g)):IDLE,key=st.join(",");
-  if(key!==s.last){s.last=key;s.st=st;s.seq++;send(packet(s.slot,s.seq,st));s.sent=now;s.twice=true}
-  else if(s.twice||now-s.sent>50){s.twice=false;s.seq++;send(packet(s.slot,s.seq,s.st||st));s.sent=now}}
+ for(const [i,s] of slots){s.g=seen.get(i);const st=!allowed()?IDLE:(s.g.native&&!ATMap.configuring()?s.g.raw:padState(ATMap.apply(s.g))),key=st.join(",");
+  if(key!==s.last){const nextSeq=s.seq+1;if(send(packet(s.slot,nextSeq,st))){s.seq=nextSeq;slotSeq[s.slot]=nextSeq;s.last=key;s.st=st;s.sent=now;s.twice=true}}
+  else if(s.twice||now-s.sent>50){const nextSeq=s.seq+1;if(send(packet(s.slot,nextSeq,s.st||st))){s.seq=nextSeq;slotSeq[s.slot]=nextSeq;s.twice=false;s.sent=now}}}
  const k=list.map(g=>g.index).join();if(k!==poll.k){poll.k=k;drawPads()}}
 setInterval(poll,4);(function raf(){poll();requestAnimationFrame(raf)})();
 addEventListener("gamepadconnected",()=>{poll();drawPads()});addEventListener("gamepaddisconnected",()=>{poll();drawPads()});
-function rumble(slot,large,small){for(const s of slots.values())if(s.slot===slot&&s.g){const v=s.g.vibrationActuator;if(!v)return;
+function rumble(slot,large,small){for(const s of slots.values())if(s.slot===slot&&s.g){if(s.g.native){postNative(`xpad:rumble:${s.g.index}:${large}:${small}`);return}const v=s.g.vibrationActuator;if(!v)return;
  try{if(!large&&!small){v.reset&&v.reset();return}v.playEffect("dual-rumble",{startDelay:0,duration:1000,strongMagnitude:large/255,weakMagnitude:small/255}).catch(()=>{})}catch(_){}}}
 
 // ---------- the page ----------
 // iPhones keep the volume at 100% (only the phone's buttons change it): the slider is hidden there
 const VOL_OK=(()=>{try{const a=document.createElement("audio");a.volume=0.5;return Math.abs(a.volume-0.5)<0.01}catch(_){return true}})();
-function shell(){$("#app").innerHTML=`<div class="top"><div class="grow"><h1 class="ell">Play Together</h1><div class="xs muted" id="sub">Joining…</div></div><button class="btn sm" id="bleave" type="button">Leave</button></div>
+function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<div class="top"><div class="grow"><h1 class="ell">Play Together</h1><div class="xs muted" id="sub">Joining…</div></div><button class="btn sm" id="bleave" type="button">Leave</button></div>
  <div class="g"><div class="vw" id="vw"><div class="box"><div class="stage" id="stage"><canvas id="cv"></canvas><audio id="aud" autoplay></audio>
  <div class="hud" id="hud" title="Drag to move" hidden></div><div class="cover" id="cover"><span class="spin"></span><span>Connecting…</span></div>
  <div class="fsw" id="fsw"><div class="fsd" id="fsd" hidden role="dialog" aria-label="Full screen controls"><button class="btn pri" id="fsexit" type="button">Exit full screen</button><button class="btn" id="fsmute" type="button">Mute</button>
@@ -123,12 +170,14 @@ function shell(){$("#app").innerHTML=`<div class="top"><div class="grow"><h1 cla
  ${["n","s","e","w","nw","ne","sw","se"].map(d=>`<div class="rs" data-d="${d}" title="Drag to resize, double-click to reset"></div>`).join("")}</div>
  <div class="bar"><span class="grow"></span><button class="btn sm" id="bmute" type="button">Mute</button>${VOL_OK?`<input type="range" class="vol" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv">100%</span>`:""}<button class="btn sm" id="bfs" type="button">Full screen</button></div></div>
  <div class="side"><section class="card voice" id="voice"></section>
- <section class="card"><b>Your controllers</b><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
+ <section class="card"><div class="row" style="flex-wrap:nowrap"><b class="grow">Your controllers</b><span class="pill" id="padmode">Browser mode</span></div><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="kb"><span>Play with the keyboard, as an Xbox controller</span></label><div id="padkeys" data-padkeys hidden></div>
- <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="bg"><span>Keep sending when not focused</span></label><div class="xs warn" id="bgw" style="margin-top:4px" hidden></div></section>
+ <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="bg"><span>Keep sending when not focused</span></label><div class="xs warn" id="bgw" style="margin-top:4px" hidden></div>
+ <div class="appbar" id="appbar" hidden><a class="btn sm" id="bappopen" href="#">Open in desktop app</a><a class="btn sm" id="bappdl" href="${NATIVE_DL}">Get app</a><button class="helpq" id="bapphelp" type="button" aria-label="Why use the desktop app?" title="Why use the desktop app?">?</button></div>
+ <div class="appbar" id="appupd" hidden><span class="xs warn grow">Newer Play Together app available</span><a class="btn sm" id="bappupd" href="${NATIVE_DL}">Update app</a></div></section>
  <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section>
  <section class="card small"><b>Delay</b><div class="lat" id="lat" style="margin-top:4px">—</div>
- <p class="xs muted" style="margin:8px 0 0">Your controller goes on its own channel that never resends or reorders packets, so a lost packet costs nothing: the next one (sent at once and at least every 50 ms) replaces it. It is encrypted, as everything in WebRTC is: that adds microseconds, not milliseconds. Your mouse stays with you, and only controller input reaches the PC: with the keyboard option on, your keys move a controller, they are not typed there.</p></section></div></div>`;
+ <p class="xs muted" style="margin:8px 0 0">Your controller uses its own fast lane that skips waiting for lost messages—the newest button press always wins. Your mouse stays on your own PC, and only controller buttons reach the host.</p></section></div></div>`;
  $("#bfs").onclick=()=>{const s=$("#stage");if(document.fullscreenElement)exitFs();else if(s.requestFullscreen)s.requestFullscreen().catch(()=>{})};
  $("#bleave").onclick=leave;
  const a=$("#aud"),bm=$("#bmute");const vols=[...document.querySelectorAll(".vol")];
@@ -145,8 +194,25 @@ function shell(){$("#app").innerHTML=`<div class="top"><div class="grow"><h1 cla
  kb.onchange=()=>{KB=kb.checked;try{localStorage.setItem("at_padkb",KB?"1":"0")}catch(_){}ATMap.keyboard(KB);kl.hidden=!KB;kb.blur();
   if(KB){for(const i of [...slots.keys()]){off.add(i);drop(i)}off.delete(-1);use(ATMap.kbPad)}else{drop(-1);off.clear()}drawPads()};
  const bg=$("#bg");bg.checked=BG;bg.onchange=()=>{BG=bg.checked;try{localStorage.setItem("at_padbg",BG?"1":"0")}catch(_){}focusNote()};focusNote();
+ const copyRoom=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
+ const bao=$("#bappopen"),bad=$("#bappdl"),bau=$("#bappupd"),bah=$("#bapphelp");
+ if(bao)bao.onclick=e=>{e.preventDefault();copyRoom();location.href="actiontunnel-applet://open?url="+encodeURIComponent(roomURL())};
+ if(bad)bad.onclick=()=>copyRoom();
+ if(bau)bau.onclick=()=>copyRoom();
+ if(bah)bah.onclick=showAppHelp;
+ drawMode();
  let idle;const st=$("#stage");st.addEventListener("pointermove",()=>{placeHud();st.classList.remove("idle");clearTimeout(idle);idle=setTimeout(()=>st.classList.add("idle"),2500)});
+ const df=document.getElementById("atdbtn")?.parentElement;if(df)$(".side")?.appendChild(df);
  drawPads()}
+function showAppHelp(){const d=document.createElement("div");d.className="dlg";d.setAttribute("role","dialog");d.setAttribute("aria-modal","true");
+ d.innerHTML=`<div><div class="row" style="flex-wrap:nowrap"><b class="grow">Faster controller app (optional)</b><button class="btn sm" type="button" data-close>Close</button></div>
+ <p class="small" style="margin:0">You don't need to download anything to play—your web browser works fine. This tiny Windows app is just for friends using a USB controller who want the smoothest feel possible.</p>
+ <ul class="small hlist"><li><b>Quicker buttons:</b> Talks straight to your controller instead of going through the web browser.</li><li><b>Works while multitasking:</b> Click onto Discord or another monitor without your controller pausing or dropping buttons.</li><li><b>No full install:</b> Download and run <b>ActionTunnelApplet.exe</b> once—no unzipping. It copies this room link automatically and opens straight into the game.</li></ul>
+ <p class="xs muted" style="margin:0">After you run it once, clicking <b>Open in desktop app</b> launches future Play Together links directly. On Windows, you may see a "Windows protected your PC" message the first time if the app isn't code-signed yet—click <b>More info → Run anyway</b> if you trust the download. If the app ever stops reading your controller, this page switches back to browser mode automatically.</p>
+ <div class="row" style="justify-content:flex-end"><a class="btn pri sm" href="${NATIVE_DL}" target="_blank" rel="noopener" data-dl>Download for Windows</a><button class="btn sm" type="button" data-close>Got it</button></div></div>`;
+ const close=()=>d.remove();d.onclick=e=>{if(e.target===d)close()};d.querySelectorAll("[data-close]").forEach(b=>b.onclick=close);
+ const dl=d.querySelector("[data-dl]");if(dl)dl.onclick=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
+ document.body.appendChild(d)}
 function drawPads(){const el=$("#pads");if(!el)return;const l=pads(),sent=[...slots.values()].sort((a,b)=>a.slot-b.slot);
  const name=g=>esc((g.id||"Controller").replace(/\s*\(.*\)\s*$/,"").slice(0,40));
  const rows=sent.map(s=>`<div class="pad"><div class="grow"><div class="small"><b>Controller ${s.slot+1}</b></div><div class="xs muted">${name(s.g)}</div>
@@ -250,7 +316,7 @@ addEventListener("keydown",talkKey(true));addEventListener("keyup",talkKey(false
 
 // H.265 then H.264 first, and two channels of sound (browsers decode Opus to mono unless their offer asks)
 const stereo=sdp=>sdp.replace(/a=fmtp:(\d+) (.*useinbandfec=1.*)/g,(m,pt,p)=>/stereo=1/.test(p)?m:`a=fmtp:${pt} ${p};stereo=1;sprop-stereo=1`);
-async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;ST.last=null;if(old)try{old.close()}catch(_){}
+async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;ST.last=null;clearTimeout(ST.discT);clearTimeout(ST.retryT);if(old)try{old.close()}catch(_){}
  stopView();cover(`<span class="spin"></span><span>Connecting to ${esc(ST.j.host)}…</span>`);
  const pc=new RTCPeerConnection({iceServers:ST.j.ice||[]});ST.pc=pc;
  const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onScreen;
@@ -268,9 +334,11 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
   if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);a.play().catch(()=>{a.muted=true;$("#bmute").textContent="Unmute"});return}
   ST.video=true;showTrack(e.track)};
  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(pc!==ST.pc)return;
-  if(s==="connected"){ST.up=true;clearTimeout(ST.giveUp);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
-  if(s==="failed")cover(`<b>No path to ${esc(ST.j.host)} was found.</b><span class="small">The PC's network may block it. Ask the host to check that the Cluster Master's router forwards the relay's UDP port (UPnP does it when it is on).</span><button class="btn pri" data-retry type="button">Try again</button>`,true);
-  if(s==="disconnected")cover(`<span class="spin"></span><span>Reconnecting…</span>`)};
+  if(s==="connected"){ST.up=true;ST.retry=0;clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
+  if(s==="failed"){clearTimeout(ST.discT);const n=(ST.retry||0)+1;ST.retry=n;
+   if(n<=5){const wait=Math.min(5000,1000*Math.pow(2,n-1));cover(`<span class="spin"></span><span>Connection lost. Reconnecting in ${Math.round(wait/1000)} s…</span><button class="btn pri" data-retry type="button">Try now</button>`,true);ST.retryT=setTimeout(()=>{if(pc===ST.pc&&ST.sid)connect()},wait)}
+   else cover(`<b>No path to ${esc(ST.j.host)} was found.</b><span class="small">The PC's network may block it. Ask the host to check that the Cluster Master's router forwards the relay's UDP port (UPnP does it when it is on).</span><button class="btn pri" data-retry type="button">Try again</button>`,true)}
+  if(s==="disconnected"){clearTimeout(ST.discT);cover(`<span class="spin"></span><span>Reconnecting…</span>`);ST.discT=setTimeout(()=>{if(pc===ST.pc&&ST.sid&&pc.connectionState==="disconnected")connect()},3000)}};
  const o=await pc.createOffer();o.sdp=stereo(o.sdp);await pc.setLocalDescription(o);
  await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
  try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp,nohevc:noHevc});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
@@ -317,7 +385,7 @@ function showLat(){showQual();const el=$("#lat");if(!el)return;const r=ST.rtt,c=
  ${ST.jb?`<br>Picture held ${Math.round(ST.jb)} ms before showing`:""}${ST.via?`<br><span class="xs muted">Connected ${esc(ST.via)}</span>`:""}
  ${ST.padErr?`<br><span class="crit small">${esc(ST.padErr)}</span>`:""}`}
 
-async function leave(){try{if(ST.pad&&ST.pad.readyState==="open")for(const s of slots.values())send(packet(s.slot,++s.seq,null,true))}catch(_){}
+async function leave(){const df=document.getElementById("atdbtn")?.parentElement;if(df)document.body.appendChild(df);document.body.classList.remove("in-room");clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);try{if(ST.pad&&ST.pad.readyState==="open")for(const s of slots.values())send(packet(s.slot,++s.seq,null,true))}catch(_){}
  try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";stopView();if(lock)lock.release().catch(()=>{});sessionStorage.removeItem("at_play_sid");
  $("#app").innerHTML=lone(`<h1>Play Together</h1><p>You left the game.</p><button class="btn" type="button" id="again">Join again</button>`);$("#again").onclick=()=>location.reload()}
 addEventListener("pagehide",()=>{if(ST.sid&&ST.pc)navigator.sendBeacon&&navigator.sendBeacon("/api/guest/play/leave?n="+encodeURIComponent(NODE),new Blob([JSON.stringify({sid:ST.sid})],{type:"application/json"}))});

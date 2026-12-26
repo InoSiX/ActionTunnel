@@ -39,6 +39,25 @@ type wlConn struct {
 	nextID uint32
 	mu     sync.Mutex
 	buf    []byte
+	// keepFDs: received descriptors wait in fds (the clipboard) instead of being closed
+	keepFDs bool
+	fds     []int
+}
+
+// takeFD: the oldest descriptor received, or -1.
+func (w *wlConn) takeFD() int {
+	if len(w.fds) == 0 {
+		return -1
+	}
+	fd := w.fds[0]
+	w.fds = w.fds[1:]
+	return fd
+}
+
+func (w *wlConn) closeFDs() {
+	for fd := w.takeFD(); fd >= 0; fd = w.takeFD() {
+		unix.Close(fd)
+	}
 }
 
 func wlDial(path string) (*wlConn, error) {
@@ -108,7 +127,11 @@ func (w *wlConn) read(deadline time.Time) (wlMsg, error) {
 				for _, cm := range cms {
 					if fds, e := unix.ParseUnixRights(&cm); e == nil {
 						for _, fd := range fds {
-							unix.Close(fd)
+							if w.keepFDs {
+								w.fds = append(w.fds, fd)
+							} else {
+								unix.Close(fd)
+							}
 						}
 					}
 				}

@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	version       = "1.0.11"
+	version       = "1.0.12"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -443,7 +443,7 @@ func main() {
 		} else {
 			code := strings.TrimSpace(string(b))
 			note := ""
-			if setClipboard(code) {
+			if runtime.GOOS == "windows" && setClipboard(code) { // on Linux the text would go when this exits
 				note = " (copied to the clipboard)"
 			}
 			showMessage("Action Tunnel", "Setup code: "+code+note+"\n\nPaste it in Action Tunnel on another device to add this PC to your cluster. On this PC itself no code is needed.")
@@ -736,6 +736,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/drop/complete", a.dropMasterOnly(a.hDropComplete))
 	m.HandleFunc("POST /api/drop/share/status", a.dropMasterOnly(a.hDropShareStatus))
 	m.HandleFunc("GET /api/drop/file", a.dropMasterOnly(a.hDropFileDownload))
+	m.HandleFunc("GET /guest/applet/ActionTunnelApplet.exe", a.hGuestApplet)
+	m.HandleFunc("GET /guest/play/ActionTunnelPlay.exe", a.hGuestApplet)
+	m.HandleFunc("GET /api/peer/applet", a.peer(a.hPeerGuestApplet))
 	m.HandleFunc("GET /guest/play", a.hPlayGuestPage)       // after 1.0.2: a Play Together guest link
 	m.HandleFunc("POST /api/guest/play/{op}", a.hGuestPlay) // join, offer (the screen), voice, leave
 	m.HandleFunc("POST /api/peer/pguest/{op}", a.peer(a.hPeerPlayGuest))
@@ -1123,6 +1126,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/rdp/status", node("remote.desktop", a.hRDPStatus))
 	m.HandleFunc("GET /api/rtc/config", node("remote.desktop", a.hRTCConfig))
 	m.HandleFunc("POST /api/rtc/offer", node("remote.desktop", a.hRTCOffer))
+	m.HandleFunc("POST /api/rtc/identify", node("remote.desktop", a.hRTCIdentify))
 	m.HandleFunc("POST /api/rtc/close", node("remote.desktop", a.hRTCClose))
 	m.HandleFunc("POST /api/rtc/drop", node("remote.desktop", a.hRTCDrop))
 	m.HandleFunc("GET /api/rtc/drop", node("remote.desktop", a.hRTCDropState))

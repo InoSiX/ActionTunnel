@@ -674,7 +674,7 @@ async function playDraw(el,n,err){if(!el.isConnected)return;if(n.os!=="windows")
   catch(e){st.textContent=e.message;st.classList.add("crit");vg.disabled=false}};
  el.querySelector("#plmk").onclick=async e=>{const b=e.currentTarget,er=el.querySelector("#plerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
   // the browser only lets a window open straight from the click: opened empty, filled when the link is made
-  const win=WV?null:window.open("","atplay_"+Date.now(),"popup,width=920,height=720");
+  const win=WV?null:window.open("","atplay_"+Date.now(),PLAY_POP);
   try{const tp=v("tunnel"),m=await api("/api/play","POST",{label:v("label").trim(),hours:+v("hours"),width:+v("width"),fps:+v("fps"),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""},n.id);
    b.disabled=false;b.lastChild.textContent="Make a Play Together link";
    const route="playhost/"+n.id+"/"+m.id;if(win)win.location=location.href.split("#")[0]+"#/pop/"+route;else ACT.popOut(route);

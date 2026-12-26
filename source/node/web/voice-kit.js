@@ -40,7 +40,7 @@ VK.unlock=()=>{if(VK.sctx&&VK.sctx.state==="suspended")VK.sctx.resume().catch(()
 // a decoded 20 ms of someone's voice, played in order after what is already queued for them
 VK.play=(ctx,s,name,a,next)=>{const n=a.numberOfFrames,buf=ctx.createBuffer(1,n,a.sampleRate),ch=new Float32Array(n);
  try{a.copyTo(ch,{planeIndex:0,format:"f32-planar"})}catch(e){try{a.copyTo(ch,{planeIndex:0})}catch(_){a.close();return}}a.close();buf.copyToChannel(ch,0);
- const src=ctx.createBufferSource();src.buffer=buf;src.connect(VK.gain(ctx,s,name));const now=ctx.currentTime;let t=next[s]||0;if(t<now+0.03||t>now+0.6)t=now+0.08;src.start(t);next[s]=t+buf.duration;
+ const src=ctx.createBufferSource();src.buffer=buf;src.connect(VK.gain(ctx,s,name));const now=ctx.currentTime;let t=next[s]||0;if(t<now+0.02||t>now+0.35)t=now+0.05;src.start(t);next[s]=t+buf.duration;
  // the echo guard: until what is playing ends (and a moment), the open microphone needs a louder voice
  if(!VK.lmute(name)&&VK.vol(name)>0)VK.heardAt=Math.max(VK.heardAt,Date.now()+(t+buf.duration-now)*1000+250)};
 // how much louder (dB) a voice must be to open the open microphone right now
@@ -48,7 +48,9 @@ VK.guard=()=>VK.cfg.echo&&Date.now()<VK.heardAt?(+VK.cfg.echoDb||14):0;
 
 // ---- the microphone: browser echo cancellation, noise suppression and level, a low cut,
 // and (strong noise removal) RNNoise, before the 20 ms pieces are taken ----
-VK.audioIn=dev=>{const a={echoCancellation:true,noiseSuppression:VK.cfg.ns!=="off",autoGainControl:true,channelCount:1};if(dev)a.deviceId={exact:dev};return a};
+VK.audioIn=dev=>{const a={echoCancellation:true,noiseSuppression:VK.cfg.ns==="normal",autoGainControl:true,channelCount:1};if(dev)a.deviceId={exact:dev};return a};
+// Per-user Bluetooth HFP detection (local hint only; never affects anyone else's audio quality)
+VK.btMicWarn=stream=>{try{const t=stream&&stream.getAudioTracks&&stream.getAudioTracks()[0];if(!t)return "";const st=(t.getSettings&&t.getSettings())||{},lbl=String(t.label||"");if((st.sampleRate&&st.sampleRate<=16000)||/hands[- ]?free|\bhfp\b|\bsco\b/i.test(lbl))return "Your microphone looks like a Bluetooth headset in call mode ("+(st.sampleRate?Math.round(st.sampleRate/1000)+" kHz":"narrowband")+"). Using a separate mic keeps full-quality audio on your headphones."}catch(_){}return ""};
 VK.nsLoad=async ctx=>{try{if(!VK.wasm){const simd=WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));
   const r=await fetch(VK.asset(simd?"rnnoise_simd.wasm":"rnnoise.wasm"));if(!r.ok)throw new Error("noise removal could not load");VK.wasm=await r.arrayBuffer()}
  if(VK.nsCtx!==ctx){await ctx.audioWorklet.addModule(VK.asset("rnnoise-worklet.js"));VK.nsCtx=ctx}return true}catch(e){console.warn("RNNoise",e);return false}};
@@ -107,7 +109,38 @@ VK.kickBox=(title,detail,open)=>{let d=document.getElementById("kickbox");if(d)d
 VK.kickVoice=(m,open)=>VK.kickBox("You were removed from voice",[m.by?"By "+m.by:"",m.reason?"Reason: "+m.reason:""].filter(Boolean).join(" \u00B7 "),open);
 // userGone when someone was removed (not just left): the line everyone reads; "" for a plain leave
 VK.gone=(m,name,me)=>m.by||m.reason?(me?"You were":name+" was")+" removed from voice"+(m.by?" by "+m.by:"")+(m.reason?": "+m.reason:""):"";
-VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc,!!m.mixed);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
+// Optional standalone Windows desktop applet (ActionTunnelApplet.exe).
+// Hidden on non-Windows browsers and when already running inside WebView2/the applet.
+VK.canOfferApplet=()=>!VK.isMobile()&&/Windows/i.test(navigator.userAgent||"")&&!window.ATApplet&&!(window.chrome&&window.chrome.webview);
+VK.appletLinks=(pageUrl)=>{const u=pageUrl||location.href;return {open:"actiontunnel-applet://open?url="+encodeURIComponent(u),dl:"/guest/applet/ActionTunnelApplet.exe"+new URL(u).search}};
+VK.appletHintHTML=(pageUrl)=>{if(!VK.canOfferApplet())return "";const l=VK.appletLinks(pageUrl);return `<p class="xs muted" style="margin:10px 0 0">Windows optional: <a href="${VK.esc(l.open)}">Open in desktop applet</a> · <a href="${VK.esc(l.dl)}" download="ActionTunnelApplet.exe">Download ActionTunnelApplet.exe</a> (no tab throttling)</p>`};
+
+// ---- WebRTC UDP voice transport (optional fast path with silent TCP/WS fallback) ----
+// Signaling rides on the existing WebSocket (works through zero-account tunnels too).
+// When the unordered, never-retransmitted "voice" DataChannel opens, 20 ms Opus frames
+// flow over UDP; if UDP/TURN is blocked, voice stays silently on WebSocket/TCP.
+VK.udp={pc:null,dc:null,open:false,gen:0};
+VK.udpStop=()=>{const u=VK.udp;u.gen++;u.open=false;const d=u.dc,p=u.pc;u.dc=u.pc=null;try{d&&d.close()}catch(_){}try{p&&p.close()}catch(_){}};
+VK.udpStart=async(send,onFrame)=>{VK.udpStop();if(typeof RTCPeerConnection==="undefined")return;
+ const g=VK.udp.gen;
+ try{const pc=new RTCPeerConnection({iceServers:[{urls:["stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}]});
+  const dc=pc.createDataChannel("voice",{ordered:false,maxRetransmits:0});dc.binaryType="arraybuffer";
+  VK.udp.pc=pc;VK.udp.dc=dc;
+  dc.onopen=()=>{if(VK.udp.gen!==g)return;VK.udp.open=true};
+  dc.onclose=()=>{if(VK.udp.gen!==g)return;VK.udp.open=false};
+  dc.onerror=()=>{if(VK.udp.gen!==g)return;VK.udp.open=false};
+  dc.onmessage=ev=>{if(VK.udp.gen!==g||typeof ev.data==="string")return;const b=new Uint8Array(ev.data);if(onFrame)onFrame(b)};
+  pc.onconnectionstatechange=()=>{if(VK.udp.gen!==g)return;if(pc.connectionState==="failed"||pc.connectionState==="closed"||pc.connectionState==="disconnected")VK.udp.open=false};
+  const off=await pc.createOffer();await pc.setLocalDescription(off);
+  await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,1200);const done=()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);pc.removeEventListener("icegatheringstatechange",done);res()}};pc.addEventListener("icegatheringstatechange",done)});
+  if(VK.udp.gen!==g||!pc.localDescription)return;
+  send({t:"vrtc",sdp:pc.localDescription.sdp});
+ }catch(e){if(VK.udp.gen===g)VK.udpStop()}};
+VK.udpAnswer=async m=>{const u=VK.udp;if(!u.pc||!m||!m.sdp)return;try{await u.pc.setRemoteDescription({type:"answer",sdp:m.sdp})}catch(_){VK.udpStop()}};
+VK.udpSend=d=>{const u=VK.udp;if(u.open&&u.dc&&u.dc.readyState==="open"){try{u.dc.send(d);return true}catch(_){u.open=false}}return false};
+VK.udpState=()=>VK.udp.open?"udp":"tcp";
+
+VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vrtc"){VK.udpAnswer(m);return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc,!!m.mixed);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
 VK.myLat=()=>VK.rtt||VK.srv?Math.round(VK.rtt+VK.srv):0;
 VK.latCls=ms=>ms<100?"good":ms<250?"warn":"crit";
 VK.latHTML=ms=>ms?`<span class="vklat ${VK.latCls(ms)}" title="Latency: ${ms} ms">${ms} ms</span>`:"";
@@ -335,12 +368,15 @@ VK.pairOK=(screens,a,b)=>{const A=screens[a],B=screens[b];if(!A||!B||a===b)retur
  return !screens.some((s,i)=>i!==a&&i!==b&&s.x<r&&s.x+s.w>x&&s.y<d&&s.y+s.h>y)};
 // el is filled with the picker; o.sel is {mon,mon2,win}, o.pick(sel) is told of a choice
 VK.picker=(el,o)=>{let src=null,sel=Object.assign({mon:-1,mon2:-1,win:0},o.sel),tab=sel.win?"window":"screen";
- el.classList.add("vksrc");el.innerHTML='<div class="vktabs" role="tablist"><button type="button" role="tab" data-t="window">Windows</button><button type="button" role="tab" data-t="screen">Screens</button></div><p class="vkhint"></p><div class="vkgrid"></div>';
- const grid=el.querySelector(".vkgrid"),hint=el.querySelector(".vkhint");
+ el.classList.add("vksrc");el.innerHTML='<div class="vktabs" role="tablist"><button type="button" role="tab" data-t="window">Windows</button><button type="button" role="tab" data-t="screen">Screens</button></div><p class="vkhint"></p><div class="vkgrid"></div><button type="button" class="btn sm" data-ident hidden title="Each screen shows its number for a few seconds">Identify screens</button>';
+ const grid=el.querySelector(".vkgrid"),hint=el.querySelector(".vkhint"),ident=el.querySelector("[data-ident]");
+ // o.identify: the screens are another PC's (Play Together's room); else this PC's, asked of the app
+ ident.onclick=o.identify||(()=>{const w=window.chrome&&window.chrome.webview;if(w)w.postMessage("vsrc:identify")});
  const main=()=>Math.max(0,src.screens.findIndex(s=>s.primary));
  const card=(key,on,img,name,extra)=>`<button type="button" class="vkcard${on?" on":""}" data-k="${key}" aria-pressed="${on}" title="${esc(name+(extra?" · "+extra:""))}"><span class="vkthumb">${/^data:image\/jpeg;base64,/.test(img||"")?`<img src="${esc(img)}" alt="">`:`<span>No picture</span>`}</span><span class="vkname">${esc(name)}</span><span class="vkextra">${esc(extra||"")}</span></button>`;
  const draw=()=>{el.querySelectorAll("[data-t]").forEach(b=>{const on=b.dataset.t===tab;b.classList.toggle("on",on);b.setAttribute("aria-selected",on)});
   hint.textContent=tab==="screen"?(src&&src.screens.length>1?"Hold Ctrl and click a second screen to share both together.":""):"Only this window is shared, also while others cover it. Minimised or closed, the picture stands still.";
+  ident.hidden=!(tab==="screen"&&src&&src.screens.length>1);
   if(!src){grid.innerHTML='<p class="vkhint"><span class="spin"></span> Looking for windows and screens…</p>';return}
   const mon=sel.mon<0?main():sel.mon,at=document.activeElement&&grid.contains(document.activeElement)?document.activeElement.dataset.k:"",top=grid.scrollTop;
   grid.innerHTML=tab==="screen"?src.screens.map((s,i)=>card("s"+i,!sel.win&&(i===mon||i===sel.mon2),s.img,"Screen "+(i+1)+(s.primary?" (main)":""),s.w+" × "+s.h)).join("")
@@ -648,7 +684,7 @@ VK.sync=(box,users,me,chan,send)=>{VK.send=send;VK.last=box?{box,users,me,chan,s
   el.ondblclick=()=>VK.fullToggle(el);
   VK.idleWire(el);box.appendChild(el);VK.viewDec(u.session);send({t:"vkey",session:u.session})}
  box.classList.toggle("on",want.length>0)};
-VK.reset=()=>{VK.last=null;VK.popNote([]);for(const s of Object.keys(VK.views)){try{VK.views[s].dec&&VK.views[s].dec.close()}catch(e){}VK.maxDrop(VK.views[s].el)}VK.views={};VK.want=false;VK.pingStop();VK.sndReset();if(VK.share){VK.share.stopped=true;VK.shareEnd(VK.share);try{VK.share.track.onended=VK.share.track.onunmute=null;VK.share.track.stop()}catch(e){}try{VK.share.enc&&VK.share.enc.close()}catch(e){}const e=VK.share.onEnd;VK.share=null;if(e)e()}};
+VK.reset=()=>{VK.last=null;VK.udpStop();VK.popNote([]);for(const s of Object.keys(VK.views)){try{VK.views[s].dec&&VK.views[s].dec.close()}catch(e){}VK.maxDrop(VK.views[s].el)}VK.views={};VK.want=false;VK.pingStop();VK.sndReset();if(VK.share){VK.share.stopped=true;VK.shareEnd(VK.share);try{VK.share.track.onended=VK.share.track.onunmute=null;VK.share.track.stop()}catch(e){}try{VK.share.enc&&VK.share.enc.close()}catch(e){}const e=VK.share.onEnd;VK.share=null;if(e)e()}};
 
 // ---- a shared screen in a window of its own (0.9.9) ----
 // The window ("#/pop/share/<name in hex>") has no voice connection of its own: the page that is
@@ -814,6 +850,7 @@ VK.diagText=async extra=>{
  kv("Master output volume",`${Math.round((VK.outVol==null?1:VK.outVol)*100)}%`);
  kv("Output sinkId",VK.sinkId||"(default)");
  kv("Latency (page RTT / server / total)",`${Math.round(VK.rtt)} ms / ${Math.round(VK.srv)} ms / ${VK.myLat()} ms`);
+ kv("Voice transport",VK.udpState());
  if(extra.voice){for(const [k,v] of Object.entries(extra.voice))kv(k,typeof v==="object"?JSON.stringify(v):v)}
  if(VK.share){kv("Sharing screen",`${VK.share.codec||"active"} (${VK.share.mode||"unknown"}, scale=${VK.share.scale||1})`);kv("Sharing sound status",VK.share.sound||"none");try{const at=VK.share.atrack||VK.share.stream.getAudioTracks()[0],vs=VK.share.track.getSettings();kv("Sharing sound packets sent",String(VK.share.sndSent||0));kv("Sharing surface",vs.displaySurface||"?");if(at){const as=at.getSettings();kv("Sharing sound track",`restrictOwnAudio=${as.restrictOwnAudio}, asked=${(at.getConstraints()||{}).restrictOwnAudio}, rate=${as.sampleRate||"?"}, ch=${as.channelCount||"?"}, state=${at.readyState}`)}else kv("Sharing sound track","none")}catch(e){}}
  const viewKeys=Object.keys(VK.views||{});

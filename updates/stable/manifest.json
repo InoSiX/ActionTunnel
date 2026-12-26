@@ -1,54 +1,54 @@
 {
   "channel": "stable",
-  "expires": 1861308369,
+  "expires": 1861380507,
   "files": {
     "linux-amd64": {
-      "sha256": "61a72a543f59955927a10a02befcdbf491a6e1681b4dce65df8c9aed0f88d393",
-      "size": "35385504",
+      "sha256": "dd431276f5d93f15b84ad1c5756cb6ac86294492bc844e7b10e3531f589c352b",
+      "size": "35467424",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "175cc7b5aec6612bbc5df8656b86cb4d40288f423d1b88463624d21253f4001b",
-      "size": "33292448",
+      "sha256": "7201a0f5a28cad59f3d31aa1f5a27bed82ab3265bf2916c1a79c2a2bdf18bf62",
+      "size": "33357984",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "a87875a5d82da86f3c87f11f0b4670545cbf72115f07a908874c2293a74a09e3",
+      "sha256": "c2cc3d18ffb92077cd12957f73a8486e4bcea30470be9035e3d6de8268d39afe",
       "size": "34806549",
-      "url": "android/ActionTunnel-1.0.11.apk"
+      "url": "android/ActionTunnel-1.0.12.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "b014492dab86a193f28e50e427850ca3e7f1e949d75e0d9b0e14535c82f2c2aa",
-      "size": "11921810",
-      "url": "linux-x64/actiontunnel_1.0.11_amd64.deb"
+      "sha256": "2e7d5bfdcb2e9195e4900529880f86b61c548edea4ff6ac0cf88d47da9a8b074",
+      "size": "11982552",
+      "url": "linux-x64/actiontunnel_1.0.12_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "5b3e72ab63ff9c0a2b9bdfb9e05cb95a1519009c7b53f065c891ad834a259359",
-      "size": "10858586",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.11_arm64.deb"
+      "sha256": "7c07e027a043b85a51ada015a61cc9dc30edf6c5f44af4d90f567557bf09b652",
+      "size": "10911524",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.12_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "ba2dcfa81c2afa7415a4d5bae2a95e7fc63f253a3392cd13f82604f8f67b7ebc",
-      "size": "14479360",
-      "url": "synology/ActionTunnel-1.0.11-x86_64.spk"
+      "sha256": "4b0d67915d20ba75b06822c5725d442315b31ce66e0fa1b7e1020afb9434da1a",
+      "size": "14510080",
+      "url": "synology/ActionTunnel-1.0.12-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "71e4cc16a2b1f0b427c4b2678b651efdac4412b5d0e46339c001135a3631e93a",
-      "size": "16401771",
-      "url": "windows/ActionTunnel-1.0.11-Setup.exe"
+      "sha256": "b8b11083de4b56ae43576a9a67aa20884bb9e8f9819b5bad11aad689da48b96b",
+      "size": "18268655",
+      "url": "windows/ActionTunnel-1.0.12-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "71e4cc16a2b1f0b427c4b2678b651efdac4412b5d0e46339c001135a3631e93a",
-      "size": "16401771",
-      "url": "windows/ActionTunnel-1.0.11-Setup.exe"
+      "sha256": "b8b11083de4b56ae43576a9a67aa20884bb9e8f9819b5bad11aad689da48b96b",
+      "size": "18268655",
+      "url": "windows/ActionTunnel-1.0.12-Setup.exe"
     }
   },
-  "notes": "Desktop shortcuts to remote screens, a button per monitor, iPhone screen share fix, self-recovering remote screen, Wake on LAN details, daily logs, more website videos.",
-  "sig": "2sWiCN3F2pwR1E892zVxHyN8vO3lzWrUobO3orhZAob/5P69BoLAx+thscVv1xBoYFBfmW0LLV9b2CyEJt1cAw==",
-  "version": "1.0.11"
+  "notes": "Play Together controller and layout fixes with an optional Windows guest app, lower voice delay, Identify screens button, saved website pages look like the live ones, pop-outs without scroll bars, and fixes for shortcuts, File Drop and the Raspberry Pi app.",
+  "sig": "fl+hCJ04ZAhPzyvajmqgK1AnjXBC2c1sQQELaFCl7NLl7L7OzIfHS2Bfhoi8ar/z9Z42kOBsb4etk2yl5tNEBQ==",
+  "version": "1.0.12"
 }

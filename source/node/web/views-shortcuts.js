@@ -36,14 +36,14 @@ function scCodecNote(codec){if(RTC_VC[codec]!=="h265")return"";
  if(window.AT_DESKTOP==="linux")return"The Linux app can't play H.265, so here the shortcut opens with H.264.";
  return localStorage.getItem("at_hwdec")==="1"?"":"On this PC, H.265 needs “Graphics card decodes video” (under the gear in a screen window). Until it is on, the shortcut opens with H.264."}
 const scScreen=m=>m===-1?"All screens":"Screen "+(m+1);
-const scSummary=s=>[scScreen(s.mon),SC_CODEC[s.codec]||s.codec,SC_Q[s.q],s.fps?s.fps+" fps":"",s.full?"full screen":"",s.game?"game mode":"",s.sound?"":"no sound"].filter(Boolean).join(" · ");
+const scSummary=s=>[scScreen(s.mon),SC_CODEC[s.codec]||s.codec,SC_Q[s.q],s.fps?s.fps+" fps":"",s.full?"full screen":"",s.game?"game mode":"",s.clip?"shared clipboard":"",s.sound?"":"no sound"].filter(Boolean).join(" · ");
 const scName=n=>n?n.name:"a removed device";
 const scPCs=()=>S.site.nodes.filter(n=>hasRtc(n)&&canRemote(n)&&can("remote.desktop",n.id));
 function scOpen(id){ACT.popOut("shortcut/"+id)}
-ACT.scOpen=a=>scOpen(a);
+ACT.rsOpen=a=>scOpen(a);// not "scOpen": that is the addon bar's (views-tools.js)
 
 // ---------- create and change ----------
-const scChecks=(s,desk)=>`<div class="row" style="gap:14px" data-nochkall>${[["sound","Play sound",s.sound],["full","Full screen",s.full],["game","Game mode",s.game],["wake","Wake the PC first if it is asleep",s.wake]].concat(desk?[["desk","Put it on the desktop",desk.on]]:[]).map(([k,l,on])=>`<label class="chk small"><input type="checkbox" name="${k}" ${on?"checked":""}> ${l}</label>`).join("")}</div>`;
+const scChecks=(s,desk)=>`<div class="row" style="gap:14px" data-nochkall>${[["sound","Play sound",s.sound],["clip","Share clipboard",s.clip],["full","Full screen",s.full],["game","Game mode",s.game],["wake","Wake the PC first if it is asleep",s.wake]].concat(desk?[["desk","Put it on the desktop",desk.on]]:[]).map(([k,l,on])=>`<label class="chk small"><input type="checkbox" name="${k}" ${on?"checked":""}> ${l}</label>`).join("")}</div>`;
 const scNameField=v=>`<label class="f">Name<input type="text" name="name" maxlength="60" value="${esc(v)}" required></label>`;
 async function scSave(s,desk){const r=await scPost({save:s}),saved=scGet(r.id);
  if(saved&&WV){if(desk===true)scDesktop(saved.id,true);else if(desk===false&&scOnDesk(saved.id))scDesktop(saved.id,false);else scAsk("rename",saved)}
@@ -51,11 +51,11 @@ async function scSave(s,desk){const r=await scPost({save:s}),saved=scGet(r.id);
 
 // the full form (the Shortcuts page, and Edit on a tile)
 async function scForm(old,title){const pcs=scPCs();if(!pcs.length){toast("No PC offers a remote screen yet");return}
- const s=Object.assign({name:"",node:pcs[0].id,mon:0,q:"m",fps:0,codec:"",fit:"",direct:false,sound:true,full:false,game:false,wake:true},old||{});
+ const s=Object.assign({name:"",node:pcs[0].id,mon:0,q:"m",fps:0,codec:"",fit:"",direct:false,sound:true,clip:false,full:false,game:false,wake:true},old||{});
  if(!pcs.some(n=>n.id===s.node))pcs.push(nodeById(s.node)||{id:s.node,name:"A removed device"});
  const sel=(k,label,opts,cur)=>`<label class="f">${label}<select name="${k}">${opts.map(([v,t])=>`<option value="${esc(v)}" ${String(cur)===String(v)?"selected":""}>${esc(t)}</option>`).join("")}</select></label>`;
  const cfgs={};
- const r=await dialog({title,ok:"Save",wide:true,body:`<div class="scform">${scNameField(s.name)}${sel("node","Device",pcs.map(n=>[n.id,n.name]),s.node)}${sel("mon","Screen",[[s.mon,scScreen(+s.mon)]],s.mon)}
+ const r=await dialog({title,ok:"Save",wide:true,body:`<div class="scform">${scNameField(s.name)}${sel("node","Device",pcs.map(n=>[n.id,n.name]),s.node)}<div class="row nowrap" style="gap:6px;align-items:flex-end"><div class="grow" style="min-width:0">${sel("mon","Screen",[[s.mon,scScreen(+s.mon)]],s.mon)}</div><button type="button" class="btn sm" data-ident title="${RTC_IDENT}" hidden>Identify</button></div>
   ${sel("codec","Video codec",[[s.codec,SC_CODEC[s.codec]||s.codec]],s.codec)}${sel("fps","Frame rate",[[0,"Auto"]].concat([5,10,15,20,30,45,60].map(f=>[f,f+" fps"])),s.fps)}${sel("q","Picture quality",[["l","Low (slow connection)"],["m","Medium"],["h","High"]],s.q)}
   ${sel("fit","Picture size",RTC_FITS,s.fit)}${sel("direct","Path",[["","Auto"],["d","Direct only"]],s.direct?"d":"")}</div><p class="xs muted sccodecnote"></p>${scChecks(s,!WV||old&&old.id?null:{on:true})}`,
   init:d=>{const q=k=>d.querySelector(`[name=${k}]`);
@@ -65,15 +65,16 @@ async function scForm(old,title){const pcs=scPCs();if(!pcs.length){toast("No PC 
     if(q("node").value!==id||!mon.isConnected)return;
     const m=Math.max((cfg&&cfg.monitors)||S.rdMon[id]||(cfg?1:4),keepM+1);
     mon.innerHTML=Array.from({length:m},(_,i)=>`<option value="${i}">Screen ${i+1}</option>`).join("")+(m>1?'<option value="-1">All screens</option>':"");mon.value=String(keepM);
-    codec.innerHTML=scCodecOptions(cfg,keepC);note()};
+    codec.innerHTML=scCodecOptions(cfg,keepC);d.querySelector("[data-ident]").hidden=!(cfg&&m>1);note()};
+   d.querySelector("[data-ident]").onclick=()=>rtcIdentify(q("node").value);
    const note=()=>{const p=d.querySelector(".sccodecnote"),t=scCodecNote(q("codec").value);p.textContent=t;p.hidden=!t};q("codec").onchange=note;
    q("node").onchange=fill;fill()},
-  onOk:async v=>{await scSave({id:s.id||"",name:v.name,node:v.node,mon:+v.mon,codec:v.codec,fps:+v.fps,q:v.q,fit:v.fit,direct:v.direct==="d",sound:v.sound,full:v.full,game:v.game,wake:v.wake},v.desk===undefined?undefined:v.desk?true:undefined);return true}});
+  onOk:async v=>{await scSave({id:s.id||"",name:v.name,node:v.node,mon:+v.mon,codec:v.codec,fps:+v.fps,q:v.q,fit:v.fit,direct:v.direct==="d",sound:v.sound,clip:v.clip,full:v.full,game:v.game,wake:v.wake},v.desk===undefined?undefined:v.desk?true:undefined);return true}});
  if(r)scRedraw()}
 // saving from a remote screen: the screen's settings, plus what only the person can say
 async function scSaveFrom(n,now){const def=n.name+" · "+scScreen(now.mon).toLowerCase();
- await dialog({title:"Save as shortcut",ok:"Save",body:`${scNameField(def)}<p class="xs muted">Saves ${esc(n.name)}, ${esc(scSummary(Object.assign({},now,{full:false,game:false,sound:true})))}${now.sound?"":", no sound"}, the picture size and path.</p>${scChecks(Object.assign({full:false,game:false,wake:true},now),WV?{on:true}:null)}`,
-  onOk:async v=>{await scSave(Object.assign({},now,{id:"",name:v.name,node:n.id,sound:v.sound,full:v.full,game:v.game,wake:v.wake}),!!v.desk||undefined);toast("Saved. It is on the Shortcuts page.",5000);return true}})}
+ await dialog({title:"Save as shortcut",ok:"Save",body:`${scNameField(def)}<p class="xs muted">Saves ${esc(n.name)}, ${esc(scSummary(Object.assign({},now,{full:false,game:false,sound:true,clip:false})))}${now.sound?"":", no sound"}, the picture size and path.</p>${scChecks(Object.assign({full:false,game:false,wake:true},now),WV?{on:true}:null)}`,
+  onOk:async v=>{await scSave(Object.assign({},now,{id:"",name:v.name,node:n.id,sound:v.sound,clip:v.clip,full:v.full,game:v.game,wake:v.wake}),!!v.desk||undefined);toast("Saved. It is on the Shortcuts page.",5000);return true}})}
 function scRedraw(){if(POP)return;if(S.view==="shortcuts")scPageDraw();else if(S.view==="remote")route()}
 ACT.scNew=()=>scForm(null,"New shortcut");
 ACT.scEdit=a=>{const s=scGet(a);if(s)scForm(s,"Edit shortcut")};
@@ -87,7 +88,7 @@ ACT.scDesk=a=>{const on=!scOnDesk(a);scDesktop(a,on)};
 function scPageDraw(){const el=$("#scv");if(el===NOWHERE)return;
  el.innerHTML=SC.list.length?`<section class="card"><div class="scrollx"><table><thead><tr><th>Name</th><th>Device</th><th>Settings</th><th></th></tr></thead><tbody>${SC.list.map(s=>{const n=nodeById(s.node),on=scOnDesk(s.id),id=esc(s.id);
    return `<tr><td><b>${esc(s.name)}</b></td><td><span class="dot ${n&&n.online?"on":""}"></span> ${esc(scName(n))}</td><td class="muted small">${esc(scSummary(s))}</td><td><span class="row scacts">
-    <button class="btn sm pri" data-act="scOpen" data-arg="${id}">Open</button><button class="btn sm" data-act="scEdit" data-arg="${id}">Edit</button><button class="btn sm ghost" data-act="scDup" data-arg="${id}">Duplicate</button>${WV?`<button class="btn sm ghost" data-act="scDesk" data-arg="${id}" title="${on?"Remove the icon from this computer's desktop":"Make an icon on this computer's desktop"}">${on?"On desktop "+svg("check",13):"Put on desktop"}</button>`:""}<button class="btn sm ghost icon" data-act="scDel" data-arg="${id}" title="Delete" aria-label="Delete ${esc(s.name)}">${svg("trash",14)}</button></span></td></tr>`}).join("")}</tbody></table></div>${WV?"":'<p class="xs muted">Open this page in the Action Tunnel app for Windows or Linux to put a shortcut on the desktop.</p>'}</section>`
+    <button class="btn sm pri" data-act="rsOpen" data-arg="${id}">Open</button><button class="btn sm" data-act="scEdit" data-arg="${id}">Edit</button><button class="btn sm ghost" data-act="scDup" data-arg="${id}">Duplicate</button>${WV?`<button class="btn sm ghost" data-act="scDesk" data-arg="${id}" title="${on?"Remove the icon from this computer's desktop":"Make an icon on this computer's desktop"}">${on?"On desktop "+svg("check",13):"Put on desktop"}</button>`:""}<button class="btn sm ghost icon" data-act="scDel" data-arg="${id}" title="Delete" aria-label="Delete ${esc(s.name)}">${svg("trash",14)}</button></span></td></tr>`}).join("")}</tbody></table></div>${WV?"":'<p class="xs muted">Open this page in the Action Tunnel app for Windows or Linux to put a shortcut on the desktop.</p>'}</section>`
   :`<section class="card"><p class="empty">No shortcuts yet. Press New shortcut, or open a PC's screen and choose “Save as shortcut” under its gear.</p></section>`}
 VIEWS.shortcuts=async V=>{V.innerHTML=head("Shortcuts","Saved ways into your PCs' screens. They follow your account; each can sit on the desktop, taskbar or Start.",`<button class="btn pri" data-act="scNew">${svg("plus",16)}New shortcut</button>`)+'<div id="scv"><p class="small muted"><span class="spin"></span> Loading…</p></div>';
  try{await scLoad()}catch(e){const el=$("#scv");if(el!==NOWHERE)el.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`;return}
@@ -95,10 +96,10 @@ VIEWS.shortcuts=async V=>{V.innerHTML=head("Shortcuts","Saved ways into your PCs
 
 // ---------- the shortcuts on a Remote Desktop tile ----------
 function scTile(n){const l=SC.list.filter(s=>s.node===n.id);if(!l.length||!can("remote.desktop",n.id))return"";
- return `<div class="col sctile"><span class="xs muted">Shortcuts</span>${l.map(s=>`<div class="row nowrap" style="gap:4px"><button class="btn sm grow sclaunch" data-act="scOpen" data-arg="${esc(s.id)}" title="${esc(scSummary(s))}">${svg("pc",14)} <span class="ell">${esc(s.name)}</span></button><button class="btn sm ghost icon" data-act="scMenu" data-arg="${esc(s.id)}" title="Change" aria-label="Change ${esc(s.name)}" aria-haspopup="menu">${svg("more",14)}</button></div>`).join("")}</div>`}
+ return `<div class="col sctile"><span class="xs muted">Shortcuts</span>${l.map(s=>`<div class="row nowrap" style="gap:4px"><button class="btn sm grow sclaunch" data-act="rsOpen" data-arg="${esc(s.id)}" title="${esc(scSummary(s))}">${svg("pc",14)} <span class="ell">${esc(s.name)}</span></button><button class="btn sm ghost icon" data-act="scMenu" data-arg="${esc(s.id)}" title="Change" aria-label="Change ${esc(s.name)}" aria-haspopup="menu">${svg("more",14)}</button></div>`).join("")}</div>`}
 ACT.scMenu=(a,b)=>{document.querySelectorAll(".scmenu").forEach(m=>m.remove());if(!b)return;if(WV&&SC.desk===null)scAsk("list");
  const m=document.createElement("div");m.className="scmenu";m.setAttribute("role","menu");
- m.innerHTML=[["scOpen","Open"],["scEdit","Edit settings…"],["scRename","Rename…"],WV?["scDesk",scOnDesk(a)?"Remove from desktop":"Put on desktop"]:null,["scDel","Delete"]].filter(Boolean).map(([k,l])=>`<button type="button" role="menuitem" data-act="${k}" data-arg="${esc(a)}" ${k==="scDel"?'class="crit"':""}>${l}</button>`).join("");
+ m.innerHTML=[["rsOpen","Open"],["scEdit","Edit settings…"],["scRename","Rename…"],WV?["scDesk",scOnDesk(a)?"Remove from desktop":"Put on desktop"]:null,["scDel","Delete"]].filter(Boolean).map(([k,l])=>`<button type="button" role="menuitem" data-act="${k}" data-arg="${esc(a)}" ${k==="scDel"?'class="crit"':""}>${l}</button>`).join("");
  document.body.appendChild(m);const r=b.getBoundingClientRect();
  m.style.left=Math.max(8,Math.min(innerWidth-m.offsetWidth-8,r.right-m.offsetWidth))+"px";m.style.top=(r.bottom+4+m.offsetHeight>innerHeight?r.top-m.offsetHeight-4:r.bottom+4)+"px";
  const off=e=>{if(e.type==="keydown"&&e.key!=="Escape")return;if(e.type==="pointerdown"&&m.contains(e.target))return;m.remove();removeEventListener("pointerdown",off,true);removeEventListener("keydown",off,true);removeEventListener("hashchange",off)};
@@ -108,6 +109,7 @@ ACT.scMenu=(a,b)=>{document.querySelectorAll(".scmenu").forEach(m=>m.remove());i
 // ---------- opening one: "#/pop/shortcut/<id>" ----------
 VIEWS.shortcut=async V=>{const id=POP?POP.arg:S.sub;if(!POP){scOpen(id);location.hash="#/shortcuts";return}
  if(V._sc===id)return;V._sc=id;
+ if(rtcInBrowser("shortcut/"+id)){WV.postMessage("win:close");return}
  const say=(t,more)=>{V.innerHTML=`<div class="col" style="align-items:center;text-align:center;padding:32px;gap:12px"><p class="empty">${t}</p>${more||""}</div>`};
  const again=t=>{V._sc=null;say(t,'<button class="btn pri" type="button" id="scagain">Try again</button>');const b=V.querySelector("#scagain");if(b)b.onclick=()=>location.reload()};
  const wait=ms=>new Promise(r=>setTimeout(r,ms));

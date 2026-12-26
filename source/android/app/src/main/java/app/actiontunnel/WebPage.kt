@@ -51,6 +51,8 @@ import androidx.compose.ui.window.DialogProperties
 object WebPage {
     var open by mutableStateOf<Pair<String, String>?>(null) // title, url
     var progress by mutableStateOf(0)
+    /** The page that gets a dark backing: an ASUS router's own pages. */
+    var darkUrl = ""
 
     /** An address the cluster gave: absolute, or a path on the device the app is connected to. */
     fun show(title: String, url: String) {
@@ -62,6 +64,7 @@ object WebPage {
     fun addon(c: org.json.JSONObject) = AppState.scope.launchSafe {
         val r = AppState.api("POST", "/api/webui/ticket", jobj("connector" to c.s("id")))
         show(c.s("name"), r.s("url"))
+        darkUrl = if (c.s("type") == "asus") open!!.second else ""
     }
 
     /**
@@ -74,6 +77,15 @@ object WebPage {
 
     fun pins(): Set<String> = AppState.conn?.site?.nodes?.flatMap { listOf(it.fp, it.nextFp) }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
 }
+
+/**
+ * The ROG router theme's white menu text relies on a dark background that does not show on the
+ * phone, which leaves it on white. A page with no background colour of its own gets a dark one;
+ * a background picture, where it does load, still draws over it.
+ */
+private const val DARK_BACKING = "(function(){var h=document.documentElement,b=document.body;" +
+    "function none(e){return !e||getComputedStyle(e).backgroundColor==='rgba(0, 0, 0, 0)'}" +
+    "if(none(h)&&none(b))h.style.backgroundColor='#0b0b0d'})()"
 
 /** Accepts a TLS certificate only when it is one of the cluster's (pinned at pairing). */
 open class PinnedClient(private val pins: Set<String>) : WebViewClient() {
@@ -124,8 +136,11 @@ fun WebPageHost() {
                         settings.builtInZoomControls = true
                         settings.displayZoomControls = false
                         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        val dark = WebPage.darkUrl == url
                         webViewClient = object : PinnedClient(WebPage.pins()) {
                             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest) = false
+                            override fun onPageCommitVisible(view: WebView, at: String) { if (dark) view.evaluateJavascript(DARK_BACKING, null) }
+                            override fun onPageFinished(view: WebView, at: String) { if (dark) view.evaluateJavascript(DARK_BACKING, null) }
                         }
                         webChromeClient = object : android.webkit.WebChromeClient() {
                             override fun onProgressChanged(view: WebView, p: Int) { WebPage.progress = p }
