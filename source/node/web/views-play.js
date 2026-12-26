@@ -61,7 +61,7 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
  // the same picker as a voice share: Windows and Screens with pictures, two screens with Ctrl
  let picker=null;
  const srcSel=()=>({mon:R.st.monitor,mon2:R.st.window?-1:R.st.monitor2,win:R.st.window||0});
- function drawSources(){const el=q("#plsrc");if(!picker)picker=VK.picker(el,{sel:srcSel(),pick:s=>post(s.win?{op:"source",window:s.win}:{op:"source",monitor:s.mon,monitor2:s.mon2})});
+ function drawSources(){const el=q("#plsrc");if(!picker)picker=VK.picker(el,{sel:srcSel(),identify:()=>rtcIdentify(node),pick:s=>post(s.win?{op:"source",window:s.win}:{op:"source",monitor:s.mon,monitor2:s.mon2})});
   picker.set(R.src,srcSel())}
  function drawVideo(){const el=q("#plvid"),st=R.st,v={codec:st.h264?"h264":"h265",mode:st.eco?"eco":"smooth",fps:st.fps||60,q:st.width||3840};
   if(el.contains(document.activeElement))return;

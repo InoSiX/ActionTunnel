@@ -194,6 +194,11 @@ function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodec
  if(noApp.length)parts.push(`${noApp.join(", ")} unavailable: this app or browser can't show it.`);
  return parts.join(" ")}
 // a screen's button: a monitor with its number inside (title bar and Remote Desktop page)
+const rtcIdentIcon=`<svg class="monic" width="22" height="20" viewBox="0 0 22 20" aria-hidden="true"><path d="M2 1.5h18v13H2zM7.5 18.5h7M11 14.5v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="3 2"/><text x="11" y="11.6" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">?</text></svg>`;
+const RTC_IDENT="Identify screens: each shows its number on the PC for a few seconds";
+const rtcIdentBtn=`<button class="btn sm ghost" type="button" data-ident title="${RTC_IDENT}" aria-label="Identify screens">${rtcIdentIcon}</button>`;
+const rtcIdentify=async node=>{try{await api("/api/rtc/identify","POST",{},node)}catch(e){toast(e.message,6000)}};
+ACT.rtcIdentify=rtcIdentify;
 const rtcMonIcon=i=>`<svg class="monic" width="22" height="20" viewBox="0 0 22 20" aria-hidden="true"><path d="M2 1.5h18v13H2zM7.5 18.5h7M11 14.5v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><text x="11" y="11.6" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">${+i}</text></svg>`;
 // Sleep and Shut down in the title bar: held for a second, no other question
 function rtcHold(b,fire){let t=0;const stop=()=>{clearTimeout(t);t=0;b.classList.remove("holding")};
@@ -256,10 +261,11 @@ function rtcTabs(n,cfg,first,sc){let kept={};try{kept=JSON.parse(sessionStorage.
  T.draw=()=>Object.entries(T.map).forEach(([mine,R])=>{const box=R.scr;if(!box)return;
   const b=(k,label,title,extra)=>`<button class="btn sm ghost" type="button" data-tab="${k}" aria-pressed="${k===T.cur}" title="${esc(title)}" aria-label="${esc(title)}" ${extra||""}>${label}</button>`;
   box.innerHTML=`<span></span><span class="mons">`+(T.mons>1||T.wins.length?Array.from({length:T.mons},(_,i)=>b(String(i),rtcMonIcon(i+1),"Screen "+(i+1))).join(""):"")
-   +(T.mons>1?b("-1","All","Every screen at once"):"")
+   +(T.mons>1?b("-1","All","Every screen at once")+rtcIdentBtn:"")
    +`</span><span class="extras">`+T.wins.map(x=>b("w"+x.win,`<span class="ell" style="max-width:110px">${esc(x.title)}</span><span data-shut="w${x.win}" title="Close this tab">×</span>`,x.title,'style="gap:4px"')).join("")
    +`<button class="btn sm ghost" type="button" data-tabadd title="Add a tab with one of the PC's windows" aria-label="Add a window">+</button>`
    +(T.mons>1&&/^\d/.test(T.cur)?`<button class="btn sm ghost icon" type="button" data-apart title="Open this screen in a window of its own as well" aria-label="Open in its own window">${svg("popout",16)}</button>`:"")+`</span>`;
+  const ident=box.querySelector("[data-ident]");if(ident)ident.onclick=()=>rtcIdentify(n.id);
   box.querySelectorAll("[data-tab]").forEach(x=>x.onclick=e=>{const shut=e.target.closest("[data-shut]");if(shut){T.shut(shut.dataset.shut);return}T.to(x.dataset.tab)});
   const add=box.querySelector("[data-tabadd]");if(add)add.onclick=()=>{T.asking=true;if(!R.send({t:"sources"})){T.asking=false;toast("The screen is still connecting")}};
   const apart=box.querySelector("[data-apart]");if(apart)apart.onclick=()=>ACT.popOut("screen/"+n.id+"/"+T.cur+"/solo")});
@@ -387,7 +393,8 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const scr=w.querySelector(".rtcscr");
  R.scr=scr;
  const drawScreens=m=>{if(tabs){if(m>0)tabs.mons=m;tabs.draw();if(R.up&&!R.held)tabs.warm();return}if(phone||!(m>1)){scr.innerHTML="";return}const cur=fixed==null?0:fixed;
-  scr.innerHTML=`<span></span><span class="mons">`+Array.from({length:m},(_,i)=>`<button class="btn sm ghost" data-scr="${i}" aria-pressed="${i===cur}" title="${i===cur?"This window shows screen "+(i+1):"Open screen "+(i+1)+" (or bring its window to the front)"}" aria-label="Screen ${i+1}">${rtcMonIcon(i+1)}</button>`).join("")+`<button class="btn sm ghost" data-scr="-1" aria-pressed="${cur===-1}" title="Every screen at once">All</button></span><span></span>`;
+  scr.innerHTML=`<span></span><span class="mons">`+Array.from({length:m},(_,i)=>`<button class="btn sm ghost" data-scr="${i}" aria-pressed="${i===cur}" title="${i===cur?"This window shows screen "+(i+1):"Open screen "+(i+1)+" (or bring its window to the front)"}" aria-label="Screen ${i+1}">${rtcMonIcon(i+1)}</button>`).join("")+`<button class="btn sm ghost" data-scr="-1" aria-pressed="${cur===-1}" title="Every screen at once">All</button>`+rtcIdentBtn+`</span><span></span>`;
+  scr.querySelector("[data-ident]").onclick=()=>rtcIdentify(n.id);
   scr.querySelectorAll("[data-scr]").forEach(b=>b.onclick=()=>{const i=+b.dataset.scr;if(i!==cur)ACT.popOut("screen/"+n.id+"/"+i)})};
  drawScreens(cfg.monitors||0);let parts=[],frames=0,bytesIn=0,lastT=Date.now(),drawing=false,pending=null,closed=false;
  const say=(t,crit)=>{msg.style.display="";msg.innerHTML=`<p class="small ${crit?"crit":""}"${crit?' style="color:#ff8a80"':""}>${t}</p>`};

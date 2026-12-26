@@ -2222,6 +2222,7 @@ namespace ActionTunnel.Desktop
             }
             if (msg != null && msg.StartsWith("vsound:")) { VoiceSound(msg); return; }
             // after 1.0.9: the screens and windows, with small pictures, for the share picker
+            if (msg == "vsrc:identify") { ScreenNumbers.Show(); return; }
             if (msg == "vsrc:list")
             {
                 _ = Task.Run(() => PostPage("vsrc:list:" + new JavaScriptSerializer { MaxJsonLength = 8 << 20 }.Serialize(PlaySources.List(true))));
@@ -2809,6 +2810,9 @@ namespace ActionTunnel.Desktop
                     break;
                 case "displayoff":
                     tray.Ui(Native.DisplayOff);
+                    break;
+                case "identify": // every screen shows its number
+                    tray.Ui(ScreenNumbers.Show);
                     break;
                 case "launch":
                     Launch(Str(c, "exe"), Str(c, "cmd"));
