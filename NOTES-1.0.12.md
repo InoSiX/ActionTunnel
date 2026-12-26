@@ -8,3 +8,4 @@
 - Pressing Open shows "Opening the screen…" at once, and a new Windows screen window says "Opening…" while its browser starts.
 - Desktop icons for shortcuts are a monitor with the app icon in the bottom right. Icons already on the desktop change when the app next starts (Windows) or the Shortcuts page is opened (Linux).
 - On Windows each shortcut window has its own taskbar button with the monitor icon, and can be pinned by itself.
+- If Action Tunnel itself is pinned to the Windows taskbar, unpin it and pin it again after updating, or the open window shows as a second button.

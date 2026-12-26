@@ -115,8 +115,9 @@ namespace ActionTunnel.Desktop
         }
 
         /// <summary>
-        /// The Start menu entry, pins and desktop icons of the app itself get the app's taskbar ID,
-        /// so its windows still go under them. The all-users Start menu is writable only by the installer.
+        /// The Start menu entry and desktop icons of the app itself get the app's taskbar ID, so pins
+        /// made from them match its windows. The all-users Start menu is writable only by the installer.
+        /// Existing taskbar pins are left alone: changing one leaves it impossible to unpin.
         /// </summary>
         public static void StampAppLinks()
         {
@@ -127,7 +128,6 @@ namespace ActionTunnel.Desktop
                 foreach (var dir in new[]
                 {
                     at(Environment.SpecialFolder.CommonPrograms), at(Environment.SpecialFolder.Programs),
-                    Path.Combine(at(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"),
                     Desktop, at(Environment.SpecialFolder.CommonDesktopDirectory),
                 })
                 {
