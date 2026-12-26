@@ -93,7 +93,7 @@ function padState(g){let b=0;const B=g.buttons;for(let i=0;i<BIT.length&&i<B.len
  const t=i=>Math.round(Math.max(0,Math.min(1,B[i]?B[i].value:0))*255),A=g.axes;
  return [b,t(6),t(7),s16(A[0]),-s16(A[1]),s16(A[2]),-s16(A[3])]}
 const IS_WIN=/Windows/i.test(navigator.userAgent||"");
-const NATIVE_DL="https://raw.githubusercontent.com/InoSiX/ActionTunnel/main/windows/ActionTunnelPlay.zip";
+const NATIVE_DL="/guest/play/app.zip"+(NODE?"?n="+encodeURIComponent(NODE):"");
 const roomURL=()=>{const u=new URL(location.href);if(TOKEN)u.hash=encodeURIComponent(TOKEN);return u.toString()};
 const NATIVE={on:!!window.ATNativePad,at:0,err:"",pads:[],mode:"browser"};
 const nativeActive=()=>!NATIVE.err&&NATIVE.at>0&&performance.now()-NATIVE.at<1000;

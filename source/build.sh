@@ -45,7 +45,8 @@ dotnet build "$SRC/windows/ActionTunnel.Play" -c Release -p:Version="$VERSION" -
 cp "$PLAYAPP/runtimes/win-x64/native/WebView2Loader.dll" "$PLAYAPP/" 2>/dev/null || true
 rm -f "$PLAYAPP/"*.pdb "$PLAYAPP/Microsoft.Web.WebView2.Wpf.dll"
 rm -rf "$PLAYAPP/runtimes"
-(cd "$PLAYAPP" && python3 -c "import os,zipfile; z=zipfile.ZipFile('$OUT/windows/ActionTunnelPlay.zip','w',zipfile.ZIP_DEFLATED); [z.write(f) for f in sorted(os.listdir('.')) if os.path.isfile(f)]; z.close()")
+(cd "$PLAYAPP" && python3 -c "import os,zipfile; z=zipfile.ZipFile('$APP/ActionTunnelPlay.zip','w',zipfile.ZIP_DEFLATED); [z.write(f) for f in sorted(os.listdir('.')) if os.path.isfile(f)]; z.close()")
+cp "$APP/ActionTunnelPlay.zip" "$OUT/windows/ActionTunnelPlay.zip"
 
 echo "== Windows tray app and sensor helper"
 dotnet build "$SRC/windows/ActionTunnel.Desktop" -c Release -p:Version="$VERSION" -o "$APP" -nologo -v q

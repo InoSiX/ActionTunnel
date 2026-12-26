@@ -31,6 +31,8 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -304,6 +306,55 @@ func (a *App) hPlayGuestPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Write(b)
+}
+
+// GET /guest/play/app.zip?n=<PC>: serves the standalone Windows Play Together launcher
+// directly from Action Tunnel (no external download host needed). If a guest reaches a
+// cluster node that doesn't hold the zip (e.g. a Linux/Pi front door), forwards to the PC.
+func (a *App) hPlayGuestApp(w http.ResponseWriter, r *http.Request) {
+	if a.locked() {
+		fail(w, 423, "not available right now")
+		return
+	}
+	target := r.URL.Query().Get("n")
+	a.mu.Lock()
+	self := a.node.NodeID
+	a.mu.Unlock()
+	if target != "" && target != self {
+		a.wgForward(w, r, target, "/api/peer/pguest-app", clientIP(r))
+		return
+	}
+	a.servePlayGuestApp(w, r)
+}
+
+// GET /api/peer/pguest-app: the same, forwarded from another cluster node.
+func (a *App) hPeerPlayGuestApp(w http.ResponseWriter, r *http.Request) {
+	a.servePlayGuestApp(w, r)
+}
+
+func (a *App) servePlayGuestApp(w http.ResponseWriter, r *http.Request) {
+	var paths []string
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		paths = append(paths,
+			filepath.Join(dir, "ActionTunnelPlay.zip"),
+			filepath.Join(dir, "windows", "ActionTunnelPlay.zip"),
+		)
+	}
+	paths = append(paths, filepath.Join("windows", "ActionTunnelPlay.zip"))
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", `attachment; filename="ActionTunnelPlay.zip"`)
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		http.ServeFile(w, r, p)
+		return
+	}
+	fail(w, 404, "The standalone Play Together app is not included on this PC yet.")
 }
 
 // /api/guest/play/{op}?n=<PC> (no sign-in): the guest page's calls, answered by the PC that
