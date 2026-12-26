@@ -737,8 +737,10 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/drop/share/status", a.dropMasterOnly(a.hDropShareStatus))
 	m.HandleFunc("GET /api/drop/file", a.dropMasterOnly(a.hDropFileDownload))
 	m.HandleFunc("GET /guest/play", a.hPlayGuestPage)       // after 1.0.2: a Play Together guest link
+	m.HandleFunc("GET /guest/play/ActionTunnelPlay.exe", a.hPlayGuestApp)
 	m.HandleFunc("POST /api/guest/play/{op}", a.hGuestPlay) // join, offer (the screen), voice, leave
 	m.HandleFunc("POST /api/peer/pguest/{op}", a.peer(a.hPeerPlayGuest))
+	m.HandleFunc("GET /api/peer/pguest-app", a.peer(a.hPeerPlayGuestApp))
 	m.HandleFunc("GET /guest/watch", a.hWatchGuestPage)      // 0.9.5: a Watch Together guest link
 	m.HandleFunc("GET /api/guest/watch/{op}", a.hGuestWatch) // its room, chat, picture and voice ticket
 	m.HandleFunc("POST /api/guest/watch/{op}", a.hGuestWatch)

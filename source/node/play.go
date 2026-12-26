@@ -31,6 +31,8 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -306,6 +308,61 @@ func (a *App) hPlayGuestPage(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
+// GET /guest/play/ActionTunnelPlay.exe?n=<PC>: serves the standalone Windows Play Together
+// launcher directly from Action Tunnel (no external download host needed). If a guest reaches
+// a cluster node that doesn't hold the exe (e.g. a Linux/Pi front door), forwards to the PC.
+func (a *App) hPlayGuestApp(w http.ResponseWriter, r *http.Request) {
+	if a.locked() {
+		fail(w, 423, "not available right now")
+		return
+	}
+	target := r.URL.Query().Get("n")
+	a.mu.Lock()
+	self := a.node.NodeID
+	a.mu.Unlock()
+	if target != "" && target != self {
+		a.wgForward(w, r, target, "/api/peer/pguest-app", clientIP(r))
+		return
+	}
+	a.servePlayGuestApp(w, r)
+}
+
+// GET /api/peer/pguest-app: the same, forwarded from another cluster node.
+func (a *App) hPeerPlayGuestApp(w http.ResponseWriter, r *http.Request) {
+	a.servePlayGuestApp(w, r)
+}
+
+func playGuestAppPath() string {
+	var paths []string
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		paths = append(paths,
+			filepath.Join(dir, "ActionTunnelPlay.exe"),
+			filepath.Join(dir, "windows", "ActionTunnelPlay.exe"),
+		)
+	}
+	paths = append(paths, filepath.Join("windows", "ActionTunnelPlay.exe"))
+	for _, p := range paths {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+func (a *App) servePlayGuestApp(w http.ResponseWriter, r *http.Request) {
+	p := playGuestAppPath()
+	if p == "" {
+		fail(w, 404, "The standalone Play Together app is not included on this PC yet.")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="ActionTunnelPlay.exe"`)
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	http.ServeFile(w, r, p)
+}
+
 // /api/guest/play/{op}?n=<PC> (no sign-in): the guest page's calls, answered by the PC that
 // shares (passed on to it when the guest reached another device of the cluster).
 func (a *App) hGuestPlay(w http.ResponseWriter, r *http.Request) {
@@ -396,7 +453,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		logf("play together: %s joined link %s from %s", name, lid, ip)
 		a.playPadHost(lid) // the controllers are ready before the first press
 		writeJSON(w, 200, map[string]any{"sid": g.sid, "name": name, "host": host, "label": label, "player": player,
-			"ice": a.rtcICE(), "ok": rtcOS})
+			"ice": a.rtcICE(), "ok": rtcOS, "appVersion": version})
 	case "info": // the room's name, for the page before anyone joins
 		sum := sha256.Sum256([]byte(strings.TrimSpace(in.Token)))
 		h := hex.EncodeToString(sum[:])

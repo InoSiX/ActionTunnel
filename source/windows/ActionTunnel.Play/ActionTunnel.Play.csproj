@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Standalone Play Together guest app: a single portable Windows .exe (WebView2 assemblies
+       and native loader embedded as resources) that opens a Play Together link and feeds USB
+       controllers directly via PadReader (XInput at 250 Hz, works even when unfocused).
+       Registers the actiontunnel-play:// link scheme per-user (HKCU, no admin required). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>ActionTunnelPlay</AssemblyName>
+    <RootNamespace>ActionTunnel.Play</RootNamespace>
+    <ApplicationIcon>..\ActionTunnel.Desktop\icon.ico</ApplicationIcon>
+    <PlatformTarget>x64</PlatformTarget>
+    <Version>1.0.0</Version>
+    <Product>Action Tunnel Play Together</Product>
+    <Description>Standalone low-latency Play Together controller client</Description>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" GeneratePathProperty="true" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Compile Include="..\ActionTunnel.Desktop\PadReader.cs" Link="PadReader.cs" />
+    <!-- Embed WebView2 managed DLLs + native loader so ActionTunnelPlay.exe runs standalone -->
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.Core.dll" LogicalName="embed.Microsoft.Web.WebView2.Core.dll" />
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.WinForms.dll" LogicalName="embed.Microsoft.Web.WebView2.WinForms.dll" />
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-x64\native\WebView2Loader.dll" LogicalName="embed.WebView2Loader.dll" />
+  </ItemGroup>
+</Project>
