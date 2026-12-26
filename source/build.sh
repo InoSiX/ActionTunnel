@@ -37,6 +37,16 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDF -H windowsgui" -o "$
 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "$LDF" -o "$OUT/linux-x64/actiontunnel" .
 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "$LDF" -o "$OUT/raspberry-pi-arm64/actiontunnel" .
 
+echo "== Standalone Play Together Windows app"
+PLAYAPP="$SRC/windows/bin/play"
+rm -rf "$PLAYAPP" "$OUT/windows/ActionTunnelPlay.zip"
+mkdir -p "$PLAYAPP"
+dotnet build "$SRC/windows/ActionTunnel.Play" -c Release -p:Version="$VERSION" -o "$PLAYAPP" -nologo -v q
+cp "$PLAYAPP/runtimes/win-x64/native/WebView2Loader.dll" "$PLAYAPP/" 2>/dev/null || true
+rm -f "$PLAYAPP/"*.pdb "$PLAYAPP/Microsoft.Web.WebView2.Wpf.dll"
+rm -rf "$PLAYAPP/runtimes"
+(cd "$PLAYAPP" && python3 -c "import os,zipfile; z=zipfile.ZipFile('$OUT/windows/ActionTunnelPlay.zip','w',zipfile.ZIP_DEFLATED); [z.write(f) for f in sorted(os.listdir('.')) if os.path.isfile(f)]; z.close()")
+
 echo "== Windows tray app and sensor helper"
 dotnet build "$SRC/windows/ActionTunnel.Desktop" -c Release -p:Version="$VERSION" -o "$APP" -nologo -v q
 dotnet build "$SRC/windows/ActionTunnel.Sensors" -c Release -p:Version="$VERSION" -o "$APP" -nologo -v q
