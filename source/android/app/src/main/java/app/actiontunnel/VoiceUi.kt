@@ -457,9 +457,13 @@ private fun VoiceScreenShares(sharers: List<JSONObject>, onFullscreen: (Long) ->
             val what = if (u.b("cam")) "webcam" else "screen"
             val st = ScreenViewer.state(s, codec)
             val bars = rememberShareBars(st.live)
-            Box(Modifier.fillMaxWidth().heightIn(max = 210.dp).aspectRatio(st.aspect.coerceIn(0.5f, 3f), matchHeightConstraintsFirst = false)
+            val aspect = st.aspect.coerceIn(0.5f, 3f)
+            // at most 210 high; a portrait camera sits inside that with black at its sides (a box
+            // that is both full width and capped cannot keep its shape, and drew over the tabs)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().height(minOf(210.dp, maxWidth / aspect))
                 .clip(RoundedCornerShape(10.dp)).background(Color.Black).then(bars.touches).clickable { if (bars.shown) onFullscreen(s) else bars.show() }) {
-                ScreenSurface(s, codec, Modifier.fillMaxSize())
+                ScreenSurface(s, codec, Modifier.align(Alignment.Center).aspectRatio(aspect))
                 if (!st.live) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(st.err.ifEmpty { "Waiting for the picture…" }, color = Color(0xFFCCCCCC), fontSize = 13.sp)
@@ -475,6 +479,7 @@ private fun VoiceScreenShares(sharers: List<JSONObject>, onFullscreen: (Long) ->
                     ShareStats(st.stats)
                     ShareVolume(s, u.s("name"), Modifier)
                 }
+            }
             }
         }
     }
@@ -628,8 +633,7 @@ private fun FullscreenShareDialog(session: Long, name: String, codec: String, wh
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(st.aspect.coerceIn(0.5f, 3f), matchHeightConstraintsFirst = true)
+                        .aspectRatio(st.aspect.coerceIn(0.5f, 3f))
                         .graphicsLayer(
                             scaleX = scale,
                             scaleY = scale,

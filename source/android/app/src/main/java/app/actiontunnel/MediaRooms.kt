@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -244,7 +245,8 @@ fun MediaPicker(title: String, ok: String, allowNone: Boolean, askName: Boolean,
                                 Icon(Icons.Outlined.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
                                 Text(rl.find { it.first == base }?.second ?: "Published folder", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            DropdownMenu(rootMenu, { rootMenu = false }) {
+                            // a cluster has many folders: a short list that scrolls, so the dialog stays in view
+                            DropdownMenu(rootMenu, { rootMenu = false }, Modifier.heightIn(max = 300.dp).widthIn(max = 260.dp).menuBorder()) {
                                 rl.forEach { (k, l) -> DropdownMenuItem({ Text(l) }, { rootMenu = false; base = k; sub.clear() }) }
                             }
                         }

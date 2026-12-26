@@ -16,3 +16,9 @@
 - The next screen key (Ctrl+Alt+Right) keeps working after you use a screen window's title bar, and the window takes the keyboard when you switch to it.
 - Ctrl+Alt+Right keeps stepping through the screens while you hold Ctrl+Alt.
 - Ctrl and Alt no longer stay pressed in Windows after you change screens in full screen, and leaving full screen after a screen change leaves it for good.
+
+## Shortcut bar
+- The addon buttons in the right-hand shortcut bar (qBittorrent, DSM and so on) open their addon again. Since 1.0.11 they opened a window saying "This shortcut was deleted".
+
+## Raspberry Pi desktop app
+- The app no longer stops on "Looking for the Action Tunnel service…" and turns white. On a Raspberry Pi's Wayland desktop it now draws through X11 (XWayland).
