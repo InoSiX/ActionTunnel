@@ -54,6 +54,22 @@ body.roomv .dlg>div{max-height:100%;overflow:auto}body.roomv .banner{margin:6px 
 .rvbtn{border:0;background:none;color:var(--muted);border-radius:6px;min-width:26px;height:22px;padding:0 4px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none}.rvbtn:hover,.rvbtn.on{background:var(--raised);color:var(--text)}
 .rvvol{display:flex;flex-direction:column;gap:4px;padding:6px 8px;margin:0 4px 4px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}.rvvol input[type=range]{flex:1;min-width:0;accent-color:var(--accent);cursor:pointer}.rvvol b{min-width:38px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}.rvvol .btn.sm{height:24px;padding:0 8px;font-size:11px}
 .rvpct{flex:none;font-variant-numeric:tabular-nums}.rvpct:empty{display:none}
+.btn.soft{background:color-mix(in srgb,var(--accent) 15%,transparent);border-color:color-mix(in srgb,var(--accent) 45%,transparent);color:color-mix(in srgb,var(--accent) 70%,var(--text));font-weight:600;text-decoration:none}
+.btn.soft:hover{background:color-mix(in srgb,var(--accent) 24%,transparent);border-color:color-mix(in srgb,var(--accent) 68%,transparent)}
+.at-ap-card{margin-top:14px;padding:13px 14px;border-radius:12px;border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 8%,var(--card)) 0%,color-mix(in srgb,var(--raised) 78%,var(--card)) 100%)}
+.at-ap-box{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--raised)}
+.at-ap-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.at-ap-title{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:var(--text)}
+.at-ap-title svg{color:var(--accent);flex:none}
+.at-ap-badge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;color:color-mix(in srgb,var(--accent) 70%,var(--text));background:color-mix(in srgb,var(--accent) 16%,transparent);border:1px solid color-mix(in srgb,var(--accent) 32%,transparent);white-space:nowrap}
+.at-ap-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;font-size:12px;color:var(--muted)}
+.at-ap-list li{display:flex;align-items:flex-start;gap:5px;line-height:1.3}
+.at-ap-list li>span{color:#4ade80;font-weight:700;flex:none}
+.at-ap-list li b{color:var(--text);font-weight:600}
+.at-ap-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.at-ap-acts .btn{flex:1;min-width:136px;text-decoration:none}
+.at-ap-note{font-size:11px;color:var(--muted);margin:8px 0 0;text-align:center}
+@media (max-width:460px){.at-ap-list{grid-template-columns:minmax(0,1fr)}}
 </style>
 <script src="/assets/diag.js"></script>
 <script src="/assets/opus-shim.js"></script>
@@ -96,6 +112,8 @@ const GC=Object.assign({ptt:"Space",vad:-50,mic:"",open:false},(()=>{try{return 
 const gcSave=()=>{try{localStorage.setItem("at_guest_cfg",JSON.stringify(GC))}catch(e){}};
 const keyName=c=>({MouseMiddle:"Middle mouse button",Mouse4:"Mouse button 4",Mouse5:"Mouse button 5",Space:"Space bar",ControlLeft:"Left Ctrl",ControlRight:"Right Ctrl",AltLeft:"Left Alt",AltRight:"Right Alt",ShiftLeft:"Left Shift",ShiftRight:"Right Shift",CapsLock:"Caps Lock",Backquote:"` (backquote)"})[c]||String(c).replace(/^Key/,"").replace(/^Digit/,"").replace(/^Numpad/,"Numpad ");
 const mouseCode=b=>({1:"MouseMiddle",3:"Mouse4",4:"Mouse5"})[b]||"";
+const guestPageUrl=()=>location.origin+location.pathname+location.search+(TOKEN?"#"+TOKEN:"");
+const leaveForApplet=()=>{G.joined=false;G.stay=null;clearTimeout(G.retryT);send({t:"bye"});const w=G.ws;G.ws=null;try{w.close()}catch(_){}G.me=0;micOff();VK.reset();draw()};
 const can=typeof AudioEncoder!=="undefined"&&typeof AudioDecoder!=="undefined"&&!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
 function send(o){if(G.ws&&G.ws.readyState===1)G.ws.send(JSON.stringify(o))}
 function plain(h){const d=new DOMParser().parseFromString(h,"text/html");return d.body.textContent||""}
@@ -155,7 +173,7 @@ function draw(){const el=$("#app");
   <p class="muted small">You were invited to a voice chat. Nothing to install: type your name and join. Your browser will ask to use the microphone.</p>
   ${can?"":`<p class="crit small">This browser cannot send or play voice. Use a recent Chrome, Edge or Safari.</p>`}
   <form id="jf" class="row" style="margin-top:12px"><input type="text" id="nm" maxlength="32" placeholder="Your name" value="${esc(G.name)}" required autofocus><button class="btn pri" ${G.ws?"disabled":""}>${G.ws?"Joining…":"Join"}</button></form>
-  ${VK.appletHintHTML(location.origin+location.pathname+location.search+(TOKEN?"#"+TOKEN:""))}
+  ${VK.appletHintHTML(guestPageUrl())}
   <p class="crit small" id="err">${esc(G.err)}</p></div>`;
   $("#jf").onsubmit=e=>{e.preventDefault();G.name=$("#nm").value.trim();if(!G.name)return;try{localStorage.setItem("at_guest_name",G.name)}catch(_){}G.stay=null;connect()};return}
  const me=G.users[G.me]||{},cur=me.channel||0;
@@ -190,13 +208,14 @@ function draw(){const el=$("#app");
  const root=G.chans[0]||{id:0,name:"Voice"};
  const logHTML=G.log.map(l=>`<p class="small"${l.sys?' style="color:var(--muted)"':""}>${l.from?`<b>${esc(l.from)}</b>: `:""}${l.sys&&!l.welcome?esc(l.text):VK.links(l.text)}</p>`).join("");
  if($("#tree")){$("#tree").innerHTML=tree(root,0);$("#ban").innerHTML=ban;const lg=$("#log");const stamp=G.log.length+":"+(G.logV||0);if(lg.dataset.n!==stamp){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML;lg.dataset.n=stamp;if(end)lg.scrollTop=lg.scrollHeight}ctl();extras(cur);return}
- el.innerHTML=`<div class="row hd"><h1 class="grow">Voice chat</h1><span id="lat" class="xs muted"></span><button class="btn sm" id="set" title="Push-to-talk key, microphone, noise removal">⚙ Settings</button><button class="btn sm" id="bye">Leave</button></div><p class="xs muted hdsub">You are a guest. Tap a room to move there; right-click (or hold) a name for their volume.</p><div id="ban">${ban}</div>
+ el.innerHTML=`<div class="row hd"><h1 class="grow">Voice chat</h1><span id="lat" class="xs muted"></span>${VK.canOfferApplet()?`<button class="btn sm soft" id="toapp" title="Leave this browser tab and open in ActionTunnelApplet">${VK.appletIcon.open} Open in Applet</button>`:""}<button class="btn sm" id="set" title="Push-to-talk key, microphone, noise removal">⚙ Settings</button><button class="btn sm" id="bye">Leave</button></div><p class="xs muted hdsub">You are a guest. Tap a room to move there; right-click (or hold) a name for their volume.</p><div id="ban">${ban}</div>
  <div class="card mbc"><div class="mbl" id="tree">${tree(root,0)}</div>
  <div class="mbm"><div id="shares" class="vkshares"></div><div class="log" id="log" data-n="${G.log.length}:${G.logV||0}">${logHTML}</div>
   <form id="tf" class="row bar" autocomplete="off"><input type="text" id="tin" maxlength="2000" placeholder="Message"><button class="btn">Send</button></form>
   <div class="row bar" id="ctl"></div></div></div><p class="crit small" id="err"></p>`;
  $("#log").scrollTop=1e9;
  $("#bye").onclick=()=>{G.joined=false;G.stay=null;G.ticketOverride="";LOGIN_CRED=null;clearTimeout(G.retryT);send({t:"bye"});const w=G.ws;G.ws=null;try{w.close()}catch(_){}G.me=0;micOff();VK.reset();draw()};
+ if($("#toapp"))$("#toapp").onclick=()=>VK.appletSwitchDialog(guestPageUrl(),leaveForApplet);
  $("#set").onclick=settings;
  $("#tf").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";const ref=G.ref=(G.ref||0)+1;send({t:"text",text:esc(t),channel:cur,ref});G.log.push({from:me.name,text:t,ref});draw()};
  $("#tree").onclick=e=>{const b=e.target.closest("[data-join]");if(b)send({t:"join",channel:+b.dataset.join})};

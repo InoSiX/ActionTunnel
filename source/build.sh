@@ -72,6 +72,7 @@ echo "== Synology package (DSM 7, x86-64)"
 T="$(mktemp -d)"
 mkdir -p "$T/pkg/bin" "$T/pkg/ui/images" "$T/pkg/app" "$T/spk/scripts" "$T/spk/conf"
 cp "$OUT/linux-x64/actiontunnel" "$T/pkg/bin/"
+cp "$APPLET/ActionTunnelApplet.exe" "$T/pkg/bin/ActionTunnelApplet.exe"
 cp "$SRC/packaging/synology/ui-config" "$T/pkg/ui/config"
 cp "$SRC/packaging/synology/ActionTunnel.sc" "$T/pkg/app/"
 cp "$SRC/packaging/synology/index.cgi" "$T/pkg/ui/" && chmod 755 "$T/pkg/ui/index.cgi"
@@ -96,6 +97,7 @@ for arch in arm64 amd64; do
   [ "$arch" = amd64 ] && bin="$OUT/linux-x64/actiontunnel" && dir="$OUT/linux-x64"
   mkdir -p "$T/DEBIAN" "$T/usr/bin" "$T/lib/systemd/system"
   cp "$bin" "$T/usr/bin/actiontunnel"
+  install -m 644 "$APPLET/ActionTunnelApplet.exe" "$T/usr/bin/ActionTunnelApplet.exe"
   cp "$SRC/packaging/debian/actiontunnel.service" "$T/lib/systemd/system/"
   cp "$SRC/packaging/debian/postinst" "$SRC/packaging/debian/prerm" "$T/DEBIAN/"
   # 0.7.4: tells the cluster "going to sleep" before the machine suspends
@@ -144,7 +146,9 @@ KEY="${AT_RELEASE_KEY:-$(dirname "$OUT")/ActionTunnel-keys/release-private.key}"
 if [ -f "$KEY" ]; then
   (cd "$SRC/tools/mkmanifest" && go run . -root "$OUT" -version "$VERSION" -key "$KEY" -notes "${AT_NOTES:-}" \
     -f linux-amd64=linux-x64/actiontunnel \
+    -f linux-amd64+applet=windows/ActionTunnelApplet.exe \
     -f linux-arm64=raspberry-pi-arm64/actiontunnel \
+    -f linux-arm64+applet=windows/ActionTunnelApplet.exe \
     -f "pkg-android=android/ActionTunnel-$VERSION.apk:Android app" \
     -f "pkg-synology-amd64=synology/ActionTunnel-$VERSION-x86_64.spk:Synology package (DSM 7, x86-64)" \
     -f "pkg-deb-amd64=linux-x64/actiontunnel_${VERSION}_amd64.deb:Debian/Ubuntu package (x64)" \

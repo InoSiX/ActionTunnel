@@ -8,9 +8,16 @@ package main
 // Keeps /guest/play/ActionTunnelPlay.exe as a compatibility alias pointing to the same binary.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
 )
 
 // GET /guest/applet/ActionTunnelApplet.exe and GET /guest/play/ActionTunnelPlay.exe.
@@ -66,4 +73,65 @@ func (a *App) serveGuestApplet(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	http.ServeFile(w, r, p)
+}
+
+const appletName = "ActionTunnelApplet.exe"
+
+// appletFillLoop fetches the applet on a Linux, Pi or Synology master that lacks
+// it. An update from 1.0.12 or earlier runs the old updater, which skips files
+// that are not installed yet.
+func (a *App) appletFillLoop() {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	for wait := 2 * time.Minute; ; wait = time.Hour {
+		time.Sleep(wait)
+		if guestAppletPath() != "" || a.fetchApplet(filepath.Dir(installedExe())) == nil {
+			return
+		}
+	}
+}
+
+// fetchApplet downloads the applet of the running version into dir, checked
+// against the signed manifest. A release without one is not an error.
+func (a *App) fetchApplet(dir string) error {
+	m, src, err := a.fetchManifest()
+	if err != nil {
+		return err
+	}
+	if m.Version != version {
+		return errors.New("the release offered is not the running version")
+	}
+	f := m.Files[platformKey()+"+applet"]
+	if f == nil {
+		return nil
+	}
+	if f["file"] != appletName {
+		return errors.New("unexpected applet file name in the manifest")
+	}
+	resp, err := src.open(f["url"], 15*time.Minute)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	out, err := os.CreateTemp(dir, appletName+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name()) // gone already after the rename
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(out, h), io.LimitReader(resp.Body, 300<<20))
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != strings.ToLower(f["sha256"]) {
+		return errors.New("the applet download does not match the signed manifest")
+	}
+	if err := os.Chmod(out.Name(), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(out.Name(), filepath.Join(dir, appletName))
 }
