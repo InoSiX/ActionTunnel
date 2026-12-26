@@ -168,6 +168,8 @@ namespace ActionTunnel.Desktop
             // its browser to end, so the new one starts a fresh browser that reads the new setting
             var rl = Array.IndexOf(args, "--relaunch");
             if (rl >= 0 && rl < args.Length - 1 && int.TryParse(args[rl + 1], out var oldPid)) Relaunch.WaitFor(oldPid);
+            TaskbarId.UseForApp(); // before any window
+            if (args.Contains("--stamp-links")) { DeskShortcuts.StampAppLinks(); return; } // the installer
             var shortcut = DeskShortcuts.FromArgs(args); // a desktop icon: open that screen only
             using (var m = new Mutex(true, @"Local\ActionTunnelDesktop", out bool first))
             {
@@ -435,6 +437,7 @@ namespace ActionTunnel.Desktop
                 catch { }
             }) { IsBackground = true }.Start();
             StartUpdateWatch();
+            System.Threading.Tasks.Task.Run(() => { DeskShortcuts.Refresh(); DeskShortcuts.StampAppLinks(); });
             if (!startHidden) ShowWindow();
             // pop-out windows that were open when the app last closed
             foreach (var r in WinStore.Get("pops", "open").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)) OpenPop(r);
@@ -457,6 +460,28 @@ namespace ActionTunnel.Desktop
                 f = new PopForm(route);
                 pops[route] = f;
                 f.Show();
+                SavePops();
+            });
+        }
+
+        /// <summary>
+        /// A pop-out went over to another route. If that route has a window already, it comes
+        /// forward and this one closes.
+        /// </summary>
+        public void MovePop(PopForm form, string to)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(to, @"^screen/[A-Za-z0-9_.\-]+/-?\d+$")) return;
+            Ui(() =>
+            {
+                if (pops.TryGetValue(to, out var other) && other != form && !other.IsDisposed && !other.Ending)
+                {
+                    OpenPop(to);
+                    form.Close();
+                    return;
+                }
+                foreach (var k in pops.Where(x => x.Value == form).Select(x => x.Key).ToList()) pops.Remove(k);
+                pops[to] = form;
+                form.SetRoute(to);
                 SavePops();
             });
         }
@@ -1752,6 +1777,8 @@ namespace ActionTunnel.Desktop
             if (msg.StartsWith("win:shortcut:")) { DeskShortcut(msg.Substring(13)); return true; }
             if (msg.StartsWith("win:gesture:")) { Gesture(msg.Substring(12)); return true; }
             if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8)); return true; }
+            // the window now shows another computer (the title bar's list)
+            if (msg.StartsWith("win:route:")) { if (this is PopForm moved) TrayContext.Current?.MovePop(moved, msg.Substring(10)); return true; }
             if (msg.StartsWith("win:main:")) { TrayContext.Current?.OpenMain(msg.Substring(9)); return true; }
             if (msg.StartsWith("win:dsm:")) { TrayContext.Current?.OpenDsm(msg.Substring(8)); return true; }
             // 0.7.5: the page's clipboard, read and written here (see clipRead in core.js)
@@ -2327,7 +2354,7 @@ namespace ActionTunnel.Desktop
     /// </summary>
     internal sealed class PopForm : WebForm
     {
-        readonly string route;
+        string route;
         static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("shortcut/") || r.StartsWith("phone/") || r.StartsWith("media/") || r.StartsWith("watch/");
         protected override void ReopenSelf() => TrayContext.Current?.ReopenPop(route);
         public PopForm(string route) : base(true)
@@ -2340,8 +2367,31 @@ namespace ActionTunnel.Desktop
             // voice opens at the size its controls need (0.7.7), the others at a fixed default
             if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else PlaceWindow(760, 620);
             ShowInTaskbar = true;
-            Load += async (o, e) =>
+            if (route.StartsWith("shortcut/"))
             {
+                shortcutId = route.Substring(9);
+                Icon = DeskShortcuts.WindowIcon() ?? Icon;
+                TextChanged += (o, e) => OwnButton(); // the pin takes the shortcut's name
+            }
+            // Shown at once: starting the embedded browser can take seconds, and a blank window
+            // looks like nothing happened.
+            if (IsVideoRoute(route))
+            {
+                splashFont = new Font("Segoe UI", 12f);
+                splash = new Label
+                {
+                    Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.FromArgb(169, 182, 194),
+                    BackColor = BackColor, Font = splashFont, Text = "Opening…",
+                };
+                splash.MouseDown += (o, e) => { if (e.Button == MouseButtons.Left) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } };
+                web.Visible = false;
+                Controls.Add(splash);
+                // the keys go to the page as soon as the window is the active one, with no click first
+                Activated += (o, e) => { if (!web.IsDisposed && web.Visible) web.Focus(); };
+            }
+            Shown += async (o, e) =>
+            {
+                Refresh(); // paint before the browser work starts
                 try
                 {
                     var useHw = IsVideoRoute(route) && WinStore.Get("app", "hwdecode") == "1";
@@ -2350,12 +2400,53 @@ namespace ActionTunnel.Desktop
                     web.CoreWebView2.DocumentTitleChanged += (s, a) => { if (!IsDisposed) Text = web.CoreWebView2.DocumentTitle; };
                     // a page that loads again hears the pointer and focus again
                     web.CoreWebView2.NavigationCompleted += (s, a) => { lastHover = -1; lastFocus = -1; SetMini("0"); };
+                    web.CoreWebView2.NavigationCompleted += (s, a) => Reveal();
                     web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/#/pop/{route}");
                     hover.Tick += (s, a) => SendHover();
                     hover.Start();
                 }
-                catch { }
+                catch { Reveal(); }
             };
+        }
+
+        string shortcutId;
+        /// <summary>A shortcut's window that moves to another computer is an ordinary window again.</summary>
+        public void SetRoute(string to)
+        {
+            route = to;
+            Key = "pop-" + to;
+            if (shortcutId == null) return;
+            TaskbarId.Clear(Handle);
+            shortcutId = null;
+            Icon = TrayContext.AppIcon;
+        }
+        void OwnButton()
+        {
+            if (shortcutId == null || !IsHandleCreated) return;
+            TaskbarId.Window(Handle, TaskbarId.For(shortcutId), DeskShortcuts.Command(shortcutId), Text, DeskShortcuts.IconFile());
+        }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            OwnButton();
+        }
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (shortcutId != null) TaskbarId.Clear(Handle);
+            base.OnHandleDestroyed(e);
+        }
+
+        readonly Label splash;
+        readonly Font splashFont;
+        void Reveal()
+        {
+            if (splash == null || splash.IsDisposed || IsDisposed || web.IsDisposed) return;
+            web.Visible = true;
+            Controls.Remove(splash);
+            splash.Dispose();
+            splashFont.Dispose();
+            // a browser that was hidden has no keyboard focus, and without it the page is refused full screen
+            if (ContainsFocus || Form.ActiveForm == this) web.Focus();
         }
 
         readonly bool saved;

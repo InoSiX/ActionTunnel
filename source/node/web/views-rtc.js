@@ -217,16 +217,37 @@ function rtcStereo(sdp){const m=sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);if(!
 // near instant; the PC holds the hidden ones (captures and sends nothing for them).
 const RTC_TABS={};
 // the keyboard shortcut to the next screen (this window has the focus); "" turns it off
-const rtcCombo=e=>[e.ctrlKey&&"Ctrl",e.altKey&&"Alt",e.shiftKey&&"Shift",e.metaKey&&"Win",e.code].filter(Boolean).join("+");
+// Seen in the Windows app: after a screen change an arrow arrives marked "Ctrl and Alt not held"
+// while they still are. So the modifiers that went down and have not come up are noted here too.
+const RTC_MODS=new Set();
+for(const t of ["keydown","keyup"])addEventListener(t,e=>{if(/^(Control|Alt|Shift|Meta)/.test(e.code||""))RTC_MODS[t==="keydown"?"add":"delete"](e.code)},true);
+addEventListener("blur",()=>RTC_MODS.clear());
+// Full screen takes Ctrl, Alt and the Windows key for the PC (Keyboard Lock). One lock for the whole
+// page, kept while the screens change: taking it again under held keys makes Chromium forget them.
+// It is only taken with those keys up, and given back when the window loses the focus: a key that went
+// down before the lock and comes up during it stays down for Windows, in every other app too.
+let RTC_LOCK=false;
+const rtcLock=e=>{const k=navigator.keyboard;if(!k||!k.lock)return;
+ const want=!!(document.fullscreenElement&&document.fullscreenElement.classList.contains("rtcw"))&&document.hasFocus()&&(!e||e.type!=="blur");
+ if(want===RTC_LOCK)return;
+ if(want&&(!e||typeof e.ctrlKey!=="boolean"||e.ctrlKey||e.altKey||e.metaKey||["Control","Alt","Meta"].some(rtcHeld)))return; // the next key or mouse event says when they are up
+ RTC_LOCK=want;try{if(want)k.lock().catch(()=>{RTC_LOCK=false});else k.unlock()}catch(_){RTC_LOCK=false}};
+for(const t of ["keyup","pointermove","pointerdown"])addEventListener(t,rtcLock,true);
+addEventListener("blur",rtcLock);document.addEventListener("fullscreenchange",rtcLock);
+// Each screen change in full screen puts one more screen on the browser's list, and leaving full screen
+// only goes back one: to a screen that is hidden now, with the window still full screen. So go on.
+document.addEventListener("fullscreenchange",()=>{const f=document.fullscreenElement;if(f&&f.classList.contains("rtchide"))document.exitFullscreen().catch(()=>{})});
+const rtcHeld=k=>[...RTC_MODS].some(c=>c.startsWith(k));
+const rtcCombo=e=>[(e.ctrlKey||rtcHeld("Control"))&&"Ctrl",(e.altKey||rtcHeld("Alt"))&&"Alt",(e.shiftKey||rtcHeld("Shift"))&&"Shift",(e.metaKey||rtcHeld("Meta"))&&"Win",e.code].filter(Boolean).join("+");
 const rtcNextKey=()=>{let v=null;try{v=localStorage.getItem("at_rtcnext")}catch(e){}return v==null?"Ctrl+Alt+ArrowRight":v};
 const rtcKeyName=v=>v?v.replace(/Arrow|Key(?=.$)|Digit/,""):"Off";
 // "Ctrl+Alt+Right switches to the next screen", for the full screen roll-up tabs
 const rtcKeyHint=works=>{const k=rtcNextKey();return !works?"":k?`Keyboard: ${rtcKeyName(k)} switches to the next screen.`:"The next screen shortcut is off (turn it on in the gear menu)."};
-function rtcTabs(n,cfg,first){let kept={};try{kept=JSON.parse(sessionStorage.getItem("at_rtctabs")||"{}")}catch(e){}
+function rtcTabs(n,cfg,first,sc){let kept={};try{kept=JSON.parse(sessionStorage.getItem("at_rtctabs")||"{}")}catch(e){}
  const T=RTC_TABS[n.id]={map:{},wins:kept.wins||[],mons:cfg.monitors||1,cur:kept.cur!=null?kept.cur:String(first),warmed:false};
  const keep=()=>{try{sessionStorage.setItem("at_rtctabs",JSON.stringify({cur:T.cur,wins:T.wins}))}catch(e){}};
  const winOf=k=>k[0]==="w"?T.wins.find(x=>"w"+x.win===k):null;
- const open=k=>{const t=winOf(k);T.map[k]=rtcWindow(n,cfg,t?0:+k,true,null,T,{win:t?t.win:0,title:t?t.title:"",held:k!==T.cur});return T.map[k]};
+ const open=k=>{const t=winOf(k);T.map[k]=rtcWindow(n,cfg,t?0:+k,true,null,T,{win:t?t.win:0,title:t?t.title:"",held:k!==T.cur},sc);return T.map[k]};
  T.to=k=>{const was=T.map[T.cur];if(k===T.cur&&was)return;const full=was&&document.fullscreenElement===was.w;
   T.cur=k;if(was)was.hold(true);const now=T.map[k]||open(k);now.hold(false);if(full&&now.w.requestFullscreen)now.w.requestFullscreen().catch(()=>{});keep();T.draw()};
  T.shut=k=>{T.wins=T.wins.filter(x=>"w"+x.win!==k);if(T.cur===k)T.to("0");const R=T.map[k];delete T.map[k];if(R)R.shut();keep();T.draw()};
@@ -250,10 +271,12 @@ function rtcTabs(n,cfg,first){let kept={};try{kept=JSON.parse(sessionStorage.get
  T.up=()=>setTimeout(async()=>{if(T.mons<2)try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>1){T.mons=c.monitors;T.draw()}}catch(e){}T.warm()},1200);
  T.warm=()=>{if(T.warmed||T.mons<2)return;T.warmed=true;let i=0;for(let m=0;m<Math.min(T.mons,4);m++){const k=String(m);setTimeout(()=>{if(!T.map[k]&&k!==T.cur){open(k);T.draw()}},300*i++)}};
  if(T.cur[0]==="w"&&!winOf(T.cur))T.cur=String(first);
- open(T.cur);T.draw()}
+ open(T.cur);T.draw();return T.map[T.cur]}
 function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
  // opened from a shortcut (views-shortcuts.js): its settings, in this window
- if(sc)Object.assign(st,{q:sc.q,fps:sc.fps,codec:sc.codec,direct:sc.direct});let winFit=sc?sc.fit:null;const fitGet=()=>winFit!=null?winFit:rtcFitGet();
+ if(sc)Object.assign(st,{q:sc.q,fps:sc.fps,codec:sc.codec,direct:sc.direct});
+ // an H.265 shortcut on a computer that can't play it opens as H.264, and stays H.265 when saved
+ let kept265="";if(sc&&RTC_VC[sc.codec]==="h265"&&!rtcCanH265()){kept265=sc.codec;st.codec="vs"}let winFit=sc?sc.fit:null;const fitGet=()=>winFit!=null?winFit:rtcFitGet();
  // a window's tab is H.264 or H.265 (the other encoders take whole screens)
  // All screens went over to H.265 for its width (this session only, the saved choice stays)
  const all265=()=>{try{return sessionStorage.getItem("at_all265:"+n.id)==="1"}catch(e){return false}};
@@ -337,7 +360,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   b.onblur=stop;l.querySelector("[data-nkoff]").onclick=()=>set("");drop.appendChild(l)}
  // Save as shortcut; in a shortcut's own window, "Save changes" once something here changed
  if(!phone){fitSel.value=fitGet();
-  const now=()=>({mon:tabs&&/^-?\d+$/.test(tabs.cur)?+tabs.cur:fixed!=null?fixed:+mon.value,q:qs.value,fps:fp.value?+fp.value:0,codec:cdc?cdc.value:st.codec||"",fit:fitGet(),direct:pth?pth.value==="d":!!st.direct,sound:!SND.off});R.now=now;
+  const now=()=>({mon:tabs&&/^-?\d+$/.test(tabs.cur)?+tabs.cur:fixed!=null?fixed:+mon.value,q:qs.value,fps:fp.value?+fp.value:0,codec:kept265||(cdc?cdc.value:st.codec||""),fit:fitGet(),direct:pth?pth.value==="d":!!st.direct,sound:!SND.off});R.now=now;
   const btn=(label,cls)=>{const b=document.createElement("button");b.type="button";b.className="btn sm "+cls;b.innerHTML=label;drop.appendChild(b);return b};
   if(sc){const up=btn(svg("check",14)+" Save changes to shortcut","pri");up.hidden=!sc.changed;
    drop.addEventListener("change",()=>{up.hidden=false});
@@ -375,6 +398,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
   const pc=R.pc;if(pc){const open=R.inp&&R.inp.readyState==="open";if(open)setTimeout(()=>{try{pc.close()}catch(e){}},200);else{try{pc.close()}catch(e){}}}
   clearInterval(R.t);R.dc&&R.dc.close();dd&&dd.close();try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();R.clipBack&&R.clipBack();drop.remove();usbD.remove();if(R.usbOff)document.removeEventListener("pointerdown",R.usbOff,true);if(!R.reopening)usbWinClose(R.usb);R.sndEnd&&R.sndEnd();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
+ R.end=()=>{R.reopening=false;close()}; // the window is about to show another computer
  if(pop)addEventListener("beforeunload",()=>{if(!R.reopening)usbWinClose(R.usb);send({t:"bye"});try{R.pc&&R.pc.close()}catch(e){}});
  // 0.9.9: reconnect with the new choice; a pop-out reloads itself (asking to pop out the same
  // screen again only brought this closing window to the front, so nothing reconnected)
@@ -396,7 +420,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const fitObs=new ResizeObserver(fit);fitObs.observe(awb);
  rtcFsDrawer(w,n,R,phone,setFit,()=>{const v=w.querySelector("video");(v.style.display!=="none"?v:cv).focus()});
  w.querySelector("[data-rw=full]").onclick=()=>{document.fullscreenElement?document.exitFullscreen():w.requestFullscreen&&w.requestFullscreen().then(()=>cv.focus()).catch(()=>{})};
- qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};if(cdc)cdc.onchange=()=>{if(sc)st.codec=cdc.value;else try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
+ qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};if(cdc)cdc.onchange=()=>{kept265="";if(sc)st.codec=cdc.value;else try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
   // H.264 and H.265 change while connected; anything else (and an older PC) reconnects
   const c=RTC_VC[cdc.value];if(rtcLive(cfg,R,c)){send({t:"codec",c,m:cdc.value==="he"||cdc.value==="v"?"eco":"smooth"});return}
   reopen()};if(pth)pth.onchange=()=>{if(sc)st.direct=pth.value==="d";else try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.direct=st.direct=pth.value==="d";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The path applies the next time you open this screen.")};fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
@@ -485,13 +509,17 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  // only while the picture has the focus; in full screen the browser also gives up its own
  // shortcuts (Keyboard Lock), so Esc, Alt+Tab and the Windows key reach the PC as well
  R.active=!R.held;if(!R.held)document.querySelectorAll(".rtcw").forEach(x=>{const o=Object.values(RTC).find(r=>r.w===x);if(o&&o!==R)o.active=false});
- const actOff=e=>{if(!w.contains(e.target))R.active=false;else if(e.target.closest("#clipwin"))R.active=false;else if(!e.target.closest(".awh,select,button,input"))R.active=true};document.addEventListener("pointerdown",actOff,true);
+ // a pop-out's title bar belongs to its screen: using it must not take the keyboard away
+ const actOff=e=>{if(pop&&e.target.closest("#popbar,.pbpcs"))return;if(!w.contains(e.target))R.active=false;else if(e.target.closest("#clipwin"))R.active=false;else if(!e.target.closest(".awh,select,button,input"))R.active=true};document.addEventListener("pointerdown",actOff,true);
  const held=new Set();
  const key=down=>e=>{if(closed||!R.active)return;
 if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))return;
-  const t=e.target;if(t&&t.closest&&t.closest("input,textarea,select,[contenteditable=true]")&&!w.querySelector(".rtcb").contains(t))return;
-  // the next screen's shortcut stays here: it changes tabs (not to "All")
-  if(down&&tabs&&tabs.mons>1&&rtcCombo(e)===rtcNextKey()){e.preventDefault();e.stopImmediatePropagation();
+  const t=e.target,typing=t&&t.closest&&t.closest("input,textarea,select,[contenteditable=true]")&&!w.querySelector(".rtcb").contains(t);
+  // the next screen's shortcut stays here: it changes tabs (not to "All"). It also works with the
+  // focus left on the title bar's volume slider or a list
+  const next=down&&tabs&&tabs.mons>1&&rtcCombo(e)===rtcNextKey();
+  if(typing&&!(next&&t.closest("#popbar")))return;
+  if(next){e.preventDefault();e.stopImmediatePropagation();
    if(!e.repeat){releaseAll();const c=/^\d+$/.test(tabs.cur)?+tabs.cur:-1;tabs.to(String((c+1)%tabs.mons))}return}
   if(!R.up)return; // 0.7.8: only once the screen is connected (keys were swallowed app-wide while it tried)
   e.preventDefault();e.stopPropagation();if(down)held.add(e.code);else held.delete(e.code);send({t:"k",code:e.code,key:e.key,down})};
@@ -500,7 +528,6 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
  addEventListener("blur",releaseAll);
  const gm=w.querySelector("[data-rw=game]");if(gm)gm.onclick=()=>{const el=surf();R.active=true;try{const p=el.requestPointerLock({unadjustedMovement:true});if(p&&p.catch)p.catch(()=>el.requestPointerLock())}catch(_){el.requestPointerLock()}};
  const plc=()=>{lockMsg.classList.toggle("hide",!locked());if(gm)gm.classList.toggle("pri",locked())};document.addEventListener("pointerlockchange",plc);
- const kl=()=>{try{if(document.fullscreenElement===w&&navigator.keyboard&&navigator.keyboard.lock)navigator.keyboard.lock();else if(navigator.keyboard&&navigator.keyboard.unlock)navigator.keyboard.unlock()}catch(_){}};document.addEventListener("fullscreenchange",kl);
  // 0.7.6: game controllers: their state goes to the PC, where each appears as an Xbox controller
  const padLast={},padFast={};let padRaf=0,padSeen=new Set();
  const hasPad=()=>{if(!navigator.getGamepads)return false;for(const g of navigator.getGamepads())if(g&&g.connected)return true;return false};
@@ -522,7 +549,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
  const padGone=i=>{const f=padFast[i];if(f&&R.pad&&R.pad.readyState==="open"){try{R.pad.send(rtcPadPacket(i,++f.seq,null))}catch(_){}}else send({t:"pad",i,gone:true});delete padFast[i]};
  const onPadDisc=e=>{if(e&&e.gamepad&&padSeen.has(e.gamepad.index)){padSeen.delete(e.gamepad.index);delete padLast[e.gamepad.index];padGone(e.gamepad.index)}if(!hasPad())padStop()};
  if(!phone){addEventListener("gamepadconnected",onPadConn);addEventListener("gamepaddisconnected",onPadDisc);padStart()}
- R.cleanup=()=>{fitObs.disconnect();padStop();removeEventListener("gamepadconnected",onPadConn);removeEventListener("gamepaddisconnected",onPadDisc);document.removeEventListener("keydown",kd,true);document.removeEventListener("keyup",ku,true);document.removeEventListener("pointerdown",actOff,true);removeEventListener("blur",releaseAll);document.removeEventListener("pointerlockchange",plc);document.removeEventListener("fullscreenchange",kl);if(locked())document.exitPointerLock()};
+ R.cleanup=()=>{fitObs.disconnect();padStop();removeEventListener("gamepadconnected",onPadConn);removeEventListener("gamepaddisconnected",onPadDisc);document.removeEventListener("keydown",kd,true);document.removeEventListener("keyup",ku,true);document.removeEventListener("pointerdown",actOff,true);removeEventListener("blur",releaseAll);document.removeEventListener("pointerlockchange",plc);if(locked())document.exitPointerLock()};
  // the H.264 picture
  vid.addEventListener("timeupdate",()=>{sawPic()});
  vid.addEventListener("resize",()=>{fit();if(R.video&&vid.videoWidth){vid.style.display="";cv.style.display="none";msg.style.display="none"}});

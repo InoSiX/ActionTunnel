@@ -43,6 +43,7 @@
     <Reference Include="System.Management" />
     <Reference Include="Microsoft.CSharp" />
     <EmbeddedResource Include="icon.ico" />
+    <EmbeddedResource Include="shortcut.ico" />
     <EmbeddedResource Include="dropsave.html" />
     <EmbeddedResource Include="droptarget.html" />
   </ItemGroup>

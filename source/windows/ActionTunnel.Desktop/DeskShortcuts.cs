@@ -64,6 +64,90 @@ namespace ActionTunnel.Desktop
             return ids;
         }
 
+        /// <summary>The monitor icon, written out of the app once so a desktop icon can point at it.</summary>
+        public static string IconFile()
+        {
+            try
+            {
+                var path = Path.Combine(Path.GetDirectoryName(Inbox), "shortcut.ico");
+                using (var s = typeof(DeskShortcuts).Assembly.GetManifestResourceStream("ActionTunnel.Desktop.shortcut.ico"))
+                using (var m = new MemoryStream())
+                {
+                    s.CopyTo(m);
+                    var bytes = m.ToArray();
+                    if (!File.Exists(path) || !File.ReadAllBytes(path).SequenceEqual(bytes))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(path));
+                        File.WriteAllBytes(path, bytes);
+                    }
+                }
+                return path + ",0";
+            }
+            catch { return Application.ExecutablePath + ",0"; }
+        }
+
+        /// <summary>Icons put on the desktop before get the current picture.</summary>
+        public static void Refresh()
+        {
+            try
+            {
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                List<KeyValuePair<string, string>> mine = Icons(shell);
+                if (mine.Count == 0) return;
+                string want = IconFile();
+                foreach (var x in mine)
+                {
+                    try
+                    {
+                        var link = shell.CreateShortcut(x.Key);
+                        string now = link.IconLocation;
+                        if (!string.Equals(now, want, StringComparison.OrdinalIgnoreCase))
+                        {
+                            link.IconLocation = want;
+                            link.Save();
+                        }
+                        TaskbarId.Link(x.Key, TaskbarId.For(x.Value));
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// The Start menu entry and desktop icons of the app itself get the app's taskbar ID, so pins
+        /// made from them match its windows. The all-users Start menu is writable only by the installer.
+        /// Existing taskbar pins are left alone: changing one leaves it impossible to unpin.
+        /// </summary>
+        public static void StampAppLinks()
+        {
+            try
+            {
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                Func<Environment.SpecialFolder, string> at = Environment.GetFolderPath;
+                foreach (var dir in new[]
+                {
+                    at(Environment.SpecialFolder.CommonPrograms), at(Environment.SpecialFolder.Programs),
+                    Desktop, at(Environment.SpecialFolder.CommonDesktopDirectory),
+                })
+                {
+                    if (!Directory.Exists(dir)) continue;
+                    foreach (var f in Directory.GetFiles(dir, "*.lnk"))
+                    {
+                        try
+                        {
+                            var link = shell.CreateShortcut(f);
+                            string target = link.TargetPath, args = link.Arguments;
+                            if (!string.Equals(target, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase)) continue;
+                            if (!IdArg.IsMatch(args ?? "")) TaskbarId.Link(f, TaskbarId.App);
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
         static string Desktop => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
         /// <summary>This app's icons on the desktop: file path and shortcut ID.</summary>
@@ -94,6 +178,18 @@ namespace ActionTunnel.Desktop
             return path;
         }
 
+        static string Arguments(string id) => "--shortcut " + id + (Program.Port == 47110 ? "" : " --port " + Program.Port);
+
+        /// <summary>What a pinned taskbar button of this shortcut's window runs.</summary>
+        public static string Command(string id) => "\"" + Application.ExecutablePath + "\" " + Arguments(id);
+
+        /// <summary>The monitor picture, for the shortcut's window.</summary>
+        public static System.Drawing.Icon WindowIcon()
+        {
+            using (var s = typeof(DeskShortcuts).Assembly.GetManifestResourceStream("ActionTunnel.Desktop.shortcut.ico"))
+                return s != null ? new System.Drawing.Icon(s) : null;
+        }
+
         /// <summary>
         /// The page's request: add, remove, rename or list. Returns the IDs that have an icon
         /// on this desktop afterwards.
@@ -111,11 +207,13 @@ namespace ActionTunnel.Desktop
                 {
                     var link = shell.CreateShortcut(FreeName(name));
                     link.TargetPath = Application.ExecutablePath;
-                    link.Arguments = "--shortcut " + id + (Program.Port == 47110 ? "" : " --port " + Program.Port);
+                    link.Arguments = Arguments(id);
                     link.WorkingDirectory = Path.GetDirectoryName(Application.ExecutablePath);
-                    link.IconLocation = Application.ExecutablePath + ",0";
+                    link.IconLocation = IconFile();
                     link.Description = "Open this screen in Action Tunnel";
                     link.Save();
+                    string made = link.FullName;
+                    TaskbarId.Link(made, TaskbarId.For(id));
                 }
                 else if (action == "rename" && had.Count > 0)
                 {
