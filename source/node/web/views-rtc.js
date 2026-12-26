@@ -222,6 +222,21 @@ const RTC_TABS={};
 const RTC_MODS=new Set();
 for(const t of ["keydown","keyup"])addEventListener(t,e=>{if(/^(Control|Alt|Shift|Meta)/.test(e.code||""))RTC_MODS[t==="keydown"?"add":"delete"](e.code)},true);
 addEventListener("blur",()=>RTC_MODS.clear());
+// Full screen takes Ctrl, Alt and the Windows key for the PC (Keyboard Lock). One lock for the whole
+// page, kept while the screens change: taking it again under held keys makes Chromium forget them.
+// It is only taken with those keys up, and given back when the window loses the focus: a key that went
+// down before the lock and comes up during it stays down for Windows, in every other app too.
+let RTC_LOCK=false;
+const rtcLock=e=>{const k=navigator.keyboard;if(!k||!k.lock)return;
+ const want=!!(document.fullscreenElement&&document.fullscreenElement.classList.contains("rtcw"))&&document.hasFocus()&&(!e||e.type!=="blur");
+ if(want===RTC_LOCK)return;
+ if(want&&(!e||typeof e.ctrlKey!=="boolean"||e.ctrlKey||e.altKey||e.metaKey||["Control","Alt","Meta"].some(rtcHeld)))return; // the next key or mouse event says when they are up
+ RTC_LOCK=want;try{if(want)k.lock().catch(()=>{RTC_LOCK=false});else k.unlock()}catch(_){RTC_LOCK=false}};
+for(const t of ["keyup","pointermove","pointerdown"])addEventListener(t,rtcLock,true);
+addEventListener("blur",rtcLock);document.addEventListener("fullscreenchange",rtcLock);
+// Each screen change in full screen puts one more screen on the browser's list, and leaving full screen
+// only goes back one: to a screen that is hidden now, with the window still full screen. So go on.
+document.addEventListener("fullscreenchange",()=>{const f=document.fullscreenElement;if(f&&f.classList.contains("rtchide"))document.exitFullscreen().catch(()=>{})});
 const rtcHeld=k=>[...RTC_MODS].some(c=>c.startsWith(k));
 const rtcCombo=e=>[(e.ctrlKey||rtcHeld("Control"))&&"Ctrl",(e.altKey||rtcHeld("Alt"))&&"Alt",(e.shiftKey||rtcHeld("Shift"))&&"Shift",(e.metaKey||rtcHeld("Meta"))&&"Win",e.code].filter(Boolean).join("+");
 const rtcNextKey=()=>{let v=null;try{v=localStorage.getItem("at_rtcnext")}catch(e){}return v==null?"Ctrl+Alt+ArrowRight":v};
@@ -513,7 +528,6 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
  addEventListener("blur",releaseAll);
  const gm=w.querySelector("[data-rw=game]");if(gm)gm.onclick=()=>{const el=surf();R.active=true;try{const p=el.requestPointerLock({unadjustedMovement:true});if(p&&p.catch)p.catch(()=>el.requestPointerLock())}catch(_){el.requestPointerLock()}};
  const plc=()=>{lockMsg.classList.toggle("hide",!locked());if(gm)gm.classList.toggle("pri",locked())};document.addEventListener("pointerlockchange",plc);
- const kl=()=>{try{if(document.fullscreenElement===w&&navigator.keyboard&&navigator.keyboard.lock)navigator.keyboard.lock();else if(navigator.keyboard&&navigator.keyboard.unlock)navigator.keyboard.unlock()}catch(_){}};document.addEventListener("fullscreenchange",kl);
  // 0.7.6: game controllers: their state goes to the PC, where each appears as an Xbox controller
  const padLast={},padFast={};let padRaf=0,padSeen=new Set();
  const hasPad=()=>{if(!navigator.getGamepads)return false;for(const g of navigator.getGamepads())if(g&&g.connected)return true;return false};
@@ -535,7 +549,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
  const padGone=i=>{const f=padFast[i];if(f&&R.pad&&R.pad.readyState==="open"){try{R.pad.send(rtcPadPacket(i,++f.seq,null))}catch(_){}}else send({t:"pad",i,gone:true});delete padFast[i]};
  const onPadDisc=e=>{if(e&&e.gamepad&&padSeen.has(e.gamepad.index)){padSeen.delete(e.gamepad.index);delete padLast[e.gamepad.index];padGone(e.gamepad.index)}if(!hasPad())padStop()};
  if(!phone){addEventListener("gamepadconnected",onPadConn);addEventListener("gamepaddisconnected",onPadDisc);padStart()}
- R.cleanup=()=>{fitObs.disconnect();padStop();removeEventListener("gamepadconnected",onPadConn);removeEventListener("gamepaddisconnected",onPadDisc);document.removeEventListener("keydown",kd,true);document.removeEventListener("keyup",ku,true);document.removeEventListener("pointerdown",actOff,true);removeEventListener("blur",releaseAll);document.removeEventListener("pointerlockchange",plc);document.removeEventListener("fullscreenchange",kl);if(locked())document.exitPointerLock()};
+ R.cleanup=()=>{fitObs.disconnect();padStop();removeEventListener("gamepadconnected",onPadConn);removeEventListener("gamepaddisconnected",onPadDisc);document.removeEventListener("keydown",kd,true);document.removeEventListener("keyup",ku,true);document.removeEventListener("pointerdown",actOff,true);removeEventListener("blur",releaseAll);document.removeEventListener("pointerlockchange",plc);if(locked())document.exitPointerLock()};
  // the H.264 picture
  vid.addEventListener("timeupdate",()=>{sawPic()});
  vid.addEventListener("resize",()=>{fit();if(R.video&&vid.videoWidth){vid.style.display="";cv.style.display="none";msg.style.display="none"}});

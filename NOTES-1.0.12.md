@@ -15,3 +15,4 @@
 - In a shortcut's window, Ctrl+Alt+Right now changes screens, with the same screen tabs as other screen windows.
 - The next screen key (Ctrl+Alt+Right) keeps working after you use a screen window's title bar, and the window takes the keyboard when you switch to it.
 - Ctrl+Alt+Right keeps stepping through the screens while you hold Ctrl+Alt.
+- Ctrl and Alt no longer stay pressed in Windows after you change screens in full screen, and leaving full screen after a screen change leaves it for good.
