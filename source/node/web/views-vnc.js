@@ -33,7 +33,7 @@ async function vncWeb(n){vncWebClose();
  usbPadButton(q('[data-v="pad"]'),n.id,()=>q('[data-v="usb"]').click());
  vncWebKeys(v,q(".vnckb"),q('[data-v="kb"]'));
  vncSoundBar(v);
- const drawer={scr:q(".vncmons"),monSel:"button",usb:v.usb,send:o=>{const r=v.rfb;if(!r)return;if(o.t==="clip")r.clipboardPasteFrom(o.text);else if(o.t==="cad")r.sendCtrlAltDel();return true}};
+ const drawer={scr:q(".vncmons"),monSel:"button",usb:v.usb,send:o=>{const r=v.rfb;if(!r)return;if(o.t==="clip")r.clipboardPasteFrom(n.vnc&&n.vnc.server==="Action Tunnel VNC"?String.fromCharCode(...new TextEncoder().encode(String(o.text).slice(0,60000))):o.text);else if(o.t==="cad")r.sendCtrlAltDel();return true}};
  rtcFsDrawer(el,n,drawer,false,null,()=>v.rfb&&v.rfb.focus());v.clipBack=drawer.clipBack;
  await vncWebConnect(v)}
 // one monitor at a time (the built-in server on Windows, atvnc_screens.go): picked over the same
