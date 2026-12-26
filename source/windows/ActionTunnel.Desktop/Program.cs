@@ -878,6 +878,7 @@ namespace ActionTunnel.Desktop
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            if (!(this is MainForm)) PopUpButton();
             int round = 2, dark = 1; // Windows 11 rounded corners and a dark frame; ignored elsewhere
             Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
             Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
@@ -885,6 +886,21 @@ namespace ActionTunnel.Desktop
             var m = new Native.Margins { L = 0, R = 0, T = 1, B = 0 }; // keeps the drop shadow
             Native.DwmExtendFrameIntoClientArea(Handle, ref m);
             ApplyPadding();
+        }
+
+        /// <summary>
+        /// Pop-outs have a taskbar button apart from the main window's. A click on the pinned
+        /// Action Tunnel icon then never lands on a pop-out: it goes to the main window, or
+        /// starts the app again, which opens it.
+        /// </summary>
+        protected void PopUpButton() =>
+            TaskbarId.Window(Handle, TaskbarId.PopUps, "\"" + Application.ExecutablePath + "\"" + (Program.Port == 47110 ? "" : " --port " + Program.Port),
+                "Action Tunnel", Application.ExecutablePath + ",0");
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (!(this is MainForm)) TaskbarId.Clear(Handle);
+            base.OnHandleDestroyed(e);
         }
 
         // 0.8.2: full screen from the page (a video's or the media player's full-screen button). Without this the
@@ -2421,7 +2437,7 @@ namespace ActionTunnel.Desktop
             route = to;
             Key = "pop-" + to;
             if (shortcutId == null) return;
-            TaskbarId.Clear(Handle);
+            PopUpButton();
             shortcutId = null;
             Icon = TrayContext.AppIcon;
         }
@@ -2435,12 +2451,6 @@ namespace ActionTunnel.Desktop
             base.OnHandleCreated(e);
             OwnButton();
         }
-        protected override void OnHandleDestroyed(EventArgs e)
-        {
-            if (shortcutId != null) TaskbarId.Clear(Handle);
-            base.OnHandleDestroyed(e);
-        }
-
         readonly Label splash;
         readonly Font splashFont;
         void Reveal()

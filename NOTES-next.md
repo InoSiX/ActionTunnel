@@ -10,4 +10,4 @@
 - Video thumbnails show in the file picker again. They were missing because pictures were asked for before the folder listing had said it could make them for videos.
 
 ## Windows app
-- Opening Action Tunnel while a pop-up (remote screen, video player) is open now brings the main window to the front, or opens it.
+- Opening Action Tunnel while a pop-up (remote screen, video player) is open now brings the main window to the front, or opens it. This includes clicking the pinned taskbar icon, so pop-ups now have a taskbar button of their own.
