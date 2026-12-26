@@ -1,5 +1,8 @@
 # Next release
 
+- Identify screens: wherever a screen is picked (voice screen sharing, Play Together, remote screen,
+  VNC, the Remote Desktop page, shortcuts, Android), a button shows each screen's number on the PC
+  for a few seconds.
 - Remote screen (VNC): clipboard text sent to a PC or Pi through Action Tunnel VNC now lands on its
   clipboard. It was silently dropped before.
 - File Drop Send: the "I'm Done" button is gone from the recipient page. Your job tiles say Sent,

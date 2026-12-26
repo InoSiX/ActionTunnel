@@ -44,7 +44,8 @@ function vncPick(v,i){const s=v.rfb&&v.rfb._sock;if(!s)return;s.sQpush8(0xad);s.
 function vncScreens(v,m){const box=v.el.querySelector(".vncmons");v.mons=m;
  if(!m||!(m.count>1)){box.innerHTML="";return}
  const btn=(i,label,title)=>`<button class="btn sm ghost" type="button" data-scr="${i}" aria-pressed="${i===m.shown}" title="${title}" aria-label="${title}">${label}</button>`;
- box.innerHTML=Array.from({length:m.count},(_,i)=>btn(i,rtcMonIcon(i+1),"Screen "+(i+1))).join("")+btn(-1,"All","Every screen at once");
+ box.innerHTML=Array.from({length:m.count},(_,i)=>btn(i,rtcMonIcon(i+1),"Screen "+(i+1))).join("")+btn(-1,"All","Every screen at once")+rtcIdentBtn;
+ box.querySelector("[data-ident]").onclick=()=>{rtcIdentify(v.n.id);v.rfb&&v.rfb.focus()};
  box.querySelectorAll("[data-scr]").forEach(b=>b.onclick=()=>{const i=+b.dataset.scr;try{localStorage.setItem("at_vncscr_"+v.n.id,i)}catch(e){}vncPick(v,i);m.shown=i;box.querySelectorAll("[data-scr]").forEach(x=>x.setAttribute("aria-pressed",+x.dataset.scr===i));v.rfb&&v.rfb.focus()})}
 // VNC carries no sound: a Windows PC's comes over the remote screen's connection, sound only
 function vncSndPref(){try{return Object.assign({vol:100},JSON.parse(localStorage.getItem("at_rtcsnd")||"{}"))}catch(e){return{vol:100}}}

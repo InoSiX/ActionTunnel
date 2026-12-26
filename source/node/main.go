@@ -1123,6 +1123,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/rdp/status", node("remote.desktop", a.hRDPStatus))
 	m.HandleFunc("GET /api/rtc/config", node("remote.desktop", a.hRTCConfig))
 	m.HandleFunc("POST /api/rtc/offer", node("remote.desktop", a.hRTCOffer))
+	m.HandleFunc("POST /api/rtc/identify", node("remote.desktop", a.hRTCIdentify))
 	m.HandleFunc("POST /api/rtc/close", node("remote.desktop", a.hRTCClose))
 	m.HandleFunc("POST /api/rtc/drop", node("remote.desktop", a.hRTCDrop))
 	m.HandleFunc("GET /api/rtc/drop", node("remote.desktop", a.hRTCDropState))

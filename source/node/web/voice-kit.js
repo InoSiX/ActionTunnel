@@ -335,12 +335,15 @@ VK.pairOK=(screens,a,b)=>{const A=screens[a],B=screens[b];if(!A||!B||a===b)retur
  return !screens.some((s,i)=>i!==a&&i!==b&&s.x<r&&s.x+s.w>x&&s.y<d&&s.y+s.h>y)};
 // el is filled with the picker; o.sel is {mon,mon2,win}, o.pick(sel) is told of a choice
 VK.picker=(el,o)=>{let src=null,sel=Object.assign({mon:-1,mon2:-1,win:0},o.sel),tab=sel.win?"window":"screen";
- el.classList.add("vksrc");el.innerHTML='<div class="vktabs" role="tablist"><button type="button" role="tab" data-t="window">Windows</button><button type="button" role="tab" data-t="screen">Screens</button></div><p class="vkhint"></p><div class="vkgrid"></div>';
- const grid=el.querySelector(".vkgrid"),hint=el.querySelector(".vkhint");
+ el.classList.add("vksrc");el.innerHTML='<div class="vktabs" role="tablist"><button type="button" role="tab" data-t="window">Windows</button><button type="button" role="tab" data-t="screen">Screens</button></div><p class="vkhint"></p><div class="vkgrid"></div><button type="button" class="btn sm" data-ident hidden title="Each screen shows its number for a few seconds">Identify screens</button>';
+ const grid=el.querySelector(".vkgrid"),hint=el.querySelector(".vkhint"),ident=el.querySelector("[data-ident]");
+ // o.identify: the screens are another PC's (Play Together's room); else this PC's, asked of the app
+ ident.onclick=o.identify||(()=>{const w=window.chrome&&window.chrome.webview;if(w)w.postMessage("vsrc:identify")});
  const main=()=>Math.max(0,src.screens.findIndex(s=>s.primary));
  const card=(key,on,img,name,extra)=>`<button type="button" class="vkcard${on?" on":""}" data-k="${key}" aria-pressed="${on}" title="${esc(name+(extra?" · "+extra:""))}"><span class="vkthumb">${/^data:image\/jpeg;base64,/.test(img||"")?`<img src="${esc(img)}" alt="">`:`<span>No picture</span>`}</span><span class="vkname">${esc(name)}</span><span class="vkextra">${esc(extra||"")}</span></button>`;
  const draw=()=>{el.querySelectorAll("[data-t]").forEach(b=>{const on=b.dataset.t===tab;b.classList.toggle("on",on);b.setAttribute("aria-selected",on)});
   hint.textContent=tab==="screen"?(src&&src.screens.length>1?"Hold Ctrl and click a second screen to share both together.":""):"Only this window is shared, also while others cover it. Minimised or closed, the picture stands still.";
+  ident.hidden=!(tab==="screen"&&src&&src.screens.length>1);
   if(!src){grid.innerHTML='<p class="vkhint"><span class="spin"></span> Looking for windows and screens…</p>';return}
   const mon=sel.mon<0?main():sel.mon,at=document.activeElement&&grid.contains(document.activeElement)?document.activeElement.dataset.k:"",top=grid.scrollTop;
   grid.innerHTML=tab==="screen"?src.screens.map((s,i)=>card("s"+i,!sel.win&&(i===mon||i===sel.mon2),s.img,"Screen "+(i+1)+(s.primary?" (main)":""),s.w+" × "+s.h)).join("")

@@ -251,6 +251,17 @@ func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs, "ffmpeg": hasFF, "codecWhy": codecWhy, "tabs": true, "liveCodec": true})
 }
 
+// POST /api/rtc/identify: every screen of this PC shows its number for a few seconds, so
+// that a screen can be told apart wherever one is picked. The tray app draws them.
+func (a *App) hRTCIdentify(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !rtcOS || !a.helper.connected() {
+		fail(w, 409, "The numbers cannot be shown: nobody is signed in to this PC's desktop, or the Action Tunnel tray app is not running there.")
+		return
+	}
+	a.helper.add(HelperCmd{Type: "identify"})
+	okJSON(w)
+}
+
 // POST /api/rtc/offer {sdp, fps, width, quality}: the viewer's offer; answers with this PC's.
 // rtcOfferIn: what a viewer asks for.
 type rtcOfferIn struct {
