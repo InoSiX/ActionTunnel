@@ -112,6 +112,27 @@ namespace ActionTunnel.Desktop
         string ffWhy = ""; bool ffOff, ffWorked; DateTime ffRetry = DateTime.MinValue; bool videoTold;
         // native zero-copy D3D11 DXGI -> ID3D11VideoProcessor -> Hardware H.264 MFT (null when not in use)
         volatile ZeroCopyH264 zc;
+        bool zcWaitKey;
+
+        static bool IsAnnexBKey(byte[] f, bool hevc)
+        {
+            for (int i = 0; i + 3 < f.Length; i++)
+            {
+                if (f[i] != 0 || f[i + 1] != 0 || f[i + 2] != 1) continue;
+                if (hevc)
+                {
+                    int nt = (f[i + 3] >> 1) & 0x3F;
+                    if (nt >= 16 && nt <= 21) return true;
+                }
+                else
+                {
+                    int nt = f[i + 3] & 0x1F;
+                    if (nt == 5) return true;
+                }
+                i += 3;
+            }
+            return false;
+        }
         string zcWhy = ""; bool zcOff, zcWorked, hevcAll, allOff, allWorked;
         // All screens: the viewer asks for each screen at the Quality width, up to what it can show
         int allMax; string allTold = "";
@@ -940,11 +961,15 @@ namespace ActionTunnel.Desktop
             // Drain ready encoded frames immediately; when work is in flight, block on outSig (up to one
             // frame interval) so we wake the instant QSV finishes instead of spinning with waitMs==0.
             int waitMs = z.IsBusy ? (int)Math.Max(1, Math.Min(budget, Math.Max(4.0, zcNextMs - now - 1.0))) : 0;
+            if (z.TakeDropped()) zcWaitKey = true;
             var outs = await z.TakeAsync(waitMs);
             foreach (var fr in outs)
             {
+                bool isKey = IsAnnexBKey(fr, z.Hevc);
+                if (zcWaitKey && !isKey) continue;
                 var m = new byte[fr.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(fr, 0, m, 1, fr.Length);
                 await SendFrame(m);
+                if (isKey) zcWaitKey = false;
                 sentFrames++;
             }
             if (got > 0)

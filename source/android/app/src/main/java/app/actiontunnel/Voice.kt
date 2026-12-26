@@ -1041,9 +1041,10 @@ object ScreenViewer {
 
     private class Slot(val session: Long, var codec: String) {
         val state = ScreenState()
-        val queue = LinkedBlockingQueue<Packet>(60)
+        val queue = LinkedBlockingQueue<Packet>(120)
         @Volatile var surface: Surface? = null
         @Volatile var resetRequested = false
+        @Volatile var needKey = false
         @Volatile var running = true
         var thread: Thread? = null
         /** The frames are H.265 now (flag 2), whatever the share is named. */
@@ -1071,9 +1072,16 @@ object ScreenViewer {
 
         private fun createDecoder(mime: String, s: Surface): MediaCodec {
             val fmt = MediaFormat.createVideoFormat(mime, 1920, 1080).apply {
-                setInteger(MediaFormat.KEY_MAX_WIDTH, 1920)
-                setInteger(MediaFormat.KEY_MAX_HEIGHT, 1080)
-                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 1_048_576)
+                setInteger(MediaFormat.KEY_MAX_WIDTH, 3840)
+                setInteger(MediaFormat.KEY_MAX_HEIGHT, 2160)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2_097_152)
+                setInteger(MediaFormat.KEY_PRIORITY, 0)
+                if (android.os.Build.VERSION.SDK_INT >= 23) {
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, 60)
+                }
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                }
             }
             try {
                 return MediaCodec.createDecoderByType(mime).apply {
@@ -1101,6 +1109,7 @@ object ScreenViewer {
             var curCodec = ""
             var curHevc = false
             var held: Packet? = null
+            var heldSinceMs = 0L
             var waitKey = true
             var lastKeyReqMs = 0L
             var ptsUs = 0L
@@ -1111,6 +1120,7 @@ object ScreenViewer {
                 try { dec?.release() } catch (_: Exception) {}
                 dec = null
                 curSurface = null
+                held = null
                 waitKey = true
             }
 
@@ -1143,6 +1153,14 @@ object ScreenViewer {
                         }
                     }
 
+                    if (needKey) {
+                        needKey = false
+                        held = null
+                        waitKey = true
+                        lastKeyReqMs = System.currentTimeMillis()
+                        NativeVoice.requestKeyFrame(session)
+                    }
+
                     if (waitKey) {
                         val now = System.currentTimeMillis()
                         if (now - lastKeyReqMs > 2_000L) {
@@ -1155,7 +1173,7 @@ object ScreenViewer {
                     held = null
                     if (pkt.hevc != curHevc) {
                         // the format changes on a key frame: keep it for the new decoder
-                        if (pkt.key) { hevc = pkt.hevc; held = pkt }
+                        if (pkt.key) { hevc = pkt.hevc; held = pkt; heldSinceMs = System.currentTimeMillis() }
                         continue
                     }
                     val mc = dec ?: continue
@@ -1171,7 +1189,8 @@ object ScreenViewer {
                                 buf.clear()
                                 if (pkt.data.size <= buf.capacity()) {
                                     buf.put(pkt.data)
-                                    ptsUs += 66_666L
+                                    val nowUs = System.nanoTime() / 1_000L
+                                    ptsUs = if (ptsUs == 0L || nowUs > ptsUs) nowUs else ptsUs + 1_000L
                                     mc.queueInputBuffer(inIdx, 0, pkt.data.size, ptsUs, if (pkt.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
                                 } else {
                                     VLog.w("screen packet (${pkt.data.size} B) exceeds decoder input buffer (${buf.capacity()} B); resyncing")
@@ -1180,6 +1199,20 @@ object ScreenViewer {
                                     lastKeyReqMs = System.currentTimeMillis()
                                     NativeVoice.requestKeyFrame(session)
                                 }
+                            }
+                        } else {
+                            // Never silently drop a frame (missing reference corrupts the rest of the GOP).
+                            // Hold it to retry after draining output buffers; if stuck >250 ms, resync on a keyframe.
+                            val nowMs = System.currentTimeMillis()
+                            if (heldSinceMs == 0L) heldSinceMs = nowMs
+                            if (nowMs - heldSinceMs < 250L) {
+                                held = pkt
+                            } else {
+                                VLog.w("screen decoder input stalled >250 ms; resyncing on keyframe")
+                                heldSinceMs = 0L
+                                waitKey = true
+                                lastKeyReqMs = nowMs
+                                NativeVoice.requestKeyFrame(session)
                             }
                         }
                         var outIdx = mc.dequeueOutputBuffer(info, 0)
@@ -1283,9 +1316,10 @@ object ScreenViewer {
 
     fun attachSurface(session: Long, codec: String, surface: Surface) {
         val slot = slots.computeIfAbsent(session) { Slot(session, codec).also { it.start() } }
+        val changed = slot.surface !== surface || slot.codec != codec
         slot.codec = codec
         slot.surface = surface
-        slot.resetRequested = true
+        if (changed) slot.resetRequested = true
     }
 
     fun detachSurface(session: Long, surface: Surface) {
@@ -1302,10 +1336,15 @@ object ScreenViewer {
         slot.state.bytes.addAndGet(len.toLong())
         val copy = src.copyOfRange(off, off + len)
         if (!slot.queue.offer(Packet(key, copy, hevc))) {
-            // Drop stale buffered frames if behind, keeping the newest keyframe
+            // Queue full: never silently drop a P-frame (breaks the rest of the GOP).
+            // Clear stale frames and wait for a clean keyframe instead.
+            slot.queue.clear()
             if (key) {
-                slot.queue.clear()
+                slot.needKey = false
                 slot.queue.offer(Packet(true, copy, hevc))
+            } else {
+                slot.needKey = true
+                NativeVoice.requestKeyFrame(session)
             }
         }
     }
