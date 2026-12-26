@@ -59,7 +59,7 @@ const popTileT=()=>popTiles()?Math.max(0,Math.min(100,POP.cfg.tileT!=null?+POP.c
 const popFgT=()=>POP?Math.max(0,Math.min(90,POP.cfg.fgT!=null?+POP.cfg.fgT:Math.round(100-(POP.cfg.opacity||1)*100))):0;
 // The computers a screen window can show: the Windows PCs whose screen you may see.
 function popPcs(){if(!POP||(POP.kind!=="screen"&&POP.kind!=="shortcut"))return[];
- return((S.site||{}).nodes||[]).filter(n=>n.os==="windows"&&canRemote(n)&&can("remote.desktop",n.id))}
+ return((S.site||{}).nodes||[]).filter(n=>hasRtc(n)&&canRemote(n)&&can("remote.desktop",n.id))}
 const popPcNow=()=>POP.kind==="screen"?POP.arg.split("/")[0]:((typeof scGet==="function"&&scGet(POP.arg))||{}).node;
 function popPcMenu(at){const had=document.querySelector(".pbpcs");if(had){had.remove();return}
  const m=document.createElement("div"),now=popPcNow();m.className="scmenu pbpcs";m.setAttribute("role","menu");

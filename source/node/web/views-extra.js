@@ -329,7 +329,7 @@ VIEWS.remote=async V=>{
  // the PC reports its monitor count with its record; an older version only says it in /api/rtc/config
  const screens=n=>n.monitors||S.rdMon[n.id]||1;
  const draw=()=>{({ns,phones}=list());
-  const tile=n=>{const rd=canRemote(n)&&can("remote.desktop",n.id),rtc=rd&&n.os==="windows",m=screens(n),on=n.online;
+  const tile=n=>{const rd=canRemote(n)&&can("remote.desktop",n.id),rtc=rd&&hasRtc(n),m=screens(n),on=n.online;
    const rows=[];
    // 0.7.8: one row and one button per way in: WebRTC (the screen inside Action Tunnel, was
    // called "Screen"), Windows Remote Desktop, VNC. 0.8.8: the (i) or link sits on the left of

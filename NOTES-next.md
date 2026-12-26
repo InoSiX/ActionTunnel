@@ -8,3 +8,8 @@
 
 ## File Drop, Send files
 - Video thumbnails show in the file picker again. They were missing because pictures were asked for before the folder listing had said it could make them for videos.
+
+## Raspberry Pi and Linux PCs (test build)
+- Remote Desktop has a WebRTC button for a Raspberry Pi or Linux PC with a desktop and ffmpeg.
+  H.264 video with mouse and keyboard; the Pi 4 uses its encoder chip, the Pi 5 its CPU. No sound,
+  clipboard, controllers or file drop yet. VNC is unchanged.

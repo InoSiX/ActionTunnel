@@ -173,6 +173,7 @@ type wlCapture struct {
 	frame    uint32
 	pending  bool // a copy is under way
 	gotFrame bool
+	cursor   int32 // 1: the pointer is drawn into the picture (the WebRTC screen for a phone)
 }
 
 // wlSockets: the Wayland sockets of desktop sessions, people's own (uid >= 1000) before the
@@ -301,7 +302,7 @@ func (c *wlCapture) request() error {
 	f := c.w.newID()
 	c.frame = f
 	c.pending = true
-	return c.w.send(c.mgr, 0, (&wlArgs{}).u(f).i(0).u(c.output), -1) // capture_output, no pointer in the picture
+	return c.w.send(c.mgr, 0, (&wlArgs{}).u(f).i(c.cursor).u(c.output), -1) // capture_output
 }
 
 // pump reads events until the frame is ready (or, with sizeOnly, until its size is known).

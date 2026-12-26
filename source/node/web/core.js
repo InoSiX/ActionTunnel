@@ -1212,7 +1212,7 @@ ACT.pendDiscard=async a=>{if(!await confirmDo("Discard the staged changes? The c
 // 0.7.8: straight to one way in, from its own button (port 3389: Remote Desktop, 5900: VNC)
 ACT.rdpKind=(a,b)=>ACT.rdp(a,b&&b.dataset.port);
 ACT.rdp=async(id,kind)=>{const n=nodeById(id);
- const r=kind?{port:String(kind)}:await dialog({title:"Remote desktop · "+n.name,fields:[{key:"port",label:"Connect with",type:"select",value:n.os==="windows"?"rtc":"3389",options:(n.os==="windows"?[["rtc","Screen in this window (WebRTC, nothing to install)"]]:[]).concat([["3389","Windows Remote Desktop"],["5900","VNC"]])}],
+ const r=kind?{port:String(kind)}:await dialog({title:"Remote desktop · "+n.name,fields:[{key:"port",label:"Connect with",type:"select",value:hasRtc(n)?"rtc":n.os==="windows"?"3389":"5900",options:(hasRtc(n)?[["rtc","Screen in this window (WebRTC, nothing to install)"]]:[]).concat([["3389","Windows Remote Desktop"],["5900","VNC"]])}],
   body:'<p class="small">The connection travels inside Action Tunnel, encrypted, through the device you are connected to. Nothing is opened on your router.</p>',ok:"Connect"});
  if(!r)return;
  if(r.port==="rtc"){await ACT.rtcOpen(id);return}
