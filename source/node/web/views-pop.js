@@ -5,7 +5,13 @@
 // The gear sets this window's own theme, transparency and "on top"; the window remembers
 // them (and the Windows app its place on the screen).
 
+// The Linux and Pi app draws pages with the system's WebKitGTK, which Debian and Ubuntu build
+// without WebRTC: a remote screen opens in the computer's web browser instead
+function rtcInBrowser(a){if(!WV||window.RTCPeerConnection||!/^(screen|shortcut|phone)\//.test(a))return false;
+ WV.postMessage("win:web:#/pop/"+a);return true}
+
 ACT.popOut=a=>{if(!a)return;$("#dlg").open&&$("#dlg").close();
+ if(rtcInBrowser(a)){toast("Opening in your web browser, because the app cannot show remote screens on this computer. Sign in there if it asks.",8000);return}
  // the window can take a few seconds to appear: say the press was taken
  if(/^(screen|shortcut)\//.test(a))toast("Opening the screen…",4000);
  if(WV){WV.postMessage("win:pop:"+a);return}

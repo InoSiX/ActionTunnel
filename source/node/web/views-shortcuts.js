@@ -108,6 +108,7 @@ ACT.scMenu=(a,b)=>{document.querySelectorAll(".scmenu").forEach(m=>m.remove());i
 // ---------- opening one: "#/pop/shortcut/<id>" ----------
 VIEWS.shortcut=async V=>{const id=POP?POP.arg:S.sub;if(!POP){scOpen(id);location.hash="#/shortcuts";return}
  if(V._sc===id)return;V._sc=id;
+ if(rtcInBrowser("shortcut/"+id)){WV.postMessage("win:close");return}
  const say=(t,more)=>{V.innerHTML=`<div class="col" style="align-items:center;text-align:center;padding:32px;gap:12px"><p class="empty">${t}</p>${more||""}</div>`};
  const again=t=>{V._sc=null;say(t,'<button class="btn pri" type="button" id="scagain">Try again</button>');const b=V.querySelector("#scagain");if(b)b.onclick=()=>location.reload()};
  const wait=ms=>new Promise(r=>setTimeout(r,ms));

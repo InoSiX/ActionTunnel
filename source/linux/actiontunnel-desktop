@@ -699,6 +699,9 @@ class WebWindow(Gtk.ApplicationWindow):
             self.unmaximize() if self.is_maximized() else self.maximize()
         elif msg == "win:close":
             self.close()
+        elif msg.startswith("win:web:#/pop/"):
+            # a page this web engine cannot run (a remote screen needs WebRTC)
+            open_in_browser(BASE + "/" + msg[8:])
         elif msg == "win:quit":
             app.quit_all()
         elif msg.startswith("win:top:"):

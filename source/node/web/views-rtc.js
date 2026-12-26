@@ -13,6 +13,7 @@ ACT.rtcOpen=async a=>{await rtcDcProbe;const [id,m]=String(a).split("/"),n=nodeB
 // a screen in a pop-out of its own (0.6.9): "#/pop/screen/<device>/<monitor>"
 VIEWS.screen=async V=>{await rtcDcProbe;const [id,m,solo]=(POP?POP.arg:S.sub).split("/"),n=nodeById(id);V.innerHTML="";
  if(!POP){ACT.rtcOpen(id+"/"+(+m||0));location.hash="#/remote";return}
+ if(rtcInBrowser("screen/"+POP.arg)){WV.postMessage("win:close");return}
  if(!n){V.innerHTML='<p class="empty">This device is not in the cluster.</p>';return}
  let cfg;try{cfg=await api("/api/rtc/config",undefined,undefined,id)}catch(e){V.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
  if(!cfg.ok){V.innerHTML=`<p class="empty">${esc(cfg.why||"This PC cannot share its screen.")}</p>`;return}
@@ -31,6 +32,7 @@ ACT.phoneScreen=async dev=>{const d=(S.site.devices||[]).find(x=>x.id===dev);if(
  const pn=esc(d.name.split(" (")[0]);
 };
 VIEWS.phone=async V=>{await rtcDcProbe;const dev=POP?POP.arg:S.sub,d=(S.site.devices||[]).find(x=>x.id===dev);V.innerHTML="";
+ if(POP&&rtcInBrowser("phone/"+dev)){WV.postMessage("win:close");return}
  if(!d){V.innerHTML='<p class="empty">This phone is not in the cluster.</p>';return}if(RTC["p:"+dev+"/x"])return;
  let cfg={iceServers:[]};try{cfg=await api("/api/rtc/config")}catch(e){}
  try{cfg.phoneH265=(await api("/api/phonertc/caps?dev="+encodeURIComponent(dev))).h265}catch(e){}
