@@ -831,7 +831,7 @@ function startShareStatusPoll(){
   },750);
 }
 
-async function completeShareHandshake(closeShare){
+async function completeShareHandshake(proof){
   if(!S.info||S.info.mode!=="share")return;
   if(S.shareHandshake&&S.shareHandshake.closed)return;
   S.shareHandshake={pending:true,closed:false,tunnelClosing:false,err:"",usesRemaining:-1};
@@ -844,7 +844,7 @@ async function completeShareHandshake(closeShare){
         shareId:S.info.shareId,
         sessionId:S.info.sessionId||"",
         ack:true,
-        close:!!closeShare
+        proof
       });
       S.shareHandshake={
         pending:false,
@@ -866,10 +866,24 @@ async function completeShareHandshake(closeShare){
   render();
 }
 
+// What this page knows goes to the sender on its own; there is nothing for the guest to press.
+// A Direct Save is left out: the browser does not tell the page whether it finished.
 async function maybeAutoCompleteShare(){
   if(S.shareHandshake&&(S.shareHandshake.sent||S.shareHandshake.pending))return;
-  const exhausted=S.info&&S.info.maxUses>0&&S.info.uses>=S.info.maxUses;
-  await completeShareHandshake(exhausted);
+  if(S.shareFiles.some(f=>f.direct))return;
+  await completeShareHandshake(S.shareFiles.every(f=>f.saved)?"saved":"received");
+}
+
+// every few seconds while the page itself downloads, say how much of each file it has
+function startShareReport(){
+  if(S.shareReportTimer)return;
+  S.shareReportTimer=setInterval(async()=>{
+    const have={};
+    for(const f of S.shareFiles)if(!f.direct&&f.received>0)have[f.id]=f.received;
+    if(!S.shareFiles.some(f=>!f.direct&&f.status==="downloading")){clearInterval(S.shareReportTimer);S.shareReportTimer=null;}
+    if(!Object.keys(have).length||(S.shareHandshake&&S.shareHandshake.closed))return;
+    try{await postJSON("/api/drop/share/status",{token:TOKEN,sessionId:(S.info&&S.info.sessionId)||"",have})}catch(_){}
+  },3000);
 }
 
 function renderSharePrompt(env){
@@ -984,23 +998,16 @@ function renderShareView(el){
   }
 
   let doneBanner="";
+  const anyDirect=files.some(f=>f.direct);
   if(isClosed){
     const tunNote=hs.tunnelClosing?" Tunnel is shutting down.":"";
-    doneBanner=`<div class="banner good"><div class="btxt"><span>Download complete and confirmed — server job closed.${esc(tunNote)} You may now close this window.</span></div></div>`;
+    doneBanner=`<div class="banner good"><div class="btxt"><span>${allCompleted?"Download complete.":"This link has been closed."}${esc(tunNote)} You may now close this window.</span></div></div>`;
   }else if(allCompleted){
-    const msg=hs&&hs.pending?"Confirming completion with server…"
-      :hs&&hs.err?`Downloads finished, but could not confirm with server: ${hs.err}`
-      :hs&&hs.sent?"All files downloaded! Your session is confirmed done. Click below to close the link and deactivate the tunnel."
-      :"All files downloaded!";
-    doneBanner=`<div class="banner good">
-      <div class="btxt"><span>${esc(msg)}</span></div>
-      <div class="bact"><button type="button" class="btn pri sm" onclick="completeShareHandshake(true)" ${hs&&hs.pending?"disabled":""}>I'm Done — Close Job &amp; Tunnel</button></div>
-    </div>`;
-  }else if(anyCompleted&&!anyActive){
-    doneBanner=`<div class="banner info">
-      <div class="btxt"><span>Got what you need? Confirm you're done to close this link and deactivate the tunnel.</span></div>
-      <div class="bact"><button type="button" class="btn sm" onclick="completeShareHandshake(true)" ${hs&&hs.pending?"disabled":""}>I'm Done — Close Job &amp; Tunnel</button></div>
-    </div>`;
+    const msg=anyDirect
+      ?"Your browser is saving the files. Keep this window open until its downloads list shows them finished."
+      :files.every(f=>f.saved)?"All files are saved. You may now close this window."
+      :"All files downloaded. Check that your browser saved them; if not, use Download Again within 15 minutes.";
+    doneBanner=`<div class="banner good"><div class="btxt"><span>${esc(msg)}</span></div></div>`;
   }
 
   const directLabel=env.isTunnel&&env.hasE2E?"Direct Save (No Tunnel E2EE)":"Direct Save (TLS)";
@@ -1098,6 +1105,7 @@ async function downloadShareFile(i,restart,allowRamRisk){
     await cleanupShareOPFS(f);
   }
   f.direct=false;f.paused=false;f.err="";
+  startShareReport();
 
   let opfsErr="";
   if(f.received===0&&!f.writable&&env.hasSavePicker){
@@ -1245,6 +1253,8 @@ async function downloadShareFile(i,restart,allowRamRisk){
     }
     f.status="completed";
     f.rateBps=0;
+    // written straight into the file the person picked: it is on their disk
+    f.saved=f.modeLabel==="E2EE → Disk";
   }catch(err){
     f.status="error";
     f.rateBps=0;

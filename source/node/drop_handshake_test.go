@@ -166,7 +166,7 @@ func TestDropShareCompleteHandshakeAndStatusPoll(t *testing.T) {
 	}
 
 	comp1 := httptest.NewRecorder()
-	a.hDropComplete(comp1, httptest.NewRequest(http.MethodPost, "/api/drop/complete", strings.NewReader(`{"token":"`+tok1+`","shareId":"`+id1+`","sessionId":"`+sid1+`","ack":true,"close":false}`)))
+	a.hDropComplete(comp1, httptest.NewRequest(http.MethodPost, "/api/drop/complete", strings.NewReader(`{"token":"`+tok1+`","shareId":"`+id1+`","sessionId":"`+sid1+`","ack":true,"proof":"saved"}`)))
 	if comp1.Code != 200 {
 		t.Fatalf("share complete 1: %d %s", comp1.Code, comp1.Body.String())
 	}
@@ -183,43 +183,31 @@ func TestDropShareCompleteHandshakeAndStatusPoll(t *testing.T) {
 		t.Fatal("tunnel stayed open after exhausted share handshake")
 	}
 
-	// --- Case 2: Unlimited share made with "keep open" stays open on ack (close=false),
-	// closes on close=true ---
+	// --- Case 2: a link made with "keep open" stays open whatever the page reports ---
 	tok2, id2 := createShare(0, true)
 	vr2 := httptest.NewRecorder()
 	a.hDropVerify(vr2, httptest.NewRequest(http.MethodPost, "/api/drop/verify", strings.NewReader(`{"token":"`+tok2+`"}`)))
 	var v2 map[string]any
 	_ = json.Unmarshal(vr2.Body.Bytes(), &v2)
-	sid2 := v2["sessionId"].(string)
-
-	comp2a := httptest.NewRecorder()
-	a.hDropComplete(comp2a, httptest.NewRequest(http.MethodPost, "/api/drop/complete", strings.NewReader(`{"token":"`+tok2+`","shareId":"`+id2+`","sessionId":"`+sid2+`","ack":true,"close":false}`)))
-	var cr2a map[string]any
-	_ = json.Unmarshal(comp2a.Body.Bytes(), &cr2a)
-	if cr2a["closed"] != false || cr2a["tunnelClosing"] != false {
-		t.Fatalf("unlimited share should stay open on ack without close, got %+v", cr2a)
+	comp2 := httptest.NewRecorder()
+	a.hDropComplete(comp2, httptest.NewRequest(http.MethodPost, "/api/drop/complete", strings.NewReader(`{"token":"`+tok2+`","shareId":"`+id2+`","sessionId":"`+v2["sessionId"].(string)+`","ack":true,"proof":"saved"}`)))
+	var cr2 map[string]any
+	_ = json.Unmarshal(comp2.Body.Bytes(), &cr2)
+	if cr2["closed"] != false || cr2["tunnelClosing"] != false {
+		t.Fatalf("keep-open share should stay open, got %+v", cr2)
 	}
-
-	comp2b := httptest.NewRecorder()
-	a.hDropComplete(comp2b, httptest.NewRequest(http.MethodPost, "/api/drop/complete", strings.NewReader(`{"token":"`+tok2+`","shareId":"`+id2+`","sessionId":"`+sid2+`","ack":true,"close":true}`)))
-	var cr2b map[string]any
-	_ = json.Unmarshal(comp2b.Body.Bytes(), &cr2b)
-	if cr2b["closed"] != true || cr2b["tunnelClosing"] != true {
-		t.Fatalf("unlimited share should close on explicit close=true, got %+v", cr2b)
+	dropMu.Lock()
+	shares := a.dropSharesLocked()
+	for i := range shares {
+		if shares[i].ID == id2 {
+			dropRetireShare(&shares[i])
+		}
 	}
-	if needed := a.activeDropTunnelProviders(); needed[dropTunnelCloudflare] {
-		t.Fatal("closed unlimited share still kept tunnel active")
-	}
+	_ = a.dropSaveSharesLocked(shares)
+	dropMu.Unlock()
 
-	// Closed share rejects further verify/download attempts.
-	vr2After := httptest.NewRecorder()
-	a.hDropVerify(vr2After, httptest.NewRequest(http.MethodPost, "/api/drop/verify", strings.NewReader(`{"token":"`+tok2+`"}`)))
-	if vr2After.Code != 404 && vr2After.Code != 410 {
-		t.Fatalf("expected 404/410 for closed share verify, got %d", vr2After.Code)
-	}
-
-	// --- Case 3 (after 0.9.9): unlimited share without "keep open" closes, with its tunnel,
-	// as soon as the guest page reports everything downloaded ---
+	// --- Case 3: a link without "keep open" closes, with its tunnel, as soon as the guest
+	// page reports everything saved ---
 	tok3, id3 := createShare(0, false)
 	vr3 := httptest.NewRecorder()
 	a.hDropVerify(vr3, httptest.NewRequest(http.MethodPost, "/api/drop/verify", strings.NewReader(`{"token":"`+tok3+`"}`)))
@@ -229,7 +217,7 @@ func TestDropShareCompleteHandshakeAndStatusPoll(t *testing.T) {
 		t.Fatalf("verify should tell the page %d parallel downloads, got %v", dropDefaultDlStreams, v3["streams"])
 	}
 	comp3 := httptest.NewRecorder()
-	a.hDropComplete(comp3, httptest.NewRequest(http.MethodPost, "/api/drop/complete", strings.NewReader(`{"token":"`+tok3+`","shareId":"`+id3+`","sessionId":"`+v3["sessionId"].(string)+`","ack":true,"close":false}`)))
+	a.hDropComplete(comp3, httptest.NewRequest(http.MethodPost, "/api/drop/complete", strings.NewReader(`{"token":"`+tok3+`","shareId":"`+id3+`","sessionId":"`+v3["sessionId"].(string)+`","ack":true,"proof":"saved"}`)))
 	var cr3 map[string]any
 	_ = json.Unmarshal(comp3.Body.Bytes(), &cr3)
 	if cr3["closed"] != true || cr3["tunnelClosing"] != true {
@@ -272,8 +260,87 @@ func TestDropSendLinkStreamCapAndStaleBusy(t *testing.T) {
 	dropLive.Lock()
 	dropLive.m[key].Provider = dropTunnelCloudflare
 	dropLive.m[key].Last = time.Now().Add(-dropBusyStale - time.Second)
+	dropLive.m[key].Hold = time.Time{} // the whole first download went out, so it also has a wait running
 	dropLive.Unlock()
 	if dropLiveProviders()[dropTunnelCloudflare] {
 		t.Fatal("a stuck download with no bytes for 10 minutes still holds the tunnel")
+	}
+}
+
+// A file counts as sent only when every part of it went out, whatever order they left in.
+func TestDropSpanCoverage(t *testing.T) {
+	var spans []dropSpan
+	var n int64
+	for _, step := range []struct{ from, to, want int64 }{{80, 100, 20}, {0, 30, 50}, {20, 40, 60}, {0, 10, 60}, {40, 80, 100}} {
+		spans, n = dropSpanAdd(spans, step.from, step.to)
+		if n != step.want {
+			t.Fatalf("after %d-%d: %d covered, want %d", step.from, step.to, n, step.want)
+		}
+	}
+	if len(spans) != 1 {
+		t.Fatalf("spans not merged: %v", spans)
+	}
+}
+
+// The page holding the bytes ("received") leaves the link open for the wait, then it closes;
+// the sender's job says which it was, and shows what the page reported on the way.
+func TestDropSendReceivedWaitsThenCloses(t *testing.T) {
+	a, c := newDropTestApp(t)
+	resetDropLiveAndTunnels(t, a)
+	old := dropSendAckWait
+	dropSendAckWait = 200 * time.Millisecond
+	defer func() { dropSendAckWait = old }()
+	dir := t.TempDir()
+	testWriteFile(t, filepath.Join(dir, "a.txt"), "aaaa")
+	a.node.Folders = []Folder{{Name: "Docs", Path: dir}}
+	code, res := dropCall(a.hDropShareCreate, c, "POST", "/api/drop/share", `{"paths":["n/master-1/Docs"],"useTunnel":false}`)
+	if code != 200 {
+		t.Fatalf("share: %d %v", code, res)
+	}
+	tok, id := res["token"].(string), res["shareId"].(string)
+	dropMu.Lock()
+	shares := a.dropSharesLocked()
+	shares[0].Tunnel = dropTunnelCloudflare
+	_ = a.dropSaveSharesLocked(shares)
+	dropMu.Unlock()
+	post := func(h func(http.ResponseWriter, *http.Request), body string) map[string]any {
+		w := httptest.NewRecorder()
+		h(w, httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(body)))
+		if w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+		var m map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &m)
+		return m
+	}
+	sid := post(a.hDropVerify, `{"token":"`+tok+`"}`)["sessionId"].(string)
+	job := func() DropJob {
+		dropMu.Lock()
+		defer dropMu.Unlock()
+		return a.dropSendJobsLocked()[0]
+	}
+	post(a.hDropShareStatus, `{"token":"`+tok+`","sessionId":"`+sid+`","have":{"0":3}}`)
+	if j := job(); j.HaveBytes != 3 || j.Proof != "" {
+		t.Fatalf("progress: %+v", j)
+	}
+	r := post(a.hDropComplete, `{"token":"`+tok+`","shareId":"`+id+`","sessionId":"`+sid+`","ack":true,"proof":"received"}`)
+	if r["closed"] != false {
+		t.Fatalf("closed at once: %v", r)
+	}
+	if j := job(); j.Status != "completed" || j.Proof != dropProofReceived || j.HaveBytes != 4 {
+		t.Fatalf("job: %+v", j)
+	}
+	if !dropLiveProviders()[dropTunnelCloudflare] {
+		t.Fatal("tunnel not held during the wait")
+	}
+	time.Sleep(700 * time.Millisecond)
+	dropMu.Lock()
+	closed := a.dropSharesLocked()[0].Closed
+	dropMu.Unlock()
+	if !closed {
+		t.Fatal("link still open after the wait")
+	}
+	if j := job(); j.Proof != dropProofReceived {
+		t.Fatalf("proof got weaker: %s", j.Proof)
 	}
 }
