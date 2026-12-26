@@ -106,7 +106,9 @@ function rtcVideoCodecs(cfg){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities(
 // H.264 and H.265, while one of them is being sent. The Windows app also needs its H.265 channel.
 function rtcLive(cfg,R,c){return !!(cfg&&cfg.liveCodec&&R.up&&(c==="h264"||c==="h265")&&(R.inUse==="h264"||R.inUse==="h265")&&(c!=="h265"||!(window.chrome&&window.chrome.webview)||R.dc))}
 // 0.9.4+: video codec dropdown; unavailable codecs stay listed (disabled with reason) plus an inline note
-function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
+function rtcCodecOptions(cfg,cur){
+ // a Raspberry Pi or Linux PC: H.264 only, at one of two rates
+ if(cfg&&cfg.videoOnly)return [["v","H.264 · up to 30 fps"],["vs","H.264 · up to 60 fps (Pi 5 or a fast PC)"]].map(o=>`<option value="${o[0]}" ${cur===o[0]?"selected":""}>${o[1]}</option>`).join("");const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
  if(cur&&cur!=="p"&&!ok.includes(cur))cur="vs"; // a saved codec this PC or app lacks: H.264 Smooth is what is sent
  const opt=(k,l,t,off)=>`<option value="${k}" ${cur===k?"selected":""} ${off?"disabled":""}${t?` title="${esc(t)}"`:""}>${esc(l)}</option>`;
  const inApp=!!(window.chrome&&window.chrome.webview);
@@ -290,7 +292,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  // a window's tab is H.264 or H.265 (the other encoders take whole screens)
  // All screens went over to H.265 for its width (this session only, the saved choice stays)
  const all265=()=>{try{return sessionStorage.getItem("at_all265:"+n.id)==="1"}catch(e){return false}};
- const chosen=()=>+q.mon===-1&&all265()?"hs":tab&&tab.win&&/^(av1|vp)/.test(st.codec||"")?"vs":st.codec;
+ const chosen=()=>cfg.videoOnly?(localStorage.getItem("at_rtcpi")==="vs"?"vs":"v"):+q.mon===-1&&all265()?"hs":tab&&tab.win&&/^(av1|vp)/.test(st.codec||"")?"vs":st.codec;
  const q=Object.assign({q:"m",mon:0},st),Q={l:{fps:10,width:1280,quality:45},m:{fps:24,width:1600,quality:60},h:{fps:30,width:2560,quality:75}};
  if(fixed!=null)q.mon=fixed;const rkey=n.id+"/"+(tab&&tab.win?"w"+tab.win:fixed==null?"x":fixed);
  const w=document.createElement("div");w.className="awin rtcw"+(pop?" popfill":"");w.setAttribute("role","dialog");w.setAttribute("aria-label","Screen of "+n.name);
@@ -315,6 +317,8 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
    <div class="rtclock hide" style="position:absolute;top:8px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.65);color:#fff;padding:4px 10px;border-radius:8px;font-size:12px;pointer-events:none">Game mode: the mouse moves the game. Press Esc to get the pointer back.</div>
    <div class="rtcmsg" style="position:absolute;max-width:92%;color:#ccc;text-align:center;padding:4px 16px;background:rgba(18,21,26,.92);border-radius:12px"><span class="spin"></span><p class="small">Connecting to ${esc(n.name)}…</p></div></div>`;
  document.body.appendChild(w);
+ // a Pi or Linux PC sends no sound, clipboard or controllers
+ if(cfg.videoOnly)w.querySelectorAll(".rtcsnd,[data-rw=clip],[data-rw=pad]").forEach(x=>x.style.setProperty("display","none","important"));
  const cv=w.querySelector("canvas"),ctx=cv.getContext("2d"),stEl=w.querySelector(".rtcst"),msg=w.querySelector(".rtcmsg"),mon=w.querySelector(".rtcmon"),qs=w.querySelector(".rtcq"),fp=w.querySelector(".rtcfps");qs.value=q.q;fp.value=q.fps?String(q.fps):"";
  // the frame rate chosen on its own (0.7.0) wins over the quality preset's
  const QF=()=>{const o=Object.assign({},Q[qs.value],fp.value?{fps:Math.min(60,+fp.value)}:{});
@@ -324,12 +328,12 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const R=RTC[rkey]={w,pc:null,inp:null,fitGet};
  if(tabs){R.held=!!tab.held;w.classList.toggle("rtchide",R.held)}
  // drag and drop (views-rtcdrop.js): files dropped on a PC's picture, and files the PC sends
- const dd=phone?null:rtcDropSetup({w,R,n,monitor:()=>fixed!=null?fixed:+(w.querySelector(".rtcmon")||{}).value||0});
+ const dd=phone||cfg.videoOnly?null:rtcDropSetup({w,R,n,monitor:()=>fixed!=null?fixed:+(w.querySelector(".rtcmon")||{}).value||0});
  // 1.0.2: the PC's sound: on unless turned off in the gear menu; mute and volume in the title bar (kept for next time)
  let SND={};try{SND=JSON.parse(localStorage.getItem("at_rtcsnd")||"{}")}catch(e){}
  // a shortcut's sound choice stays its own: the volume bar never writes it over the usual one
  let sndUsual=SND.off;if(sc)SND.off=!sc.sound;
- const DW=phone?"phone":"PC",sndOn=!SND.off,aud=new Audio();aud.autoplay=true;R.aud=aud;aud.muted=true;
+ const DW=phone?"phone":"PC",sndOn=!SND.off&&!cfg.videoOnly,aud=new Audio();aud.autoplay=true;R.aud=aud;aud.muted=true;
  const sndB=w.querySelector("[data-rw=snd]"),volEl=w.querySelector(".rtcvol");
  const sndShow=()=>{if(!sndB)return;const vol=SND.vol==null?80:+SND.vol,mute=!!SND.mute||vol===0;aud.volume=Math.max(0,Math.min(1,vol/100));aud.muted=mute||!R.sndOwner;const away=sndOn&&!mute&&!R.sndOwner;
   volEl.value=String(vol);volEl.title=`Volume ${vol}%`;volEl.disabled=!sndOn;
@@ -360,11 +364,11 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   l.querySelector("input").onchange=e=>{SND.off=sndUsual=!e.target.checked;sndSave();if(sc)sc.sound=!SND.off;reopen()};drop.appendChild(l)}
  // share the clipboard (views-clip.js): this screen's while it is the one shown
  const share=phone?null:clipShare({node:n.id,name:n.name,send:t=>send({t:"clip",text:t}),active:()=>!closed&&!!R.up&&!R.held});
- const shareWant=()=>sc?!!sc.clip:clipShareKept();let shareBox=null,shareSaved=null;
+ const shareWant=()=>cfg.videoOnly?false:sc?!!sc.clip:clipShareKept();let shareBox=null,shareSaved=null;
  const shareShow=()=>{const on=share.isOn();if(shareBox)shareBox.checked=on;const b=w.querySelector("[data-rw=clip]")||document.querySelector("#popbar [data-rw=clip]");if(b){b.classList.toggle("on",on);b.title=on?"Clipboard: shared with this PC while connected":"Clipboard: share it, send text to this PC or get its clipboard"}};
  const shareSync=()=>{if(!share)return;share.set(shareWant());send({t:"clipshare",on:share.isOn()?1:0});shareShow()};
  const shareSet=on=>{if(sc){sc.clip=on;if(shareSaved)shareSaved.hidden=false}else clipShareKeep(on);shareSync()};
- if(share){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title=CLIPSH_TIP;l.innerHTML='<input type="checkbox"> Share clipboard with this PC';shareBox=l.querySelector("input");shareBox.onchange=()=>shareSet(shareBox.checked);drop.appendChild(l);
+ if(share){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title=CLIPSH_TIP;l.innerHTML='<input type="checkbox"> Share clipboard with this PC';shareBox=l.querySelector("input");shareBox.onchange=()=>shareSet(shareBox.checked);if(cfg.videoOnly)l.style.display="none";drop.appendChild(l);
   R.shareGet=()=>share.isOn();R.shareSet=shareSet;R.shareSync=shareSync;R.shareEnd=share.end}
  if(WV&&!RTC_DC265&&(phone?cfg.phoneH265!==false:(cfg.codecs||[]).includes("h265"))){const sel=phone?pcap:cdc;if(sel&&sel.parentNode){const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.textContent="(?) Why is H.265 greyed out?";b.title="What H.265 gains and how to turn it on";
   b.onclick=()=>{drop.hidden=true;rtcHevcHelp(()=>{const c=drop.querySelector('input[type=checkbox][data-hwdec]');if(c){c.checked=true;c.onchange({target:c})}})};sel.parentNode.insertAdjacentElement("afterend",b)}}
@@ -439,7 +443,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const fitObs=new ResizeObserver(fit);fitObs.observe(awb);
  rtcFsDrawer(w,n,R,phone,setFit,()=>{const v=w.querySelector("video");(v.style.display!=="none"?v:cv).focus()});
  w.querySelector("[data-rw=full]").onclick=()=>{document.fullscreenElement?document.exitFullscreen():w.requestFullscreen&&w.requestFullscreen().then(()=>cv.focus()).catch(()=>{})};
- qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};if(cdc)cdc.onchange=()=>{kept265="";if(sc)st.codec=cdc.value;else try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
+ qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};if(cdc)cdc.onchange=()=>{kept265="";if(cfg.videoOnly){localStorage.setItem("at_rtcpi",cdc.value);reopen();return}if(sc)st.codec=cdc.value;else try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
   // H.264 and H.265 change while connected; anything else (and an older PC) reconnects
   const c=RTC_VC[cdc.value];if(rtcLive(cfg,R,c)){send({t:"codec",c,m:cdc.value==="he"||cdc.value==="v"?"eco":"smooth"});return}
   reopen()};if(pth)pth.onchange=()=>{if(sc)st.direct=pth.value==="d";else try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.direct=st.direct=pth.value==="d";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The path applies the next time you open this screen.")};fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
@@ -600,7 +604,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   // 0.7.6: the picture as H.264 video when the PC can encode it (JPEG pictures stay as the fallback)
   // 0.7.9: video only when chosen, or by default outside the Windows app (WebView2 froze on
   // some graphics drivers while decoding the PC's H.264, taking the whole app with it)
-  const inApp=!!(window.chrome&&window.chrome.webview),cap=rtcPcCap(cfg,chosen()),vc=RTC_VC[cap]||"",wantVideo=!!vc||(!cap&&!inApp);
+  const inApp=!!(window.chrome&&window.chrome.webview),cap=rtcPcCap(cfg,chosen()),vc=RTC_VC[cap]||"",wantVideo=!!cfg.videoOnly||!!vc||(!cap&&!inApp);
   // 0.9.3: AV1, VP9 or VP8 when chosen (and this PC offers it), else H.264
   const vwant=vc&&(cfg.codecs||["h264"]).includes(vc)?vc:"h264";R.vcodec=vwant;
   R.asked=phone?"":wantVideo?vwant:"jpeg";R.inUse=R.asked; // 0.9.4: what this window asked for; the PC's note says what it really sends

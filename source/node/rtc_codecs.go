@@ -83,6 +83,9 @@ func (a *App) rtcCodecsDetailed() ([]string, map[string]string, bool, map[string
 	out := []string{}
 	enc := map[string]string{}
 	why := map[string]string{}
+	if pi, _ := a.rtcPiReady(); pi {
+		return []string{"h264"}, enc, true, why
+	}
 	if !rtcOS {
 		return out, enc, false, why
 	}

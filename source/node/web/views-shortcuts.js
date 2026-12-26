@@ -38,7 +38,7 @@ function scCodecNote(codec){if(RTC_VC[codec]!=="h265")return"";
 const scScreen=m=>m===-1?"All screens":"Screen "+(m+1);
 const scSummary=s=>[scScreen(s.mon),SC_CODEC[s.codec]||s.codec,SC_Q[s.q],s.fps?s.fps+" fps":"",s.full?"full screen":"",s.game?"game mode":"",s.clip?"shared clipboard":"",s.sound?"":"no sound"].filter(Boolean).join(" · ");
 const scName=n=>n?n.name:"a removed device";
-const scPCs=()=>S.site.nodes.filter(n=>n.os==="windows"&&canRemote(n)&&can("remote.desktop",n.id));
+const scPCs=()=>S.site.nodes.filter(n=>hasRtc(n)&&canRemote(n)&&can("remote.desktop",n.id));
 function scOpen(id){ACT.popOut("shortcut/"+id)}
 ACT.rsOpen=a=>scOpen(a);// not "scOpen": that is the addon bar's (views-tools.js)
 

@@ -86,7 +86,11 @@ func TestWatchGuestLink(t *testing.T) {
 	if s, ch, err := a.watchVoiceTicketOK(v["ticket"].(string)); err != nil || s != sid || ch != rm["voice"] {
 		t.Fatalf("ticket: %q %q %v", s, ch, err)
 	}
-	if _, _, err := a.watchVoiceTicketOK(strings.Replace(v["ticket"].(string), "atw:"+sid[:2], "atw:00", 1)); err == nil {
+	other := "00" // a session id that starts with "00" (1 in 256) must still be changed
+	if sid[:2] == other {
+		other = "11"
+	}
+	if _, _, err := a.watchVoiceTicketOK(strings.Replace(v["ticket"].(string), "atw:"+sid[:2], "atw:"+other, 1)); err == nil {
 		t.Fatal("changed ticket accepted")
 	}
 	// a guest can't be made host

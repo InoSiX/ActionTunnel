@@ -516,8 +516,8 @@ fun RemoteScreen() {
         val win = n.s("os") == "windows"
         AppDialog(onDismissRequest = { pick = null }, title = { Text(n.s("name")) }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (win || n.b("rtc")) Button({ pick = null; openRtc(n.s("id")) }, Modifier.fillMaxWidth()) { Text("WebRTC") }
                 if (win) {
-                    Button({ pick = null; openRtc(n.s("id")) }, Modifier.fillMaxWidth()) { Text("WebRTC") }
                     OutlinedButton({ pick = null; remote(n, 3389) }, Modifier.fillMaxWidth()) { Text("Microsoft Remote Desktop") }
                     if (RemoteDesktop.user(n.s("id")) != null) TextButton({ pick = null; RemoteDesktop.ask = n }, Modifier.fillMaxWidth()) { Text("Remote Desktop user name: " + RemoteDesktop.user(n.s("id")).orEmpty().ifEmpty { "none" }) }
                 }
