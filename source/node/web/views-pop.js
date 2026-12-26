@@ -88,7 +88,7 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
    `<a class="pbdl" href="${esc("/api/fs/read?loc="+encodeURIComponent(loc))}" download="${esc(n)}" title="Download" aria-label="Download">${svg("download",16)}</a>`}
  const mini=popPixel()&&(POP.kind==="media"||POP.kind==="watch")?`<button data-pw="unmini" title="Back to the full window" aria-label="Back to the full window">${svg("window",16)}</button>`:"";
  const pick=popPcs().length>1,pcName=pick?(nodeById(popPcNow())||{}).name||t:""; // the screen buttons already say which screen // a screen window's title lists the computers
- b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span>${pick?`<b class="pbpick"><button type="button" data-pcpick title="Show another computer's screen" aria-haspopup="menu"><span class="ell">${esc(pcName)}</span><svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button></b>`:`<b>${esc(t)}</b>`}<span class="pbfill"></span>${nav}
+ b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span>${pick?`<b class="pbpick"><button type="button" data-pcpick title="Show another computer's screen" aria-haspopup="menu"><span style="white-space:nowrap">${esc(pcName)}</span><svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button></b>`:`<b>${esc(t)}</b>`}<span class="pbfill"></span>${nav}
   <span id="pbtools" class="pbtools"></span>${acts}
   ${WV&&!popPlain()?`${popTiles()?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
   <label class="pslide" title="Tile background transparency (text stays solid)">${svg("tiles",14)}<input type="range" data-pws="tileT" min="0" max="100" step="5" value="${popTileT()}" aria-label="Tile background transparency"></label>`:""}
@@ -156,13 +156,13 @@ function popRoll(b){const close=b.querySelector(":scope>[data-pw=close]"),title=
  // an item in the drop-down keeps the width it had on the bar; the status text keeps its widest
  units.forEach(u=>{if(u._home)return;const w=u.offsetWidth;u._w=w&&u.matches(".rtcst")?Math.max(w,u._w||0):w});
  const width=u=>u._w?u._w+gap:0;
- const lead=b.clientWidth?16+(icon?icon.offsetWidth+gap:0)+(title&&title.classList.contains("pbpick")?Math.min(180,title.querySelector(".ell").scrollWidth+40):Math.min(90,title&&title.offsetWidth?title.scrollWidth:90))+gap:0;
+ const lead=b.clientWidth?16+(icon?icon.offsetWidth+gap:0)+(title&&title.classList.contains("pbpick")?title.offsetWidth:Math.min(90,title&&title.offsetWidth?title.scrollWidth:90))+gap:0;
  const roll=new Set();
  // roll up the lowest ranked until what is left fits in room
  const fitIn=(list,room)=>{let need=list.reduce((s,u)=>s+width(u),0);if(need<=room)return;room-=36+gap;
   list.map((u,i)=>[popRank(u),-i,u]).sort((a,c)=>a[0]-c[0]||a[1]-c[1]).forEach(([,,u])=>{if(need>room&&u._w){roll.add(u);need-=width(u)}})};
  // a remote screen's screen buttons stay in the middle: each side fits in its own half
- const mid=b.querySelector(":scope>.pbmid"),mw=mid?mid.offsetWidth:0,half=(b.clientWidth-mw)/2,centred=mw>0&&half>=240;
+ const mid=b.querySelector(":scope>.pbmid"),mw=mid?mid.offsetWidth:0,half=(b.clientWidth-mw)/2,centred=mw>0&&half>=240&&half>=lead+44; // a long computer name takes the room, never the other way
  if(mid)mid.classList.toggle("flow",!centred);
  if(centred){const left=u=>!!((u._home||u).compareDocumentPosition(mid)&Node.DOCUMENT_POSITION_FOLLOWING);
   fitIn(units.filter(left),half-lead-gap);fitIn(units.filter(u=>!left(u)),half-close.offsetWidth-gap*2)}
