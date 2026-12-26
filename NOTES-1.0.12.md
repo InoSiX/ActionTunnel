@@ -19,3 +19,6 @@
 
 ## Shortcut bar
 - The addon buttons in the right-hand shortcut bar (qBittorrent, DSM and so on) open their addon again. Since 1.0.11 they opened a window saying "This shortcut was deleted".
+
+## Raspberry Pi desktop app
+- The app no longer stops on "Looking for the Action Tunnel service…" and turns white. On a Raspberry Pi's Wayland desktop it now draws through X11 (XWayland).
