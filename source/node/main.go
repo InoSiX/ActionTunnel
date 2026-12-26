@@ -443,7 +443,7 @@ func main() {
 		} else {
 			code := strings.TrimSpace(string(b))
 			note := ""
-			if setClipboard(code) {
+			if runtime.GOOS == "windows" && setClipboard(code) { // on Linux the text would go when this exits
 				note = " (copied to the clipboard)"
 			}
 			showMessage("Action Tunnel", "Setup code: "+code+note+"\n\nPaste it in Action Tunnel on another device to add this PC to your cluster. On this PC itself no code is needed.")

@@ -18,6 +18,7 @@ import (
 	"net"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // vncInput is where the viewer's keys and pointer go (atvnc_input_linux.go: uinput).
@@ -33,7 +34,8 @@ type vncClient struct {
 	in    vncInput
 	mode  string // "smooth" or "eco"
 	name  string
-	trust bool // came through Action Tunnel's tunnel: no password asked
+	trust bool              // came through Action Tunnel's tunnel: no password asked
+	clip  func(string) bool // puts the viewer's clipboard text on this desktop's
 
 	mu       sync.Mutex
 	pf       vncPixFmt
@@ -301,7 +303,7 @@ func (c *vncClient) reader() error {
 				c.poke()
 				c.fb.kick()
 			}
-		case 6: // ClientCutText: the viewer's clipboard (not passed on yet)
+		case 6: // ClientCutText: the viewer's clipboard goes on this desktop's
 			if _, err := io.ReadFull(c.r, buf[:7]); err != nil {
 				return err
 			}
@@ -309,8 +311,18 @@ func (c *vncClient) reader() error {
 			if n > 10<<20 {
 				return errors.New("clipboard text too long")
 			}
-			if _, err := io.CopyN(io.Discard, c.r, n); err != nil {
+			var text []byte
+			if n <= vncClipMax && buf[3]&0x80 == 0 {
+				text = make([]byte, n)
+				if _, err := io.ReadFull(c.r, text); err != nil {
+					return err
+				}
+			} else if _, err := io.CopyN(io.Discard, c.r, n); err != nil {
 				return err
+			}
+			// set before the next message is read, so that a Ctrl+V sent after it finds the text
+			if len(text) > 0 && c.clip != nil {
+				c.clip(vncClipText(text))
 			}
 		default:
 			return fmt.Errorf("unknown VNC message %d", t)
@@ -537,4 +549,20 @@ func vncCursor(b *bytes.Buffer, pf vncPixFmt) {
 		}
 		b.Write(m)
 	}
+}
+
+// vncClipMax: longer clipboard texts are not taken.
+const vncClipMax = 1 << 20
+
+// vncClipText: the protocol's clipboard text is Latin-1; the page's viewer sends UTF-8 to this
+// server (views-vnc.js), which is told apart by being valid UTF-8.
+func vncClipText(b []byte) string {
+	if utf8.Valid(b) {
+		return string(b)
+	}
+	r := make([]rune, len(b))
+	for i, c := range b {
+		r[i] = rune(c)
+	}
+	return string(r)
 }
