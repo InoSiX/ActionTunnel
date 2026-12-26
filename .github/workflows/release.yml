@@ -106,6 +106,7 @@ jobs:
             fi
           done
           dotnet build source/windows/ActionTunnel.Desktop -c Release -nologo
+          dotnet build source/windows/ActionTunnel.Applet -c Release -nologo
           dotnet build source/windows/ActionTunnel.Sensors -c Release -nologo
           (cd source/android && sh ./gradlew testDebugUnitTest)
 
