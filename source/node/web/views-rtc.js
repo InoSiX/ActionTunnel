@@ -222,11 +222,11 @@ const rtcNextKey=()=>{let v=null;try{v=localStorage.getItem("at_rtcnext")}catch(
 const rtcKeyName=v=>v?v.replace(/Arrow|Key(?=.$)|Digit/,""):"Off";
 // "Ctrl+Alt+Right switches to the next screen", for the full screen roll-up tabs
 const rtcKeyHint=works=>{const k=rtcNextKey();return !works?"":k?`Keyboard: ${rtcKeyName(k)} switches to the next screen.`:"The next screen shortcut is off (turn it on in the gear menu)."};
-function rtcTabs(n,cfg,first){let kept={};try{kept=JSON.parse(sessionStorage.getItem("at_rtctabs")||"{}")}catch(e){}
+function rtcTabs(n,cfg,first,sc){let kept={};try{kept=JSON.parse(sessionStorage.getItem("at_rtctabs")||"{}")}catch(e){}
  const T=RTC_TABS[n.id]={map:{},wins:kept.wins||[],mons:cfg.monitors||1,cur:kept.cur!=null?kept.cur:String(first),warmed:false};
  const keep=()=>{try{sessionStorage.setItem("at_rtctabs",JSON.stringify({cur:T.cur,wins:T.wins}))}catch(e){}};
  const winOf=k=>k[0]==="w"?T.wins.find(x=>"w"+x.win===k):null;
- const open=k=>{const t=winOf(k);T.map[k]=rtcWindow(n,cfg,t?0:+k,true,null,T,{win:t?t.win:0,title:t?t.title:"",held:k!==T.cur});return T.map[k]};
+ const open=k=>{const t=winOf(k);T.map[k]=rtcWindow(n,cfg,t?0:+k,true,null,T,{win:t?t.win:0,title:t?t.title:"",held:k!==T.cur},sc);return T.map[k]};
  T.to=k=>{const was=T.map[T.cur];if(k===T.cur&&was)return;const full=was&&document.fullscreenElement===was.w;
   T.cur=k;if(was)was.hold(true);const now=T.map[k]||open(k);now.hold(false);if(full&&now.w.requestFullscreen)now.w.requestFullscreen().catch(()=>{});keep();T.draw()};
  T.shut=k=>{T.wins=T.wins.filter(x=>"w"+x.win!==k);if(T.cur===k)T.to("0");const R=T.map[k];delete T.map[k];if(R)R.shut();keep();T.draw()};
@@ -250,7 +250,7 @@ function rtcTabs(n,cfg,first){let kept={};try{kept=JSON.parse(sessionStorage.get
  T.up=()=>setTimeout(async()=>{if(T.mons<2)try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>1){T.mons=c.monitors;T.draw()}}catch(e){}T.warm()},1200);
  T.warm=()=>{if(T.warmed||T.mons<2)return;T.warmed=true;let i=0;for(let m=0;m<Math.min(T.mons,4);m++){const k=String(m);setTimeout(()=>{if(!T.map[k]&&k!==T.cur){open(k);T.draw()}},300*i++)}};
  if(T.cur[0]==="w"&&!winOf(T.cur))T.cur=String(first);
- open(T.cur);T.draw()}
+ open(T.cur);T.draw();return T.map[T.cur]}
 function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
  // opened from a shortcut (views-shortcuts.js): its settings, in this window
  if(sc)Object.assign(st,{q:sc.q,fps:sc.fps,codec:sc.codec,direct:sc.direct});
@@ -377,6 +377,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
   const pc=R.pc;if(pc){const open=R.inp&&R.inp.readyState==="open";if(open)setTimeout(()=>{try{pc.close()}catch(e){}},200);else{try{pc.close()}catch(e){}}}
   clearInterval(R.t);R.dc&&R.dc.close();dd&&dd.close();try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();R.clipBack&&R.clipBack();drop.remove();usbD.remove();if(R.usbOff)document.removeEventListener("pointerdown",R.usbOff,true);if(!R.reopening)usbWinClose(R.usb);R.sndEnd&&R.sndEnd();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
+ R.end=()=>{R.reopening=false;close()}; // the window is about to show another computer
  if(pop)addEventListener("beforeunload",()=>{if(!R.reopening)usbWinClose(R.usb);send({t:"bye"});try{R.pc&&R.pc.close()}catch(e){}});
  // 0.9.9: reconnect with the new choice; a pop-out reloads itself (asking to pop out the same
  // screen again only brought this closing window to the front, so nothing reconnected)

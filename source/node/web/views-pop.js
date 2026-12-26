@@ -57,6 +57,24 @@ const popTiles=()=>POP&&/^(monitor|tile|addon)$/.test(POP.kind);
 const popBgT=()=>popTiles()?Math.max(0,Math.min(popHasTiles()?100:90,+POP.cfg.bgT||0)):0;
 const popTileT=()=>popTiles()?Math.max(0,Math.min(100,POP.cfg.tileT!=null?+POP.cfg.tileT:popBgT())):0;
 const popFgT=()=>POP?Math.max(0,Math.min(90,POP.cfg.fgT!=null?+POP.cfg.fgT:Math.round(100-(POP.cfg.opacity||1)*100))):0;
+// The computers a screen window can show: the Windows PCs whose screen you may see.
+function popPcs(){if(!POP||(POP.kind!=="screen"&&POP.kind!=="shortcut"))return[];
+ return((S.site||{}).nodes||[]).filter(n=>n.os==="windows"&&canRemote(n)&&can("remote.desktop",n.id))}
+const popPcNow=()=>POP.kind==="screen"?POP.arg.split("/")[0]:((typeof scGet==="function"&&scGet(POP.arg))||{}).node;
+function popPcMenu(at){const had=document.querySelector(".pbpcs");if(had){had.remove();return}
+ const m=document.createElement("div"),now=popPcNow();m.className="scmenu pbpcs";m.setAttribute("role","menu");
+ m.innerHTML=popPcs().sort((a,c)=>c.online-a.online||a.name.localeCompare(c.name)).map(n=>`<button type="button" role="menuitemradio" aria-checked="${n.id===now}" data-pc="${esc(n.id)}" ${n.online||n.id===now?"":"disabled"}><span class="dot ${n.online?"on":""}"></span> ${esc(n.name)}${n.online?"":" · offline"}</button>`).join("");
+ document.body.appendChild(m);const r=at.getBoundingClientRect();m.style.left=Math.max(8,Math.min(innerWidth-m.offsetWidth-8,r.left))+"px";m.style.top=(r.bottom+4)+"px";
+ const off=e=>{if(e.type==="keydown"&&e.key!=="Escape")return;if(e.type==="pointerdown"&&(m.contains(e.target)||at.contains(e.target)))return;m.remove()};
+ addEventListener("pointerdown",off,true);addEventListener("keydown",off,true);
+ m.addEventListener("click",e=>{const x=e.target.closest("[data-pc]");if(!x)return;m.remove();if(x.dataset.pc!==now)popPcGo(x.dataset.pc)})}
+// The same window shows the other computer: its connections end and the page loads again there.
+function popPcGo(id){Object.values(RTC).forEach(R=>{try{R.end&&R.end()}catch(e){}});
+ try{sessionStorage.removeItem("at_rtctabs")}catch(e){} // the screen and window tabs were the other PC's
+ const route="screen/"+id+"/0";
+ history.replaceState(null,"","#/pop/"+route);
+ if(WV)WV.postMessage("win:route:"+route);else window.name="atpop_"+route.replace(/\W/g,"_");
+ location.reload()}
 function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");if(POP&&(POP.kind==="monitor"||POP.kind==="tile"))document.body.classList.add("popmon");
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
@@ -69,7 +87,8 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
   acts=((fk==="video"||fk==="audio")&&md.loc.startsWith("n/")?`<button class="pbtx" data-act="watchFile" data-arg="${esc(loc)}" title="Create a room where others watch or listen with you, in step">${svg("play",14)}Watch together</button>`:"")+
    `<a class="pbdl" href="${esc("/api/fs/read?loc="+encodeURIComponent(loc))}" download="${esc(n)}" title="Download" aria-label="Download">${svg("download",16)}</a>`}
  const mini=popPixel()&&(POP.kind==="media"||POP.kind==="watch")?`<button data-pw="unmini" title="Back to the full window" aria-label="Back to the full window">${svg("window",16)}</button>`:"";
- b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b><span class="pbfill"></span>${nav}
+ const pick=popPcs().length>1,pcName=pick?(nodeById(popPcNow())||{}).name||t:""; // the screen buttons already say which screen // a screen window's title lists the computers
+ b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span>${pick?`<b class="pbpick"><button type="button" data-pcpick title="Show another computer's screen" aria-haspopup="menu"><span class="ell">${esc(pcName)}</span><svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button></b>`:`<b>${esc(t)}</b>`}<span class="pbfill"></span>${nav}
   <span id="pbtools" class="pbtools"></span>${acts}
   ${WV&&!popPlain()?`${popTiles()?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
   <label class="pslide" title="Tile background transparency (text stays solid)">${svg("tiles",14)}<input type="range" data-pws="tileT" min="0" max="100" step="5" value="${popTileT()}" aria-label="Tile background transparency"></label>`:""}
@@ -80,7 +99,8 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
   ${WV?`<button data-pw="max" title="Maximise" aria-label="Maximise"><svg width="12" height="12" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>`:""}
   ${mini}<button data-pw="close" class="x" title="Close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor"/></svg></button>`;
  if(!b.dataset.wired){b.dataset.wired="1";popRollWire(b);
-  b.addEventListener("click",e=>{const s=e.target.closest("[data-mp]");if(s){if(POP.step)POP.step(s.dataset.mp==="n"?1:-1);return}
+  b.addEventListener("click",e=>{const pc=e.target.closest("[data-pcpick]");if(pc){popPcMenu(pc);return}
+   const s=e.target.closest("[data-mp]");if(s){if(POP.step)POP.step(s.dataset.mp==="n"?1:-1);return}
    const x=e.target.closest("[data-pw]");if(!x)return;const k=x.dataset.pw;
    if(k==="close"){if(WV)WV.postMessage("win:close");else window.close()}
    else if(k==="min")WV&&WV.postMessage("win:min");
@@ -136,7 +156,7 @@ function popRoll(b){const close=b.querySelector(":scope>[data-pw=close]"),title=
  // an item in the drop-down keeps the width it had on the bar; the status text keeps its widest
  units.forEach(u=>{if(u._home)return;const w=u.offsetWidth;u._w=w&&u.matches(".rtcst")?Math.max(w,u._w||0):w});
  const width=u=>u._w?u._w+gap:0;
- const lead=b.clientWidth?16+(icon?icon.offsetWidth+gap:0)+Math.min(90,title&&title.offsetWidth?title.scrollWidth:90)+gap:0;
+ const lead=b.clientWidth?16+(icon?icon.offsetWidth+gap:0)+(title&&title.classList.contains("pbpick")?Math.min(180,title.querySelector(".ell").scrollWidth+40):Math.min(90,title&&title.offsetWidth?title.scrollWidth:90))+gap:0;
  const roll=new Set();
  // roll up the lowest ranked until what is left fits in room
  const fitIn=(list,room)=>{let need=list.reduce((s,u)=>s+width(u),0);if(need<=room)return;room-=36+gap;

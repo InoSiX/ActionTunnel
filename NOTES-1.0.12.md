@@ -9,3 +9,7 @@
 - Desktop icons for shortcuts are a monitor with the app icon in the bottom right. Icons already on the desktop change when the app next starts (Windows) or the Shortcuts page is opened (Linux).
 - On Windows each shortcut window has its own taskbar button with the monitor icon, and can be pinned by itself.
 - If Action Tunnel or one of its shortcut windows is pinned to the Windows taskbar, unpin it and pin it again after updating. An old pin shows the old icon, or the open window shows as a second button.
+
+## Pick a computer from the title bar
+- The title of a remote screen window is a drop-down of the computers you may see. Picking one shows its screen in the same window. A shortcut's window becomes an ordinary screen window when you do.
+- In a shortcut's window, Ctrl+Alt+Right now changes screens, with the same screen tabs as other screen windows.

@@ -464,6 +464,28 @@ namespace ActionTunnel.Desktop
             });
         }
 
+        /// <summary>
+        /// A pop-out went over to another route. If that route has a window already, it comes
+        /// forward and this one closes.
+        /// </summary>
+        public void MovePop(PopForm form, string to)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(to, @"^screen/[A-Za-z0-9_.\-]+/-?\d+$")) return;
+            Ui(() =>
+            {
+                if (pops.TryGetValue(to, out var other) && other != form && !other.IsDisposed && !other.Ending)
+                {
+                    OpenPop(to);
+                    form.Close();
+                    return;
+                }
+                foreach (var k in pops.Where(x => x.Value == form).Select(x => x.Key).ToList()) pops.Remove(k);
+                pops[to] = form;
+                form.SetRoute(to);
+                SavePops();
+            });
+        }
+
         public void ReopenPop(string route)
         {
             route = (route ?? "").Trim();
@@ -1755,6 +1777,8 @@ namespace ActionTunnel.Desktop
             if (msg.StartsWith("win:shortcut:")) { DeskShortcut(msg.Substring(13)); return true; }
             if (msg.StartsWith("win:gesture:")) { Gesture(msg.Substring(12)); return true; }
             if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8)); return true; }
+            // the window now shows another computer (the title bar's list)
+            if (msg.StartsWith("win:route:")) { if (this is PopForm moved) TrayContext.Current?.MovePop(moved, msg.Substring(10)); return true; }
             if (msg.StartsWith("win:main:")) { TrayContext.Current?.OpenMain(msg.Substring(9)); return true; }
             if (msg.StartsWith("win:dsm:")) { TrayContext.Current?.OpenDsm(msg.Substring(8)); return true; }
             // 0.7.5: the page's clipboard, read and written here (see clipRead in core.js)
@@ -2330,7 +2354,7 @@ namespace ActionTunnel.Desktop
     /// </summary>
     internal sealed class PopForm : WebForm
     {
-        readonly string route;
+        string route;
         static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("shortcut/") || r.StartsWith("phone/") || r.StartsWith("media/") || r.StartsWith("watch/");
         protected override void ReopenSelf() => TrayContext.Current?.ReopenPop(route);
         public PopForm(string route) : base(true)
@@ -2383,7 +2407,17 @@ namespace ActionTunnel.Desktop
             };
         }
 
-        readonly string shortcutId;
+        string shortcutId;
+        /// <summary>A shortcut's window that moves to another computer is an ordinary window again.</summary>
+        public void SetRoute(string to)
+        {
+            route = to;
+            Key = "pop-" + to;
+            if (shortcutId == null) return;
+            TaskbarId.Clear(Handle);
+            shortcutId = null;
+            Icon = TrayContext.AppIcon;
+        }
         void OwnButton()
         {
             if (shortcutId == null || !IsHandleCreated) return;

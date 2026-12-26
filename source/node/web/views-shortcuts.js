@@ -130,7 +130,8 @@ VIEWS.shortcut=async V=>{const id=POP?POP.arg:S.sub;if(!POP){scOpen(id);location
  // changes made in this window before it reloaded to reconnect (not saved to the shortcut yet)
  let now=null;try{const k="at_scnow:"+id;now=JSON.parse(sessionStorage.getItem(k)||"null");sessionStorage.removeItem(k)}catch(e){}
  const use=Object.assign({},s,now,now?{changed:true}:null);
- V.innerHTML="";const R=rtcWindow(n,cfg,use.mon,true,null,null,null,use);
+ // the same screen tabs (and next screen key) as any screen window
+ V.innerHTML="";const R=cfg.tabs?rtcTabs(n,cfg,use.mon,use):rtcWindow(n,cfg,use.mon,true,null,null,null,use);
  if(R&&(use.full||use.game))scAfterPicture(R,use)};
 // full screen and game mode want a click: the desktop app clicks for the person; a browser
 // takes their first click on the picture

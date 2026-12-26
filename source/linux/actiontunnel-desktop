@@ -731,6 +731,8 @@ class WebWindow(Gtk.ApplicationWindow):
                         self.web.run_javascript(js, None, None, None)
         elif msg.startswith("win:pop:"):
             app.open_pop(msg[8:])
+        elif msg.startswith("win:route:"):  # the window now shows another computer
+            app.move_pop(self, msg[10:])
         elif msg.startswith("win:main:"):
             app.open_main(msg[9:])
         elif msg.startswith("win:dsm:"):
@@ -1077,15 +1079,29 @@ class App(Gtk.Application):
             wide = route in ("xfer", "dupes")
             w = WebWindow(self, "pop-" + route, "Action Tunnel", 1240 if wide else 780 if big else 760, 780 if wide else 600 if big else 620)
             w.web.load_uri("%s/#/pop/%s" % (BASE, route))
-            w.connect("destroy", lambda *_: self.pop_closed(route))
+            w.route = route
+            w.connect("destroy", lambda *_: self.pop_closed(w))
             self.pops[route] = w
             self.save_pops()
         w.show_all()
         w.present()
 
-    def pop_closed(self, route):
-        self.pops.pop(route, None)
+    def move_pop(self, w, to):
+        if not re.fullmatch(r"screen/[A-Za-z0-9_.\-]+/-?\d+", to) or getattr(w, "route", None) is None:
+            return
+        if self.pops.get(to) not in (None, w):  # that computer has a window already
+            self.pops[to].present()
+            w.close()
+            return
+        self.pop_closed(w)
+        w.route = to
+        self.pops[to] = w
         self.save_pops()
+
+    def pop_closed(self, w):
+        if self.pops.get(w.route) is w:
+            self.pops.pop(w.route)
+            self.save_pops()
 
     def save_pops(self):
         # viewers are not reopened at the next start (as on Windows)
