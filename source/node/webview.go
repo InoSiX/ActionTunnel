@@ -4,9 +4,9 @@ package main
 //
 // A saved copy keeps a link to the live site for every page it did not download (outside
 // the site, or beyond "Links to follow"), and a page that failed to download leaves a link
-// to a file that does not exist. When the viewer serves a saved page, each such link gets a
-// red ✕ and its click is stopped with a short note, so reading the copy never silently
-// leaves it for the internet or ends on an error page.
+// to a file that does not exist. When the viewer serves a saved page, the click on such a
+// link is stopped, so reading the copy never silently leaves it for the internet or ends on
+// an error page. Nothing is drawn on the link: the page looks as it did.
 
 import (
 	"bytes"
@@ -49,9 +49,6 @@ func dirLister(st Store, root string) func(rel string) bool {
 	}
 }
 
-const missingStyle = `a[data-at-missing]{text-decoration-color:#d92d20!important}
-a[data-at-missing]::after{content:"\2715";display:inline-block;margin-left:.25em;font:700 .8em/1 system-ui,sans-serif;color:#d92d20;vertical-align:.1em;text-decoration:none}`
-
 // missingScript runs before any script of the page: a click on a link that is not in the copy
 // does nothing (1.0.7: no note, no way out to the live site). Links a script adds later are
 // judged when clicked; forms go nowhere, as a saved copy has no server.
@@ -72,19 +69,10 @@ func markMissingLinks(body []byte, pageRel string, has func(rel string) bool) []
 	}
 	dir := path.Dir(pageRel)
 	marked := 0
-	var head, bodyEl *html.Node
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode {
 			switch n.Data {
-			case "head":
-				if head == nil {
-					head = n
-				}
-			case "body":
-				if bodyEl == nil {
-					bodyEl = n
-				}
 			case "a", "area":
 				for _, at := range n.Attr {
 					if strings.ToLower(at.Key) != "href" {
@@ -108,13 +96,6 @@ func markMissingLinks(body []byte, pageRel string, has func(rel string) bool) []
 	walk(doc)
 	if marked == 0 {
 		return body
-	}
-	st := &html.Node{Type: html.ElementNode, Data: "style", Attr: []html.Attribute{{Key: "id", Val: "at-missing-style"}}}
-	st.AppendChild(&html.Node{Type: html.TextNode, Data: missingStyle})
-	if head != nil {
-		head.AppendChild(st)
-	} else if bodyEl != nil {
-		bodyEl.AppendChild(st)
 	}
 	var out bytes.Buffer
 	if html.Render(&out, doc) != nil {
@@ -1063,6 +1044,9 @@ func enhanceSavedHTMLFull(body []byte, pageRel, siteHost string, has func(rel st
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode {
+			if hasAttr(n, "crossorigin") {
+				setAttr(n, "crossorigin", "anonymous")
+			}
 			switch n.Data {
 			case "head":
 				if head == nil {

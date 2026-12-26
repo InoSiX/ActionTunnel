@@ -534,7 +534,7 @@ func (t *browseTab) download(links []string, comments bool) error {
 		DOM  string   `json:"dom"`
 		Vids []string `json:"vids"`
 	}
-	if err := t.eval(ctx, `({url:location.href,dom:(document.doctype?new XMLSerializer().serializeToString(document.doctype):"")+document.documentElement.outerHTML,
+	if err := t.eval(ctx, `({url:location.href,dom:`+pageMarkupJS+`,
 vids:[...document.querySelectorAll("video")].filter(v=>!v.closest("a[href]")).map(v=>v.currentSrc||v.src)})`, &pg); err != nil {
 		return errors.New("the page could not be read; try again when it has loaded")
 	}

@@ -239,6 +239,12 @@ func (m *mirror) localPath(u *url.URL, ctype string) string {
 		q := hex.EncodeToString(h[:])[:8]
 		p = strings.TrimSuffix(p, ext) + "_" + q + ext
 	}
+	// a saved file's type comes from its name: a style sheet at load.php or /css2 is refused
+	// by the browser unless the name says .css
+	if ctype == "text/css" && !strings.EqualFold(ext, ".css") {
+		p += ".css"
+		ext = ".css"
+	}
 	if ext == "" && ctype != "" {
 		if exts, _ := mime.ExtensionsByType(strings.Split(ctype, ";")[0]); len(exts) > 0 {
 			p += exts[0]
@@ -481,6 +487,8 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 					n.Attr[i].Val = m.rewriteCSS(at.Val, base, self, depth, add)
 				case k == "integrity": // the saved copy may differ (links changed), so the check would fail
 					n.Attr[i].Val = ""
+				case k == "crossorigin": // the copy's files are its own: no cross-site rules apply
+					n.Attr[i].Val = "anonymous"
 				case tag == "a" && k == "href", tag == "area" && k == "href", (tag == "iframe" || tag == "frame") && k == "src":
 					frame := tag == "iframe" || tag == "frame"
 					if u, err := base.Parse(strings.TrimSpace(at.Val)); frame && err == nil && m.adBlocked(u, base, abSubdocument) {
@@ -2102,8 +2110,10 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.Header.Set("X-AT-Hop", "1")
-		if v := r.Header.Get("Range"); v != "" {
-			req.Header.Set("Range", v)
+		for _, h := range []string{"Range", "Sec-Fetch-Dest"} {
+			if v := r.Header.Get(h); v != "" {
+				req.Header.Set(h, v)
+			}
 		}
 		resp, err := cl.Do(req)
 		if err != nil {
@@ -2111,7 +2121,7 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer resp.Body.Close()
-		for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Content-Security-Policy", "X-Frame-Options", "Cache-Control"} {
+		for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Content-Security-Policy", "X-Frame-Options", "Cache-Control", "Access-Control-Allow-Origin"} {
 			if v := resp.Header.Get(h); v != "" {
 				w.Header().Set(h, v)
 			}
@@ -2150,6 +2160,13 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Unlock()
 	}
+	// a style sheet saved without .css on its name (copies made before 1.0.12) still applies
+	if r.Header.Get("Sec-Fetch-Dest") == "style" {
+		ct = "text/css; charset=utf-8"
+	}
+	// The sandbox gives the page no origin of its own, so the browser asks permission for its
+	// web fonts and crossorigin style sheets. The ticket in the address is what lets a reader in.
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	// scripts run, but in a sandbox of their own: no cookies, storage or calls as the user.
 	// Popups and modals are blocked by default unless explicitly enabled for this saved copy.
 	sb := "sandbox allow-scripts allow-forms allow-downloads"
