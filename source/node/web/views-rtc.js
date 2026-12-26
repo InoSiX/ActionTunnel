@@ -217,7 +217,13 @@ function rtcStereo(sdp){const m=sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);if(!
 // near instant; the PC holds the hidden ones (captures and sends nothing for them).
 const RTC_TABS={};
 // the keyboard shortcut to the next screen (this window has the focus); "" turns it off
-const rtcCombo=e=>[e.ctrlKey&&"Ctrl",e.altKey&&"Alt",e.shiftKey&&"Shift",e.metaKey&&"Win",e.code].filter(Boolean).join("+");
+// Seen in the Windows app: after a screen change an arrow arrives marked "Ctrl and Alt not held"
+// while they still are. So the modifiers that went down and have not come up are noted here too.
+const RTC_MODS=new Set();
+for(const t of ["keydown","keyup"])addEventListener(t,e=>{if(/^(Control|Alt|Shift|Meta)/.test(e.code||""))RTC_MODS[t==="keydown"?"add":"delete"](e.code)},true);
+addEventListener("blur",()=>RTC_MODS.clear());
+const rtcHeld=k=>[...RTC_MODS].some(c=>c.startsWith(k));
+const rtcCombo=e=>[(e.ctrlKey||rtcHeld("Control"))&&"Ctrl",(e.altKey||rtcHeld("Alt"))&&"Alt",(e.shiftKey||rtcHeld("Shift"))&&"Shift",(e.metaKey||rtcHeld("Meta"))&&"Win",e.code].filter(Boolean).join("+");
 const rtcNextKey=()=>{let v=null;try{v=localStorage.getItem("at_rtcnext")}catch(e){}return v==null?"Ctrl+Alt+ArrowRight":v};
 const rtcKeyName=v=>v?v.replace(/Arrow|Key(?=.$)|Digit/,""):"Off";
 // "Ctrl+Alt+Right switches to the next screen", for the full screen roll-up tabs

@@ -14,3 +14,4 @@
 - The title of a remote screen window is a drop-down of the computers you may see. Picking one shows its screen in the same window. A shortcut's window becomes an ordinary screen window when you do.
 - In a shortcut's window, Ctrl+Alt+Right now changes screens, with the same screen tabs as other screen windows.
 - The next screen key (Ctrl+Alt+Right) keeps working after you use a screen window's title bar, and the window takes the keyboard when you switch to it.
+- Ctrl+Alt+Right keeps stepping through the screens while you hold Ctrl+Alt.
