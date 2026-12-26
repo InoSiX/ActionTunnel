@@ -442,7 +442,10 @@ func (a *App) applyUpdate1() (*manifest, error) {
 	}
 	exe := installedExe() // not the renamed old file a previous update left running
 	dir := filepath.Dir(exe)
-	type staged struct{ tmp, dst string }
+	type staged struct {
+		tmp, dst string
+		existed  bool
+	}
 	done := []staged{}
 	cleanup := func() {
 		for _, s := range done {
@@ -452,6 +455,8 @@ func (a *App) applyUpdate1() (*manifest, error) {
 	for _, k := range keys {
 		f := m.Files[k]
 		dst := exe
+		existed := true
+		mode := os.FileMode(0o755)
 		if name := f["file"]; name != "" && k != platformKey() {
 			if name != filepath.Base(name) || strings.ContainsAny(name, `/\:`) {
 				cleanup()
@@ -459,7 +464,16 @@ func (a *App) applyUpdate1() (*manifest, error) {
 			}
 			dst = filepath.Join(dir, name)
 			if _, err := os.Stat(dst); err != nil {
-				continue // not installed here (e.g. no desktop app on this PC)
+				if name == "ActionTunnelApplet.exe" && errors.Is(err, os.ErrNotExist) {
+					// Always deliver the optional Windows guest applet to Linux/Pi/Synology
+					// masters too, so they can serve /guest/applet/ActionTunnelApplet.exe.
+					existed = false
+					mode = 0o644
+				} else {
+					continue // not installed here (e.g. no desktop app on this PC)
+				}
+			} else if name == "ActionTunnelApplet.exe" {
+				mode = 0o644
 			}
 		}
 		resp, err := src.open(f["url"], 15*time.Minute)
@@ -478,30 +492,36 @@ func (a *App) applyUpdate1() (*manifest, error) {
 		_, cerr := io.Copy(io.MultiWriter(out, h), io.LimitReader(resp.Body, 300<<20))
 		resp.Body.Close()
 		out.Close()
-		done = append(done, staged{tmp, dst})
+		done = append(done, staged{tmp, dst, existed})
 		if cerr != nil || hex.EncodeToString(h.Sum(nil)) != strings.ToLower(f["sha256"]) {
 			cleanup()
 			return nil, fmt.Errorf("the download of %s does not match the signed manifest", filepath.Base(dst))
 		}
-		os.Chmod(tmp, 0o755)
+		os.Chmod(tmp, mode)
 	}
 	rollback := func(swapped int) {
 		for j := swapped - 1; j >= 0; j-- {
 			p := done[j]
 			os.Remove(p.dst)
-			os.Rename(p.dst+".old", p.dst)
+			if p.existed {
+				os.Rename(p.dst+".old", p.dst)
+			}
 		}
 	}
 	for i, s := range done {
 		old := s.dst + ".old"
-		os.Remove(old)
-		if err := os.Rename(s.dst, old); err != nil {
-			rollback(i)
-			cleanup()
-			return nil, err
+		if s.existed {
+			os.Remove(old)
+			if err := os.Rename(s.dst, old); err != nil {
+				rollback(i)
+				cleanup()
+				return nil, err
+			}
 		}
 		if err := os.Rename(s.tmp, s.dst); err != nil {
-			os.Rename(old, s.dst)
+			if s.existed {
+				os.Rename(old, s.dst)
+			}
 			rollback(i)
 			cleanup()
 			return nil, err
