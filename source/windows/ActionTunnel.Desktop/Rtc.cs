@@ -223,6 +223,7 @@ namespace ActionTunnel.Desktop
                 if (window != 0 && !play && !held) PlaySources.Raise(window);
                 recv = Task.Run(ReceiveLoop);
                 if (sound) StartSound();
+                if (!play && !soundOnly && !held) desk.Post(WakeDisplay);
                 if (soundOnly) while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open) await Task.Delay(500, stop.Token);
                 else await CaptureLoop();
             }
@@ -497,6 +498,23 @@ namespace ActionTunnel.Desktop
             finally
             {
                 while (encq.Count > 0) try { var last = await encq.Dequeue(); if (last != null && ws.State == WebSocketState.Open) await SendRaw(last, CancellationToken.None); } catch { }
+            }
+        }
+
+        [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+
+        /// <summary>
+        /// A display that is off gives the capture nothing to take: it is turned on when someone
+        /// looks. The mouse moves a pixel and back, which wakes it as a real mouse would.
+        /// </summary>
+        static void WakeDisplay()
+        {
+            SetThreadExecutionState(0x00000002); // ES_DISPLAY_REQUIRED, once: restarts the idle time
+            foreach (var dx in new[] { 1, -1 })
+            {
+                var i = new INPUT { type = 0 };
+                i.u.mi = new MOUSEINPUT { dx = dx, dwFlags = 0x0001 }; // MOVE, relative
+                SendInput(1, new[] { i }, Marshal.SizeOf(typeof(INPUT)));
             }
         }
 
@@ -860,10 +878,12 @@ namespace ActionTunnel.Desktop
             // Eco: block in AcquireNextFrame up to one frame interval so we wake on DWM present and save data.
             int acqWait = (z.IsBusy || needForce) ? 0 : (repeatStatic ? 2 : (int)Math.Max(1, Math.Min(budget, 16)));
             double capStart = clock.Elapsed.TotalMilliseconds;
+            bool wasSeeded = z.Seeded;
             int got = await desk.Run(() => z.Capture(needForce, acqWait, repeatStatic));
             double capElapsed = clock.Elapsed.TotalMilliseconds - capStart;
             Slow("a capture call", clock, capStart);
-            if (got > 0) Mark("first screen picture from Desktop Duplication");
+            if (got > 0) Mark(z.Seeded ? "Desktop Duplication gave none, first screen picture from GDI" : "first screen picture from Desktop Duplication");
+            if (wasSeeded && !z.Seeded && got > 0) await Log("Desktop Duplication took over from GDI " + Secs((DateTime.UtcNow - zcOpenedAt).TotalMilliseconds) + " after opening");
             if (got < 0) Mark("capture reset (" + z.Error + ")");
             if (got < 0 && z.Window != 0 && z.Error == "the window changed size")
             {
@@ -1159,6 +1179,7 @@ namespace ActionTunnel.Desktop
                 // after 1.0.7: this tab was hidden or shown; a window's tab brings its window to the front
                 case "hold":
                     held = D(m, "on") != 0;
+                    if (!held && !play) WakeDisplay();
                     if (!held) { force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; if (window != 0 && !play) PlaySources.Raise(window); }
                     break;
                 case "allwide": allMax = Math.Max(0, Math.Min(8192, (int)D(m, "max"))); allTold = ""; force = true; break;
