@@ -99,6 +99,10 @@ namespace ActionTunnel.Desktop
         readonly object mftInLock = new object();
         readonly ConcurrentQueue<byte[]> outq = new ConcurrentQueue<byte[]>();
         readonly SemaphoreSlim outSig = new SemaphoreSlim(0);
+        int droppedOutput;
+
+        /// <summary>True if any encoded frame was dropped due to output queue overflow since the last call.</summary>
+        public bool TakeDropped() => Interlocked.Exchange(ref droppedOutput, 0) != 0;
 
         static bool mfStarted;
         static readonly object mfLock = new object();
@@ -1103,8 +1107,14 @@ namespace ActionTunnel.Desktop
                             var raw = new byte[len];
                             Marshal.Copy(p, raw, 0, (int)len);
                             var frame = Hevc ? H264Encoder.WithHeadersHevc(raw, seqHeader, ref inband) : H264Encoder.WithHeaders(raw, seqHeader, ref inband);
-                            // Drop oldest if consumer falls way behind so latency stays low
-                            while (outq.Count >= 8 && outq.TryDequeue(out _)) { }
+                            // If consumer falls far behind, drop stale frames and force a clean keyframe
+                            // instead of silently evicting a keyframe or referenced P-frame.
+                            if (outq.Count >= 24)
+                            {
+                                while (outq.TryDequeue(out _)) { }
+                                Interlocked.Exchange(ref droppedOutput, 1);
+                                KeyFrame();
+                            }
                             outq.Enqueue(frame);
                             try { outSig.Release(); } catch { }
                         }

@@ -196,7 +196,7 @@ VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeSh
    if(m==="vshare:ended"){if(!S2.stopped)VK.shareStop();return}
    if(m.startsWith("vshare:f:")){if(S2.stopped||!S2.ws||S2.ws.readyState!==1)return;
     const flags=+m[9]||0,key=flags&1,b64=m.slice(11),second=(flags&6)===6,gate=second?"key2":"key";if(!second)S2.isHevc=!!(flags&2);if(!b64)return;
-    if(S2.ws.bufferedAmount>1.5e6){S2.skNet=1;askKey();return}
+    if(S2.ws.bufferedAmount>4e6){S2.skNet=1;askKey();return}
     if(S2[gate]&&!key)return;
     let raw;try{raw=atob(b64)}catch(_){return}
     if(raw.length+2>1000000){VK.noteErr("share-native-big",`key=${key} bytes=${raw.length}`);askKey();return}
@@ -208,7 +208,7 @@ VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeSh
   try{window.chrome.webview.postMessage("vshare:start:"+VK.nativeArgs(S2))}catch(e){VK.shareStop();reject(e)}})};
 // what the Windows app captures and how: fps:width:bitrate:screen:second screen:window:eco
 VK.nativeArgs=S2=>{const q=VK.shareQ(),f=q.pick||(VK.cfg.shareQ==="l"?15:30),s=VK.sel;S2.want=f;
- return [VK.cfg.shareMode==="eco"?Math.min(30,f):f,q.w,Math.round((f>30?Math.min(8e6,q.cap*1.5):q.cap)*(s.mon2>=0?1.5:1)),s.win?-1:s.mon,s.win?-1:s.mon2,s.win,VK.cfg.shareMode==="eco"?1:0].join(":")};
+ return [VK.cfg.shareMode==="eco"?Math.min(30,f):f,q.w,Math.round((f>30?Math.min(20e6,q.cap*1.5):q.cap)*(s.mon2>=0?1.5:1)),s.win?-1:s.mon,s.win?-1:s.mon2,s.win,VK.cfg.shareMode==="eco"?1:0].join(":")};
 // ---- the screen's sound, captured by the Windows app ----
 // The browser's own-audio filter does not reliably keep the voice chat out, so in the Windows app
 // the app captures the sound: everything the PC plays but Action Tunnel, or one program alone.
@@ -292,7 +292,9 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
   const enc=S2.enc=new VideoEncoder({output:ch=>{if(S2.stopped||S2.enc!==enc)return;const key=ch.type==="key",d=new Uint8Array(ch.byteLength+2);ch.copyTo(d.subarray(2));
     if(isHevc&&key&&!VK.hevcSendable(d)){S2.noHevc=true;S2.enc=null;try{enc.close()}catch(_){}S2.key=true;return} // back to H.264
     d[0]=0x10;d[1]=(key?1:0)|(isHevc?2:0)|(!isHevc&&S2.twinOk?4:0);
-    if(d.length>1000000){VK.noteErr("share-big",`key=${key} bytes=${d.length} ${S2.w}x${S2.h}`);S2.key=true;if(key&&S2.scale>0.5){S2.scale=Math.max(0.5,S2.scale*0.75);const old=S2.enc;S2.enc=null;try{old&&old.close()}catch(_){}}return} // too large for one message: downscale & send a smaller keyframe
+    if(d.length>1000000){VK.noteErr("share-big",`key=${key} bytes=${d.length} ${S2.w}x${S2.h}`);S2.key=true;S2.waitKey=true;if(key&&S2.scale>0.5){S2.scale=Math.max(0.5,S2.scale*0.75);const old=S2.enc;S2.enc=null;try{old&&old.close()}catch(_){}}return} // too large for one message: downscale & gate P-frames until a clean keyframe
+    if(S2.waitKey&&!key)return;
+    if(key)S2.waitKey=false;
     if(S2.ws&&S2.ws.readyState===1){S2.ws.send(d);S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}},
    error:e=>{console.warn("encoder",e);VK.noteErr("share-enc",(e&&e.message)||e);if(S2.stopped)return;if(isHevc){S2.noHevc=true;S2.enc=null;S2.key=true;return}const now=performance.now();
     if(now-S2.encErrAt>5000){S2.encErrAt=now;try{S2.enc&&S2.enc.close()}catch(_){}S2.enc=null;S2.key=true;return} // recover once from transient iOS tab-switch encoder reset
@@ -305,7 +307,9 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
   const enc=S2.enc2=new VideoEncoder({output:ch=>{if(S2.stopped||S2.enc2!==enc)return;const key=ch.type==="key",d=new Uint8Array(ch.byteLength+2);ch.copyTo(d.subarray(2));
     if(key&&!VK.hevcSendable(d)){S2.noHevc=true;VK.twinClose(S2);S2.key=true;return}
     d[0]=0x10;d[1]=(key?1:0)|6;
-    if(d.length>1000000){S2.key=true;return}
+    if(d.length>1000000){S2.key=true;S2.waitKey2=true;return}
+    if(S2.waitKey2&&!key)return;
+    if(key)S2.waitKey2=false;
     if(S2.ws&&S2.ws.readyState===1){S2.twinOk=true;S2.ws.send(d);S2.nb=(S2.nb||0)+d.length}},error:off});
   try{enc.configure(cfg);S2.w2=w;S2.h2=h;S2.key2=true}catch(e){off(e)}};
  const frame=async f=>{if(S2.stopped||S2.busy||S2.idle){if(S2.busy)S2.skEnc=(S2.skEnc||0)+1;try{f.close()}catch(_){}return}S2.busy=true;let src=f,extra=null;
@@ -315,7 +319,7 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
    if(!S2.enc||S2.enc.state!=="configured"||Math.abs(w-S2.w)>2||Math.abs(h-S2.h)>2)await setup(w,h);
    if(S2.stopped||!S2.enc||S2.enc.state!=="configured"||!S2.ws||S2.ws.readyState!==1)return;
    // a slow line: frames are skipped here, before encoding, so nothing after them breaks
-   if(S2.ws.bufferedAmount>1.5e6){S2.skNet=1;return}
+   if(S2.ws.bufferedAmount>4e6){S2.skNet=1;return}
    if(S2.enc.encodeQueueSize>2){S2.skEnc=(S2.skEnc||0)+1;return}
    if(f.displayWidth!==w||f.displayHeight!==h){const cv=S2.scaleCv||(S2.scaleCv=document.createElement("canvas"));if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
     cv.getContext("2d").drawImage(f,0,0,w,h);extra=new VideoFrame(cv,{timestamp:f.timestamp});src=extra}
@@ -521,9 +525,9 @@ VK.previewCams=async S2=>{const el=VK.prev;if(!el)return;const b=el.querySelecto
 // picked). When the browser cannot do that, the screen's sound is not sent at all.
 // Quality and frame rate of a computer's screen share, like the remote screen's. w: longest side
 // sent; fps: the rate on Auto; cap: most bits a second at 15 fps (more frames get half as much again).
-VK.shareQ=()=>{const P={l:{w:1280,h:800,fps:15,cap:2.5e6},m:{w:1920,h:1080,fps:15,cap:4e6},h:{w:2560,h:1600,fps:30,cap:6e6},f:{w:3840,h:2160,fps:30,cap:8e6}};
+VK.shareQ=()=>{const P={l:{w:1280,h:800,fps:15,cap:4e6},m:{w:1920,h:1080,fps:30,cap:8e6},h:{w:2560,h:1600,fps:30,cap:12e6},f:{w:3840,h:2160,fps:60,cap:16e6}};
  const mob=VK.isMobile(),p=(!mob&&P[VK.cfg.shareQ])||P.m,pick=mob?0:+VK.cfg.shareFps||0,fps=VK.cfg.shareMode==="eco"&&!mob?Math.min(30,pick||p.fps):pick||p.fps;
- return Object.assign({},p,{pick,fps,cap:fps>15?Math.min(8e6,p.cap*1.5):p.cap})};
+ return Object.assign({},p,{pick,fps,cap:fps>30?Math.min(20e6,p.cap*1.5):fps>15?Math.min(16e6,p.cap*1.25):p.cap})};
 // a change while sharing takes effect at once, and nobody watching has to do anything
 VK.shareApply=()=>{const S2=VK.share;if(!S2||S2.cam||VK.isMobile())return;
  if(S2.native){try{window.chrome.webview.postMessage("vshare:set:"+VK.nativeArgs(S2))}catch(e){}return}
@@ -668,7 +672,7 @@ VK.idleWire=el=>{let t=0;const bars=()=>el.querySelectorAll(":scope>.vkvbar,:sco
  el.addEventListener("pointerleave",e=>{if(e.pointerType==="mouse"){clearTimeout(t);t=setTimeout(rest,600)}});wake()};
 // viewing: a tile for each person sharing in my channel, inside box
 VK.videoIn=b=>{const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(4),key=b[8]&1,data=b.subarray(9),hevc=!!(b[8]&2),v=VK.views[s];VK.popFwd(s,key,data,hevc);if(v)v.nb=(v.nb||0)+data.length;if(!v||!v.dec||v.dec.state==="closed")return;
- if(v.dec.decodeQueueSize>30){VK.viewReset(s);return}
+ if(v.dec.decodeQueueSize>60){VK.viewReset(s);return}
  if(v.wait&&!key)return;if(!VK.fmt(v,v.codec,hevc,!!key,data))return;v.wait=false;try{v.dec.decode(new EncodedVideoChunk({type:key?"key":"delta",timestamp:(v.ts+=66666),data}))}catch(e){VK.viewReset(s)}};
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible"||!VK.send)return;for(const s of Object.keys(VK.views)){const v=VK.views[s];if(v&&(v.wait||!v.got))VK.send({t:"vkey",session:+s})}});
 VK.viewReset=s=>{const v=VK.views[s];if(!v)return;try{v.dec.close()}catch(e){}v.dec=null;v.wait=true;VK.viewDec(s);if(VK.send)VK.send({t:"vkey",session:+s})};

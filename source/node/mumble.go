@@ -823,8 +823,10 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 					}
 				}
 				// 0.9.5: screen-share frames go to the page by a queue of their own, so a slow
-				// page skips frames (until the sharer's next keyframe) and voice never waits
-				vq := make(chan []byte, 48) // 1.0.2: was 16; screen sound (50 packets a second) shares it now
+				// page skips frames (until the sharer's next keyframe) and voice never waits.
+				// Screen sound (50 packets/s) uses a separate queue so it never evicts video frames.
+				vq := make(chan []byte, 120)
+				aq := make(chan []byte, 48)
 				wait := map[uint32]bool{}
 				m := mc
 				mc.videoOut = func(b []byte) {
@@ -845,13 +847,13 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				// 1.0: a shared screen's sound goes the same way; a full line drops it (no keyframes)
 				mc.audioOut = func(b []byte) {
 					select {
-					case vq <- append([]byte{0xFF, 0xFF, 0xFF, 0xFE}, b...):
+					case aq <- append([]byte{0xFF, 0xFF, 0xFF, 0xFE}, b...):
 					default:
 					}
 				}
 				go func() {
 					for {
-						// Always drain queued voice frames before screen-share video/audio.
+						// Always drain queued voice frames, then screen audio, before screen-share video.
 						select {
 						case <-m.closed:
 							return
@@ -863,8 +865,19 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 								return
 							case b := <-voiceQ:
 								sendBin(b)
-							case b := <-vq:
+							case b := <-aq:
 								sendBin(b)
+							default:
+								select {
+								case <-m.closed:
+									return
+								case b := <-voiceQ:
+									sendBin(b)
+								case b := <-aq:
+									sendBin(b)
+								case b := <-vq:
+									sendBin(b)
+								}
 							}
 						}
 					}

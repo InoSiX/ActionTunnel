@@ -535,7 +535,7 @@ namespace ActionTunnel.Desktop
             if (pops.TryGetValue(route, out var cur) && cur != form) return;
             pops.Remove(route); SavePops();
         }
-        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/") && !k.StartsWith("screen/") && !k.StartsWith("shortcut/") && !k.StartsWith("shell/") && !k.StartsWith("watch/") && !k.StartsWith("usbpad/") && k != "dupes"))); // viewers are not reopened at the next start
+        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/") && !k.StartsWith("screen/") && !k.StartsWith("shortcut/") && !k.StartsWith("shell/") && !k.StartsWith("watch/") && !k.StartsWith("usbpad/") && k != "dupes" && k != "sharepick"))); // viewers and transient pickers are not reopened at the next start
 
         /// <summary>The page asks for a DSM window: {"url":…,"title":…,"node":…}.</summary>
         public void OpenDsm(string payload)
@@ -2298,8 +2298,9 @@ namespace ActionTunnel.Desktop
                     Func<string, bool> postFrame = s =>
                     {
                         if (IsDisposed || web == null || web.IsDisposed) return false;
-                        // Cap queued video frames at 2 so the WinForms UI message queue can never build lag.
-                        if (Interlocked.Increment(ref uiPending) > 2)
+                        // Cap queued video frames at 8 so brief WinForms UI hiccups don't drop 60 fps frames
+                        // while still bounding latency (dropped frames trigger a keyframe gate).
+                        if (Interlocked.Increment(ref uiPending) > 8)
                         {
                             Interlocked.Decrement(ref uiPending);
                             return false;
@@ -2398,7 +2399,7 @@ namespace ActionTunnel.Desktop
             MinimumSize = new Size(300, 220);
             saved = WinStore.Get(Key, "bounds") != "";
             // voice opens at the size its controls need (0.7.7), the others at a fixed default
-            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else if (route.StartsWith("playhost/")) PlaceWindow(1180, 820); else PlaceWindow(760, 620);
+            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route == "sharepick") PlaceWindow(760, 640); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else if (route.StartsWith("playhost/")) PlaceWindow(1180, 820); else PlaceWindow(760, 620);
             ShowInTaskbar = true;
             if (route.StartsWith("shortcut/"))
             {

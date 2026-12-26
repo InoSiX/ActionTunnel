@@ -38,7 +38,7 @@ namespace ActionTunnel.Desktop
                 int N(int i, int d) => p.Length > i && int.TryParse(p[i], out var v) ? v : d;
                 s.Fps = Math.Max(5, Math.Min(60, N(0, s.Fps)));
                 s.MaxWidth = Math.Max(640, Math.Min(3840, N(1, s.MaxWidth)));
-                s.Bitrate = Math.Max(500_000, Math.Min(16_000_000, N(2, s.Bitrate)));
+                s.Bitrate = Math.Max(500_000, Math.Min(24_000_000, N(2, s.Bitrate)));
                 s.Mon = N(3, -1); s.Mon2 = N(4, -1);
                 if (p.Length > 5) long.TryParse(p[5], out s.Window);
                 s.Eco = N(6, 0) == 1;
@@ -105,16 +105,18 @@ namespace ActionTunnel.Desktop
             return false;
         }
 
+        bool waitKey, waitTwinKey;
+
         void CloseTwin()
         {
-            var t = twin; twin = null; twinSent = false;
+            var t = twin; twin = null; twinSent = false; waitTwinKey = false;
             try { t?.Dispose(); } catch { }
         }
 
         void CloseGpu()
         {
             CloseTwin();
-            var z = zc; zc = null;
+            var z = zc; zc = null; waitKey = false;
             try { z?.Dispose(); } catch { }
         }
 
@@ -163,20 +165,31 @@ namespace ActionTunnel.Desktop
             if (t != null)
             {
                 if (t.Capture(force, 2, !c.Eco) < 0) { twinFailed = true; CloseTwin(); z.KeyFrame(); }
-                else foreach (var f in t.TakeAsync(intervalMs).GetAwaiter().GetResult())
+                else
                 {
-                    if (stopping) break;
-                    if (f.Length == 0 || f.Length > 1_000_000) continue;
-                    if (!sendFrame("vshare:f:" + (IsHevcKey(f) ? "7" : "6") + ":" + Convert.ToBase64String(f))) { t.KeyFrame(); break; }
-                    twinSent = true;
+                    if (t.TakeDropped()) waitTwinKey = true;
+                    foreach (var f in t.TakeAsync(intervalMs).GetAwaiter().GetResult())
+                    {
+                        if (stopping) break;
+                        bool tkey = IsHevcKey(f);
+                        if (f.Length == 0 || f.Length > 1_000_000) { waitTwinKey = true; t.KeyFrame(); continue; }
+                        if (waitTwinKey && !tkey) continue;
+                        if (!sendFrame("vshare:f:" + (tkey ? "7" : "6") + ":" + Convert.ToBase64String(f))) { waitTwinKey = true; t.KeyFrame(); break; }
+                        if (tkey) waitTwinKey = false;
+                        twinSent = true;
+                    }
                 }
             }
+            if (z.TakeDropped()) waitKey = true;
             foreach (var f in z.TakeAsync(intervalMs).GetAwaiter().GetResult())
             {
                 if (stopping) break;
-                if (f.Length == 0 || f.Length > 1_000_000) continue;
-                var flags = hevc ? (IsHevcKey(f) ? "3" : "2") : twinSent ? (IsIdrOrSps(f) ? "5" : "4") : (IsIdrOrSps(f) ? "1" : "0");
-                if (!sendFrame("vshare:f:" + flags + ":" + Convert.ToBase64String(f))) { z.KeyFrame(); break; }
+                bool isKey = hevc ? IsHevcKey(f) : IsIdrOrSps(f);
+                if (f.Length == 0 || f.Length > 1_000_000) { waitKey = true; z.KeyFrame(); continue; }
+                if (waitKey && !isKey) continue;
+                var flags = hevc ? (isKey ? "3" : "2") : twinSent ? (isKey ? "5" : "4") : (isKey ? "1" : "0");
+                if (!sendFrame("vshare:f:" + flags + ":" + Convert.ToBase64String(f))) { waitKey = true; z.KeyFrame(); break; }
+                if (isKey) waitKey = false;
             }
             return true;
         }
@@ -332,16 +345,19 @@ namespace ActionTunnel.Desktop
                             foreach (var f in frames)
                             {
                                 if (stopping) break;
-                                if (f.Length == 0 || f.Length > 1_000_000) continue;
                                 bool key = IsIdrOrSps(f);
+                                if (f.Length == 0 || f.Length > 1_000_000) { waitKey = true; enc.KeyFrame(); continue; }
+                                if (waitKey && !key) continue;
                                 if (key) lastKey = DateTime.UtcNow;
                                 if (!sendFrame("vshare:f:" + (key ? "1" : "0") + ":" + Convert.ToBase64String(f)))
                                 {
-                                    // UI thread is behind: drop frame and force a clean keyframe on the next send
-                                    // instead of letting BeginInvoke pile up seconds of lag.
+                                    // UI thread is behind: drop frame, gate P-frames, and force a clean keyframe
+                                    // instead of letting BeginInvoke pile up lag or corrupt the GOP.
+                                    waitKey = true;
                                     enc.KeyFrame();
                                     break;
                                 }
+                                if (key) waitKey = false;
                             }
                         }
                     }
