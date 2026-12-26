@@ -19,5 +19,5 @@ jobs:
           dotnet-version: "10.0.x"
       - name: Build ActionTunnel.Desktop
         run: dotnet build source/windows/ActionTunnel.Desktop -c Release -o out -nologo -warnaserror:CS4014
-      - name: Build ActionTunnel.Play
-        run: dotnet build source/windows/ActionTunnel.Play -c Release -o out-play -nologo -warnaserror:CS4014
+      - name: Build ActionTunnel.Applet
+        run: dotnet build source/windows/ActionTunnel.Applet -c Release -o out-applet -nologo -warnaserror:CS4014

@@ -9,11 +9,12 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
 
-namespace ActionTunnel.Play
+namespace ActionTunnel.Applet
 {
     internal static class Program
     {
-        const string Scheme = "actiontunnel-play";
+        const string Scheme = "actiontunnel-applet";
+        const string LegacyPlayScheme = "actiontunnel-play";
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool SetDllDirectory(string path);
@@ -55,7 +56,7 @@ namespace ActionTunnel.Play
             {
                 var nativeDir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "ActionTunnelPlay", "native", AppVer);
+                    "ActionTunnelApplet", "native", AppVer);
                 var loaderPath = Path.Combine(nativeDir, "WebView2Loader.dll");
                 if (!File.Exists(loaderPath))
                 {
@@ -88,7 +89,8 @@ namespace ActionTunnel.Play
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            RegisterProtocol();
+            RegisterProtocol(Scheme, "URL:Action Tunnel Applet");
+            RegisterProtocol(LegacyPlayScheme, "URL:Action Tunnel Play Together");
 
             var url = ResolveStartUrl(args);
             if (url == null)
@@ -96,23 +98,23 @@ namespace ActionTunnel.Play
                 url = PromptForLink();
                 if (url == null) return;
             }
-            Application.Run(new PlayForm(url, AppVer));
+            Application.Run(new AppletForm(url, AppVer));
         }
 
         /// <summary>
-        /// Registers actiontunnel-play:// for the current user only (HKCU, no admin needed),
-        /// so clicking "Open in desktop app" in a browser launches this app directly into the room.
+        /// Registers a custom URL scheme for the current user only (HKCU, no admin needed),
+        /// so clicking "Open in desktop applet" in a browser launches directly into the room.
         /// </summary>
-        static void RegisterProtocol()
+        static void RegisterProtocol(string scheme, string label)
         {
             try
             {
                 var exe = Assembly.GetExecutingAssembly().Location;
                 if (string.IsNullOrEmpty(exe)) return;
-                using (var root = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + Scheme))
+                using (var root = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + scheme))
                 {
                     if (root == null) return;
-                    root.SetValue("", "URL:Action Tunnel Play Together");
+                    root.SetValue("", label);
                     root.SetValue("URL Protocol", "");
                     using (var cmd = root.CreateSubKey(@"shell\open\command"))
                         cmd?.SetValue("", "\"" + exe + "\" \"%1\"");
@@ -125,14 +127,14 @@ namespace ActionTunnel.Play
         {
             if (args != null && args.Length > 0)
             {
-                var fromArg = ParsePlayUrl(args[0]);
+                var fromArg = ParseAppletUrl(args[0]);
                 if (fromArg != null) return fromArg;
             }
             try
             {
                 if (Clipboard.ContainsText())
                 {
-                    var fromClip = ParsePlayUrl(Clipboard.GetText().Trim());
+                    var fromClip = ParseAppletUrl(Clipboard.GetText().Trim());
                     if (fromClip != null) return fromClip;
                 }
             }
@@ -140,39 +142,57 @@ namespace ActionTunnel.Play
             return null;
         }
 
-        /// <summary>Accepts actiontunnel-play://open?url=... or a direct http(s) /guest/play link.</summary>
-        static string ParsePlayUrl(string raw)
+        /// <summary>
+        /// Accepts actiontunnel-applet://open?url=..., actiontunnel-play://open?url=...,
+        /// or a direct http(s) /guest/play, /guest/watch, /guest, or /voice link.
+        /// Works identically with direct cluster URLs and zero-account tunnel URLs.
+        /// </summary>
+        static string ParseAppletUrl(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return null;
             raw = raw.Trim();
-            if (raw.StartsWith(Scheme + ":", StringComparison.OrdinalIgnoreCase))
+            foreach (var scheme in new[] { Scheme, LegacyPlayScheme })
             {
-                if (!Uri.TryCreate(raw, UriKind.Absolute, out var custom)) return null;
-                var q = custom.Query.TrimStart('?').Split('&');
-                foreach (var pair in q)
+                if (raw.StartsWith(scheme + ":", StringComparison.OrdinalIgnoreCase))
                 {
-                    var kv = pair.Split(new[] { '=' }, 2);
-                    if (kv.Length == 2 && string.Equals(kv[0], "url", StringComparison.OrdinalIgnoreCase))
-                        return ValidateRoomUrl(Uri.UnescapeDataString(kv[1]));
+                    if (!Uri.TryCreate(raw, UriKind.Absolute, out var custom)) return null;
+                    var q = custom.Query.TrimStart('?').Split('&');
+                    foreach (var pair in q)
+                    {
+                        var kv = pair.Split(new[] { '=' }, 2);
+                        if (kv.Length == 2 && string.Equals(kv[0], "url", StringComparison.OrdinalIgnoreCase))
+                            return ValidateUrl(Uri.UnescapeDataString(kv[1]));
+                    }
+                    return null;
                 }
-                return null;
             }
-            return ValidateRoomUrl(raw);
+            return ValidateUrl(raw);
         }
 
-        static string ValidateRoomUrl(string raw)
+        static bool IsPlayUrl(string url)
+        {
+            return Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                   uri.AbsolutePath.StartsWith("/guest/play", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static string ValidateUrl(string raw)
         {
             if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri)) return null;
             if (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) return null;
-            if (!uri.AbsolutePath.StartsWith("/guest/play", StringComparison.OrdinalIgnoreCase)) return null;
-            return uri.AbsoluteUri;
+            var p = uri.AbsolutePath;
+            if (p.Equals("/guest", StringComparison.OrdinalIgnoreCase) ||
+                p.StartsWith("/guest/", StringComparison.OrdinalIgnoreCase) ||
+                p.Equals("/voice", StringComparison.OrdinalIgnoreCase) ||
+                p.StartsWith("/voice/", StringComparison.OrdinalIgnoreCase))
+                return uri.AbsoluteUri;
+            return null;
         }
 
         static string PromptForLink()
         {
             using (var dlg = new Form
             {
-                Text = "Play Together",
+                Text = "Action Tunnel Applet",
                 StartPosition = FormStartPosition.CenterScreen,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 MaximizeBox = false,
@@ -185,7 +205,7 @@ namespace ActionTunnel.Play
             {
                 var lbl = new Label
                 {
-                    Text = "Paste your Play Together room link to join with fast USB controller support:",
+                    Text = "Paste your Voice, Watch Together, or Play Together link:",
                     Left = 16, Top = 16, Width = 428, Height = 32
                 };
                 var box = new TextBox
@@ -203,7 +223,7 @@ namespace ActionTunnel.Play
                 };
                 var join = new Button
                 {
-                    Text = "Join", Left = 354, Top = 104, Width = 90, Height = 30,
+                    Text = "Open", Left = 354, Top = 104, Width = 90, Height = 30,
                     FlatStyle = FlatStyle.Flat,
                     BackColor = Color.FromArgb(91, 140, 255),
                     ForeColor = Color.White
@@ -222,10 +242,10 @@ namespace ActionTunnel.Play
                 string picked = null;
                 join.Click += (s, e) =>
                 {
-                    var valid = ParsePlayUrl(box.Text);
+                    var valid = ParseAppletUrl(box.Text);
                     if (valid == null)
                     {
-                        err.Text = "That doesn't look like a Play Together link.";
+                        err.Text = "That doesn't look like an Action Tunnel guest link.";
                         return;
                     }
                     picked = valid;
@@ -241,21 +261,24 @@ namespace ActionTunnel.Play
         }
     }
 
-    internal sealed class PlayForm : Form
+    internal sealed class AppletForm : Form
     {
         readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
         readonly string startUrl;
         readonly string appVer;
+        readonly bool playMode;
         PadReader pads;
         volatile bool closing;
 
-        public PlayForm(string url, string ver)
+        public AppletForm(string url, string ver)
         {
             startUrl = url;
             appVer = ver;
-            Text = "Play Together";
-            Size = new Size(1280, 760);
-            MinimumSize = new Size(640, 420);
+            playMode = Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                       uri.AbsolutePath.StartsWith("/guest/play", StringComparison.OrdinalIgnoreCase);
+            Text = playMode ? "Play Together" : "Action Tunnel";
+            Size = new Size(playMode ? 1280 : 1024, playMode ? 760 : 700);
+            MinimumSize = new Size(480, 380);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(15, 17, 21);
             try { Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch { }
@@ -275,7 +298,7 @@ namespace ActionTunnel.Play
             {
                 var dataDir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "ActionTunnelPlay", "WebView2");
+                    "ActionTunnelApplet", "WebView2");
                 Directory.CreateDirectory(dataDir);
                 var env = await CoreWebView2Environment.CreateAsync(null, dataDir);
                 await view.EnsureCoreWebView2Async(env);
@@ -283,15 +306,18 @@ namespace ActionTunnel.Play
                 core.Settings.IsStatusBarEnabled = false;
                 core.Settings.AreDefaultContextMenusEnabled = true;
 
-                // Announce native XInput support and version before play-guest.html executes.
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(
-                    $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";");
+                var flags = $"window.ATApplet=true;window.ATAppletVersion=\"{appVer}\";";
+                if (playMode)
+                    flags += $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";";
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(flags);
+
                 core.WebMessageReceived += (s, e) =>
                 {
                     try
                     {
                         var msg = e.TryGetWebMessageAsString();
-                        if (msg != null && msg.StartsWith("xpad:rumble:", StringComparison.Ordinal))
+                        if (string.IsNullOrEmpty(msg)) return;
+                        if (playMode && msg.StartsWith("xpad:rumble:", StringComparison.Ordinal))
                         {
                             var parts = msg.Split(':');
                             if (parts.Length >= 5 &&
@@ -311,35 +337,38 @@ namespace ActionTunnel.Play
                         Text = core.DocumentTitle;
                 };
 
-                // Forward XInput states (250 Hz, unfocused-safe) straight into the page.
-                pads = new PadReader(msg =>
+                // Only poll XInput (250 Hz, unfocused-safe) for Play Together rooms.
+                if (playMode)
                 {
-                    if (closing) return;
-                    try
+                    pads = new PadReader(msg =>
                     {
-                        BeginInvoke((Action)(() =>
+                        if (closing) return;
+                        try
                         {
-                            if (!closing && view.CoreWebView2 != null)
-                                try { view.CoreWebView2.PostWebMessageAsString(msg); } catch { }
-                        }));
-                    }
-                    catch { }
-                });
+                            BeginInvoke((Action)(() =>
+                            {
+                                if (!closing && view.CoreWebView2 != null)
+                                    try { view.CoreWebView2.PostWebMessageAsString(msg); } catch { }
+                            }));
+                        }
+                        catch { }
+                    });
+                }
 
                 core.Navigate(startUrl);
             }
             catch (WebView2RuntimeNotFoundException)
             {
                 MessageBox.Show(
-                    "This app needs the Microsoft Edge WebView2 Runtime (already included on most Windows 10/11 PCs).\n\nYou can keep playing in your regular web browser instead.",
-                    "Play Together", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    "This applet needs the Microsoft Edge WebView2 Runtime (already included on most Windows 10/11 PCs).\n\nYou can keep using your regular web browser instead.",
+                    "Action Tunnel Applet", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 Close();
             }
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    "Could not open Play Together:\n" + ex.Message,
-                    "Play Together", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    "Could not open Action Tunnel Applet:\n" + ex.Message,
+                    "Action Tunnel Applet", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 Close();
             }
         }

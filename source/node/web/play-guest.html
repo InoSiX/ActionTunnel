@@ -93,7 +93,7 @@ function padState(g){let b=0;const B=g.buttons;for(let i=0;i<BIT.length&&i<B.len
  const t=i=>Math.round(Math.max(0,Math.min(1,B[i]?B[i].value:0))*255),A=g.axes;
  return [b,t(6),t(7),s16(A[0]),-s16(A[1]),s16(A[2]),-s16(A[3])]}
 const IS_WIN=/Windows/i.test(navigator.userAgent||"");
-const NATIVE_DL="/guest/play/ActionTunnelPlay.exe"+(NODE?"?n="+encodeURIComponent(NODE):"");
+const NATIVE_DL="/guest/applet/ActionTunnelApplet.exe"+(NODE?"?n="+encodeURIComponent(NODE):"");
 const verOlder=(a,b)=>{const p=s=>String(s||"").split(".").map(x=>parseInt(x,10)||0),A=p(a),B=p(b);for(let i=0;i<3;i++){if(A[i]<B[i])return true;if(A[i]>B[i])return false}return false};
 const appOutdated=()=>!!(window.ATNativePad&&window.ATNativePadVersion&&ST.j&&ST.j.appVersion&&verOlder(window.ATNativePadVersion,ST.j.appVersion));
 const roomURL=()=>{const u=new URL(location.href);if(TOKEN)u.hash=encodeURIComponent(TOKEN);return u.toString()};
@@ -196,7 +196,7 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  const bg=$("#bg");bg.checked=BG;bg.onchange=()=>{BG=bg.checked;try{localStorage.setItem("at_padbg",BG?"1":"0")}catch(_){}focusNote()};focusNote();
  const copyRoom=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
  const bao=$("#bappopen"),bad=$("#bappdl"),bau=$("#bappupd"),bah=$("#bapphelp");
- if(bao)bao.onclick=e=>{e.preventDefault();copyRoom();location.href="actiontunnel-play://open?url="+encodeURIComponent(roomURL())};
+ if(bao)bao.onclick=e=>{e.preventDefault();copyRoom();location.href="actiontunnel-applet://open?url="+encodeURIComponent(roomURL())};
  if(bad)bad.onclick=()=>copyRoom();
  if(bau)bau.onclick=()=>copyRoom();
  if(bah)bah.onclick=showAppHelp;
@@ -207,7 +207,7 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
 function showAppHelp(){const d=document.createElement("div");d.className="dlg";d.setAttribute("role","dialog");d.setAttribute("aria-modal","true");
  d.innerHTML=`<div><div class="row" style="flex-wrap:nowrap"><b class="grow">Faster controller app (optional)</b><button class="btn sm" type="button" data-close>Close</button></div>
  <p class="small" style="margin:0">You don't need to download anything to play—your web browser works fine. This tiny Windows app is just for friends using a USB controller who want the smoothest feel possible.</p>
- <ul class="small hlist"><li><b>Quicker buttons:</b> Talks straight to your controller instead of going through the web browser.</li><li><b>Works while multitasking:</b> Click onto Discord or another monitor without your controller pausing or dropping buttons.</li><li><b>No full install:</b> Download and run <b>ActionTunnelPlay.exe</b> once—no unzipping. It copies this room link automatically and opens straight into the game.</li></ul>
+ <ul class="small hlist"><li><b>Quicker buttons:</b> Talks straight to your controller instead of going through the web browser.</li><li><b>Works while multitasking:</b> Click onto Discord or another monitor without your controller pausing or dropping buttons.</li><li><b>No full install:</b> Download and run <b>ActionTunnelApplet.exe</b> once—no unzipping. It copies this room link automatically and opens straight into the game.</li></ul>
  <p class="xs muted" style="margin:0">After you run it once, clicking <b>Open in desktop app</b> launches future Play Together links directly. On Windows, you may see a "Windows protected your PC" message the first time if the app isn't code-signed yet—click <b>More info → Run anyway</b> if you trust the download. If the app ever stops reading your controller, this page switches back to browser mode automatically.</p>
  <div class="row" style="justify-content:flex-end"><a class="btn pri sm" href="${NATIVE_DL}" target="_blank" rel="noopener" data-dl>Download for Windows</a><button class="btn sm" type="button" data-close>Got it</button></div></div>`;
  const close=()=>d.remove();d.onclick=e=>{if(e.target===d)close()};d.querySelectorAll("[data-close]").forEach(b=>b.onclick=close);

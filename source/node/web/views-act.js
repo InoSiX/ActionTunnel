@@ -654,7 +654,7 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
  ws.onopen=()=>{if(ws!==MB.ws)return;ws.send(JSON.stringify({t:"connect",server:v.server||"",user:v.server?v.user:"",password:v.password||"",device:S.me.node,pin:v.server?(MB.cfg.pins||{})[v.server]||"":""}))};
  ws.onmessage=e=>{if(ws!==MB.ws)return;ws.seen=Date.now();if(typeof e.data!=="string"){const b=new Uint8Array(e.data);if(!VK.binIn(b))mbVoice(b);return}let m;try{m=JSON.parse(e.data)}catch(_){return}
   if(VK.onMsg(m)){if(m.t==="lat")mbDraw();return}
-  switch(m.t){case"ready":MB.me=m.me;MB.rejoin=null;if(mbKeep())VK.micHold(MBDEV.in);MB.mod=!!((+m.perms||0)&0x20);MB.tries=0;mbIdleStart();VK.pingStart(mbSend);mbGlobalPtt(true);setTimeout(()=>mbSend({t:"ptt",on:MBDEV.mode!=="open"}),250);if(!hand&&MBDEV.mode==="open"&&!MB.muted){MB.open=true;setTimeout(()=>mbTalk(true,"open"),300)} // 0.8.0: the chosen way of talking from the start
+  switch(m.t){case"ready":MB.me=m.me;MB.rejoin=null;if(mbKeep())VK.micHold(MBDEV.in);MB.mod=!!((+m.perms||0)&0x20);MB.tries=0;mbIdleStart();VK.pingStart(mbSend);VK.udpStart(mbSend,b=>{if(ws===MB.ws)mbVoice(b)});mbGlobalPtt(true);setTimeout(()=>mbSend({t:"ptt",on:MBDEV.mode!=="open"}),250);if(!hand&&MBDEV.mode==="open"&&!MB.muted){MB.open=true;setTimeout(()=>mbTalk(true,"open"),300)} // 0.8.0: the chosen way of talking from the start
    if(MB.wantChan)setTimeout(()=>mbSend({t:"mkchan",name:MB.wantChan}),200); // 0.7.9: a watch room's voice channel
    if(hand){const hh=hand;hand=null;if(hh.channel)setTimeout(()=>mbSend({t:"join",channel:hh.channel}),150);if(hh.deaf){MB.deaf=true;MB.muted=true;mbSend({t:"deaf",on:true})}else if(hh.muted){MB.muted=true;mbSend({t:"mute",on:true})}if(hh.open&&!MB.muted){MB.open=true;mbTalk(true,"open")}}if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;delete MB.cfg.password;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
    case"state":m.users.forEach(u=>MB.users[u.session]=u);m.channels.forEach(c=>MB.chans[c.id]=c);break;
@@ -682,18 +682,18 @@ function mbRemoved(why){MB.rejoin=null;mbIdleStop();MB.wantChan="";MB.noRetry=tr
  if(typeof WT!=="undefined"&&WT.w&&typeof wtPeople==="function")wtPeople(WT.w,true)}
 // voice in: [session 4 bytes][last 1 byte][opus]
 function mbVoice(b){if(b.length>=6)mbSoundNow();if(MB.deaf||!MB.ctx||typeof AudioDecoder==="undefined")return;const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(0);
- MB.talk[s]=Date.now()+350;clearTimeout(MB.talkT);MB.talkT=setTimeout(()=>mbDraw(),400);if(!MB.talkDrawn||Date.now()-MB.talkDrawn>300){MB.talkDrawn=Date.now();mbDraw()}
- let d=MB.dec[s];if(!d||d.state==="closed"){d=MB.dec[s]=new AudioDecoder({output:a=>mbPlay(s,a),error:()=>{delete MB.dec[s]}});d.configure({codec:"opus",sampleRate:48000,numberOfChannels:1})}
- const data=b.subarray(5);if(!data.length)return;try{d.decode(new EncodedAudioChunk({type:"key",timestamp:(MB.ts+=20000),data}))}catch(e){}}
+ const now=Date.now(),was=(MB.talk[s]||0)>now;MB.talk[s]=now+350;clearTimeout(MB.talkT);MB.talkT=setTimeout(()=>mbDraw(),400);if(!was||!MB.talkDrawn||now-MB.talkDrawn>500){MB.talkDrawn=now;mbDraw()}
+ let d=MB.dec[s];if(!d||d.state==="closed"){d=MB.dec[s]=new AudioDecoder({output:a=>mbPlay(s,a),error:()=>{delete MB.dec[s]}});d.configure({codec:"opus",sampleRate:48000,numberOfChannels:1});d._ts=0}
+ const data=b.subarray(5);if(!data.length)return;try{d.decode(new EncodedAudioChunk({type:"key",timestamp:(d._ts+=20000),data}))}catch(e){}}
 // 0.9.5: through each person's own volume (right-click their name)
 function mbPlay(s,a){VK.play(MB.ctx,s,(MB.users[s]||{}).name||"",a,MB.next)}
 // voice out
 async function mbMicOn(){if(MB.enc)return true;if(typeof AudioEncoder==="undefined"){toast("This browser cannot send voice (no WebCodecs)");return false}
  try{if(window.AT_OPUS_READY)await window.AT_OPUS_READY;const c=MB.ctx||(MB.ctx=new AudioContext({sampleRate:48000}));await Promise.race([c.resume().catch(()=>{}),new Promise(ok=>setTimeout(ok,1500))]);
-  MB.stream=await VK.micGet(MBDEV.in,mbKeep());
+  MB.stream=await VK.micGet(MBDEV.in,mbKeep());const btW=VK.btMicWarn(MB.stream);if(btW)toast(btW,7000);
   await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");MB.mic=await VK.micChain(c,MB.stream,node);MB.mic.node=node;
-  MB.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=MB.last?1:0;if(MB.ws&&MB.ws.readyState===1){MB.ws.send(d);mbSoundNow()}if(MB.last){MB.last=false;if(!MB.open)MB.sending=false}},error:e=>toast("Microphone: "+e.message)});
-  MB.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000}});
+  MB.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=MB.last?1:0;if(VK.udpSend(d)||(MB.ws&&MB.ws.readyState===1&&(MB.ws.send(d),true)))mbSoundNow();if(MB.last){MB.last=false;if(!MB.open)MB.sending=false}},error:e=>toast("Microphone: "+e.message)});
+  MB.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000,application:"voip"}});
   let t=0;node.port.onmessage=e=>{if(!MB.sending||MB.muted)return;
    // 0.7.7: open microphone sends only while the voice is over the activation level (plus 0.4 s)
    if(MB.open&&!MB.held){let q=0;const x=e.data;for(let i=0;i<x.length;i++)q+=x[i]*x[i];const db=20*Math.log10(Math.sqrt(q/x.length)+1e-9);MB.lvl=db;

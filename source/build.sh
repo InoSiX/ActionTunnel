@@ -37,13 +37,13 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDF -H windowsgui" -o "$
 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "$LDF" -o "$OUT/linux-x64/actiontunnel" .
 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "$LDF" -o "$OUT/raspberry-pi-arm64/actiontunnel" .
 
-echo "== Standalone Play Together Windows app"
-PLAYAPP="$SRC/windows/bin/play"
-rm -rf "$PLAYAPP" "$OUT/windows/ActionTunnelPlay.exe" "$OUT/windows/ActionTunnelPlay.zip"
-mkdir -p "$PLAYAPP"
-dotnet build "$SRC/windows/ActionTunnel.Play" -c Release -p:Version="$VERSION" -o "$PLAYAPP" -nologo -v q
-cp "$PLAYAPP/ActionTunnelPlay.exe" "$APP/ActionTunnelPlay.exe"
-cp "$PLAYAPP/ActionTunnelPlay.exe" "$OUT/windows/ActionTunnelPlay.exe"
+echo "== Standalone Windows guest applet (Voice, Watch Together, Play Together)"
+APPLET="$SRC/windows/bin/applet"
+rm -rf "$APPLET" "$OUT/windows/ActionTunnelApplet.exe"
+mkdir -p "$APPLET"
+dotnet build "$SRC/windows/ActionTunnel.Applet" -c Release -p:Version="$VERSION" -o "$APPLET" -nologo -v q
+cp "$APPLET/ActionTunnelApplet.exe" "$APP/ActionTunnelApplet.exe"
+cp "$APPLET/ActionTunnelApplet.exe" "$OUT/windows/ActionTunnelApplet.exe"
 
 echo "== Windows tray app and sensor helper"
 dotnet build "$SRC/windows/ActionTunnel.Desktop" -c Release -p:Version="$VERSION" -o "$APP" -nologo -v q
