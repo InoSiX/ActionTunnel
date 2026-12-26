@@ -16,6 +16,12 @@
 - Remote screen: "The screen sharing ended" and similar messages sit on a solid panel (Android,
   web and desktop apps).
 
+## Website backups
+- Saved pages look like the live ones. Parts of a page no longer jump to the wrong place (YouTube's
+  video at the left with the title and comments beside it), style sheets and web fonts are no longer
+  dropped (some pages showed as plain text), and the red ✕ marks are gone. Links that were not saved
+  still do nothing when clicked.
+- Copies you already have get their styles back. Download a page again to fix its layout.
 
 ## Windows app
 - Opening Action Tunnel while a pop-up (remote screen, video player) is open now brings the main window to the front, or opens it. This includes clicking the pinned taskbar icon, so pop-ups now have taskbar buttons of their own.
