@@ -40,6 +40,8 @@ namespace ActionTunnel.Desktop
     internal static class Native
     {
         [DllImport("user32.dll")] public static extern bool LockWorkStation();
+        [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int processId);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -176,7 +178,9 @@ namespace ActionTunnel.Desktop
                 if (!first)
                 {
                     if (shortcut != null) { DeskShortcuts.Hand(shortcut); return; }
-                    // already running in this session: ask it to show its window
+                    // already running in this session: ask it to show its window, and let it come to the
+                    // front; without this Windows leaves it behind the pop-outs that are open
+                    Native.AllowSetForegroundWindow(-1);
                     using (var ev = EventWaitHandle.OpenExisting(@"Local\ActionTunnelDesktopShow")) ev.Set();
                     return;
                 }
@@ -611,7 +615,8 @@ namespace ActionTunnel.Desktop
         {
             if (form == null || form.IsDisposed) form = new MainForm();
             form.Show();
-            if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+            // SW_RESTORE: a window minimised while maximised comes back maximised
+            if (form.WindowState == FormWindowState.Minimized) Native.ShowWindow(form.Handle, 9);
             form.Activate();
         }
 

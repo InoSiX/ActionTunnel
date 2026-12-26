@@ -19,8 +19,6 @@ namespace ActionTunnel.Desktop
         static readonly Regex Id = new Regex("^[a-z0-9]{8,32}$");
         static readonly Regex IdArg = new Regex(@"--shortcut ([a-z0-9]{8,32})\b");
 
-        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
-
         static string Inbox => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", "open");
 
         /// <summary>The ID after --shortcut, or null.</summary>
@@ -37,7 +35,7 @@ namespace ActionTunnel.Desktop
         {
             Directory.CreateDirectory(Inbox);
             File.WriteAllText(Path.Combine(Inbox, Guid.NewGuid().ToString("N")), id);
-            AllowSetForegroundWindow(-1); // the person just double-clicked: the window may come to the front
+            Native.AllowSetForegroundWindow(-1); // the person just double-clicked: the window may come to the front
             using (var ev = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, OpenEvent)) ev.Set();
         }
 
