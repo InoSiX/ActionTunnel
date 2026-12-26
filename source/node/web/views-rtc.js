@@ -303,7 +303,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
    <canvas tabindex="0" style="max-width:100%;max-height:100%;outline:none;cursor:default;display:none"></canvas>
    <video tabindex="0" autoplay muted playsinline disablepictureinpicture style="max-width:100%;max-height:100%;outline:none;cursor:default;display:none;background:#000"></video>
    <div class="rtclock hide" style="position:absolute;top:8px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.65);color:#fff;padding:4px 10px;border-radius:8px;font-size:12px;pointer-events:none">Game mode: the mouse moves the game. Press Esc to get the pointer back.</div>
-   <div class="rtcmsg" style="position:absolute;color:#ccc;text-align:center;padding:16px"><span class="spin"></span><p class="small">Connecting to ${esc(n.name)}…</p></div></div>`;
+   <div class="rtcmsg" style="position:absolute;max-width:92%;color:#ccc;text-align:center;padding:4px 16px;background:rgba(18,21,26,.92);border-radius:12px"><span class="spin"></span><p class="small">Connecting to ${esc(n.name)}…</p></div></div>`;
  document.body.appendChild(w);
  const cv=w.querySelector("canvas"),ctx=cv.getContext("2d"),stEl=w.querySelector(".rtcst"),msg=w.querySelector(".rtcmsg"),mon=w.querySelector(".rtcmon"),qs=w.querySelector(".rtcq"),fp=w.querySelector(".rtcfps");qs.value=q.q;fp.value=q.fps?String(q.fps):"";
  // the frame rate chosen on its own (0.7.0) wins over the quality preset's
@@ -388,7 +388,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   scr.innerHTML=`<span></span><span class="mons">`+Array.from({length:m},(_,i)=>`<button class="btn sm ghost" data-scr="${i}" aria-pressed="${i===cur}" title="${i===cur?"This window shows screen "+(i+1):"Open screen "+(i+1)+" (or bring its window to the front)"}" aria-label="Screen ${i+1}">${rtcMonIcon(i+1)}</button>`).join("")+`<button class="btn sm ghost" data-scr="-1" aria-pressed="${cur===-1}" title="Every screen at once">All</button></span><span></span>`;
   scr.querySelectorAll("[data-scr]").forEach(b=>b.onclick=()=>{const i=+b.dataset.scr;if(i!==cur)ACT.popOut("screen/"+n.id+"/"+i)})};
  drawScreens(cfg.monitors||0);let parts=[],frames=0,bytesIn=0,lastT=Date.now(),drawing=false,pending=null,closed=false;
- const say=(t,crit)=>{msg.style.display="";msg.innerHTML=`<p class="small ${crit?"crit":""}">${t}</p>`};
+ const say=(t,crit)=>{msg.style.display="";msg.innerHTML=`<p class="small ${crit?"crit":""}"${crit?' style="color:#ff8a80"':""}>${t}</p>`};
  // 0.7.4: a phone without its accessibility service can only be watched: say so when someone tries to control it
  // the PC's log gets when the picture first showed here, or that none did
  const sawPic=()=>{R.lastPic=Date.now();if(!R.sawTold&&!phone){R.sawTold=true;send({t:"viewer",saw:"first",ms:R.upAt?R.lastPic-R.upAt:0})}};

@@ -791,8 +791,10 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                         bars = false
                     }
                 })
+                // the last picture stays behind an error: dimmed, so the words can be read
+                if (s.error.isNotEmpty()) Box(Modifier.fillMaxSize().background(Color(0x99000000)))
                 when {
-                    s.error.isNotEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    s.error.isNotEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp).background(Color(0xF215181D), RoundedCornerShape(12.dp)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(s.error, color = Color(0xFFFF8A80), textAlign = TextAlign.Center, fontSize = 14.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton({ gen++ }) { Text("Try again") }

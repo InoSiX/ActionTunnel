@@ -10,3 +10,8 @@
 
 ## File Drop, Send files
 - Video thumbnails show in the file picker again. They were missing because pictures were asked for before the folder listing had said it could make them for videos.
+- Android, Watch Together: the folder list is a short, narrower list that scrolls.
+- Android, ASUS router page: the menu is readable again, on a dark background.
+- Android, Voice: a portrait camera or screen stays in its own box, also in full screen.
+- Remote screen: "The screen sharing ended" and similar messages sit on a solid panel (Android,
+  web and desktop apps).
