@@ -155,6 +155,7 @@ function draw(){const el=$("#app");
   <p class="muted small">You were invited to a voice chat. Nothing to install: type your name and join. Your browser will ask to use the microphone.</p>
   ${can?"":`<p class="crit small">This browser cannot send or play voice. Use a recent Chrome, Edge or Safari.</p>`}
   <form id="jf" class="row" style="margin-top:12px"><input type="text" id="nm" maxlength="32" placeholder="Your name" value="${esc(G.name)}" required autofocus><button class="btn pri" ${G.ws?"disabled":""}>${G.ws?"Joining…":"Join"}</button></form>
+  ${VK.appletHintHTML()}
   <p class="crit small" id="err">${esc(G.err)}</p></div>`;
   $("#jf").onsubmit=e=>{e.preventDefault();G.name=$("#nm").value.trim();if(!G.name)return;try{localStorage.setItem("at_guest_name",G.name)}catch(_){}G.stay=null;connect()};return}
  const me=G.users[G.me]||{},cur=me.channel||0;

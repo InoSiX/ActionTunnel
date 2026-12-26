@@ -109,6 +109,12 @@ VK.kickBox=(title,detail,open)=>{let d=document.getElementById("kickbox");if(d)d
 VK.kickVoice=(m,open)=>VK.kickBox("You were removed from voice",[m.by?"By "+m.by:"",m.reason?"Reason: "+m.reason:""].filter(Boolean).join(" \u00B7 "),open);
 // userGone when someone was removed (not just left): the line everyone reads; "" for a plain leave
 VK.gone=(m,name,me)=>m.by||m.reason?(me?"You were":name+" was")+" removed from voice"+(m.by?" by "+m.by:"")+(m.reason?": "+m.reason:""):"";
+// Optional standalone Windows desktop applet (ActionTunnelApplet.exe).
+// Hidden on non-Windows browsers and when already running inside WebView2/the applet.
+VK.canOfferApplet=()=>!VK.isMobile()&&/Windows/i.test(navigator.userAgent||"")&&!window.ATApplet&&!(window.chrome&&window.chrome.webview);
+VK.appletLinks=(pageUrl)=>{const u=pageUrl||location.href;return {open:"actiontunnel-applet://open?url="+encodeURIComponent(u),dl:"/guest/applet/ActionTunnelApplet.exe"}};
+VK.appletHintHTML=(pageUrl)=>{if(!VK.canOfferApplet())return "";const l=VK.appletLinks(pageUrl);return `<p class="xs muted" style="margin:10px 0 0">Windows optional: <a href="${VK.esc(l.open)}">Open in desktop applet</a> · <a href="${VK.esc(l.dl)}" download="ActionTunnelApplet.exe">Download ActionTunnelApplet.exe</a> (global push-to-talk, no tab throttling)</p>`};
+
 // ---- WebRTC UDP voice transport (optional fast path with silent TCP/WS fallback) ----
 // Signaling rides on the existing WebSocket (works through zero-account tunnels too).
 // When the unordered, never-retransmitted "voice" DataChannel opens, 20 ms Opus frames
