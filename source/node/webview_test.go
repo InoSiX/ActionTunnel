@@ -416,3 +416,11 @@ func TestWebCopyTree(t *testing.T) {
 		t.Fatalf("expected largest folder first (cdn.example=5300), got %+v", resp.Tree.Kids)
 	}
 }
+
+// A served copy lays a saved video that fell below its player's room back over it.
+func TestViewerSeatsSavedVideo(t *testing.T) {
+	out := string(enhanceSavedHTML([]byte(`<html><body><div data-at-video="1"><video src="v.mp4"></video></div></body></html>`), "p.html", func(string) bool { return true }, nil))
+	if !strings.Contains(out, "seatVideo();") {
+		t.Fatal("the viewer does not place the saved video")
+	}
+}
