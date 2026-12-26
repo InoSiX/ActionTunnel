@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using ActionTunnel.Desktop;
 using Microsoft.Web.WebView2.Core;
@@ -14,8 +15,76 @@ namespace ActionTunnel.Play
     {
         const string Scheme = "actiontunnel-play";
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool SetDllDirectory(string path);
+
+        static readonly string AppVer = GetAppVersion();
+
+        static string GetAppVersion()
+        {
+            var v = Assembly.GetExecutingAssembly().GetName().Version;
+            return v == null ? "0.0.0" : $"{v.Major}.{v.Minor}.{v.Build}";
+        }
+
+        // Unpack native WebView2Loader.dll and resolve embedded managed WebView2 DLLs
+        // before any code referencing WebView2 types is JIT-compiled.
+        static void InitEmbeddedRuntime()
+        {
+            AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
+            {
+                var name = new AssemblyName(e.Name).Name;
+                if (name != "Microsoft.Web.WebView2.Core" && name != "Microsoft.Web.WebView2.WinForms")
+                    return null;
+                var asm = Assembly.GetExecutingAssembly();
+                using (var stream = asm.GetManifestResourceStream("embed." + name + ".dll"))
+                {
+                    if (stream == null) return null;
+                    var data = new byte[stream.Length];
+                    int read = 0;
+                    while (read < data.Length)
+                    {
+                        int n = stream.Read(data, read, data.Length - read);
+                        if (n <= 0) break;
+                        read += n;
+                    }
+                    return Assembly.Load(data);
+                }
+            };
+
+            try
+            {
+                var nativeDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "ActionTunnelPlay", "native", AppVer);
+                var loaderPath = Path.Combine(nativeDir, "WebView2Loader.dll");
+                if (!File.Exists(loaderPath))
+                {
+                    Directory.CreateDirectory(nativeDir);
+                    using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("embed.WebView2Loader.dll"))
+                    {
+                        if (stream != null)
+                        {
+                            var tmp = loaderPath + ".tmp";
+                            using (var fs = File.Create(tmp)) stream.CopyTo(fs);
+                            if (File.Exists(loaderPath)) File.Delete(loaderPath);
+                            File.Move(tmp, loaderPath);
+                        }
+                    }
+                }
+                if (File.Exists(loaderPath)) SetDllDirectory(nativeDir);
+            }
+            catch { /* falls back to any WebView2Loader.dll next to the exe */ }
+        }
+
         [STAThread]
         static void Main(string[] args)
+        {
+            InitEmbeddedRuntime();
+            Run(args);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void Run(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -27,7 +96,7 @@ namespace ActionTunnel.Play
                 url = PromptForLink();
                 if (url == null) return;
             }
-            Application.Run(new PlayForm(url));
+            Application.Run(new PlayForm(url, AppVer));
         }
 
         /// <summary>
@@ -176,12 +245,14 @@ namespace ActionTunnel.Play
     {
         readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
         readonly string startUrl;
+        readonly string appVer;
         PadReader pads;
         volatile bool closing;
 
-        public PlayForm(string url)
+        public PlayForm(string url, string ver)
         {
             startUrl = url;
+            appVer = ver;
             Text = "Play Together";
             Size = new Size(1280, 760);
             MinimumSize = new Size(640, 420);
@@ -212,8 +283,9 @@ namespace ActionTunnel.Play
                 core.Settings.IsStatusBarEnabled = false;
                 core.Settings.AreDefaultContextMenusEnabled = true;
 
-                // Announce native XInput support before play-guest.html executes.
-                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.ATNativePad=true;");
+                // Announce native XInput support and version before play-guest.html executes.
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";");
                 core.WebMessageReceived += (s, e) =>
                 {
                     try

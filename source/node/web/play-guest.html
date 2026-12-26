@@ -93,7 +93,9 @@ function padState(g){let b=0;const B=g.buttons;for(let i=0;i<BIT.length&&i<B.len
  const t=i=>Math.round(Math.max(0,Math.min(1,B[i]?B[i].value:0))*255),A=g.axes;
  return [b,t(6),t(7),s16(A[0]),-s16(A[1]),s16(A[2]),-s16(A[3])]}
 const IS_WIN=/Windows/i.test(navigator.userAgent||"");
-const NATIVE_DL="/guest/play/app.zip"+(NODE?"?n="+encodeURIComponent(NODE):"");
+const NATIVE_DL="/guest/play/ActionTunnelPlay.exe"+(NODE?"?n="+encodeURIComponent(NODE):"");
+const verOlder=(a,b)=>{const p=s=>String(s||"").split(".").map(x=>parseInt(x,10)||0),A=p(a),B=p(b);for(let i=0;i<3;i++){if(A[i]<B[i])return true;if(A[i]>B[i])return false}return false};
+const appOutdated=()=>!!(window.ATNativePad&&window.ATNativePadVersion&&ST.j&&ST.j.appVersion&&verOlder(window.ATNativePadVersion,ST.j.appVersion));
 const roomURL=()=>{const u=new URL(location.href);if(TOKEN)u.hash=encodeURIComponent(TOKEN);return u.toString()};
 const NATIVE={on:!!window.ATNativePad,at:0,err:"",pads:[],mode:"browser"};
 const nativeActive=()=>!NATIVE.err&&NATIVE.at>0&&performance.now()-NATIVE.at<1000;
@@ -122,7 +124,8 @@ ATMap.keyboard(KB);
 const pads=()=>{const list=nativeActive()?NATIVE.pads:(navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[]);return list.concat(KB?[ATMap.kbPad]:[])};
 function drawMode(){const p=$("#padmode");if(!p)return;const fast=nativeActive();
  p.textContent=fast?"Fast USB · 250 Hz":"Browser mode";p.classList.toggle("fast",fast);
- const ab=$("#appbar");if(ab)ab.hidden=!IS_WIN||fast}
+ const ab=$("#appbar");if(ab)ab.hidden=!IS_WIN||fast;
+ const ub=$("#appupd");if(ub)ub.hidden=!appOutdated()}
 const slotSeq=[0,0,0,0];
 function use(g){const used=new Set([...slots.values()].map(x=>x.slot));let k=0;while(used.has(k))k++;if(k>3)return;
  off.delete(g.index);slots.set(g.index,{slot:k,seq:slotSeq[k],last:"",sent:0,twice:false,g});drawPads();poll()}
@@ -170,7 +173,8 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  <section class="card"><div class="row" style="flex-wrap:nowrap"><b class="grow">Your controllers</b><span class="pill" id="padmode">Browser mode</span></div><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="kb"><span>Play with the keyboard, as an Xbox controller</span></label><div id="padkeys" data-padkeys hidden></div>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="bg"><span>Keep sending when not focused</span></label><div class="xs warn" id="bgw" style="margin-top:4px" hidden></div>
- <div class="appbar" id="appbar" hidden><a class="btn sm" id="bappopen" href="#">Open in desktop app</a><a class="btn sm" id="bappdl" href="${NATIVE_DL}" target="_blank" rel="noopener">Get app</a><button class="helpq" id="bapphelp" type="button" aria-label="Why use the desktop app?" title="Why use the desktop app?">?</button></div></section>
+ <div class="appbar" id="appbar" hidden><a class="btn sm" id="bappopen" href="#">Open in desktop app</a><a class="btn sm" id="bappdl" href="${NATIVE_DL}">Get app</a><button class="helpq" id="bapphelp" type="button" aria-label="Why use the desktop app?" title="Why use the desktop app?">?</button></div>
+ <div class="appbar" id="appupd" hidden><span class="xs warn grow">Newer Play Together app available</span><a class="btn sm" id="bappupd" href="${NATIVE_DL}">Update app</a></div></section>
  <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section>
  <section class="card small"><b>Delay</b><div class="lat" id="lat" style="margin-top:4px">—</div>
  <p class="xs muted" style="margin:8px 0 0">Your controller uses its own fast lane that skips waiting for lost messages—the newest button press always wins. Your mouse stays on your own PC, and only controller buttons reach the host.</p></section></div></div>`;
@@ -191,9 +195,10 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
   if(KB){for(const i of [...slots.keys()]){off.add(i);drop(i)}off.delete(-1);use(ATMap.kbPad)}else{drop(-1);off.clear()}drawPads()};
  const bg=$("#bg");bg.checked=BG;bg.onchange=()=>{BG=bg.checked;try{localStorage.setItem("at_padbg",BG?"1":"0")}catch(_){}focusNote()};focusNote();
  const copyRoom=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
- const bao=$("#bappopen"),bad=$("#bappdl"),bah=$("#bapphelp");
+ const bao=$("#bappopen"),bad=$("#bappdl"),bau=$("#bappupd"),bah=$("#bapphelp");
  if(bao)bao.onclick=e=>{e.preventDefault();copyRoom();location.href="actiontunnel-play://open?url="+encodeURIComponent(roomURL())};
  if(bad)bad.onclick=()=>copyRoom();
+ if(bau)bau.onclick=()=>copyRoom();
  if(bah)bah.onclick=showAppHelp;
  drawMode();
  let idle;const st=$("#stage");st.addEventListener("pointermove",()=>{placeHud();st.classList.remove("idle");clearTimeout(idle);idle=setTimeout(()=>st.classList.add("idle"),2500)});
@@ -202,7 +207,7 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
 function showAppHelp(){const d=document.createElement("div");d.className="dlg";d.setAttribute("role","dialog");d.setAttribute("aria-modal","true");
  d.innerHTML=`<div><div class="row" style="flex-wrap:nowrap"><b class="grow">Faster controller app (optional)</b><button class="btn sm" type="button" data-close>Close</button></div>
  <p class="small" style="margin:0">You don't need to download anything to play—your web browser works fine. This tiny Windows app is just for friends using a USB controller who want the smoothest feel possible.</p>
- <ul class="small hlist"><li><b>Quicker buttons:</b> Talks straight to your controller instead of going through the web browser.</li><li><b>Works while multitasking:</b> Click onto Discord or another monitor without your controller pausing or dropping buttons.</li><li><b>No full install:</b> Download the small zip (~400 KB), unzip, and run <b>ActionTunnelPlay.exe</b> once. It copies this room link automatically and opens straight into the game.</li></ul>
+ <ul class="small hlist"><li><b>Quicker buttons:</b> Talks straight to your controller instead of going through the web browser.</li><li><b>Works while multitasking:</b> Click onto Discord or another monitor without your controller pausing or dropping buttons.</li><li><b>No full install:</b> Download and run <b>ActionTunnelPlay.exe</b> once—no unzipping. It copies this room link automatically and opens straight into the game.</li></ul>
  <p class="xs muted" style="margin:0">After you run it once, clicking <b>Open in desktop app</b> launches future Play Together links directly. On Windows, you may see a "Windows protected your PC" message the first time if the app isn't code-signed yet—click <b>More info → Run anyway</b> if you trust the download. If the app ever stops reading your controller, this page switches back to browser mode automatically.</p>
  <div class="row" style="justify-content:flex-end"><a class="btn pri sm" href="${NATIVE_DL}" target="_blank" rel="noopener" data-dl>Download for Windows</a><button class="btn sm" type="button" data-close>Got it</button></div></div>`;
  const close=()=>d.remove();d.onclick=e=>{if(e.target===d)close()};d.querySelectorAll("[data-close]").forEach(b=>b.onclick=close);
