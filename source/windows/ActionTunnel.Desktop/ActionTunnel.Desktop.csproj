@@ -44,6 +44,7 @@
     <Reference Include="Microsoft.CSharp" />
     <EmbeddedResource Include="icon.ico" />
     <EmbeddedResource Include="shortcut.ico" />
+    <EmbeddedResource Include="popicons\*.ico" LogicalName="ActionTunnel.Desktop.popicons.%(Filename).ico" />
     <EmbeddedResource Include="dropsave.html" />
     <EmbeddedResource Include="droptarget.html" />
   </ItemGroup>

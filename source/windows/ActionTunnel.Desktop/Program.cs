@@ -40,6 +40,8 @@ namespace ActionTunnel.Desktop
     internal static class Native
     {
         [DllImport("user32.dll")] public static extern bool LockWorkStation();
+        [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int processId);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -176,7 +178,9 @@ namespace ActionTunnel.Desktop
                 if (!first)
                 {
                     if (shortcut != null) { DeskShortcuts.Hand(shortcut); return; }
-                    // already running in this session: ask it to show its window
+                    // already running in this session: ask it to show its window, and let it come to the
+                    // front; without this Windows leaves it behind the pop-outs that are open
+                    Native.AllowSetForegroundWindow(-1);
                     using (var ev = EventWaitHandle.OpenExisting(@"Local\ActionTunnelDesktopShow")) ev.Set();
                     return;
                 }
@@ -611,7 +615,8 @@ namespace ActionTunnel.Desktop
         {
             if (form == null || form.IsDisposed) form = new MainForm();
             form.Show();
-            if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+            // SW_RESTORE: a window minimised while maximised comes back maximised
+            if (form.WindowState == FormWindowState.Minimized) Native.ShowWindow(form.Handle, 9);
             form.Activate();
         }
 
@@ -873,6 +878,7 @@ namespace ActionTunnel.Desktop
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            if (PopKind != null) PopIcons.Apply(this, PopKind);
             int round = 2, dark = 1; // Windows 11 rounded corners and a dark frame; ignored elsewhere
             Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
             Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
@@ -880,6 +886,15 @@ namespace ActionTunnel.Desktop
             var m = new Native.Margins { L = 0, R = 0, T = 1, B = 0 }; // keeps the drop shadow
             Native.DwmExtendFrameIntoClientArea(Handle, ref m);
             ApplyPadding();
+        }
+
+        /// <summary>What kind of pop-out this is, for its icon; null for the main window.</summary>
+        protected virtual string PopKind => null;
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (PopKind != null) TaskbarId.Clear(Handle);
+            base.OnHandleDestroyed(e);
         }
 
         // 0.8.2: full screen from the page (a video's or the media player's full-screen button). Without this the
@@ -2357,6 +2372,7 @@ namespace ActionTunnel.Desktop
         string route;
         static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("shortcut/") || r.StartsWith("phone/") || r.StartsWith("media/") || r.StartsWith("watch/");
         protected override void ReopenSelf() => TrayContext.Current?.ReopenPop(route);
+        protected override string PopKind => PopIcons.Kind(route);
         public PopForm(string route) : base(true)
         {
             this.route = route;
@@ -2370,7 +2386,6 @@ namespace ActionTunnel.Desktop
             if (route.StartsWith("shortcut/"))
             {
                 shortcutId = route.Substring(9);
-                Icon = DeskShortcuts.WindowIcon() ?? Icon;
                 TextChanged += (o, e) => OwnButton(); // the pin takes the shortcut's name
             }
             // Shown at once: starting the embedded browser can take seconds, and a blank window
@@ -2416,9 +2431,8 @@ namespace ActionTunnel.Desktop
             route = to;
             Key = "pop-" + to;
             if (shortcutId == null) return;
-            TaskbarId.Clear(Handle);
             shortcutId = null;
-            Icon = TrayContext.AppIcon;
+            if (IsHandleCreated) PopIcons.Apply(this, PopKind);
         }
         void OwnButton()
         {
@@ -2430,12 +2444,6 @@ namespace ActionTunnel.Desktop
             base.OnHandleCreated(e);
             OwnButton();
         }
-        protected override void OnHandleDestroyed(EventArgs e)
-        {
-            if (shortcutId != null) TaskbarId.Clear(Handle);
-            base.OnHandleDestroyed(e);
-        }
-
         readonly Label splash;
         readonly Font splashFont;
         void Reveal()
@@ -2537,6 +2545,9 @@ namespace ActionTunnel.Desktop
                 TrayContext.Current?.OpenDsmUrl(uri, title, key + "-" + Guid.NewGuid().ToString("N").Substring(0, 6), insecure);
             else base.OnNewWindow(uri);
         }
+
+        // "addon:<id>" for an addon's page, otherwise a device's DSM or web interface
+        protected override string PopKind => Key.StartsWith("dsm-addon:") ? "addon" : "dsm";
 
         public DsmForm(string url, string title, string key, bool insecure = false) : base(false)
         {
