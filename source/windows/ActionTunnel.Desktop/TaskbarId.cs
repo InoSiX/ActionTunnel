@@ -11,8 +11,8 @@ namespace ActionTunnel.Desktop
     {
         public static string For(string shortcutId) => "ActionTunnel.Screen." + shortcutId;
 
-        /// <summary>The pop-outs without a shortcut, apart from the main window.</summary>
-        public const string PopUps = "ActionTunnel.PopUps";
+        /// <summary>The pop-outs without a shortcut, apart from the main window: ".&lt;kind&gt;" follows.</summary>
+        public const string PopUps = "ActionTunnel.Pop";
 
         /// <summary>
         /// The main window and the app's own icons. Without an ID of its own they would go under a pinned shortcut,

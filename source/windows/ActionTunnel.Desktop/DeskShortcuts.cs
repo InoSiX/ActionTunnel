@@ -181,13 +181,6 @@ namespace ActionTunnel.Desktop
         /// <summary>What a pinned taskbar button of this shortcut's window runs.</summary>
         public static string Command(string id) => "\"" + Application.ExecutablePath + "\" " + Arguments(id);
 
-        /// <summary>The monitor picture, for the shortcut's window.</summary>
-        public static System.Drawing.Icon WindowIcon()
-        {
-            using (var s = typeof(DeskShortcuts).Assembly.GetManifestResourceStream("ActionTunnel.Desktop.shortcut.ico"))
-                return s != null ? new System.Drawing.Icon(s) : null;
-        }
-
         /// <summary>
         /// The page's request: add, remove, rename or list. Returns the IDs that have an icon
         /// on this desktop afterwards.

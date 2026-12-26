@@ -878,7 +878,7 @@ namespace ActionTunnel.Desktop
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            if (!(this is MainForm)) PopUpButton();
+            if (PopKind != null) PopIcons.Apply(this, PopKind);
             int round = 2, dark = 1; // Windows 11 rounded corners and a dark frame; ignored elsewhere
             Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
             Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
@@ -888,18 +888,12 @@ namespace ActionTunnel.Desktop
             ApplyPadding();
         }
 
-        /// <summary>
-        /// Pop-outs have a taskbar button apart from the main window's. A click on the pinned
-        /// Action Tunnel icon then never lands on a pop-out: it goes to the main window, or
-        /// starts the app again, which opens it.
-        /// </summary>
-        protected void PopUpButton() =>
-            TaskbarId.Window(Handle, TaskbarId.PopUps, "\"" + Application.ExecutablePath + "\"" + (Program.Port == 47110 ? "" : " --port " + Program.Port),
-                "Action Tunnel", Application.ExecutablePath + ",0");
+        /// <summary>What kind of pop-out this is, for its icon; null for the main window.</summary>
+        protected virtual string PopKind => null;
 
         protected override void OnHandleDestroyed(EventArgs e)
         {
-            if (!(this is MainForm)) TaskbarId.Clear(Handle);
+            if (PopKind != null) TaskbarId.Clear(Handle);
             base.OnHandleDestroyed(e);
         }
 
@@ -2378,6 +2372,7 @@ namespace ActionTunnel.Desktop
         string route;
         static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("shortcut/") || r.StartsWith("phone/") || r.StartsWith("media/") || r.StartsWith("watch/");
         protected override void ReopenSelf() => TrayContext.Current?.ReopenPop(route);
+        protected override string PopKind => PopIcons.Kind(route);
         public PopForm(string route) : base(true)
         {
             this.route = route;
@@ -2391,7 +2386,6 @@ namespace ActionTunnel.Desktop
             if (route.StartsWith("shortcut/"))
             {
                 shortcutId = route.Substring(9);
-                Icon = DeskShortcuts.WindowIcon() ?? Icon;
                 TextChanged += (o, e) => OwnButton(); // the pin takes the shortcut's name
             }
             // Shown at once: starting the embedded browser can take seconds, and a blank window
@@ -2437,9 +2431,8 @@ namespace ActionTunnel.Desktop
             route = to;
             Key = "pop-" + to;
             if (shortcutId == null) return;
-            PopUpButton();
             shortcutId = null;
-            Icon = TrayContext.AppIcon;
+            if (IsHandleCreated) PopIcons.Apply(this, PopKind);
         }
         void OwnButton()
         {
@@ -2552,6 +2545,9 @@ namespace ActionTunnel.Desktop
                 TrayContext.Current?.OpenDsmUrl(uri, title, key + "-" + Guid.NewGuid().ToString("N").Substring(0, 6), insecure);
             else base.OnNewWindow(uri);
         }
+
+        // "addon:<id>" for an addon's page, otherwise a device's DSM or web interface
+        protected override string PopKind => Key.StartsWith("dsm-addon:") ? "addon" : "dsm";
 
         public DsmForm(string url, string title, string key, bool insecure = false) : base(false)
         {
