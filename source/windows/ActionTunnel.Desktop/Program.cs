@@ -1100,7 +1100,6 @@ namespace ActionTunnel.Desktop
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            KeepFullScreen();
             ApplyPadding();
             bool z = Zoomed;
             if (frameless && IsHandleCreated && z != lastZoomed && !fullScreen)
@@ -1122,21 +1121,7 @@ namespace ActionTunnel.Desktop
             SaveBounds();
         }
 
-        protected override void OnMove(EventArgs e) { base.OnMove(e); SaveBounds(); KeepFullScreen(); }
-
-        // seen once: a full screen window at its old windowed spot, the desktop showing around it
-        bool fullFix;
-        void KeepFullScreen()
-        {
-            if (!fullScreen || fullFix || !IsHandleCreated || WindowState != FormWindowState.Normal) return;
-            if (Bounds == Screen.FromControl(this).Bounds) return;
-            fullFix = true;
-            BeginInvoke((Action)(() =>
-            {
-                fullFix = false;
-                if (fullScreen && !IsDisposed && WindowState == FormWindowState.Normal) Bounds = Screen.FromControl(this).Bounds;
-            }));
-        }
+        protected override void OnMove(EventArgs e) { base.OnMove(e); SaveBounds(); }
 
         /// <summary>Pop-out windows come back where they were (HKCU).</summary>
         void SaveBounds()
