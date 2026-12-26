@@ -67,6 +67,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -228,6 +229,9 @@ object RtcPrefs {
     var mute: Boolean get() = p.getBoolean("mute", false); set(v) { p.edit().putBoolean("mute", v).apply() }
     var vol: Int get() = p.getInt("vol", 80); set(v) { p.edit().putInt("vol", v).apply() }
 
+    /** While connected, what is copied on either side can be pasted on the other; remembered. */
+    var clipShare: Boolean get() = p.getBoolean("clipShare", false); set(v) { p.edit().putBoolean("clipShare", v).apply() }
+
     /** How the picture fills the phone's screen, scaled here: "fit" (default), "stretch" or "fill" (crops). */
     var fit: String get() = p.getString("fit", "fit") ?: "fit"; set(v) { p.edit().putString("fit", v).apply() }
 
@@ -374,7 +378,10 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
         // a connection made ahead of time says it is not on show as soon as it can
         inp?.registerObserver(object : DataChannel.Observer {
             override fun onBufferedAmountChange(l: Long) {}
-            override fun onStateChange() { if (held) try { send(jobj("t" to "hold", "on" to 1)) } catch (_: Throwable) {} }
+            override fun onStateChange() { try {
+                if (held) send(jobj("t" to "hold", "on" to 1))
+                main.post { if (!closed) syncClipShare() }
+            } catch (_: Throwable) {} }
             override fun onMessage(b: DataChannel.Buffer) {}
         })
         // (also when H.264 is chosen on a PC that can change codec while connected: it may go to H.265)
@@ -486,6 +493,14 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             val c = j.s("clip")
             if (c.isEmpty()) RtcNotice.say("$name's clipboard holds no text")
             else { AppState.ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("From $name", c)); RtcNotice.say("Copied $name's clipboard here") }
+            return
+        }
+        if (j.has("clipShare")) {
+            val c = j.s("clipShare")
+            if (RtcPrefs.clipShare && !held && c.isNotEmpty() && c != clipSeen[name]) {
+                clipSeen[name] = c // before it is set: the listener must not send it back
+                try { AppState.ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("From $name", c)) } catch (_: Exception) {}
+            }
             return
         }
         if (j.has("error")) { fail(j.s("error")); return }
@@ -653,11 +668,41 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
         muted = RtcPrefs.mute; vol = RtcPrefs.vol; fit = RtcPrefs.fit; applySound()
         lastPic = System.currentTimeMillis(); pcSent = -1.0; stalled = false
         send(jobj("t" to "kf"))
+        syncClipShare() // the tick may have changed on another screen
     }
     fun quality() = send(RtcPrefs.preset(jobj("t" to "q")))
     fun clip(text: String) = send(jobj("t" to "clip", "text" to text.take(60_000)))
     fun clipGet() { wantClip = true; send(jobj("t" to "clipget")) }
     fun cad() = send(jobj("t" to "cad"))
+
+    // ---- "Share clipboard" ----
+
+    fun shareClipboard(on: Boolean) {
+        RtcPrefs.clipShare = on
+        clipSeen.remove(name) // ticking it sends what is here now
+        syncClipShare()
+    }
+
+    private fun syncClipShare() {
+        send(jobj("t" to "clipshare", "on" to if (RtcPrefs.clipShare) 1 else 0))
+        pushClip()
+    }
+
+    /** Sends what was newly copied on this phone. Android lets an app read it only while in front. */
+    fun pushClip() {
+        if (!RtcPrefs.clipShare || held || isPhone || inp?.state() != DataChannel.State.OPEN) return
+        val t = try { AppState.ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(AppState.ctx)?.toString() ?: "" } catch (_: Exception) { "" }
+            .replace("\r\n", "\n")
+        if (t.isEmpty() || t == clipSeen[name]) return
+        clipSeen[name] = t
+        if (JSONObject.quote(t).toByteArray().size > 60_000) RtcNotice.say("Too long to share with $name: send it as a file instead")
+        else send(jobj("t" to "clip", "text" to t))
+    }
+
+    private companion object {
+        /** Per PC: what this phone's clipboard held when last dealt with, so nothing goes round. */
+        val clipSeen = HashMap<String, String>()
+    }
 }
 
 private fun humanBytes(b: Long): String = when {
@@ -785,6 +830,14 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
             }
         }
         DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
+        DisposableEffect(s) {
+            val cm = AppState.ctx.getSystemService(ClipboardManager::class.java)
+            val copied = ClipboardManager.OnPrimaryClipChangedListener { s.pushClip() }
+            val focused = android.view.ViewTreeObserver.OnWindowFocusChangeListener { if (it) s.pushClip() }
+            cm.addPrimaryClipChangedListener(copied)
+            view.viewTreeObserver.addOnWindowFocusChangeListener(focused)
+            onDispose { cm.removePrimaryClipChangedListener(copied); view.viewTreeObserver.removeOnWindowFocusChangeListener(focused) }
+        }
         Column(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout).imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 RtcPicture(s)
@@ -879,6 +932,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
             AlertDialog({ clip = null }, title = { Text("Clipboard · $name") },
                 text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(text, { text = it }, label = { Text("Text for $name's clipboard") }, modifier = Modifier.fillMaxWidth(), maxLines = 6)
+                    if (!s.isPhone) RtcShareClip(s)
                     Text("Send puts the text on the PC's clipboard: paste it there with Ctrl+V. Get copies the PC's clipboard to this phone.", fontSize = 12.sp, color = muted())
                 } },
                 confirmButton = { TextButton({ s.clip(text); clip = null; RtcNotice.say("On $name's clipboard: press Ctrl+V there") }) { Text("Send") } },
@@ -1162,6 +1216,7 @@ private fun RtcSettings(s: RtcSession, dismiss: () -> Unit, reconnect: () -> Uni
                 Text(if (s.muted) "Muted" else "Volume ${s.vol}%", fontSize = 12.sp, color = muted())
                 Slider(s.vol.toFloat(), { s.setVolume(it.toInt()) }, valueRange = 0f..100f)
             }
+            if (!s.isPhone) RtcShareClip(s)
             if (s.soundWhy.isNotEmpty()) Text("No sound from the PC: ${s.soundWhy}", fontSize = 11.sp, color = muted())
             RtcDrop("Path", listOf(RtcOpt("auto", "Auto", "Direct when it can, else through the Cluster Master"), RtcOpt("direct", "Direct only", "Never through the Cluster Master's relay")),
                 if (direct) "direct" else "auto") { direct = it == "direct" }
@@ -1171,6 +1226,16 @@ private fun RtcSettings(s: RtcSession, dismiss: () -> Unit, reconnect: () -> Uni
     }, confirmButton = {
         TextButton({ RtcPrefs.vcodec = codec; RtcPrefs.direct = direct; RtcPrefs.sound = sound; dismiss(); if (again) reconnect() else if (live) s.switchCodec(codec) }) { Text(if (again) "Reconnect" else "Done") }
     })
+}
+
+@Composable
+private fun RtcShareClip(s: RtcSession) {
+    var on by remember { mutableStateOf(RtcPrefs.clipShare) }
+    val set = { v: Boolean -> on = v; s.shareClipboard(v) }
+    Row(Modifier.fillMaxWidth().toggleable(value = on, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = set), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.Checkbox(on, null)
+        Text("Share clipboard while connected", Modifier.padding(start = 10.dp), fontSize = 14.sp)
+    }
 }
 
 /** After 1.0.3: one choice of a drop-down; off: why it cannot be picked here (null when it can). */

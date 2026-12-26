@@ -76,6 +76,27 @@ namespace ActionTunnel.Desktop
         string capVia = "";
         double capMs, encMs; int sentFrames;
         string clipOut; // the PC's clipboard text, waiting to go to the viewer
+        // "Share clipboard": what is copied here while connected goes to the viewer by itself
+        volatile bool clipShare;
+        uint clipSeq; string clipSame = ""; DateTime clipAt; // clipSeq, clipSame: the desk thread's own
+        [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+
+        /// <summary>The clipboard text when something new was copied on this PC, else null. On the desk thread.</summary>
+        string SharedClip()
+        {
+            var seq = GetClipboardSequenceNumber();
+            if (seq == clipSeq) return null;
+            if (held) { clipSeq = seq; return null; } // a hidden tab leaves it to the one in front
+            try
+            {
+                var t = Clipboard.ContainsText() ? Clipboard.GetText().Replace("\r\n", "\n") : "";
+                clipSeq = seq;
+                if (t.Length == 0 || t.Length > 60000 || t == clipSame) return null;
+                clipSame = t;
+                return t;
+            }
+            catch { return null; } // another program has it open: the next look reads it
+        }
         readonly ClientWebSocket ws = new ClientWebSocket();
         readonly CancellationTokenSource stop = new CancellationTokenSource();
         volatile bool force = true;
@@ -310,6 +331,12 @@ namespace ActionTunnel.Desktop
             {
                 while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open)
                 {
+                    if (clipShare && DateTime.UtcNow >= clipAt)
+                    {
+                        clipAt = DateTime.UtcNow.AddMilliseconds(300);
+                        var copied = await desk.Run(SharedClip);
+                        if (copied != null) await Note(new Dictionary<string, object> { { "clipShare", copied } });
+                    }
                     if (held)
                     {
                         // the encoder and the capture are let go (a graphics card runs only so many
@@ -1171,7 +1198,16 @@ namespace ActionTunnel.Desktop
                     if (m.ContainsKey("h264Mode")) { zcEco = string.Equals(Str(m, "h264Mode"), "eco", StringComparison.OrdinalIgnoreCase); zcSmooth = !zcEco; }
                     force = true; reinit = true; break;
                 // 0.7.4: the viewer's clipboard: text to put here, or a request for what is here
-                case "clip": try { var t = Str(m, "text"); if (t.Length > 0) Clipboard.SetText(t); else Clipboard.Clear(); } catch { } break;
+                case "clip":
+                    try
+                    {
+                        var t = Str(m, "text").Replace("\r\n", "\n");
+                        if (t.Length > 0) Clipboard.SetText(t.Replace("\n", "\r\n")); else Clipboard.Clear();
+                        clipSame = t; clipSeq = GetClipboardSequenceNumber(); // not sent back
+                    }
+                    catch { }
+                    break;
+                case "clipshare": clipShare = D(m, "on") != 0; clipSeq = GetClipboardSequenceNumber(); clipSame = ""; break;
                 case "clipget": try { clipOut = Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { clipOut = ""; } break;
                 case "cad": // Ctrl+Alt+Del: only a service may ask for it, and only where the policy allows (SoftwareSASGeneration)
                     if (Agent) try { SendSAS(false); } catch { }
