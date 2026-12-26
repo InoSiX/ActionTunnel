@@ -2386,6 +2386,8 @@ namespace ActionTunnel.Desktop
                 splash.MouseDown += (o, e) => { if (e.Button == MouseButtons.Left) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } };
                 web.Visible = false;
                 Controls.Add(splash);
+                // the keys go to the page as soon as the window is the active one, with no click first
+                Activated += (o, e) => { if (!web.IsDisposed && web.Visible) web.Focus(); };
             }
             Shown += async (o, e) =>
             {

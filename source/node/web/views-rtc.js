@@ -488,13 +488,17 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  // only while the picture has the focus; in full screen the browser also gives up its own
  // shortcuts (Keyboard Lock), so Esc, Alt+Tab and the Windows key reach the PC as well
  R.active=!R.held;if(!R.held)document.querySelectorAll(".rtcw").forEach(x=>{const o=Object.values(RTC).find(r=>r.w===x);if(o&&o!==R)o.active=false});
- const actOff=e=>{if(!w.contains(e.target))R.active=false;else if(e.target.closest("#clipwin"))R.active=false;else if(!e.target.closest(".awh,select,button,input"))R.active=true};document.addEventListener("pointerdown",actOff,true);
+ // a pop-out's title bar belongs to its screen: using it must not take the keyboard away
+ const actOff=e=>{if(pop&&e.target.closest("#popbar,.pbpcs"))return;if(!w.contains(e.target))R.active=false;else if(e.target.closest("#clipwin"))R.active=false;else if(!e.target.closest(".awh,select,button,input"))R.active=true};document.addEventListener("pointerdown",actOff,true);
  const held=new Set();
  const key=down=>e=>{if(closed||!R.active)return;
 if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))return;
-  const t=e.target;if(t&&t.closest&&t.closest("input,textarea,select,[contenteditable=true]")&&!w.querySelector(".rtcb").contains(t))return;
-  // the next screen's shortcut stays here: it changes tabs (not to "All")
-  if(down&&tabs&&tabs.mons>1&&rtcCombo(e)===rtcNextKey()){e.preventDefault();e.stopImmediatePropagation();
+  const t=e.target,typing=t&&t.closest&&t.closest("input,textarea,select,[contenteditable=true]")&&!w.querySelector(".rtcb").contains(t);
+  // the next screen's shortcut stays here: it changes tabs (not to "All"). It also works with the
+  // focus left on the title bar's volume slider or a list
+  const next=down&&tabs&&tabs.mons>1&&rtcCombo(e)===rtcNextKey();
+  if(typing&&!(next&&t.closest("#popbar")))return;
+  if(next){e.preventDefault();e.stopImmediatePropagation();
    if(!e.repeat){releaseAll();const c=/^\d+$/.test(tabs.cur)?+tabs.cur:-1;tabs.to(String((c+1)%tabs.mons))}return}
   if(!R.up)return; // 0.7.8: only once the screen is connected (keys were swallowed app-wide while it tried)
   e.preventDefault();e.stopPropagation();if(down)held.add(e.code);else held.delete(e.code);send({t:"k",code:e.code,key:e.key,down})};
