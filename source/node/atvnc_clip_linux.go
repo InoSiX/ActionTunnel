@@ -9,8 +9,11 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
+	"slices"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -27,10 +30,17 @@ func setClipboard(text string) bool {
 	return false
 }
 
-func wlSetClipboard(sock, text string) error {
+// wlClipboard is one connection to the desktop's clipboard.
+type wlClipboard struct {
+	w         *wlConn
+	seat, mgr uint32
+	sync      func(each func(wlMsg)) error // handles events until the requests so far are done
+}
+
+func wlDialClipboard(sock string) (*wlClipboard, error) {
 	w, err := wlDial(sock)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	w.keepFDs = true
 	ok := false
@@ -58,7 +68,7 @@ func wlSetClipboard(sock, text string) error {
 			each(m)
 		}
 	}
-	var seat, seatName, mgr, mgrName uint32
+	var seatName, mgrName uint32
 	mgrIface := ""
 	if err := sync(func(m wlMsg) {
 		if m.obj != reg || m.op != 0 {
@@ -71,17 +81,34 @@ func wlSetClipboard(sock, text string) error {
 			mgrName, mgrIface = wlU(m.data, 0), iface
 		}
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	if mgrIface == "" || seatName == 0 {
-		return errors.New("the desktop does not let programs set its clipboard (data-control)")
+		return nil, errors.New("the desktop does not let programs set its clipboard (data-control)")
 	}
 	bind := func(name uint32, iface string) uint32 {
 		id := w.newID()
 		w.send(reg, 0, (&wlArgs{}).u(name).s(iface).u(1).u(id), -1)
 		return id
 	}
-	seat, mgr = bind(seatName, "wl_seat"), bind(mgrName, mgrIface)
+	c := &wlClipboard{w: w, sync: sync}
+	c.seat, c.mgr = bind(seatName, "wl_seat"), bind(mgrName, mgrIface)
+	ok = true
+	return c, nil
+}
+
+func wlSetClipboard(sock, text string) error {
+	c, err := wlDialClipboard(sock)
+	if err != nil {
+		return err
+	}
+	w, seat, mgr, sync := c.w, c.seat, c.mgr, c.sync
+	ok := false
+	defer func() {
+		if !ok {
+			w.c.Close()
+		}
+	}()
 	src := w.newID()
 	w.send(mgr, 0, (&wlArgs{}).u(src), -1) // create_data_source
 	for _, t := range []string{"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"} {
@@ -130,4 +157,104 @@ func wlWriteClip(fd int, text string) {
 	defer f.Close()
 	f.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	f.WriteString(text)
+}
+
+// watchClipboard calls got with each new text copied on this desktop, until stop is closed.
+func watchClipboard(stop <-chan struct{}, got func(string)) {
+	err := errors.New("no Wayland desktop session")
+	for _, s := range wlSockets() {
+		var c *wlClipboard
+		if c, err = wlDialClipboard(s); err == nil {
+			wlWatchClip(c, stop, got)
+			return
+		}
+	}
+	logf("clipboard: %v", err)
+}
+
+func wlWatchClip(c *wlClipboard, stop <-chan struct{}, got func(string)) {
+	w := c.w
+	done := make(chan struct{})
+	defer func() {
+		close(done)
+		w.c.Close()
+		w.closeFDs()
+	}()
+	go func() {
+		select {
+		case <-stop:
+			w.c.Close() // ends the read below
+		case <-done:
+		}
+	}()
+	dev := w.newID()
+	w.send(c.mgr, 1, (&wlArgs{}).u(dev).u(c.seat), -1) // get_data_device
+	offers := map[uint32][]string{}                    // the kinds each offer comes in
+	var current uint32
+	changed := false
+	handle := func(m wlMsg) {
+		if m.obj == dev {
+			switch m.op {
+			case 0: // data_offer(new id)
+				offers[wlU(m.data, 0)] = []string{}
+			case 1, 3: // selection, primary_selection
+				id := wlU(m.data, 0)
+				if m.op == 1 {
+					if current != 0 {
+						w.send(current, 1, nil, -1) // destroy
+						delete(offers, current)
+					}
+					current, changed = id, true
+				} else if id != 0 {
+					w.send(id, 1, nil, -1) // what is only marked with the mouse is not wanted
+					delete(offers, id)
+				}
+			}
+			return
+		}
+		if kinds, ok := offers[m.obj]; ok && m.op == 0 { // offer(mime type)
+			t, _ := wlStr(m.data, 0)
+			offers[m.obj] = append(kinds, t)
+		}
+	}
+	// what is already there when the viewer connects stays here
+	if err := c.sync(handle); err != nil {
+		return
+	}
+	changed = false
+	for {
+		if changed {
+			changed = false
+			if text, ok := wlReceiveClip(w, current, offers[current]); ok {
+				got(text)
+			}
+		}
+		m, err := w.read(time.Time{})
+		if err != nil || m.obj == 1 && m.op == 0 {
+			return
+		}
+		handle(m)
+	}
+}
+
+// wlReceiveClip asks the program that copied for its text.
+func wlReceiveClip(w *wlConn, offer uint32, kinds []string) (string, bool) {
+	for _, want := range []string{"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"} {
+		if !slices.Contains(kinds, want) {
+			continue
+		}
+		var p [2]int
+		if unix.Pipe2(p[:], unix.O_CLOEXEC) != nil {
+			return "", false
+		}
+		w.send(offer, 0, (&wlArgs{}).s(want), p[1]) // receive
+		unix.Close(p[1])
+		unix.SetNonblock(p[0], true) // so that the deadline works on the pipe
+		f := os.NewFile(uintptr(p[0]), "clipboard")
+		defer f.Close()
+		f.SetReadDeadline(time.Now().Add(2 * time.Second))
+		b, err := io.ReadAll(io.LimitReader(f, vncClipMax+1))
+		return string(b), err == nil && len(b) <= vncClipMax && utf8.Valid(b)
+	}
+	return "", false
 }

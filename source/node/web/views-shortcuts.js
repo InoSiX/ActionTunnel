@@ -36,14 +36,14 @@ function scCodecNote(codec){if(RTC_VC[codec]!=="h265")return"";
  if(window.AT_DESKTOP==="linux")return"The Linux app can't play H.265, so here the shortcut opens with H.264.";
  return localStorage.getItem("at_hwdec")==="1"?"":"On this PC, H.265 needs “Graphics card decodes video” (under the gear in a screen window). Until it is on, the shortcut opens with H.264."}
 const scScreen=m=>m===-1?"All screens":"Screen "+(m+1);
-const scSummary=s=>[scScreen(s.mon),SC_CODEC[s.codec]||s.codec,SC_Q[s.q],s.fps?s.fps+" fps":"",s.full?"full screen":"",s.game?"game mode":"",s.sound?"":"no sound"].filter(Boolean).join(" · ");
+const scSummary=s=>[scScreen(s.mon),SC_CODEC[s.codec]||s.codec,SC_Q[s.q],s.fps?s.fps+" fps":"",s.full?"full screen":"",s.game?"game mode":"",s.clip?"shared clipboard":"",s.sound?"":"no sound"].filter(Boolean).join(" · ");
 const scName=n=>n?n.name:"a removed device";
 const scPCs=()=>S.site.nodes.filter(n=>n.os==="windows"&&canRemote(n)&&can("remote.desktop",n.id));
 function scOpen(id){ACT.popOut("shortcut/"+id)}
 ACT.rsOpen=a=>scOpen(a);// not "scOpen": that is the addon bar's (views-tools.js)
 
 // ---------- create and change ----------
-const scChecks=(s,desk)=>`<div class="row" style="gap:14px" data-nochkall>${[["sound","Play sound",s.sound],["full","Full screen",s.full],["game","Game mode",s.game],["wake","Wake the PC first if it is asleep",s.wake]].concat(desk?[["desk","Put it on the desktop",desk.on]]:[]).map(([k,l,on])=>`<label class="chk small"><input type="checkbox" name="${k}" ${on?"checked":""}> ${l}</label>`).join("")}</div>`;
+const scChecks=(s,desk)=>`<div class="row" style="gap:14px" data-nochkall>${[["sound","Play sound",s.sound],["clip","Share clipboard",s.clip],["full","Full screen",s.full],["game","Game mode",s.game],["wake","Wake the PC first if it is asleep",s.wake]].concat(desk?[["desk","Put it on the desktop",desk.on]]:[]).map(([k,l,on])=>`<label class="chk small"><input type="checkbox" name="${k}" ${on?"checked":""}> ${l}</label>`).join("")}</div>`;
 const scNameField=v=>`<label class="f">Name<input type="text" name="name" maxlength="60" value="${esc(v)}" required></label>`;
 async function scSave(s,desk){const r=await scPost({save:s}),saved=scGet(r.id);
  if(saved&&WV){if(desk===true)scDesktop(saved.id,true);else if(desk===false&&scOnDesk(saved.id))scDesktop(saved.id,false);else scAsk("rename",saved)}
@@ -51,7 +51,7 @@ async function scSave(s,desk){const r=await scPost({save:s}),saved=scGet(r.id);
 
 // the full form (the Shortcuts page, and Edit on a tile)
 async function scForm(old,title){const pcs=scPCs();if(!pcs.length){toast("No PC offers a remote screen yet");return}
- const s=Object.assign({name:"",node:pcs[0].id,mon:0,q:"m",fps:0,codec:"",fit:"",direct:false,sound:true,full:false,game:false,wake:true},old||{});
+ const s=Object.assign({name:"",node:pcs[0].id,mon:0,q:"m",fps:0,codec:"",fit:"",direct:false,sound:true,clip:false,full:false,game:false,wake:true},old||{});
  if(!pcs.some(n=>n.id===s.node))pcs.push(nodeById(s.node)||{id:s.node,name:"A removed device"});
  const sel=(k,label,opts,cur)=>`<label class="f">${label}<select name="${k}">${opts.map(([v,t])=>`<option value="${esc(v)}" ${String(cur)===String(v)?"selected":""}>${esc(t)}</option>`).join("")}</select></label>`;
  const cfgs={};
@@ -69,12 +69,12 @@ async function scForm(old,title){const pcs=scPCs();if(!pcs.length){toast("No PC 
    d.querySelector("[data-ident]").onclick=()=>rtcIdentify(q("node").value);
    const note=()=>{const p=d.querySelector(".sccodecnote"),t=scCodecNote(q("codec").value);p.textContent=t;p.hidden=!t};q("codec").onchange=note;
    q("node").onchange=fill;fill()},
-  onOk:async v=>{await scSave({id:s.id||"",name:v.name,node:v.node,mon:+v.mon,codec:v.codec,fps:+v.fps,q:v.q,fit:v.fit,direct:v.direct==="d",sound:v.sound,full:v.full,game:v.game,wake:v.wake},v.desk===undefined?undefined:v.desk?true:undefined);return true}});
+  onOk:async v=>{await scSave({id:s.id||"",name:v.name,node:v.node,mon:+v.mon,codec:v.codec,fps:+v.fps,q:v.q,fit:v.fit,direct:v.direct==="d",sound:v.sound,clip:v.clip,full:v.full,game:v.game,wake:v.wake},v.desk===undefined?undefined:v.desk?true:undefined);return true}});
  if(r)scRedraw()}
 // saving from a remote screen: the screen's settings, plus what only the person can say
 async function scSaveFrom(n,now){const def=n.name+" · "+scScreen(now.mon).toLowerCase();
- await dialog({title:"Save as shortcut",ok:"Save",body:`${scNameField(def)}<p class="xs muted">Saves ${esc(n.name)}, ${esc(scSummary(Object.assign({},now,{full:false,game:false,sound:true})))}${now.sound?"":", no sound"}, the picture size and path.</p>${scChecks(Object.assign({full:false,game:false,wake:true},now),WV?{on:true}:null)}`,
-  onOk:async v=>{await scSave(Object.assign({},now,{id:"",name:v.name,node:n.id,sound:v.sound,full:v.full,game:v.game,wake:v.wake}),!!v.desk||undefined);toast("Saved. It is on the Shortcuts page.",5000);return true}})}
+ await dialog({title:"Save as shortcut",ok:"Save",body:`${scNameField(def)}<p class="xs muted">Saves ${esc(n.name)}, ${esc(scSummary(Object.assign({},now,{full:false,game:false,sound:true,clip:false})))}${now.sound?"":", no sound"}, the picture size and path.</p>${scChecks(Object.assign({full:false,game:false,wake:true},now),WV?{on:true}:null)}`,
+  onOk:async v=>{await scSave(Object.assign({},now,{id:"",name:v.name,node:n.id,sound:v.sound,clip:v.clip,full:v.full,game:v.game,wake:v.wake}),!!v.desk||undefined);toast("Saved. It is on the Shortcuts page.",5000);return true}})}
 function scRedraw(){if(POP)return;if(S.view==="shortcuts")scPageDraw();else if(S.view==="remote")route()}
 ACT.scNew=()=>scForm(null,"New shortcut");
 ACT.scEdit=a=>{const s=scGet(a);if(s)scForm(s,"Edit shortcut")};

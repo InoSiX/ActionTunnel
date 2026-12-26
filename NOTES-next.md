@@ -1,3 +1,4 @@
 # Next release
 
 - Fixed: times and dates showed as "[object Observable]" (guest link expiry and many other places), or broke the page in Firefox and Safari.
+- New: "Share clipboard" tick on remote screens and VNC. While connected, text copied on either side can be pasted on the other, without the universal clipboard. The tick is remembered, and a shortcut keeps its own. In the screen's gear menu (also its Clipboard button and full screen drawer), the VNC title bar, the shortcut form and the Android app. The PC needs this version to send its copies back. Firefox and Safari send your clipboard when you press Ctrl+V.
