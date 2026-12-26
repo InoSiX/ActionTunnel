@@ -618,20 +618,14 @@ namespace ActionTunnel.Desktop
             {
                 SetCodecBool(CODECAPI_AVLowLatencyMode, true);
                 SetCodecBool(CODECAPI_AVEncCommonRealTime, true);
-                // Prefer constant-quality mode (3) so static desktop frames drop to ~1-2 Mbps instead
-                // of CBR-stuffing full target bitrate; fall back to PeakVBR (1), then CBR (0).
-                if (SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 3u) >= 0)
-                {
-                    SetCodecU32(CODECAPI_AVEncCommonQuality, (uint)Quality);
-                }
-                else
-                {
-                    if (SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 1u) < 0)
-                        SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 0u);
-                    SetCodecU32(CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
-                }
-                SetCodecU32(CODECAPI_AVEncCommonQualityVsSpeed, 0u);           // favor speed/lowest latency on iGPU
-                SetCodecU32(CODECAPI_AVEncMPVGOPSize, (uint)(fps * 4));
+                // Prefer CBR (0) / PeakVBR (1) with the configured bitrate instead of Quality (3)
+                // (some NVIDIA drivers with AVLowLatencyMode + Quality/CQP emit corrupt/smeared
+                // reference frames under forced keyframes).
+                if (SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 1u) < 0)
+                    SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 0u);
+                SetCodecU32(CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
+                SetCodecU32(CODECAPI_AVEncCommonQualityVsSpeed, 50u);          // balanced quality/speed (was 0 fastest)
+                SetCodecU32(CODECAPI_AVEncMPVGOPSize, (uint)(fps * 2));        // 2 s GOP for fast clean recovery
                 SetCodecU32(CODECAPI_AVEncMPVDefaultBPictureCount, 0u);        // 0 B-frames for minimal latency
                 if (!Hevc) SetCodecBool(CODECAPI_AVEncH264CABACEnable, false); // Baseline disallows CABAC (HEVC always uses it)
             }

@@ -122,14 +122,12 @@ namespace ActionTunnel.Desktop
                 if (hevc)
                 {
                     int nt = (f[i + 3] >> 1) & 0x3F;
-                    if (nt == 32 || (nt >= 16 && nt <= 21)) return true;
-                    if (nt < 16) return false;
+                    if (nt >= 16 && nt <= 21) return true;
                 }
                 else
                 {
                     int nt = f[i + 3] & 0x1F;
-                    if (nt == 5 || nt == 7) return true;
-                    if (nt == 1) return false;
+                    if (nt == 5) return true;
                 }
                 i += 3;
             }

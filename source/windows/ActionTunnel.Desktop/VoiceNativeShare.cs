@@ -98,8 +98,8 @@ namespace ActionTunnel.Desktop
             {
                 if (f[i] != 0 || f[i + 1] != 0 || f[i + 2] != 1) continue;
                 int nt = (f[i + 3] >> 1) & 0x3F;
-                if (nt == 32 || (nt >= 16 && nt <= 21)) return true;
-                if (nt < 16) return false;
+                // Only actual IRAP pictures (BLA/IDR/CRA), not parameter-set-only packets.
+                if (nt >= 16 && nt <= 21) return true;
                 i += 3;
             }
             return false;
@@ -219,7 +219,8 @@ namespace ActionTunnel.Desktop
                     if (hdr >= 0 && hdr < f.Length)
                     {
                         int nt = f[hdr] & 0x1F;
-                        if (nt == 5 || nt == 7) return true;
+                        // Only actual IDR slices (5), not SPS-only packets (7) which lack a picture.
+                        if (nt == 5) return true;
                         i = hdr;
                     }
                 }
