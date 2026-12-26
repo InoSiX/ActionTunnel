@@ -34,7 +34,8 @@ func TestPlayPadChannel(t *testing.T) {
 	s.onPad(nil, msg(padPkt(1, 1, false))) // another controller has its own count
 	s.onPad(nil, msg(padPkt(0, 6, false)))
 	s.onPad(nil, msg(padPkt(0, 65535, false))) // older after wrapping round
-	s.onPad(nil, msg(padPkt(0, 2, true)))      // unplugged: always passed on
+	s.onPad(nil, msg(padPkt(0, 2, true)))      // unplugged: always passed on and resets sequence
+	s.onPad(nil, msg(padPkt(0, 1, false)))     // replugged controller starting fresh from seq=1
 	s.onPad(nil, msg([]byte{'P', 0, 7}))       // too short
 	s.onPad(nil, webrtc.DataChannelMessage{IsString: true, Data: []byte(`{"t":"k"}`)})
 	var got []uint16
@@ -42,7 +43,7 @@ func TestPlayPadChannel(t *testing.T) {
 		b := <-s.pad
 		got = append(got, uint16(b[2])|uint16(b[3])<<8+uint16(b[1])*1000)
 	}
-	want := []uint16{5, 1001, 6, 2}
+	want := []uint16{5, 1001, 6, 2, 1}
 	if len(got) != len(want) {
 		t.Fatalf("passed on %v, want %v", got, want)
 	}
@@ -263,5 +264,38 @@ func TestPlayGuestVoice(t *testing.T) {
 	}
 	if c, _ := playCall(t, a, "voice", map[string]string{"sid": sid}); c != 410 {
 		t.Fatalf("voice after leaving: %d", c)
+	}
+}
+
+// Per-slot latest-state mailbox: spamming one slot never evicts another, only the newest
+// state per slot is delivered, and draining proceeds round-robin across slots.
+func TestPlayPadSlotBuf(t *testing.T) {
+	s := &rtcSession{padSlots: newPadSlotBuf()}
+	s.padSlots.set(0, padPkt(0, 10, false))
+	for seq := uint16(1); seq <= 100; seq++ {
+		s.padSlots.set(1, padPkt(1, seq, false))
+	}
+	s.padSlots.set(2, padPkt(2, 42, false))
+
+	var got []uint16
+	for {
+		b, ok := s.nextPadSlot()
+		if !ok {
+			break
+		}
+		got = append(got, uint16(b[1])*1000+(uint16(b[2])|uint16(b[3])<<8))
+	}
+	want := []uint16{10, 1100, 2042}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+	// After drain, nothing remains until a new update arrives.
+	if _, ok := s.nextPadSlot(); ok {
+		t.Fatal("expected empty mailbox after drain")
 	}
 }

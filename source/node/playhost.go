@@ -131,6 +131,10 @@ func playSendLocked(l *playLink, slot int, state [12]byte) {
 		b[0], b[1] = 'P', byte(i)
 		binary.LittleEndian.PutUint16(b[2:], l.padSeq)
 		copy(b[4:16], st[:])
+		if p.padSlots != nil {
+			p.padSlots.set(i, b)
+			return
+		}
 		select {
 		case p.pad <- b:
 		default:
@@ -226,7 +230,7 @@ func (a *App) playPadHost(id string) {
 		}
 	}
 	s := &rtcSession{id: randHex(8), user: "Play Together", input: make(chan string, 16), ready: make(chan struct{}),
-		started: time.Now(), play: "room", pad: make(chan []byte, 64)}
+		started: time.Now(), play: "room", pad: make(chan []byte, 64), padSlots: newPadSlotBuf()}
 	s.onNote = func(msg []byte) { playNote(id, msg) }
 	s.onRumble = func(msg []byte) { playRumble(id, msg) }
 	l.padHost, l.plugged = s, [3]bool{}
