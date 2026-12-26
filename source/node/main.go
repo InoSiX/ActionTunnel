@@ -615,6 +615,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.keepAwakeLoop()
 	go a.resumeWakeTasks()
 	go a.latestLoop()
+	go a.appletFillLoop()
 	go a.webUIRelayLoop()
 	go a.frontDoorLoop()                                        // 0.8.9
 	go a.dropPortLoop()                                         // guest file drop dedicated port (default Port+6 = 47116)
