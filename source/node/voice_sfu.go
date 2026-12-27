@@ -178,7 +178,23 @@ func (ms *mumbleServer) sfuOpen(s *mumbleSess, offer string) (*sfuPeer, string, 
 	}
 	// microphone frames: [last 1 byte][number 2 bytes][Opus]
 	var up sfuUp
+	var screen sfuScreen
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+		if dc.Label() == "screen" { // a phone's screen share (voice_sfu_video.go)
+			dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+				if msg.IsString {
+					return
+				}
+				frame, needKey := screen.add(msg.Data)
+				if needKey {
+					ms.sfuAskKey(s)
+				}
+				if frame != nil {
+					ms.sfuFrameIn(s, frame)
+				}
+			})
+			return
+		}
 		if dc.Label() != "voice" {
 			return
 		}

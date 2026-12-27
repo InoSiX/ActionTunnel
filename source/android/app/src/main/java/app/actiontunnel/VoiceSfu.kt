@@ -26,6 +26,7 @@ import java.nio.ByteBuffer
  * same connection. Only Action Tunnel's own server answers. Until it does, and whenever the
  * connection is away, voice goes through the voice socket and [Speaker] as before.
  * [Speaker] keeps running either way (it keeps call audio steady).
+ * The pictures of a shared screen go up a second channel (node/voice_sfu_video.go).
  */
 internal object VoiceSfu {
     private const val SLOTS = 12
@@ -35,6 +36,10 @@ internal object VoiceSfu {
     private val lock = Any() // the microphone's thread sends while the main thread closes
     private var pc: PeerConnection? = null
     private var dc: DataChannel? = null
+    private var screen: DataChannel? = null
+    private var frameNo = 0
+    private const val PIECE = 16_000
+    private const val SCREEN_BACKLOG = 3_000_000L
     @Volatile private var open = false
     private var gen = 0
     private var seq = 0
@@ -65,7 +70,9 @@ internal object VoiceSfu {
         tracks.clear(); who.clear()
         val p: PeerConnection?
         val d: DataChannel?
-        synchronized(lock) { p = pc; d = dc; pc = null; dc = null }
+        val v: DataChannel?
+        synchronized(lock) { p = pc; d = dc; v = screen; pc = null; dc = null; screen = null }
+        try { v?.unregisterObserver(); v?.dispose() } catch (_: Throwable) {}
         try { d?.dispose() } catch (_: Throwable) {}
         try { p?.dispose() } catch (_: Throwable) {}
     }
@@ -110,7 +117,16 @@ internal object VoiceSfu {
                 }
             }) ?: return
             val init = DataChannel.Init().apply { ordered = false; maxRetransmits = 0 }
-            synchronized(lock) { pc = p; dc = p.createDataChannel("voice", init) }
+            // pictures: in order, and a piece is given up after half a second (the server then asks for a key frame)
+            val pictures = DataChannel.Init().apply { ordered = true; maxRetransmitTimeMs = 500 }
+            val v = p.createDataChannel("screen", pictures)
+            v.registerObserver(object : DataChannel.Observer {
+                override fun onBufferedAmountChange(previous: Long) {}
+                override fun onMessage(buffer: DataChannel.Buffer?) {}
+                // a key frame now, so a share already running moves over at once
+                override fun onStateChange() { main.post { if (g == gen && videoOpen) VoiceScreenShare.requestKeyFrame() } }
+            })
+            synchronized(lock) { pc = p; dc = p.createDataChannel("voice", init); screen = v }
             repeat(SLOTS) {
                 p.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
                     RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
@@ -167,6 +183,35 @@ internal object VoiceSfu {
             b[0] = frame[0]; b[1] = (seq shr 8).toByte(); b[2] = seq.toByte()
             System.arraycopy(frame, 1, b, 3, frame.size - 1)
             d.send(DataChannel.Buffer(ByteBuffer.wrap(b), true))
+        } catch (t: Throwable) { false }
+    }
+
+    /** Whether a shared screen's pictures can go this way now. */
+    val videoOpen: Boolean get() = synchronized(lock) { open && screen?.state() == DataChannel.State.OPEN }
+    fun videoQueued(): Long = synchronized(lock) { try { screen?.bufferedAmount() ?: 0L } catch (_: Throwable) { 0L } }
+
+    /**
+     * A picture ([0x10][flags][data], as for the voice socket), in pieces. False when it was not
+     * sent; its number is used up all the same, so the server knows one is missing.
+     */
+    fun sendVideo(pkt: ByteArray): Boolean = synchronized(lock) {
+        val d = screen
+        if (!open || d == null || pkt.size < 3) return false
+        try {
+            if (d.state() != DataChannel.State.OPEN) return false
+            frameNo = (frameNo + 1) and 0xffff
+            val size = pkt.size - 1
+            if (d.bufferedAmount() + size > SCREEN_BACKLOG) return false
+            val count = (size + PIECE - 1) / PIECE
+            for (i in 0 until count) {
+                val from = 1 + i * PIECE
+                val n = minOf(PIECE, pkt.size - from)
+                val b = ByteBuffer.allocate(6 + n)
+                b.putShort(frameNo.toShort()).putShort(i.toShort()).putShort(count.toShort()).put(pkt, from, n)
+                b.flip()
+                if (!d.send(DataChannel.Buffer(b, true))) return false
+            }
+            true
         } catch (t: Throwable) { false }
     }
 

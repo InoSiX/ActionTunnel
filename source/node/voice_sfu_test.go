@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -187,6 +188,99 @@ func TestVoiceSFU(t *testing.T) {
 	// someone without WebRTC is heard as a track too, on their own slot
 	dave.mc.voiceOut(frame, true)
 	wait("dave not heard as a track", func() bool { carol.mu.Lock(); defer carol.mu.Unlock(); return len(carol.rtp) == 2 })
+	// a screen share sent over the same connection: bob shares, carol watches
+	screen, err := bob.pc.CreateDataChannel("screen", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait("screen channel", func() bool { return screen.ReadyState() == webrtc.DataChannelStateOpen })
+	carol.mc.send(mVideoWant, []byte{1, 0})
+	bob.mc.send(mUserState, pbuf{}.uint(1, uint64(bob.mc.session.Load())).str(usShare, "avc1.42E032"))
+	var frames, ends int
+	var answer string
+	carol.mu.Lock()
+	carol.mc.videoOut = func([]byte) { carol.mu.Lock(); frames++; carol.mu.Unlock() }
+	carol.mc.sigOut = func(_ uint32, raw []byte) {
+		var m struct{ T, SDP string }
+		json.Unmarshal(raw, &m)
+		carol.mu.Lock()
+		defer carol.mu.Unlock()
+		switch m.T {
+		case "answer":
+			answer = m.SDP
+		case "end":
+			ends++
+		}
+	}
+	carol.mc.video.Store(true)
+	carol.mu.Unlock()
+	time.Sleep(200 * time.Millisecond)
+	// SPS, PPS and an IDR slice, as an encoder's key frame starts
+	key := []byte{1, 0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1f, 0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x84, 0}
+	num := uint16(0)
+	sendFrame := func(f []byte) {
+		num++
+		b := binary.BigEndian.AppendUint16(nil, num)
+		b = binary.BigEndian.AppendUint16(b, 0)
+		b = binary.BigEndian.AppendUint16(b, 1)
+		if err := screen.Send(append(b, f...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sendFrame(key)
+	wait("no frame from the server, or viewers not told to ask again", func() bool {
+		carol.mu.Lock()
+		defer carol.mu.Unlock()
+		return frames == 1 && ends == 1
+	})
+	view, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	for _, k := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeAudio} {
+		if _, err := view.AddTransceiverFromKind(k, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	video := 0
+	view.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		for {
+			if _, _, err := tr.ReadRTP(); err != nil {
+				return
+			}
+			carol.mu.Lock()
+			video++
+			carol.mu.Unlock()
+		}
+	})
+	offer, err := view.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gathered := rtcGathered(view)
+	if err := view.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	gathered()
+	js, _ := json.Marshal(map[string]any{"t": "offer", "sdp": view.LocalDescription().SDP})
+	carol.mc.send(mVideoSig, append(binary.BigEndian.AppendUint32(nil, bob.mc.session.Load()), js...))
+	wait("the server did not answer the viewer", func() bool { carol.mu.Lock(); defer carol.mu.Unlock(); return answer != "" })
+	if err := view.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+		t.Fatal(err)
+	}
+	wait("no picture on the track", func() bool {
+		sendFrame(key)
+		time.Sleep(20 * time.Millisecond)
+		carol.mu.Lock()
+		defer carol.mu.Unlock()
+		return video > 0
+	})
+	// frames over the voice connection again: the track ends, the viewer is told
+	bob.mc.send(mVideo, key)
+	wait("viewer not told that the track ended", func() bool { carol.mu.Lock(); defer carol.mu.Unlock(); return ends == 2 })
+	bob.mc.send(mUserState, pbuf{}.uint(1, uint64(bob.mc.session.Load())).str(usShare, ""))
+
 	// deafened: nothing
 	ms.mu.Lock()
 	ms.sess[carol.mc.session.Load()].selfDeaf = true
@@ -212,5 +306,38 @@ func TestOpusSamples(t *testing.T) {
 		if got := opusSamples(c.p); got != c.n {
 			t.Fatalf("%v: %d, want %d", c.p, got, c.n)
 		}
+	}
+}
+
+func TestSFUScreenPieces(t *testing.T) {
+	piece := func(num, i, n uint16, data ...byte) []byte {
+		b := binary.BigEndian.AppendUint16(nil, num)
+		b = binary.BigEndian.AppendUint16(b, i)
+		return append(binary.BigEndian.AppendUint16(b, n), data...)
+	}
+	var f sfuScreen
+	if got, ask := f.add(piece(1, 0, 2, 1, 'a')); got != nil || ask {
+		t.Fatal("half a frame")
+	}
+	if got, ask := f.add(piece(1, 1, 2, 'b')); string(got) != "\x01ab" || ask {
+		t.Fatalf("whole frame: %q", got)
+	}
+	// frame 2 never comes: the next picture builds on it, so wait for a key frame
+	if got, ask := f.add(piece(3, 0, 1, 0, 'c')); got != nil || !ask {
+		t.Fatal("a picture after a gap")
+	}
+	if got, _ := f.add(piece(4, 0, 1, 0, 'd')); got != nil {
+		t.Fatal("still waiting for a key")
+	}
+	if got, ask := f.add(piece(5, 0, 1, 1, 'k')); string(got) != "\x01k" || ask {
+		t.Fatal("key frame")
+	}
+	if got, _ := f.add(piece(6, 0, 1, 0, 'e')); got == nil {
+		t.Fatal("pictures again")
+	}
+	// a piece lost inside a frame
+	f.add(piece(7, 0, 3, 0, 'x'))
+	if got, ask := f.add(piece(7, 2, 3, 'z')); got != nil || !ask {
+		t.Fatal("frame with a hole")
 	}
 }

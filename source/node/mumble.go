@@ -1159,7 +1159,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 							delete(vvrtc, sess)
 						}
 						vvrtcMu.Unlock()
-					})
+					}, "")
 					if err != nil {
 						return
 					}
