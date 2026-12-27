@@ -229,8 +229,8 @@ object RtcPrefs {
     var mute: Boolean get() = p.getBoolean("mute", false); set(v) { p.edit().putBoolean("mute", v).apply() }
     var vol: Int get() = p.getInt("vol", 80); set(v) { p.edit().putInt("vol", v).apply() }
 
-    /** While connected, what is copied on either side can be pasted on the other; remembered. */
-    var clipShare: Boolean get() = p.getBoolean("clipShare", false); set(v) { p.edit().putBoolean("clipShare", v).apply() }
+    /** While connected, what is copied on either side can be pasted on the other; on unless unticked. */
+    var clipShare: Boolean get() = p.getBoolean("clipShare", true); set(v) { p.edit().putBoolean("clipShare", v).apply() }
 
     /** How the picture fills the phone's screen, scaled here: "fit" (default), "stretch" or "fill" (crops). */
     var fit: String get() = p.getString("fit", "fit") ?: "fit"; set(v) { p.edit().putString("fit", v).apply() }

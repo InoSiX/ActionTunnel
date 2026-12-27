@@ -109,8 +109,8 @@ function clipDock(){let dk=document.getElementById("adocks");if(!dk){dk=document
 // ---------- share the clipboard with a connected screen ----------
 // A tick box on remote screens and VNC: while connected, text copied here goes to the PC and text
 // copied there comes here, with no history and no account setting (that is the universal clipboard).
-// The tick is remembered on this computer; a shortcut keeps its own.
-const clipShareKept=()=>{try{return localStorage.getItem("at_clipshare")==="1"}catch(e){return false}};
+// Ticked unless it was unticked on this computer; a shortcut keeps its own.
+const clipShareKept=()=>{try{return localStorage.getItem("at_clipshare")!=="0"}catch(e){return true}};
 const clipShareKeep=on=>{try{localStorage.setItem("at_clipshare",on?"1":"0")}catch(e){}};
 const CLIPSH_TIP="While connected, what you copy on this computer can be pasted on the PC, and what you copy on the PC can be pasted here. Text only.";
 const CLIPSH_SEEN={}; // per PC: what this computer's clipboard held when last dealt with, so nothing goes round
