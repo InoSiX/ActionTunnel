@@ -50,6 +50,11 @@ const wuiCookie = "at_webui"
 
 func (a *App) webUIPort() int { return a.node.Port + 3 }
 
+// wuiOutsideGap keeps the relay's outside port away from the ports upnpMapFree hands out for
+// the devices themselves (their port and the 63 above it). A phone remembers those; when the
+// relay took one over, the phone asked the relay and got a 403.
+const wuiOutsideGap = 100
+
 // webUIRelayLoop listens for relayed web interfaces and keeps the router mapping.
 func (a *App) webUIRelayLoop() {
 	a.mu.Lock()
@@ -77,7 +82,7 @@ func (a *App) webUIRelayLoop() {
 			a.mu.Lock()
 			avoid := a.clusterOutsidePortsLocked()
 			a.mu.Unlock()
-			ext, err := upnpMapFree(port, "TCP", "Action Tunnel web interface relay", 0, avoid, nil, nil)
+			ext, err := upnpMapFreeFrom(port+wuiOutsideGap, port, "TCP", "Action Tunnel web interface relay", 0, avoid, nil, nil)
 			wui.Lock()
 			if err == nil {
 				wui.port, wui.mapped, wui.err = ext, true, ""

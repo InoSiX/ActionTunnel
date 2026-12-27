@@ -1074,19 +1074,30 @@ func (g *igd) client(role string) string {
 // mapping is removed and the next port tried. 0.9.1: prefer is skipped by avoid too, so a
 // device that once took the Cluster Master's outside port lets it go.
 func upnpMapFree(internal int, proto, desc string, prefer int, avoid map[int]bool, check func(ext int) bool, mine func(ext int) bool) (int, error) {
-	g, err := findIGD()
-	if err != nil {
-		return 0, err
-	}
+	return upnpMapFreeFrom(internal, internal, proto, desc, prefer, avoid, check, mine)
+}
+
+// upnpCandidates: the outside ports to ask for, in order: prefer, then up to 64 above first.
+func upnpCandidates(first, prefer int, avoid map[int]bool) []int {
 	cands := []int{}
 	if prefer > 0 && !avoid[prefer] {
 		cands = append(cands, prefer)
 	}
 	for i := 0; len(cands) < 11 && i < 64; i++ {
-		if p := internal + i; p < 65536 && p != prefer && !avoid[p] {
+		if p := first + i; p < 65536 && p != prefer && !avoid[p] {
 			cands = append(cands, p)
 		}
 	}
+	return cands
+}
+
+// upnpMapFreeFrom is upnpMapFree looking for an outside port from first upwards.
+func upnpMapFreeFrom(first, internal int, proto, desc string, prefer int, avoid map[int]bool, check func(ext int) bool, mine func(ext int) bool) (int, error) {
+	g, err := findIGD()
+	if err != nil {
+		return 0, err
+	}
+	cands := upnpCandidates(first, prefer, avoid)
 	var last error
 	taken := []string{}
 	cl := g.client(upnpRole(desc))
@@ -1230,6 +1241,7 @@ var netState struct {
 	checkedAt time.Time
 	resetAt   time.Time
 	doubleNAT bool // the router's internet side has a private address (0.6.3)
+	listed    bool // the router showed our mapping since it was made
 }
 
 // netChangeLoop (0.7.5): a PC that moves to another network (a phone's hotspot, another
@@ -1272,12 +1284,52 @@ func (a *App) netChangeLoop() {
 	}
 }
 
+// mappingLost: the router showed this device's port mapping before and no longer does. An
+// ASUS drops every UPnP mapping when its port forwarding rules are applied (the front door
+// does that when the Cluster Master changes) or when it restarts. A forward made by hand is
+// never listed, so it is never reported lost.
+func mappingLost() bool {
+	netState.Lock()
+	mapped, port, listed := netState.mapped, netState.port, netState.listed
+	netState.Unlock()
+	if !mapped {
+		return false
+	}
+	g, err := findIGD()
+	if err != nil {
+		return false
+	}
+	m, err := g.soap("GetSpecificPortMappingEntry", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", "TCP"}})
+	if err != nil && len(m) == 0 {
+		resetGateway() // no answer: a restarted router may listen elsewhere; look again next time
+	}
+	netState.Lock()
+	defer netState.Unlock()
+	if err == nil {
+		netState.listed = true
+		return false
+	}
+	if !listed || !strings.Contains(err.Error(), "714") {
+		return false
+	}
+	netState.listed = false
+	return true
+}
+
 func (a *App) netLoop() {
 	timer := time.NewTimer(10 * time.Second)
 	reset := false
+	check := time.NewTicker(time.Minute)
+	defer check.Stop()
 	for {
 		select {
 		case <-timer.C:
+		case <-check.C:
+			if !mappingLost() {
+				continue
+			}
+			logf("UPnP: the router no longer has this device's port mapping; mapping it again")
+			timer.Stop()
 		case r := <-a.netKick:
 			reset = reset || r
 			if !timer.Stop() {
@@ -1289,6 +1341,7 @@ func (a *App) netLoop() {
 		}
 		a.netOnce(reset)
 		reset = false
+		mappingLost() // notes that the router lists it
 		timer.Reset(10 * time.Minute)
 	}
 }
