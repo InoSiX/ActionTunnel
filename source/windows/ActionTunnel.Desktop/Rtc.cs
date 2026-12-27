@@ -81,7 +81,6 @@ namespace ActionTunnel.Desktop
         uint clipSeq; string clipSame = ""; DateTime clipAt; // clipSeq, clipSame: the desk thread's own
         [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
-        /// <summary>The clipboard text when something new was copied on this PC, else null. On the desk thread.</summary>
         /// <summary>
         /// The clipboard needs a single-threaded apartment, which the desktop thread must not be
         /// (see <see cref="DeskThread"/>): each use runs on a short thread of its own.
@@ -96,6 +95,7 @@ namespace ActionTunnel.Desktop
             return r;
         }
 
+        /// <summary>The clipboard text when something new was copied on this PC, else null. On the desk thread.</summary>
         string SharedClip()
         {
             var seq = GetClipboardSequenceNumber();
