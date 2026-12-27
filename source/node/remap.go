@@ -51,6 +51,12 @@ func (a *App) hPeerRemap(w http.ResponseWriter, r *http.Request) {
 
 // remapPorts asks the router again for every port this device had mapped.
 func (a *App) remapPorts() {
+	// the restarted router listens for UPnP on a new port: the one remembered is dead
+	resetGateway()
+	a.remapMappings()
+}
+
+func (a *App) remapMappings() {
 	for _, k := range upnpKeptList() {
 		err := upnpAdd(k.port, k.proto, k.desc)
 		if err != nil {

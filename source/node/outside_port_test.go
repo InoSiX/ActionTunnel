@@ -105,7 +105,7 @@ func TestRemapPorts(t *testing.T) {
 	igdCache.Unlock()
 
 	a := &App{netKick: make(chan bool, 1)}
-	a.remapPorts()
+	a.remapMappings()
 	if adds.Load() != 1 {
 		t.Fatalf("kept mapping asked for %d times", adds.Load())
 	}
