@@ -51,8 +51,8 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
  const post=async body=>{try{await api("/api/play/host","POST",{link,...body},node)}catch(e){toast(e.message,6000)}};
  const locals=()=>navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[];
  const guest=sid=>(R.st.guests||[]).find(g=>g.sid===sid);
- const url=()=>liveUrl(R.st,"/guest/play?n="+encodeURIComponent(node));
- function drawLink(){const u=url();q("#pllink").innerHTML=u?copyField("Link",u,u):'<p class="small crit">No internet address is known for the cluster.</p>';
+ const url=()=>{if(!R.st)return "";const u=liveUrl(R.st,"/guest/play?n="+encodeURIComponent(node));return u||(R.st.token?location.origin+"/guest/play?n="+encodeURIComponent(node)+"#"+R.st.token:"")};
+ function drawLink(){const u=url();q("#pllink").innerHTML=u?`<div class="row nowrap" style="gap:8px;margin:8px 0"><div class="grow" style="min-width:0">${copyField("Guest link",u,u)}</div></div>`:'<p class="small crit">No internet address is known for the cluster.</p>';
   drawVoice()}
  // the room's voice channel: the same one the guests' page joins
 function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||!canAny("voice.use"))return;

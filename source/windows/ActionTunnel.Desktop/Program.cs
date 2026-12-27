@@ -2509,6 +2509,36 @@ namespace ActionTunnel.Desktop
             try { web.CoreWebView2.PostWebMessageAsString("win:hover:" + on); } catch { }
         }
 
+        protected override void OnPageMessage(string msg)
+        {
+            if (msg == "vsrc:identify") { ScreenNumbers.Show(); return; }
+            if (msg == "vsrc:list")
+            {
+                _ = Task.Run(() => PostThreadSafe("vsrc:list:" + new JavaScriptSerializer { MaxJsonLength = 8 << 20 }.Serialize(PlaySources.List(true))));
+                return;
+            }
+            if (msg == "vsound:list")
+            {
+                _ = Task.Run(() => PostThreadSafe("vsound:list:" + new JavaScriptSerializer().Serialize(PlaySources.SoundApps())));
+                return;
+            }
+            base.OnPageMessage(msg);
+        }
+
+        void PostThreadSafe(string s)
+        {
+            if (IsDisposed || web == null || web.IsDisposed) return;
+            try
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    if (!IsDisposed && web != null && !web.IsDisposed)
+                        try { web.CoreWebView2?.PostWebMessageAsString(s); } catch { }
+                }));
+            }
+            catch { }
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             hover.Stop();

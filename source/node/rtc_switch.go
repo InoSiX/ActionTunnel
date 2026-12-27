@@ -116,12 +116,22 @@ func (t *swapTrack) WriteSample(s media.Sample) error {
 		return nil
 	}
 	parts := t.pay[t.cur].Payload(1188, s.Data)
+	// Smooth out large-frame RTP bursts (e.g. 2560x1440 keyframes) into at most 4 micro-bursts
+	// spaced by 1 ms so the UDP socket/router doesn't drop packets and trigger NACK freezes.
+	// Small P-frames (<= 24 packets) go out immediately with zero added latency.
+	paceEvery := 0
+	if len(parts) > 24 {
+		paceEvery = (len(parts) + 3) / 4
+	}
 	var first error
 	for i, b := range parts {
 		h := &rtp.Header{Version: 2, PayloadType: t.pt[t.cur], SequenceNumber: t.seq, Timestamp: ts, SSRC: uint32(t.ssrc), Marker: i == len(parts)-1}
 		t.seq++
 		if _, err := t.out.WriteRTP(h, b); err != nil && first == nil {
 			first = err
+		}
+		if paceEvery > 0 && i > 0 && i%paceEvery == 0 && i < len(parts)-1 {
+			time.Sleep(time.Millisecond)
 		}
 	}
 	return first

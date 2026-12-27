@@ -153,6 +153,63 @@ namespace ActionTunnel.Desktop
             await Note(new Dictionary<string, object> { { "allCap", new Dictionary<string, object> { { "want", want }, { "got", got }, { "codec", codec }, { "max", allMax }, { "why", why } } } });
         } DateTime zcRetry = DateTime.MinValue;
         double zcNextMs;
+        // Bounded background send queue so slow frame sends never stall ZeroCopy capture at 60 fps.
+        readonly object zcSendLock = new object();
+        readonly Queue<(byte[] data, bool isKey)> zcSendQ = new Queue<(byte[] data, bool isKey)>();
+        SemaphoreSlim zcSendSig;
+        Task zcSendTask;
+        volatile bool zcSendWaitKey;
+        CancellationToken zcSendTok;
+        void EnsureZcSender(ZeroCopyH264 z)
+        {
+            if (zcSendTask != null && !zcSendTask.IsCompleted) return;
+            if (zcSendSig == null) zcSendSig = new SemaphoreSlim(0);
+            zcSendTok = stop.Token;
+            zcSendTask = Task.Run(async () =>
+            {
+                try
+                {
+                    while (!zcSendTok.IsCancellationRequested)
+                    {
+                        await zcSendSig.WaitAsync(zcSendTok);
+                        while (true)
+                        {
+                            byte[] m = null;
+                            lock (zcSendLock)
+                            {
+                                if (zcSendQ.Count > 0) m = zcSendQ.Dequeue().data;
+                            }
+                            if (m == null) break;
+                            await SendFrame(m);
+                        }
+                    }
+                }
+                catch { }
+            });
+        }
+        bool EnqueueZcFrame(ZeroCopyH264 z, byte[] m, bool isKey)
+        {
+            EnsureZcSender(z);
+            lock (zcSendLock)
+            {
+                if (zcSendWaitKey && !isKey) return false;
+                // Keep at most 3 encoded frames in flight; if full, drop stale frames and force a fresh IDR.
+                if (zcSendQ.Count >= 3)
+                {
+                    zcSendQ.Clear();
+                    if (!isKey)
+                    {
+                        zcSendWaitKey = true;
+                        z.KeyFrame();
+                        return false;
+                    }
+                }
+                zcSendQ.Enqueue((m, isKey));
+                if (isKey) zcSendWaitKey = false;
+            }
+            zcSendSig.Release();
+            return true;
+        }
         // after 1.0.3: a duplication that gives no first picture (a still sign-in screen): repaint, then GDI
         DateTime zcOpenedAt; bool zcNudged; int zcNoPic; string zcNoPicDesk = "";
         // after 1.0.3: feel first. Every choice but "eco" repeats the last picture up to the frame rate asked for
@@ -956,27 +1013,34 @@ namespace ActionTunnel.Desktop
             else if (zcNoPic > 0 && desk.Name != zcNoPicDesk) zcNoPic = 0;
 
             double now = clock.Elapsed.TotalMilliseconds;
-            if (zcNextMs < now - 500) zcNextMs = now;
+            // Skip missed frame slots instead of catching up with a burst after a stall.
+            if (now - zcNextMs > budget) zcNextMs = now;
             if (got > 0) zcNextMs += budget;
             // Drain ready encoded frames immediately; when work is in flight, block on outSig (up to one
             // frame interval) so we wake the instant QSV finishes instead of spinning with waitMs==0.
             int waitMs = z.IsBusy ? (int)Math.Max(1, Math.Min(budget, Math.Max(4.0, zcNextMs - now - 1.0))) : 0;
-            if (z.TakeDropped()) zcWaitKey = true;
+            if (z.TakeDropped()) { zcWaitKey = true; z.KeyFrame(); }
             var outs = await z.TakeAsync(waitMs);
             foreach (var fr in outs)
             {
                 bool isKey = IsAnnexBKey(fr, z.Hevc);
                 if (zcWaitKey && !isKey) continue;
                 var m = new byte[fr.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(fr, 0, m, 1, fr.Length);
-                await SendFrame(m);
-                if (isKey) zcWaitKey = false;
-                sentFrames++;
+                if (EnqueueZcFrame(z, m, isKey))
+                {
+                    if (isKey) zcWaitKey = false;
+                    sentFrames++;
+                }
+                else
+                {
+                    zcWaitKey = true;
+                }
             }
             if (got > 0)
             {
                 double rem = zcNextMs - clock.Elapsed.TotalMilliseconds;
                 if (rem >= 2.0) try { await Task.Delay((int)(rem - 1.0), stop.Token); } catch { }
-                else if (rem < -500) zcNextMs = clock.Elapsed.TotalMilliseconds;
+                else if (rem < -budget) zcNextMs = clock.Elapsed.TotalMilliseconds;
             }
             else if (!z.IsBusy && capElapsed < 2.0)
             {

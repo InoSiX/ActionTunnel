@@ -56,6 +56,7 @@ const (
 	mShareAudio = 203
 	mVideoStats = 208 // a sharer's figures: [json] in, [session 4][json] out to its viewers
 	mVideoCodec = 209 // to a sharer: [1] everyone watching plays H.265, [1] nobody is watching, [1] only some play it
+	mVideoSig   = 210 // direct WebRTC signaling between viewer and sharer: [target 4][json] in, [from 4][json] out
 	// chat messages carry an id (field usTextID) so an administrator can delete one.
 	// mTextIDs: from a client, empty: "I know ids"; to a sender: {1: id, 2: ref} for their own line.
 	// mTextDelete: {1: id}, from an administrator and on to everyone who knows ids.
@@ -664,6 +665,19 @@ func (ms *mumbleServer) serve(c net.Conn) {
 					if o := ms.sess[binary.BigEndian.Uint32(b)]; o != nil && o.share != "" && o.ch == s.ch {
 						ms.askKeyLocked(s, o)
 					}
+				}
+				ms.mu.Unlock()
+			}
+		case mVideoSig:
+			if len(b) >= 4 && len(b) <= 65536 {
+				target := binary.BigEndian.Uint32(b[:4])
+				ms.mu.Lock()
+				o := ms.sess[target]
+				if o != nil && o != s && o.ch == s.ch && !ms.isWatchSessLocked(s) {
+					out := make([]byte, len(b))
+					binary.BigEndian.PutUint32(out[:4], s.id)
+					copy(out[4:], b[4:])
+					o.queue(mVideoSig, out)
 				}
 				ms.mu.Unlock()
 			}
