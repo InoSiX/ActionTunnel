@@ -219,7 +219,7 @@ object NativeVoice {
         send(jobj("t" to "bye"))
         val w = ws; ws = null; gen++
         try { w?.close(1000, "bye") } catch (_: Exception) {}
-        Mic.stop(); Speaker.stop(); ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop()
+        Mic.stop(); Speaker.stop(); VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop()
         videoWanted = false; watchedCodecs.clear()
         ui { status = "off"; me = 0; users.clear(); chans.clear(); talking.clear(); perms.clear(); hiddenShares.clear(); held = false; speaking = false; target = VoiceTarget() }
         VoiceService.stop(AppState.ctx)
@@ -257,6 +257,7 @@ object NativeVoice {
             val b = bytes.toByteArray()
             if (b.size > 9 && b[0] == (-1).toByte() && b[1] == (-1).toByte() && b[2] == (-1).toByte() && b[3] == (-1).toByte()) {
                 val sess = ByteBuffer.wrap(b, 4, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffffffffL
+                if (VoiceRtcVideo.isLive(sess)) return
                 val key = (b[8].toInt() and 1) != 0
                 ScreenViewer.frame(sess, key, b, 9, b.size - 9, (b[8].toInt() and 2) != 0)
                 return
@@ -280,14 +281,14 @@ object NativeVoice {
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (g != gen) return
             VLog.w("socket failed: $t")
-            ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop(); videoWanted = false; watchedCodecs.clear()
+            VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop(); videoWanted = false; watchedCodecs.clear()
             ui { if (g == gen) { dropped("connection lost (${t.javaClass.simpleName}: ${t.message ?: "network"})"); if (stay) err = "Voice lost its connection: ${t.message ?: "network"}. Reconnecting…"; status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (g != gen) return
             VLog.i("socket closed: $code $reason")
-            ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop(); videoWanted = false; watchedCodecs.clear()
+            VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop(); videoWanted = false; watchedCodecs.clear()
             ui { if (g == gen) { dropped("connection closed ($code ${reason.ifEmpty { "no reason" }})"); status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
@@ -372,6 +373,7 @@ object NativeVoice {
             "pong" -> { val d = System.currentTimeMillis() - m.optDouble("ts", 0.0).toLong(); if (d in 0..59_999) rtt = if (rtt == 0L) d else (rtt * 3 + d * 2) / 5 }
             "lat" -> srv = m.optLong("server")
             "vkey" -> { VoiceScreenShare.requestKeyFrame(); VoiceCamera.requestKeyFrame() }
+            "vsig" -> VoiceRtcVideo.onAnswer(m.optLong("session"), m.s("sdp"))
             "error" -> { VLog.w("server error: ${m.s("text")}"); dropped(m.s("text")); err = m.s("text"); me = 0; status = "off" }
             "closed" -> { VLog.w("voice server closed: ${m.s("text")}"); dropped(m.s("text")); if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop(); VoiceScreenShare.stop(); VoiceCamera.stop() }
         }
@@ -396,6 +398,7 @@ object NativeVoice {
             .filter { val s = it.optLong("session"); s != me && it.optLong("channel") == ch && it.s("share").isNotEmpty() && hiddenShares[s] != true }
             .associate { it.optLong("session") to it.s("share") }
         ScreenViewer.sync(active)
+        VoiceRtcVideo.sync(active)
         val want = active.isNotEmpty()
         if (want != videoWanted) {
             videoWanted = want
