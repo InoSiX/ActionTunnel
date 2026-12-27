@@ -24,12 +24,12 @@ func TestRoomRouterPort(t *testing.T) {
 	rtcUPNPUnmap = func(port int, proto string) error { removed = append(removed, port); return nil }
 	rtcUPNPExtIP = func() (string, error) { return "203.0.113.7", nil }
 
-	room := rtcUPNPOpen(nil, "test-room", "test")
+	room := rtcUPNPOpen(nil, "test", "test-room")
 	if room == nil || room.port <= rtcUPNPPortMin || room.port > rtcUPNPPortMax {
 		t.Fatalf("room port: %+v", room)
 	}
 	var se webrtc.SettingEngine
-	guest := rtcUPNPOpen(&se, "test-room", "test")
+	guest := rtcUPNPOpen(&se, "test", "test-room")
 	if guest == nil || guest.port != room.port || len(mapped) != 1 {
 		t.Fatalf("a guest shares the room's port: %+v, mapped %v", guest, mapped)
 	}
@@ -54,7 +54,7 @@ func TestRoomPortShared(t *testing.T) {
 	defer func() { rtcUPNPMap, rtcUPNPUnmap = om, ou }()
 	rtcUPNPMap = func(int, int, string, string) error { return errors.New("no router") }
 	rtcUPNPUnmap = func(int, string) error { return nil }
-	room := rtcUPNPOpen(nil, "shared-room", "test")
+	room := rtcUPNPOpen(nil, "test", "shared-room")
 	if room == nil {
 		t.Skip("no port of the range is free")
 	}
@@ -62,7 +62,7 @@ func TestRoomPortShared(t *testing.T) {
 	open := make(chan string, 2)
 	for range 2 {
 		var se webrtc.SettingEngine
-		m := rtcUPNPOpen(&se, "shared-room", "test")
+		m := rtcUPNPOpen(&se, "test", "shared-room")
 		defer m.close()
 		host, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(webrtc.Configuration{})
 		if err != nil {

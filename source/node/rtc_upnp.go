@@ -49,16 +49,21 @@ var (
 
 // rtcUPNPMapping is one holder's share of a room's port.
 type rtcUPNPMapping struct {
-	key   string
-	port  int
-	extIP string
-	once  sync.Once
+	key    string
+	port   int
+	extIP  string
+	mapped bool
+	once   sync.Once
 }
 
 // rtcUPNPOpen takes a share of the room's port, opening it for the first holder. se (nil for
 // the room itself, which only keeps the port open) is set to use it. Nil when no port of the
 // range could be had: Pion then finds its own way (STUN, relay).
-func rtcUPNPOpen(se *webrtc.SettingEngine, room, desc string) *rtcUPNPMapping {
+func rtcUPNPOpen(se *webrtc.SettingEngine, desc string, roomID ...string) *rtcUPNPMapping {
+	room := desc // callers with no room of their own share one port per purpose
+	if len(roomID) > 0 {
+		room = roomID[0]
+	}
 	rtcUPNPMu.Lock()
 	defer rtcUPNPMu.Unlock()
 	p := rtcRoomPorts[room]
@@ -73,7 +78,7 @@ func rtcUPNPOpen(se *webrtc.SettingEngine, room, desc string) *rtcUPNPMapping {
 	if se != nil {
 		rtcRoomMux[room](se)
 	}
-	return &rtcUPNPMapping{key: room, port: p.port, extIP: p.extIP}
+	return &rtcUPNPMapping{key: room, port: p.port, extIP: p.extIP, mapped: p.mapped}
 }
 
 // rtcUPNPNewPort is called with rtcUPNPMu held.

@@ -75,7 +75,7 @@ func playEndLocked(l *playLink, why string) {
 // that stopped sending (a guest's page sends at least every 50 ms).
 func (a *App) playWatch(id string) {
 	// the room's router port: opened with the room, closed with it (guests share it)
-	room := rtcUPNPOpen(nil, id, "Action Tunnel Play Together")
+	room := rtcUPNPOpen(nil, "Action Tunnel Play Together", id)
 	defer room.close()
 	for {
 		time.Sleep(200 * time.Millisecond)

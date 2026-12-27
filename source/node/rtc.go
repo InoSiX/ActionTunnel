@@ -366,7 +366,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		if room == "" {
 			room = play // voice screen share
 		}
-		upnp = rtcUPNPOpen(&se, room, "Action Tunnel Play Together")
+		upnp = rtcUPNPOpen(&se, "Action Tunnel Play Together", room)
 	}
 	resendPlain := &atomic.Bool{} // set below for a track that can change codec
 	api, err := rtcSwitchAPI(se, resendPlain)

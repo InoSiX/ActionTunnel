@@ -70,7 +70,7 @@ func usbNewPeer(ice []webrtc.ICEServer, openPort bool) (*usbPeer, error) {
 	se.SetSCTPRTOMin(250 * time.Millisecond) // the library's second is far slower than TCP
 	p := &usbPeer{opened: make(chan datachannel.ReadWriteCloser, 1)}
 	if openPort {
-		p.port = rtcUPNPOpen(&se, "pads", "Action Tunnel controller")
+		p.port = rtcUPNPOpen(&se, "Action Tunnel controller", "pads")
 	}
 	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(webrtc.Configuration{ICEServers: ice})
 	if err != nil {
