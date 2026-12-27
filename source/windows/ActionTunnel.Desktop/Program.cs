@@ -909,6 +909,50 @@ namespace ActionTunnel.Desktop
             get { var cp = base.CreateParams; if (fullScreen || borderless) cp.Style &= ~(WS_CAPTION | WS_THICKFRAME); return cp; }
         }
 
+        // Dragging the title bar to the top of a monitor makes the window full screen, over the taskbar.
+        // Windows maximises it first; when the drag ends it is taken on to full screen. The maximise button,
+        // a double-click on the title or dragging the title bar bring the window back.
+        bool topFull;       // full screen because of such a drag
+        bool moving;        // inside Windows' move/size loop
+        bool movedRestored; // the window was not maximised at some point of this loop
+        Rectangle preDrag;  // the normal window's place before the loop
+
+        protected override void OnResizeBegin(EventArgs e)
+        {
+            base.OnResizeBegin(e);
+            moving = true;
+            movedRestored = !Zoomed;
+            preDrag = Zoomed ? RestoreBounds : Bounds;
+        }
+
+        protected override void OnResizeEnd(EventArgs e)
+        {
+            base.OnResizeEnd(e);
+            moving = false;
+            if (!movedRestored) return; // a click on the title of a maximised window
+            var from = preDrag;
+            BeginInvoke((Action)(() =>
+            {
+                if (IsDisposed || fullScreen || mini || !Zoomed) return;
+                topFull = true; // before the window changes, so the page is told it can be restored
+                SetFullScreen(true);
+                fullFrom = from; fullWasMax = false;
+            }));
+        }
+
+        /// <summary>Whether the held button moves far enough to be a drag, and not a click.</summary>
+        static bool DragStarted()
+        {
+            var from = Cursor.Position;
+            while (PrimaryDown())
+            {
+                var p = Cursor.Position;
+                if (Math.Abs(p.X - from.X) > SystemInformation.DragSize.Width || Math.Abs(p.Y - from.Y) > SystemInformation.DragSize.Height) return true;
+                System.Threading.Thread.Sleep(5);
+            }
+            return false;
+        }
+
         void SetFullScreen(bool on)
         {
             if (on == fullScreen || IsDisposed) return;
@@ -931,6 +975,7 @@ namespace ActionTunnel.Desktop
             else
             {
                 fullScreen = false;
+                topFull = false;
                 Native.MarkFullScreen(Handle, false);
                 int round = borderless ? 1 : 2; Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
                 UpdateStyles();
@@ -946,6 +991,20 @@ namespace ActionTunnel.Desktop
             {
                 m.Result = IntPtr.Zero; // the whole window is page: no frame anywhere
                 return;
+            }
+            if (topFull && m.Msg == 0x112 && WindowState != FormWindowState.Minimized) // WM_SYSCOMMAND
+            {
+                int cmd = (int)((long)m.WParam & 0xFFF0);
+                if (cmd == 0xF030 || cmd == 0xF120) { SetFullScreen(false); return; } // SC_MAXIMIZE, SC_RESTORE
+                if (cmd == 0xF010) // SC_MOVE: dragging the title bar pulls the window out of full screen
+                {
+                    if (!DragStarted()) return;
+                    var c = Cursor.Position;
+                    double across = (c.X - Left) / (double)Math.Max(1, Width);
+                    int down = c.Y - Top;
+                    SetFullScreen(false);
+                    Location = new Point(c.X - (int)(across * Width), c.Y - down);
+                }
             }
             if (frameless && m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
             {
@@ -1117,6 +1176,7 @@ namespace ActionTunnel.Desktop
             base.OnResize(e);
             ApplyPadding();
             bool z = Zoomed;
+            if (moving && !z) movedRestored = true;
             if (frameless && IsHandleCreated && z != lastZoomed && !fullScreen)
             {
                 // 0.9.5: maximised <-> normal: have Windows work the page area out again with the state now known
@@ -1132,7 +1192,7 @@ namespace ActionTunnel.Desktop
                     try { web.CoreWebView2?.ExecuteScriptAsync("window.dispatchEvent(new Event('resize'))"); } catch { }
                 }));
             }
-            if (EnableBridge) try { web.CoreWebView2?.PostWebMessageAsString(z ? "win:maximized" : "win:normal"); } catch { }
+            if (EnableBridge) try { web.CoreWebView2?.PostWebMessageAsString(z || topFull ? "win:maximized" : "win:normal"); } catch { }
             SaveBounds();
         }
 
@@ -1189,6 +1249,7 @@ namespace ActionTunnel.Desktop
             var p = arg.Split(':');
             if (p.Length == 2 && int.TryParse(p[0], out var w) && int.TryParse(p[1], out var h) && w >= 200 && w <= 1200 && h >= 100 && h <= 1200)
             {
+                if (topFull) SetFullScreen(false);
                 if (fullScreen) return;
                 if (!mini)
                 {
@@ -1339,7 +1400,12 @@ namespace ActionTunnel.Desktop
             }
             web.CoreWebView2.DocumentTitleChanged += (s, e) => { var t = web.CoreWebView2.DocumentTitle; if (!string.IsNullOrWhiteSpace(t) && !frameless) Text = t; };
             web.CoreWebView2.ContextMenuRequested += OnContextMenu;
-            web.CoreWebView2.ContainsFullScreenElementChanged += (s, e) => { try { SetFullScreen(web.CoreWebView2.ContainsFullScreenElement); } catch { } };
+            web.CoreWebView2.ContainsFullScreenElementChanged += (s, e) => { try
+            {
+                bool element = web.CoreWebView2.ContainsFullScreenElement;
+                if (element || !topFull) SetFullScreen(element); // a video leaving full screen leaves a dragged-full window full
+            }
+            catch { } };
             // our own pages may use the clipboard without WebView2 asking (0.7.5)
             web.CoreWebView2.PermissionRequested += (s, e) =>
             {
@@ -1762,6 +1828,7 @@ namespace ActionTunnel.Desktop
                     // the second would undo the first
                     if (Environment.TickCount - zoomedAt >= 0 && Environment.TickCount - zoomedAt < SystemInformation.DoubleClickTime) return true;
                     zoomedAt = Environment.TickCount;
+                    if (topFull) { SetFullScreen(false); return true; }
                     WindowState = Zoomed ? FormWindowState.Normal : FormWindowState.Maximized; return true;
                 case "win:close": Close(); return true;
                 case "win:quit": // 0.8.8: the same orderly close as the tray's "Close the tray app"
