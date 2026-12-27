@@ -738,10 +738,47 @@ func (a *App) hUsbShare(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		in.Mode = dev.Mode
 	}
 	q := url.Values{"busid": {dev.BusID}, "mode": {in.Mode}, "name": {dev.Name}, "category": {dev.Category}}
+	udp := usbCarriesUDP(in.Mode, dev.Category)
+	if udp {
+		q.Set("udp", "1")
+	}
+	// a controller in Low Lag arrives as an Xbox 360 one (usbip_evpad.go)
+	var events io.ReadCloser
+	var pad *evPad
+	if dev.Category == "gamepad" && in.Mode == usbModeLowLag {
+		if f, p, e := usbOpenEvPad(dev); e == nil {
+			events, pad = f, p
+			q.Set("virtual", "1")
+		}
+	}
 	up, err := a.usbOpen(c, in.Target, "/api/usb/import", q, in.Mode)
 	if err != nil {
+		if events != nil {
+			events.Close()
+		}
 		fail(w, 502, err.Error())
 		return
+	}
+	virtual := false
+	if u, ok := up.(*usbUpgraded); ok {
+		up, virtual = u.ReadWriteCloser, u.virtual && events != nil
+		if u.udp && udp {
+			s, err := usbUDPDial(iceForPion(a.rtcICE()), !virtual, up)
+			if err != nil {
+				up.Close()
+				if events != nil {
+					events.Close()
+				}
+				fail(w, 502, "the connection to the other device failed: "+err.Error())
+				return
+			}
+			if s != nil {
+				up = s
+			}
+		}
+	}
+	if !virtual && events != nil {
+		events.Close()
 	}
 	st := newUsbStream(up, nil)
 	id := randHex(6)
@@ -751,14 +788,17 @@ func (a *App) hUsbShare(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			go usbSessEnd(id)
 		}}
 	}
-	stop, err := usbExportLocal(st, dev.BusID)
-	if err != nil {
+	var stop func()
+	if virtual {
+		stop = func() { events.Close() }
+		go usbSendPad(events, pad, st)
+	} else if stop, err = usbExportLocal(st, dev.BusID); err != nil {
 		st.Close()
 		fail(w, 500, err.Error())
 		return
 	}
 	s := &usbSess{ID: id, Role: "export", BusID: dev.BusID, Name: dev.Name, Category: dev.Category, Mode: in.Mode,
-		Peer: in.Target, PeerName: a.nodeNameOf(in.Target), By: c.Name, Since: time.Now().Unix(), st: st, stop: stop}
+		Peer: in.Target, PeerName: a.nodeNameOf(in.Target), By: c.Name, Since: time.Now().Unix(), st: st, stop: stop, Pad: virtual}
 	usbSessAdd(s)
 	// the other device plugs it in after answering; when that fails it just hangs up, so wait a
 	// moment and say so instead of reporting success
@@ -790,14 +830,38 @@ func (a *App) hUsbImport(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if !usbModeOK(mode) {
 		mode = usbModeLowLag
 	}
-	conn, rw, err := hijack(w)
+	udp := q.Get("udp") == "1" && usbCarriesUDP(mode, q.Get("category"))
+	virtual := q.Get("virtual") == "1"
+	header := ""
+	if udp {
+		header += usbUDPHeader + ": 1\r\n"
+	}
+	if virtual {
+		header += usbVirtualHeader + ": 1\r\n"
+	}
+	conn, rw, err := hijackWith(w, header)
 	if err != nil {
 		fail(w, 500, err.Error())
 		return
 	}
 	usbTune(conn, mode)
 	st := newUsbStream(conn, rw.Reader)
-	detach, err := usbAttachLocal(st, q.Get("busid"), mode)
+	if udp {
+		s, err := usbUDPAccept(iceForPion(a.rtcICE()), rw.Reader, conn)
+		if err != nil {
+			conn.Close()
+			return
+		}
+		if s != nil {
+			st = newUsbStream(s, nil)
+		}
+	}
+	var detach func()
+	if virtual {
+		detach, err = a.usbPadFrom(st, c.Name, q.Get("name"))
+	} else {
+		detach, err = usbAttachLocal(st, q.Get("busid"), mode)
+	}
 	if err != nil {
 		logf("usb: could not use %s from %s: %v", q.Get("name"), c.Name, err)
 		st.Close()
@@ -805,7 +869,7 @@ func (a *App) hUsbImport(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	from := r.Header.Get("X-AT-From")
 	s := &usbSess{ID: randHex(6), Role: "import", BusID: q.Get("busid"), Name: q.Get("name"), Category: q.Get("category"), Mode: mode,
-		Peer: from, PeerName: a.nodeNameOf(from), By: c.Name, Since: time.Now().Unix(), st: st, stop: detach}
+		Peer: from, PeerName: a.nodeNameOf(from), By: c.Name, Since: time.Now().Unix(), st: st, stop: detach, Pad: virtual}
 	usbSessAdd(s)
 	a.auditLog(c, "usb over ip", "using "+s.Name+" from "+s.PeerName, true)
 }
@@ -853,6 +917,25 @@ func usbForwardedAssert(c *Ctx, target, path string) (string, error) {
 		return "", errors.New("the forwarded USB grant is not for this device; try again")
 	}
 	return c.Grant, nil
+}
+
+// usbPadFrom makes a virtual controller fed by whole-state messages read from st.
+func (a *App) usbPadFrom(st *usbStream, owner, label string) (func(), error) {
+	p, err := a.openPad(owner, label, func(large, small uint8) {})
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		defer st.Close()
+		b := make([]byte, padWireLen)
+		for {
+			if _, err := io.ReadFull(st, b); err != nil {
+				return
+			}
+			p.applyWire(b)
+		}
+	}()
+	return p.close, nil
 }
 
 // usbOpen opens an at-tunnel to path on target for the signed-in user, its socket tuned for mode.
@@ -919,6 +1002,10 @@ func (a *App) usbUpgrade(target, path string, q url.Values, mode, assert string)
 	if !ok {
 		resp.Body.Close()
 		return nil, errors.New("the device answered without a tunnel")
+	}
+	u := &usbUpgraded{rwc, resp.Header.Get(usbUDPHeader) == "1", resp.Header.Get(usbVirtualHeader) == "1"}
+	if u.udp || u.virtual {
+		return u, nil
 	}
 	return rwc, nil
 }

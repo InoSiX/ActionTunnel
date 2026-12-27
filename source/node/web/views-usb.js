@@ -58,7 +58,7 @@ function usbDraw(n){const box=$("#usbv");if(box===NOWHERE)return;const d=USB.dat
  usbLinks()}
 ACT.usbRefresh=()=>usbLoad(nodeById(S.node));
 ACT.usbShare=async(busid,b)=>{const target=USB.target[busid],dv=(USB.data.devices||[]).find(x=>x.busid===busid);if(!target||!dv)return;b.disabled=true;b.textContent="Connecting…";
- if(padWanted(S.node,dv)){try{await padForward(target,dv)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node));return}
+ if(padWanted(S.node,dv,USB.mode[busid])){try{await padForward(target,dv)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node));return}
  try{const r=await nodeApi("/api/usb/share","POST",{busid,target,mode:USB.mode[busid]||dv.mode});usbHint(S.node,r.id,dv,target);usbHubNote(S.node);toast(`${dv.name} is plugged in to ${nodeName(target)}`)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node))};
 ACT.usbStop=async id=>{try{await nodeApi("/api/usb/share?id="+encodeURIComponent(id),"DELETE")}catch(e){toast(e.message,6000)}usbLoad(nodeById(S.node))};
 async function usbLinks(){const box=$("#ullist");if(box===NOWHERE)return;let r;try{r=await api("/api/usb/links")}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
@@ -97,7 +97,7 @@ async function usbGather(target){const here=usbHereNode(),get=id=>api("/api/usb"
  const [tg,...rs]=await Promise.all([get(target),...srcs.map(x=>get(x.id))]);
  return{target,tg,srcs:srcs.map((n,i)=>({n,d:rs[i],here:n.id===here}))}}
 // plugs one in; W is the window's own list (unplugged when it closes)
-async function usbPlug(src,dev,target,mode,W){if(padWanted(src,dev))return padForward(target,dev);
+async function usbPlug(src,dev,target,mode,W){if(padWanted(src,dev,mode))return padForward(target,dev);
  const r=await api("/api/usb/share","POST",{busid:dev.busid,target,mode},src);
  if(W)W.mine.push({node:src,id:r.id,busid:dev.busid});
  usbHubNote(src);
@@ -190,9 +190,23 @@ document.addEventListener("fullscreenchange",()=>{if(USB_HINT.el)usbHintDraw()})
 // often never becomes a gamepad on the other side, so it is sent as a virtual Xbox 360
 // controller through a controller link this app opens for itself. The app reads the controller
 // with XInput (PadReader.cs), which works with the window in the background.
-const PF={on:null,pads:[],bg:(()=>{try{return localStorage.getItem("at_padbg")!=="0"}catch(e){return true}})()};
+const PF={on:null,pads:[],read:[],bg:(()=>{try{return localStorage.getItem("at_padbg")!=="0"}catch(e){return true}})()};
 const PAD_XBOX=[0x045e,0x0e6f,0x0f0d,0x24c6,0x20d6,0x046d,0x2dc8];
-const padWanted=(src,dev)=>!!(window.chrome&&window.chrome.webview)&&src===usbHereNode()&&dev.category==="gamepad"&&PAD_XBOX.includes(dev.vid)&&!PF.raw;
+// Low Lag: any controller, whatever its make, arrives as an Xbox 360 controller over UDP.
+// Lossless: the device itself, passed raw over USB/IP.
+const padWanted=(src,dev,mode)=>!!(window.chrome&&window.chrome.webview)&&src===usbHereNode()&&dev.category==="gamepad"&&(mode||dev.mode)!=="lossless"&&!PF.raw;
+// Xbox-style controllers are read by the app (XInput, also in the background), others (PlayStation,
+// Nintendo…) by this page's Gamepad API
+const padXInput=dev=>PAD_XBOX.includes(dev.vid);
+const PAD_SONY=[0x05c4,0x09cc,0x0ba0,0x0ce6,0x0df2];
+// PlayStation pads on USB come from the app too, as numbers 4 and up (SonyPads.cs); an app without
+// that, and every other make, is read here
+function padsFor(dev){if(padXInput(dev))return PF.read.filter(p=>p.index<4);
+ if(dev.vid===0x054c&&PAD_SONY.includes(dev.pid)){const l=PF.read.filter(p=>p.index>=4);if(l.length)return l}
+ return padFromBrowser(dev)}
+const padHex=n=>(n||0).toString(16).padStart(4,"0");
+function padFromBrowser(dev){const want="vendor: "+padHex(dev.vid)+" product: "+padHex(dev.pid);
+ return[...(navigator.getGamepads?navigator.getGamepads():[])].filter(g=>g&&g.connected&&g.id.toLowerCase().includes(want))}
 // which device the controller is being sent to, for every window of the app (views-rtc.js)
 function padMark(target){try{if(target)localStorage.setItem("at_padfwd",JSON.stringify({target,at:Date.now()}));else localStorage.removeItem("at_padfwd")}catch(e){}}
 function padForwarded(target){try{const m=JSON.parse(localStorage.getItem("at_padfwd")||"null");return!!m&&m.target===target&&Date.now()-m.at<3000}catch(e){return false}}
@@ -207,7 +221,7 @@ function padMessage(e){const m=e.data;if(typeof m!=="string"||!m.startsWith("xpa
  if(m.startsWith("xpad:error:")){toast("This PC's controllers cannot be read: "+m.slice(11),8000);return}
  if(!(PF.on.mark>Date.now()-500)){PF.on.mark=Date.now();padMark(PF.on.target)}
  if(Date.now()-PF.on.kept>2000)padKeep(PF.on);
- try{PF.pads=JSON.parse(m.slice(5)).map(padFromXInput)}catch(_){return}
+ try{PF.read=JSON.parse(m.slice(5)).map(padFromXInput);PF.pads=padsFor(PF.on.dev)}catch(_){return}
  PF.on.got=true;PF.on.link&&PF.on.link.pump();padStatus()}
 async function padForward(target,dev){
  if(PF.on)await padStop();
@@ -222,7 +236,7 @@ async function padForward(target,dev){
  F.link=ATPad.connect({iceServers:j.iceServers,mode:"lowlag",
   wsUrl:(location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/guest/usb/ws?sid="+encodeURIComponent(j.sid)+"&kind=pad&mode=lowlag",
   offer:sdp=>call("rtc",{sid:j.sid,sdp}).then(x=>x.sdp),
-  source:()=>PF.pads,map:ATMap.apply,allow:()=>(PF.bg||document.hasFocus())&&!ATMap.configuring()&&!(F.cfgUntil>Date.now()),
+  source:()=>PF.pads=padsFor(dev),map:ATMap.apply,allow:()=>(PF.bg||document.hasFocus())&&!ATMap.configuring()&&!(F.cfgUntil>Date.now()),
   rumble:(i,l,s)=>{window.chrome.webview.postMessage(`win:padrumble:${i}:${l}:${s}`);return true},
   onStatus:s=>{F.st=s;padStatus()},onPad:(i,x)=>{F.num[i]=x.num;padStatus()}});
  padShow(target);usbHubNote(usbHereNode());toast(`${dev.name} is sent to ${nodeName(target)} as a virtual controller`)}
@@ -230,7 +244,7 @@ async function padForward(target,dev){
 // controller messages (every 100 ms), which a hidden window does not slow down
 async function padKeep(F){F.kept=Date.now();
  try{const r=await api("/api/usb/padfwd","POST",{id:F.sess});if(PF.on===F&&!r.ok){await padStop();toast(`${F.dev.name} was unplugged`)}}catch(e){}}
-async function padStop(){const F=PF.on;if(!F)return;PF.on=null;PF.pads=[];padMark("");
+async function padStop(){const F=PF.on;if(!F)return;PF.on=null;PF.pads=[];PF.read=[];padMark("");
  try{window.chrome.webview.postMessage("win:pads:0");window.chrome.webview.removeEventListener("message",padMessage)}catch(e){}
  F.link&&F.link.close();padSend({t:"gone",target:F.target});if(PADP&&PADP.target===F.target)padHide();
  try{await api("/api/usb/share?id="+encodeURIComponent(F.sess),"DELETE")}catch(e){}try{await api("/api/usb/links?id="+encodeURIComponent(F.id),"DELETE")}catch(e){}}
@@ -242,8 +256,8 @@ const PV=new Map(); // target -> what the sending window said last
 const padSend=o=>{try{window.chrome.webview.postMessage("win:padch:"+JSON.stringify(o))}catch(e){}};
 const padMine=target=>!!PF.on&&PF.on.target===target;
 function padState(F){const s=F.st||{};
- return{t:"state",target:F.target,name:F.dev.name,bg:PF.bg,pads:PF.pads,map:ATMap.get(),
-  st:s.error||(!PF.pads.length?(F.got?"No Xbox controller found on this PC.":"Update the Windows app on this PC if the controller does not appear here."):`${s.via?"Sending over "+s.via:"Connecting…"}${s.lag?" · "+Math.round(s.lag)+" ms":""}`),
+ return{t:"state",target:F.target,name:F.dev.name,bg:PF.bg,pads:PF.pads.map(p=>({index:p.index,connected:true,id:p.id,buttons:[...p.buttons].map(b=>({pressed:b.pressed,value:b.value})),axes:[...p.axes]})),map:ATMap.get(),
+  st:s.error||(!PF.pads.length?(F.got?(padXInput(F.dev)?"No Xbox controller found on this PC.":"Press a button on the controller to start it."):"Update the Windows app on this PC if the controller does not appear here."):`${s.via?"Sending over "+s.via:"Connecting…"}${s.lag?" · "+Math.round(s.lag)+" ms":""}`),
   warn:PF.bg?"":document.hasFocus()?"⚠️ The controller stops as soon as the window sending it is not focused.":"⚠️ Not sending: the window sending the controller is not focused."}}
 function padGet(target){if(padMine(target))return padState(PF.on);const v=PV.get(target);return v&&Date.now()-v.heard<3000?v:null}
 function padStatus(){if(!PF.on)return;padSend(padState(PF.on));if(PADP)PADP.ui.update()}
