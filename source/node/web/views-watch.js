@@ -232,30 +232,35 @@ function wtExit(){const W=WT.w;if(W){wtMseStop(W);try{W.vid.pause();W.vid.remove
  go("activities/media")}
 
 ATD.state("Watch Together room",()=>{const W=WT.w;if(!W)return null;const v=W.vid,r=W.room,i=W.mse&&W.mse.info,p=i&&i.probe;return {file:r&&r.name,roomPlaying:r&&r.playing,video:v?`ready=${v.readyState} net=${v.networkState} err=${v.error?v.error.code+" "+v.error.message:0} t=${v.currentTime.toFixed(1)}`:"none",playback:W.mse?"converted stream":"direct",streamType:i&&i.type,videoMode:i&&i.vm,sourceVideo:p&&p.video&&p.video.codec,sourceAudio:p&&p.audio&&p.audio.codec,encoder:p&&p.vxEnc,lastError:W.lastErr}});
-function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[],closed:false,loc:null};
+function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[],closed:false,loc:null,roomOpen:false};
  box.innerHTML=`<div class="wtg" id="wtroom">
   <div class="wtv"><div class="wtstage"><video playsinline preload="auto"></video><div class="wtcover"><p class="small"><span class="spin"></span> Joining the room…</p></div></div>
    <div class="wtbar row nowrap">
-    <span class="wthostctl row nowrap hide" style="gap:2px"><button class="btn sm ghost icon" data-wt="back" aria-label="Back 10 seconds" title="Back 10 seconds (←)">${svg("back",16)}</button><button class="btn sm ghost icon" data-wt="pp" aria-label="Play" title="Play or pause for everyone (Space, or click the picture)">${svg("play",16)}</button><button class="btn sm ghost icon wtfwd" data-wt="fwd" aria-label="Forward 10 seconds" title="Forward 10 seconds (→)">${svg("back",16)}</button></span>
-    <span class="small wtpos muted">0:00</span><input type="range" class="wtseek grow" min="0" max="1000" value="0" aria-label="Position" disabled><span class="small muted wtdur">0:00</span>
-    <span class="xs muted wtcodec" hidden></span>
-    <select class="wtrate hide" aria-label="Speed" title="Speed, for everyone">${[0.5,0.75,1,1.25,1.5,2].map(x=>`<option value="${x}" ${x===1?"selected":""}>${x}×</option>`).join("")}</select>
-    <span class="row nowrap" style="gap:6px"><button class="btn sm ghost icon" data-wt="mute" aria-label="Mute" title="Mute, only for you (M)">${svg("speaker",16)}</button><input type="range" class="wtvol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you (↑ ↓)"></span>
-    <button class="btn sm ghost icon wtbm" data-wt="marks" aria-label="Bookmarks" title="Bookmarks">${WT_BM}</button>
-    <button class="btn sm ghost icon wthostctl hide" data-wt="media" aria-label="Change what plays" title="Change what plays (from the published folders)">${svg("folder",16)}</button>
-    <button class="btn sm ghost icon" data-wt="invite" aria-label="Invite guests" title="Invite guests: a link friends open in a web browser to watch with you, without an account">${svg("userplus",16)}</button>
-    <button class="btn sm ghost icon" data-wt="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>
-    <button class="btn sm ghost icon" data-wt="diag" aria-label="Diagnostics" title="Diagnostics: copy or save what went wrong">${svg("info",16)}</button>
-    <button class="btn sm ghost icon" data-wt="set" aria-label="Settings" title="Settings: voice, microphone, speakers, push to talk">${svg("settings",16)}</button>
-    <button class="btn sm ghost icon" data-wt="full" aria-label="Full screen" title="Full screen (F)">${svg("full")}</button></div></div>
-  <div class="wtpeople" role="region" aria-label="People in the room"></div>
-  <button type="button" class="wtovtab wtovp" data-wt="ovshow" data-ov="people" title="Show who is in the room" aria-label="Show who is in the room">${svg("user",14)}<span class="xs wtovn"></span></button>
-  <button type="button" class="wtovtab wtovc" data-wt="ovshow" data-ov="chat" title="Show the chat" aria-label="Show the chat">${svg("chat",14)}</button>
-  <button type="button" class="wtovtab wtovv" data-wt="ovshow" data-ov="voice" title="Show voice" aria-label="Show voice">${svg("audio",14)}</button>
-  <div class="wts"><div class="wtchat"><button type="button" class="wtovx wtfsonly" data-wt="ovhide" data-ov="chat" title="Hide the chat (a small tab brings it back)" aria-label="Hide the chat">${WT_HIDE}</button><div class="wtsh row between"><b class="small ell wtchan"></b><span class="xs muted wtcount"></span></div>
-   <div class="wtlog chlog" role="log" aria-live="polite"></div>
-   <form class="row nowrap wtsay" style="gap:6px;padding:8px;border-top:1px solid var(--line)" autocomplete="off"><input class="wtin" placeholder="Message to the room" maxlength="2000"><button class="btn sm">Send</button></form></div>
-   <div class="wtvoice"><button type="button" class="wtovx wtfsonly" data-wt="ovhide" data-ov="voice" title="Hide voice (a small tab brings it back)" aria-label="Hide voice">${WT_HIDE}</button><div id="wtvoice"></div></div></div>
+    <div class="wtbar-left row nowrap">
+     <span class="wtbar-grp wthostctl row nowrap hide"><button class="btn sm ghost icon" data-wt="back" aria-label="Back 10 seconds" title="Back 10 seconds (←)">${svg("back",16)}</button><button class="btn sm ghost icon" data-wt="pp" aria-label="Play" title="Play or pause for everyone (Space, or click the picture)">${svg("play",16)}</button><button class="btn sm ghost icon wtfwd" data-wt="fwd" aria-label="Forward 10 seconds" title="Forward 10 seconds (→)">${svg("back",16)}</button></span>
+     <span class="small wtpos muted">0:00</span><input type="range" class="wtseek grow" min="0" max="1000" value="0" aria-label="Position" disabled><span class="small muted wtdur">0:00</span>
+     <span class="wtbar-grp wtbar-meta row nowrap"><span class="xs muted wtcodec" hidden></span><select class="wtrate hide" aria-label="Speed" title="Speed, for everyone">${[0.5,0.75,1,1.25,1.5,2].map(x=>`<option value="${x}" ${x===1?"selected":""}>${x}×</option>`).join("")}</select></span>
+    </div>
+    <div class="wtbar-right row nowrap">
+     <span class="wtbar-grp wtbar-vol row nowrap"><button class="btn sm ghost icon" data-wt="mute" aria-label="Mute" title="Mute, only for you (M)">${svg("speaker",16)}</button><input type="range" class="wtvol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you (↑ ↓)"></span>
+     <span class="wtbar-grp wtbar-acts row nowrap">
+      <button class="btn sm ghost icon wtbm" data-wt="marks" aria-label="Bookmarks" title="Bookmarks">${WT_BM}</button>
+      <button class="btn sm ghost icon wthostctl hide" data-wt="media" aria-label="Change what plays" title="Change what plays (from the published folders)">${svg("folder",16)}</button>
+      <button class="btn sm ghost icon" data-wt="invite" aria-label="Invite guests" title="Invite guests: a link friends open in a web browser to watch with you, without an account">${svg("userplus",16)}</button>
+      <button class="btn sm ghost icon" data-wt="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>
+      <button class="btn sm ghost icon" data-wt="diag" aria-label="Diagnostics" title="Diagnostics: copy or save what went wrong">${svg("info",16)}</button>
+      <button class="btn sm ghost icon" data-wt="set" aria-label="Settings" title="Settings: voice, microphone, speakers, push to talk">${svg("settings",16)}</button>
+      <button class="btn sm ghost icon" data-wt="full" aria-label="Full screen" title="Full screen (F)">${svg("full")}</button>
+     </span>
+    </div></div></div>
+  <button type="button" class="wtovtab wtovc" data-wt="ovshow" data-ov="chat" title="Show room, chat and voice" aria-label="Show room, chat and voice">${svg("chat",14)}<span class="xs wtovn"></span></button>
+  <div class="wts">
+   <div class="wtvoice"><div id="wtvoice"></div></div>
+   <div class="wtchat"><button type="button" class="wtovx wtfsonly" data-wt="ovhide" data-ov="chat" title="Hide the panel (a small tab brings it back)" aria-label="Hide the panel">${WT_HIDE}</button><div class="wtsh row between"><b class="small ell wtchan"></b><span class="xs muted wtcount"></span></div>
+    <div class="wtlog chlog" role="log" aria-live="polite"></div>
+    <form class="row nowrap wtsay" autocomplete="off"><input class="wtin" placeholder="Message to the room" maxlength="2000"><button class="btn sm">Send</button></form></div>
+   <div class="wtpeople wtroomcard" role="region" aria-label="People in the room"></div>
+  </div>
   <button type="button" class="wttab" data-wt="side" aria-expanded="false" aria-label="Chat, voice and people" title="Chat, voice and people">‹</button></div>`;
  // phones (the Android app) and narrow windows: chat, voice and people wait behind a small "<" tab
  const g=box.querySelector(".wtg"),compact=()=>g.classList.toggle("wtc",!g.classList.contains("wtfs")&&(wtPhone()||wtTouchWeb()||box.clientWidth<760));compact();
@@ -302,8 +307,9 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
    try{await api("/api/watch/ctl","POST",{id,op:"end",device:S.me.node},wtHub())}catch(e){toast(e.message);return}
    wtExit()},
   side:b=>{const o=g.classList.toggle("open");b.textContent=o?"›":"‹";b.setAttribute("aria-expanded",o)},
+  roomtog:()=>{W.roomOpen=!W.roomOpen;wtPeople(W,true)},
   voice:()=>wtVoiceJoin(),voicebye:()=>wtVoiceLeave(),
-  // 0.8.2b: an overlay (people; chat and voice in full screen) tucks away to a small tab at the edge, and back
+  // 0.8.2b: in full screen the single card-stack sidebar tucks away to an edge tab and back
   ovhide:b=>wtOverlay(g,b.dataset.ov,true),ovshow:b=>wtOverlay(g,b.dataset.ov,false)};
  wtOverlay(g);
  box.addEventListener("click",e=>{const b=e.target.closest("[data-wt]");if(!b)return;e.preventDefault();const f=act[b.dataset.wt];if(f)f(b)});
@@ -716,12 +722,14 @@ function wtVoiceOf(m,r){if(!MB.me)return null;return m.nick===r.me&&MB.users[MB.
 // 0.8.2: a panel floating at the top left of the picture, faint until the pointer is over it: who is in
 // the room and who hosts; the host can hand the room on, remove someone, or end the room
 function wtPeople(W,force){const el=W.box.querySelector(".wtpeople");if(!el||!W.room)return;const now=Date.now(),r=W.room;const n=W.box.querySelector(".wtovn");if(n)n.textContent=r.members.length;
- const sig=(r.amHost?"H":"")+r.members.map(m=>{const x=wtVoiceOf(m,r);return m.nick+(m.host?"h":"")+(x?(mbTalking(x)?"T":"v")+(x.selfMute||x.mute?"m":""):"")}).join("|");
+ const sig=(r.amHost?"H":"")+(W.roomOpen?"O":"")+r.members.map(m=>{const x=wtVoiceOf(m,r);return m.nick+(m.host?"h":"")+(x?(mbTalking(x)?"T":"v")+((x.selfMute||x.mute)?"m":""):"")}).join("|");
  if(!force&&sig===W.pplSig)return;
  if(el.contains(document.activeElement)&&el.querySelector(":focus-visible")&&!force)return;W.pplSig=sig;
- el.innerHTML=`<div class="wtph"><b>In the room</b><span class="xs muted grow">${r.members.length}</span><button type="button" class="wtovx" data-wt="ovhide" data-ov="people" title="Hide (a small tab brings it back)" aria-label="Hide who is in the room">${WT_HIDE}</button></div>`+r.members.map(m=>{const x=wtVoiceOf(m,r),talk=x&&mbTalking(x),muted=x&&(x.selfMute||x.mute),me=m.nick===r.me;
-  return `<div class="wtpr${talk?" talk":""}"${x?` data-vsess="${x.session}"`:""} title="${esc(m.nick)}${m.host?" · hosts the room":""}${x?(me?" · right-click for voice settings":" · in voice · right-click for volume & voice options"):" · not in voice"}">${svg("user",14)}<span class="ell grow">${esc(m.name||m.nick.split("@")[0])}${me?' <span class="xs muted">(you)</span>':""}</span>${m.host?`<span class="wthb">host</span>`:""}${m.guest?`<span class="wthb" style="opacity:.75" title="In by a guest link, without an account">guest</span>`:""}${x?`<span class="wtmic${muted?" off":""}">${svg("mic",12)}</span>`:""}${r.amHost&&!me?`<span class="wtpa">${m.guest?"":`<button type="button" class="btn sm ghost" data-wt="mkhost" data-nick="${esc(m.nick)}" title="Make ${esc(m.nick)} the host">Make host</button>`}<button type="button" class="btn sm ghost icon" data-wt="kick" data-nick="${esc(m.nick)}" title="Remove ${esc(m.nick)} from the room" aria-label="Remove ${esc(m.nick)} from the room">${svg("x",14)}</button></span>`:""}</div>`}).join("")
-  +(r.amHost?`<div class="wtpf"><button type="button" class="btn sm ghost" data-wt="end">End the room</button></div>`:`<p class="xs muted wtpf">${esc(r.host.split("@")[0])} plays and pauses; your volume is yours.</p>`);
+ const hostNm=String(r.host||"").split("@")[0];
+ const head=`<div class="wtroombar"><button type="button" class="wtroomtog" data-wt="roomtog" aria-expanded="${!!W.roomOpen}" title="${W.roomOpen?"Hide room roster":"Show room roster"}"><span class="wtroomchev">${W.roomOpen?"▾":"▸"}</span><b>Room · ${r.members.length}</b>${hostNm?`<span class="wthb">host: ${esc(hostNm)}</span>`:""}</button><span class="wtroomact"><button type="button" class="btn sm ghost" data-wt="invite" title="Invite guests">Invite</button>${r.amHost?`<button type="button" class="btn sm wtendbtn" data-wt="end">End</button>`:""}</span></div>`;
+ const list=W.roomOpen?`<div class="wtroomlist">`+r.members.map(m=>{const x=wtVoiceOf(m,r),talk=x&&mbTalking(x),muted=x&&(x.selfMute||x.mute),me=m.nick===r.me;
+  return `<div class="wtpr${talk?" talk":""}"${x?` data-vsess="${x.session}"`:""} title="${esc(m.nick)}${m.host?" · hosts the room":""}${x?(me?" · right-click for voice settings":" · in voice · right-click for volume & voice options"):" · not in voice"}">${svg("user",14)}<span class="ell grow">${esc(m.name||m.nick.split("@")[0])}${me?' <span class="xs muted">(you)</span>':""}</span>${m.host?`<span class="wthb">host</span>`:""}${m.guest?`<span class="wthb" style="opacity:.75" title="In by a guest link, without an account">guest</span>`:""}${x?`<span class="wtmic${muted?" off":""}">${svg("mic",12)}</span>`:""}${r.amHost&&!me?`<span class="wtpa">${m.guest?"":`<button type="button" class="btn sm ghost" data-wt="mkhost" data-nick="${esc(m.nick)}" title="Make ${esc(m.nick)} the host">Make host</button>`}<button type="button" class="btn sm ghost icon" data-wt="kick" data-nick="${esc(m.nick)}" title="Remove ${esc(m.nick)} from the room" aria-label="Remove ${esc(m.nick)} from the room">${svg("x",14)}</button></span>`:""}</div>`}).join("")+(r.amHost?"":`<p class="xs muted" style="padding:4px 6px 2px">${esc(hostNm)} plays and pauses; your volume is yours.</p>`)+`</div>`:"";
+ el.innerHTML=head+list;
  if(!el.dataset.vw){el.dataset.vw="1";el.addEventListener("contextmenu",e=>{const row=e.target.closest(".wtpr[data-vsess]");if(!row||typeof mbMenu!=="function")return;e.preventDefault();mbMenu(+row.dataset.vsess,e.clientX,e.clientY)})}}
 
 // the room's chat: only its own channel
@@ -745,11 +753,13 @@ function wtChatDraw(W,log){const end=log.scrollHeight-log.scrollTop-log.clientHe
 // Settings and Leave voice
 const WTV={open:0,drag:false};
 function wtVoiceDraw(){const el=$("#wtvoice");if(el===NOWHERE)return;const W=WT.w;
+ const vcard=el.closest(".wtvoice");
  const on=!!(MB.me&&MB.ws&&W&&W.voiceOn),me=MB.users[MB.me]||{},ch=MB.chans[me.channel||0]||{};
+ if(vcard)vcard.classList.toggle("on",on);
  const ovPct=Math.round((VK.outVol==null?1:VK.outVol)*100);
  const sig=on?`on|${MB.open}|${MB.muted}|${MB.deaf}|${ch.name||""}`:`off|${!!(W&&W.voiceOn&&MB.ws)}`;
  if(el.dataset.sig!==sig){el.dataset.sig=sig;
-  if(!on){WTV.open=0;el.innerHTML=`<div class="wtph"><b>Voice</b></div><div class="col" style="gap:6px;padding:4px 6px">${W&&W.voiceOn&&MB.ws?'<span class="xs muted"><span class="spin"></span> Connecting…</span>':`<button class="btn sm" data-wt="voice">${svg("mic",14)}Connect to voice</button><span class="xs muted">Talk with the people in this room.</span>`}</div>`;return}
+  if(!on){WTV.open=0;el.innerHTML=`<div class="wtvoff row nowrap">${W&&W.voiceOn&&MB.ws?'<span class="xs muted grow"><span class="spin"></span> Connecting to voice…</span>':`<button class="btn sm pri grow" data-wt="voice">${svg("mic",14)}Connect to voice</button>`}<button class="btn sm ghost icon" data-wt="set" title="Voice settings" aria-label="Voice settings">${svg("settings",16)}</button></div>`;return}
   const ms=VK.myLat();
   el.innerHTML=`<div class="wtph"><b>Voice</b><span class="xs muted grow ell">${esc(ch.name||"Root")}</span><span id="wtvlat">${VK.latHTML(ms)}</span><button class="btn sm ghost" data-wt="voicebye">Leave voice</button></div>
   <div class="wtvppl col" style="gap:2px;max-height:220px;overflow:auto"></div>
