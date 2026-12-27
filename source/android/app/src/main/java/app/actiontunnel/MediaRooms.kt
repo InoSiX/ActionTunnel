@@ -305,7 +305,8 @@ class RoomSession(val id: String) {
     var buffering by mutableStateOf(false)
     var posMs by mutableLongStateOf(0L)
     var durMs by mutableLongStateOf(0L)
-    var muted by mutableStateOf(false)
+    var muted by mutableStateOf(Store.volumeMuted())
+    var vol by mutableStateOf(Store.volume())
     val msgs = mutableStateListOf<JSONObject>()
     private var ver = 0L
     private var off = 0L
@@ -341,6 +342,7 @@ class RoomSession(val id: String) {
     ).setLoadControl(
         androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 50_000, 1_000, 2_000).build()
     ).build().apply {
+        volume = if (muted) 0f else vol
         addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Diag.log("player", "${error.errorCodeName}: ${error.cause?.message ?: error.message}")
@@ -567,11 +569,10 @@ class RoomSession(val id: String) {
         }
     }
 
-    var vol by mutableStateOf(1f)
     fun playPause() { val r = room ?: return; if (r.s("loc").isEmpty()) return; ctl(if (r.b("playing")) "pause" else "play") }
     fun skip(sec: Double) = ctl("seek", "pos" to (player.currentPosition / 1000.0 + sec).coerceIn(0.0, if (durMs > 0) durMs / 1000.0 else 1e9))
-    fun toggleMute() { muted = !muted; player.volume = if (muted) 0f else vol }
-    fun setVolume(v: Float) { vol = v.coerceIn(0f, 1f); muted = vol <= 0f; player.volume = if (muted) 0f else vol }
+    fun toggleMute() { muted = !muted; player.volume = if (muted) 0f else vol; Store.saveVolume(vol, muted) }
+    fun setVolume(v: Float) { vol = v.coerceIn(0f, 1f); muted = vol <= 0f; player.volume = if (muted) 0f else vol; Store.saveVolume(vol, muted) }
 
     private fun end(why: String) { ended = why; try { player.pause() } catch (_: Exception) {} }
 

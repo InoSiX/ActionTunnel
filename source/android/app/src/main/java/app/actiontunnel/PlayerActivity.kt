@@ -1,5 +1,8 @@
 package app.actiontunnel
 
+import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import android.app.PendingIntent
@@ -111,6 +114,8 @@ class PlayerActivity : ComponentActivity() {
     private var inPip by mutableStateOf(false)
     private var player: ExoPlayer? = null
     private var audio = false
+    // kept across Previous and Next, which start the screen over for the new file
+    private var fullAsked by mutableStateOf<Boolean?>(null) // null: full screen when the phone is sideways
 
     private val pipButtons = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -189,10 +194,9 @@ class PlayerActivity : ComponentActivity() {
         var err by remember { mutableStateOf("") }
         var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
         var rate by remember { mutableFloatStateOf(1f) }
-        var vol by remember { mutableFloatStateOf(1f) }
-        var before by remember { mutableFloatStateOf(1f) }
+        var vol by remember { mutableFloatStateOf(if (Store.volumeMuted()) 0f else Store.volume()) }
+        var before by remember { mutableFloatStateOf(Store.volume()) }
         var drag by remember { mutableStateOf<Float?>(null) }
-        var fullAsked by remember { mutableStateOf<Boolean?>(null) } // null: full screen when the phone is sideways
         var controls by remember { mutableStateOf(true) }
         var touched by remember { mutableLongStateOf(0L) }
         var rateMenu by remember { mutableStateOf(false) }
@@ -209,6 +213,7 @@ class PlayerActivity : ComponentActivity() {
                 .setHandleAudioBecomingNoisy(true)
                 .build()
         }
+        LaunchedEffect(p) { p.volume = vol }
         DisposableEffect(p) {
             player = p; audio = isAudio
             var fails = 0
@@ -284,10 +289,10 @@ class PlayerActivity : ComponentActivity() {
                     val wide = maxWidth >= 600.dp
                     // this file's volume only; unmuting goes back to what it was
                     val volume: @Composable (Modifier) -> Unit = { vm ->
-                        IconButton({ if (vol > 0f) { before = vol; vol = 0f } else vol = before; p.volume = vol; touch() }) {
+                        IconButton({ if (vol > 0f) { before = vol; vol = 0f } else vol = before; p.volume = vol; Store.saveVolume(if (vol > 0f) vol else before, vol <= 0f); touch() }) {
                             Icon(if (vol > 0f) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff, if (vol > 0f) "Mute" else "Unmute", tint = Color.White)
                         }
-                        Slider(vol, { vol = it; p.volume = it; touch() }, colors = white, modifier = vm.heightIn(max = 28.dp))
+                        Slider(vol, { vol = it; p.volume = it; Store.saveVolume(it, it <= 0f); touch() }, colors = white, modifier = vm.heightIn(max = 28.dp))
                     }
                     Column {
                         // a phone held upright cannot fit the time and the volume beside the buttons
@@ -375,12 +380,25 @@ class PlayerActivity : ComponentActivity() {
             }
             skipped?.let { (forward, _) ->
                 Text(if (forward) "+10 s" else "−10 s", color = Color.White, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.align(if (forward) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 48.dp).then(pill))
+                    modifier = Modifier.align(if (forward) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 72.dp).then(pill))
             }
             // out of the way while sliding, so the picture can be seen
             if (showOver && scrub == null) {
                 title(Modifier.align(Alignment.TopCenter).then(overlay))
                 bar(Modifier.align(Alignment.BottomCenter).then(overlay))
+                // Previous and Next file of the folder, at the two edges, halfway up
+                val at = MediaPlay.list.indexOfFirst { it.first == loc }
+                val step: @Composable (Int, ImageVector, String, Modifier) -> Unit = { by, icon, label, m ->
+                    MediaPlay.list.getOrNull(at + by)?.let { to ->
+                        IconButton({ MediaPlay.cur = to }, m.windowInsetsPadding(WindowInsets.displayCutout).padding(8.dp).size(52.dp).background(Color(0x99000000), CircleShape)) {
+                            Icon(icon, label, Modifier.size(32.dp), tint = Color.White)
+                        }
+                    }
+                }
+                if (at >= 0) {
+                    step(-1, Icons.Outlined.SkipPrevious, "Previous", Modifier.align(Alignment.CenterStart))
+                    step(1, Icons.Outlined.SkipNext, "Next", Modifier.align(Alignment.CenterEnd))
+                }
             }
         }
         if (marks && !inPip) BookmarksDialog(loc, bm, posMs / 1000.0, true, onGo = { p.seekTo((it * 1000).toLong()) }) { marks = false }

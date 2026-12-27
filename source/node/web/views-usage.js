@@ -380,6 +380,7 @@ function dcFileMenu(i,name){const C=DC.cols[i],loc=joinLoc(C.loc,name),k=fkind(n
  return [poppable(name)&&A(media?"play":"popout",(media?"Play":"Open")+" in Action Tunnel",()=>dcOpenApp(i,name)),
   pc&&A("pc",me?"Open on this PC":"Open on "+pc.name,()=>api("/api/fs/open","POST",{loc}).then(()=>toast("Opened on "+pc.name))),
   WV&&media&&A("play","Open in an app on this PC…",()=>wtOpenWith(loc,name)),
+  canWatch(loc,name)&&A("userplus","Watch Together",()=>wtCreate(loc)),
   canAny("files.download")&&A("down","Download",()=>{const l=document.createElement("a");l.href=fsReadUrl(loc);l.download=name;document.body.appendChild(l);l.click();l.remove()}),null,
   A("copy","Copy file path",()=>dcCopyPath(i,name))]}
 function dcOpenApp(i,name){const C=DC.cols[i];if(IN_DSM){dsmOpen({loc:C.loc,ents:C.ents},name);return}

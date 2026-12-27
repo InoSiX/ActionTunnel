@@ -11,6 +11,17 @@
 - The screen and window previews show in full, and the window grows and shrinks with its contents. Too tall for the screen, it becomes two columns.
 - Unassigned controllers sit between "Players" and Edit.
 
+## Files and media player
+- Right-click a video: Watch Together.
+- Rename has a box for the name and one for the extension, so Ctrl+A leaves the extension alone (web, desktop and Android).
+- Create Send Link: the tick box sits beside its label.
+- Media players remember volume and mute.
+- Favorites roll up. Right-click a favorite to give it a name of its own; its tooltip shows the device and folder path.
+- Media viewer: the control bar is one level row again, and the bookmarks button is no longer faint.
+- Android player: Previous and Next buttons at the left and right edges while the controls are up.
+- Android picture viewer: swipe to the next or previous picture in the folder.
+- Filtering with * finds names that end that way (*room finds Backroom), also in type-to-find and the title search.
+
 ## Voice chat over WebRTC
 - In the Windows app, the web page and guest links, voices now come straight from the voice server over WebRTC, each person as a sound stream of their own. The browser evens out network delays and fills in lost bits, as it does in Play Together.
 - The voice server opens one UDP port on the router (47300-47309, UPnP) while anyone is connected this way.

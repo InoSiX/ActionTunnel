@@ -5,6 +5,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -50,7 +51,8 @@ func (a *App) hSearchFiles(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 // searchFileIndexes: names that hold every word of q, best matches first.
 func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
-	words := strings.Fields(strings.ToLower(q))
+	// a * is a gap, as in the Files filter: "*room" finds Backroom
+	words := strings.FieldsFunc(strings.ToLower(q), func(r rune) bool { return r == '*' || unicode.IsSpace(r) })
 	if len(words) == 0 {
 		return []fileHit{}
 	}

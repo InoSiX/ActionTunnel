@@ -342,7 +342,7 @@ fun KindItems(dst: String, kind: String, ver: Int, thread: JSONObject?, onThread
             l.isEmpty() -> Empty(if (kind in setOf("contacts", "calls", "apps") && snaps.isEmpty()) "Not in this backup. Turn it on under What to back up on the phone." else "Nothing here.")
             kind == "photos" || kind == "videos" -> LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(l.size, key = { l[it].s("path") }) { i ->
-                    PbMediaCell(dst, l[i])
+                    PbMediaCell(dst, l[i], l)
                 }
             }
             else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {

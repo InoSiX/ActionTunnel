@@ -168,7 +168,11 @@ class Pane {
         if (f.isEmpty()) return entries.withIndex().filter { (_, e) -> SysDirs.ok(e, nas) }
         val rx = if (f.any { it == '*' || it == '?' })
             Regex(f.split('*').joinToString(".*") { it.split('?').joinToString(".") { q -> Regex.escape(q) } }, RegexOption.IGNORE_CASE) else null
-        return entries.withIndex().filter { (_, e) -> SysDirs.ok(e, nas) }.filter { (_, e) -> e.b("dir") || (rx?.matches(e.s("name")) ?: e.s("name").contains(f, ignoreCase = true)) }
+        // with * or ?, the whole name or the name without its extension: *room finds Backroom.mp4
+        fun hit(n: String) = if (rx != null) rx.matches(n) || rx.matches(n.substringBeforeLast('.')) else n.contains(f, ignoreCase = true)
+        // folders stay, unless the pattern names some of them
+        val byName = rx != null && entries.any { it.b("dir") && hit(it.s("name")) }
+        return entries.withIndex().filter { (_, e) -> SysDirs.ok(e, nas) }.filter { (_, e) -> if (e.b("dir") && !byName) true else hit(e.s("name")) }
     }
 }
 
@@ -339,8 +343,22 @@ fun FilesScreen() {
         "mkdir" -> FormDialog("New folder", listOf(Field("name", "Folder name")), "Create", onDismiss = { dialog = "" }) { v ->
             AppState.api("POST", "/api/fs/op", jobj("op" to "mkdir", "loc" to st.dst.loc, "name" to v["name"])); loadPane(st.dst)
         }
-        "rename" -> FormDialog("Rename", listOf(Field("name", "New name", "text", st.sel.firstOrNull() ?: "")), "Rename", onDismiss = { dialog = "" }) { v ->
-            AppState.api("POST", "/api/fs/op", jobj("op" to "rename", "loc" to st.src.loc.trimEnd('/') + "/" + st.sel.first(), "name" to v["name"])); loadPane(st.src)
+        "rename" -> {
+            // the extension has its own box, so selecting all of the name leaves it alone
+            val old = st.sel.firstOrNull() ?: ""
+            val isDir = st.src.entries.any { it.s("name") == old && it.b("dir") }
+            val m = if (isDir) null else Regex("^(.+?)\\.(tar\\.(?:gz|bz2|xz|zst)|[^.\\s]{1,16})$", RegexOption.IGNORE_CASE).find(old)
+            val fields = listOf(Field("name", "New name", "text", m?.groupValues?.get(1) ?: old)) +
+                (if (m != null) listOf(Field("ext", "Extension", "text", m.groupValues[2])) else emptyList())
+            FormDialog("Rename", fields, "Rename", onDismiss = { dialog = "" }) { v ->
+                val base = v["name"].orEmpty()
+                val ext = v["ext"].orEmpty().trim().trimStart('.')
+                if (base.isBlank()) throw IllegalArgumentException("Type a name")
+                val name = if (ext.isEmpty()) base else "$base.$ext"
+                if (name != old) {
+                    AppState.api("POST", "/api/fs/op", jobj("op" to "rename", "loc" to st.src.loc.trimEnd('/') + "/" + old, "name" to name)); loadPane(st.src)
+                }
+            }
         }
         "delete" -> ConfirmDialog("Delete ${st.sel.size} item${if (st.sel.size == 1) "" else "s"}?", st.sel.take(5).joinToString("\n") + if (st.sel.size > 5) "\n…" else "", "Delete", true, onDismiss = { dialog = "" }) {
             if (!AppState.confirmBiometric("Delete ${st.sel.size} item(s)")) return@ConfirmDialog
@@ -500,7 +518,9 @@ fun EntryRow(p: Pane, e: JSONObject, source: Boolean, onFocus: () -> Unit) {
     val remote = !dir && !p.loc.startsWith(PHONE_KEY) && p.loc.count { it == '/' } >= 2 && AppState.canAny("files.download")
     val view = remote && FileView.viewable(name)
     var menu by remember { mutableStateOf(false) }
-    fun go() { if (dir) open() else if (view) { onFocus(); FileView.open(loc, name) } }
+    // the folder's files as listed, so the viewer and player can step through them
+    fun folder() = p.shown().map { it.value }.filter { !it.b("dir") }.map { (p.loc.trimEnd('/') + "/" + it.s("name")) to it.s("name") }
+    fun go() { if (dir) open() else if (view) { onFocus(); FileView.open(loc, name, folder()) } }
     Box {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
         .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
@@ -521,7 +541,7 @@ fun EntryRow(p: Pane, e: JSONObject, source: Boolean, onFocus: () -> Unit) {
         }
     }
     androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
-        if (view) androidx.compose.material3.DropdownMenuItem({ Text("View") }, { menu = false; onFocus(); FileView.open(loc, name) })
+        if (view) androidx.compose.material3.DropdownMenuItem({ Text("View") }, { menu = false; onFocus(); FileView.open(loc, name, folder()) })
         androidx.compose.material3.DropdownMenuItem({ Text("Open in another app…") }, { menu = false; AppState.scope.launchSafe { FileView.openExternal(ctx, loc, name) } })
         if (source) androidx.compose.material3.DropdownMenuItem({ Text(if (on) "Unselect" else "Select") }, { menu = false; toggle() })
     }
@@ -552,7 +572,8 @@ fun SourceBar(ctx: android.content.Context, onOk: () -> Unit, onRename: () -> Un
                 }
             // 0.7.6: videos and music play in the app (PlayerActivity)
             if (one != null && !one.b("dir") && MediaPlay.playable(one.s("name")) && AppState.canAny("files.download"))
-                SmallIcon(Icons.Outlined.PlayArrow, "Play") { MediaPlay.play(st.src.loc.trimEnd('/') + "/" + one.s("name"), one.s("name")) }
+                SmallIcon(Icons.Outlined.PlayArrow, "Play") { MediaPlay.play(st.src.loc.trimEnd('/') + "/" + one.s("name"), one.s("name"),
+                    st.src.shown().map { it.value }.filter { !it.b("dir") }.map { (st.src.loc.trimEnd('/') + "/" + it.s("name")) to it.s("name") }) }
             // 0.8.2: a room for this file (watch together), opened natively
             if (one != null && !one.b("dir") && Rooms.media(one.s("name")) && st.src.loc.startsWith("n/") && AppState.canAny("files.read"))
                 SmallIcon(Icons.Outlined.Groups, "Watch together") { val loc = st.src.loc.trimEnd('/') + "/" + one.s("name"); AppState.scope.launch { try { Rooms.open(Rooms.create(loc)) } catch (e: Exception) { AppState.toast(e.message ?: "The room could not be made") } } }

@@ -160,17 +160,21 @@ function drawPane(i){const P=F.panes[i],el=$("#pane"+i);
  el.innerHTML=paneHead(i)+(P.sysRoot?`<div class="banner crit small"><span class="grow"><b>This is the root of a system disk.</b> Moving, renaming or deleting files here can stop ${esc(locLabel(P.loc.split("/").slice(0,2).join("/"))||"the device")} from working. Share a narrower folder (Settings › Shared folders) for everyday copies.</span></div>`:"")+(P.cached?`<div class="banner warn small"><span class="grow">This device is asleep. Showing the saved index from ${ago(P.indexAt)}. Copies wake it first.</span></div>`:"")+
  `<div class="row" style="margin:6px 0"><input type="search" class="grow" data-pfilter="${i}" value="${esc(P.filter||"")}" placeholder="Filter files, e.g. .mkv or *2024*.jpg (folders stay)" aria-label="Filter files"></div>`+
  `<div class="filelist"><table class="ftable"><colgroup><col style="width:30px"><col><col style="width:${fcol("ext")}px"><col style="width:${fcol("size")}px"><col style="width:${fcol("mod")}px"></colgroup><thead><tr><th><input type="checkbox" data-change="paneAll" data-pane="${i}" aria-label="Select all" ${(()=>{const v=paneVisible(P),n=v.filter(e=>P.sel.has(e.name)).length;return n&&n===v.length?"checked":n?"data-mixed":""})()}></th><th>Name<span class="colrs" data-col="ext" title="Drag to resize"></span></th><th>Type<span class="colrs" data-col="size" title="Drag to resize"></span></th><th class="r">Size<span class="colrs" data-col="mod" title="Drag to resize"></span></th><th class="r">Modified</th></tr></thead><tbody>`+
- (P.ents.length?P.ents.map((e,k)=>`<tr class="${P.sel.has(e.name)?"sel":""}" draggable="${!P.cached}" data-ent="${esc(e.name)}" data-pane="${i}" ${e.dir?'data-dir="1"':`data-fn="${esc(e.name)}"`} ${!e.dir&&!fileMatch(P.filter,e.name)?'style="display:none"':""}><td><input type="checkbox" data-change="paneSel" data-pane="${i}" data-name="${esc(e.name)}" ${P.sel.has(e.name)?"checked":""} aria-label="Select ${esc(e.name)}"></td>
+ (P.ents.length?P.ents.map((e,k)=>`<tr class="${P.sel.has(e.name)?"sel":""}" draggable="${!P.cached}" data-ent="${esc(e.name)}" data-pane="${i}" ${e.dir?'data-dir="1"':`data-fn="${esc(e.name)}"`} ${!(e.dir?dirMatch(P.filter,P.ents.filter(x=>x.dir).map(x=>x.name))(e.name):fileMatch(P.filter,e.name))?'style="display:none"':""}><td><input type="checkbox" data-change="paneSel" data-pane="${i}" data-name="${esc(e.name)}" ${P.sel.has(e.name)?"checked":""} aria-label="Select ${esc(e.name)}"></td>
  <td><div class="fname">${ficon(e,18)}${e.dir?`<a href="#" data-act="paneCd" data-pane="${i}" data-arg="${esc(joinLoc(P.loc,e.name))}"><span>${esc(e.name)}</span></a>`:`<span>${esc(fstem(e.name))}</span>`}${!e.dir&&!P.cached&&viewable(e.name)?`<button class="btn icon ghost sm fplay" style="flex:none" data-act="fview" data-pane="${i}" data-arg="${esc(e.name)}" title="View" aria-label="View ${esc(e.name)}">${svg("play",14)}</button>`:""}</div></td>
  <td class="small muted ell">${e.dir?"Folder":esc(fext(e.name).toUpperCase())}</td><td class="r small muted">${e.dir?(e.tree?bytes(e.tree):""):bytes(e.size)}</td><td class="r small muted">${day(e.mod)}</td></tr>`).join(""):`<tr><td colspan="5" class="empty">Empty folder</td></tr>`)+`</tbody></table></div>`+
  `<div class="row small" id="pact${i}"></div><div id="pinfo${i}"></div>`;paneActions(i)}
 // the file filter (0.6.2): only files are filtered; folders always show, so you can go into them
+// with * or ?, the pattern is the whole name, or the name without its extension: *room finds Backroom.mp4
 function fileMatch(f,name){f=(f||"").trim().toLowerCase();if(!f)return true;name=name.toLowerCase();
  if(!/[*?]/.test(f))return name.includes(f);
- const rx=new RegExp("^"+f.split("*").map(x=>x.split("?").map(y=>y.replace(/[.+^${}()|[\]\\]/g,"\\$&")).join(".")).join(".*")+"$");return rx.test(name)}
+ const rx=new RegExp("^"+f.split("*").map(x=>x.split("?").map(y=>y.replace(/[.+^${}()|[\]\\]/g,"\\$&")).join(".")).join(".*")+"$");return rx.test(name)||rx.test(name.replace(/\.[^.]*$/,""))}
+// folders stay, so you can go into them; but when a pattern does name folders, only those stay
+function dirMatch(f,dirs){return/[*?]/.test(f||"")&&dirs.some(n=>fileMatch(f,n))?n=>fileMatch(f,n):()=>true}
 document.addEventListener("input",e=>{const t=e.target;if(!t.dataset||t.dataset.pfilter===undefined)return;const i=+t.dataset.pfilter,P=F.panes[i];P.filter=t.value;
- const el=$("#pane"+i);el.querySelectorAll("tr[data-fn]").forEach(r=>{const show=fileMatch(P.filter,r.dataset.fn);r.style.display=show?"":"none";
-  if(!show&&P.sel.has(r.dataset.fn)){P.sel.delete(r.dataset.fn);r.classList.remove("sel");const c=r.querySelector("input");if(c)c.checked=false}});paneActions(i)});
+ const el=$("#pane"+i);const dm=dirMatch(P.filter,P.ents.filter(e=>e.dir).map(e=>e.name));
+ el.querySelectorAll("tr[data-ent]").forEach(r=>{const show=r.dataset.dir?dm(r.dataset.ent):fileMatch(P.filter,r.dataset.ent);r.style.display=show?"":"none";
+  if(!show&&P.sel.has(r.dataset.ent)){P.sel.delete(r.dataset.ent);r.classList.remove("sel");const c=r.querySelector("input");if(c)c.checked=false}});paneActions(i)});
 function paneActions(i){const P=F.panes[i],n=P.sel.size,el=$("#pact"+i);if(el===NOWHERE)return;folderInfo(i);
  const files=P.ents.filter(e=>P.sel.has(e.name)&&!e.dir);
  el.innerHTML=n?`<span class="muted">${n} selected · ${bytes(P.ents.filter(e=>P.sel.has(e.name)).reduce((a,e)=>a+((e.dir?e.tree:e.size)||0),0))}</span>
@@ -203,7 +207,7 @@ ACT.paneAll=(v,t)=>{const P=F.panes[+t.dataset.pane],vis=paneVisible(P),all=vis.
  P.sel=all?new Set():new Set(vis.map(e=>e.name));drawPane(+t.dataset.pane)};
 new MutationObserver(()=>document.querySelectorAll("input[data-mixed]").forEach(x=>{x.indeterminate=true;x.removeAttribute("data-mixed")})).observe(document.documentElement,{childList:true,subtree:true});
 ACT.paneMkdir=async a=>{const r=await dialog({title:"New folder",fields:[{key:"name",label:"Folder name",required:true}],ok:"Create"});if(!r)return;await api("/api/fs/op","POST",{op:"mkdir",loc:F.panes[+a].loc,name:r.name});loadPane(+a)};
-ACT.paneRename=async a=>{const P=F.panes[+a],nm=[...P.sel][0];const r=await dialog({title:"Rename",fields:[{key:"name",label:"New name",value:nm,required:true}],ok:"Rename"});if(!r||r.name===nm)return;await api("/api/fs/op","POST",{op:"rename",loc:joinLoc(P.loc,nm),name:r.name});loadPane(+a)};
+ACT.paneRename=async a=>{const P=F.panes[+a],nm=[...P.sel][0];const e=P.ents.find(x=>x.name===nm),to=await renameDialog(nm,!!(e&&e.dir));if(!to)return;await api("/api/fs/op","POST",{op:"rename",loc:joinLoc(P.loc,nm),name:to});loadPane(+a)};
 ACT.paneDelete=async a=>{const P=F.panes[+a];if(!await confirmDo(`Delete ${P.sel.size} item(s) from ${esc(locLabel(P.loc))}? This cannot be undone.`,"Delete",true))return;
  // 0.7.9: every item is tried; what could not be deleted is listed with the reason
  const bad=[];let done=0;for(const nm of P.sel){try{await api("/api/fs/op","POST",{op:"delete",loc:joinLoc(P.loc,nm)});done++}catch(e){bad.push([nm,e.message])}}
@@ -458,6 +462,7 @@ document.addEventListener("contextmenu",e=>{const tr=e.target.closest(".filelist
   if(k==="image"&&viewable(one.name))add("image","Open",()=>ACT.fview(one.name,{dataset:{pane:i}}));
   if(isText(one.name)&&!/^(image|video|audio|archive|app|disk)$/.test(k))add("doc","Open",()=>textView(joinLoc(P.loc,one.name),one));
   if(/\.pdf$/i.test(one.name))add("doc","Open",()=>IN_DSM?dsmOpen(P,one.name):mediaPop(i,one.name));
+  if(canWatch(P.loc,one.name))add("userplus","Watch Together",()=>wtCreate(joinLoc(P.loc,one.name)));
   if(poppable(one.name)&&!IN_DSM)add("popout","Open in a window",()=>mediaPop(i,one.name));
   if(isArchive(one.name))add("archive","Extract…",()=>archiveOpen(joinLoc(P.loc,one.name),F.panes[1-i].loc||P.loc));
   if(WV&&(k==="video"||k==="audio"))add("play","Open in an app on this PC…",()=>wtOpenWith(joinLoc(P.loc,one.name),one.name));

@@ -113,8 +113,11 @@ function draw(){const el=$("#app");
   <div class="card ppl"><div class="small" style="font-weight:600;margin-bottom:4px">In the room</div><div id="ppl"></div></div>
   <div class="card chat"><div class="hd ell" id="chan"></div><div class="log" id="log" role="log" aria-live="polite"></div><form class="row say" id="say" autocomplete="off"><input type="text" id="tin" maxlength="2000" placeholder="Message to the room"><button class="btn sm">Send</button></form></div></div></div></div>`;
  const v=$("video"),vol=$("#vol"),volv=$("#volv");v.volume=1;v.muted=false;
- if(vol)vol.oninput=()=>{const val=+vol.value;v.volume=Math.max(0,Math.min(1,val/100));v.muted=val===0;volv.textContent=val+"%";$("#mute").textContent=v.muted?"Unmute":"Mute"};
- $("#mute").onclick=()=>{v.muted=!v.muted;$("#mute").textContent=v.muted?"Unmute":"Mute";if(!v.muted&&v.volume===0&&vol){v.volume=1;vol.value=100;volv.textContent="100%"}};
+ // volume and mute are remembered in this browser
+ const volKeep=()=>{try{localStorage.setItem("at_vol",JSON.stringify({v:vol?+vol.value:100,m:v.muted}))}catch(_){}};
+ try{const s=JSON.parse(localStorage.getItem("at_vol"));if(s){if(VOL_OK&&vol&&s.v>=0&&s.v<=100){v.volume=s.v/100;vol.value=s.v;volv.textContent=s.v+"%"}v.muted=!!s.m;if(v.muted)$("#mute").textContent="Unmute"}}catch(_){}
+ if(vol)vol.oninput=()=>{const val=+vol.value;v.volume=Math.max(0,Math.min(1,val/100));v.muted=val===0;volv.textContent=val+"%";$("#mute").textContent=v.muted?"Unmute":"Mute";volKeep()};
+ $("#mute").onclick=()=>{v.muted=!v.muted;$("#mute").textContent=v.muted?"Unmute":"Mute";if(!v.muted&&v.volume===0&&vol){v.volume=1;vol.value=100;volv.textContent="100%"}volKeep()};
  $("#full").onclick=()=>fullToggle($("#stage"),v);
  v.addEventListener("timeupdate",()=>{if(W.ended)return;$("#pos").textContent=fmt(v.currentTime)+(v.duration?" / "+fmt(v.duration):"")});
  v.addEventListener("loadedmetadata",()=>{if(!W.mse)codecShow(null,W.room&&W.room.name);follow(true)});

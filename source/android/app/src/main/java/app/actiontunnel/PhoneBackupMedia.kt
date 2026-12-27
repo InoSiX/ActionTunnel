@@ -30,12 +30,13 @@ import org.json.JSONObject
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PbMediaCell(dst: String, e: JSONObject) {
+fun PbMediaCell(dst: String, e: JSONObject, all: List<JSONObject> = emptyList()) {
     val name = e.s("name"); val loc = dst + "/" + e.s("path")
     val kind = FileView.kind(name)
     var menu by remember(loc) { mutableStateOf(false) }
+    fun folder() = all.map { (dst + "/" + it.s("path")) to it.s("name") }
     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-        .combinedClickable(onClick = { if (kind == "image") FileView.open(loc, name) else menu = true }, onLongClick = { menu = true }),
+        .combinedClickable(onClick = { if (kind == "image") FileView.open(loc, name, folder()) else menu = true }, onLongClick = { menu = true }),
         contentAlignment = Alignment.Center) {
         RemoteThumb(loc, Modifier.fillMaxSize())
         DropdownMenu(menu, { menu = false }, Modifier.menuBorder()) {
@@ -46,11 +47,11 @@ fun PbMediaCell(dst: String, e: JSONObject) {
                 AppState.toast("Downloading $name")
             }
             if (kind == "video") {
-                item("Play") { MediaPlay.play(loc, name) }
+                item("Play") { MediaPlay.play(loc, name, folder()) }
                 item("Play in another app") { AppState.scope.launchSafe { FileView.openExternal(AppState.ctx, loc, name) } }
                 item("Download", download)
             } else {
-                if (kind == "image") item("View") { FileView.open(loc, name) }
+                if (kind == "image") item("View") { FileView.open(loc, name, folder()) }
                 item("Download", download)
                 item("Share") { AppState.scope.launchSafe { FileView.share(AppState.ctx, loc, name) } }
             }

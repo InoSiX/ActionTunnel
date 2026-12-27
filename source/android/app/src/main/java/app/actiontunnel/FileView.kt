@@ -1,5 +1,8 @@
 package app.actiontunnel
 
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.res.vectorResource
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -120,13 +123,17 @@ object FileView {
     }
 
     var cur by mutableStateOf<Pair<String, String>?>(null) // loc to name
+    var pictures: List<Pair<String, String>> = emptyList() // the folder's pictures, to swipe through
 
     /** Opens loc in the app: videos and music in the player, the rest in the viewer. */
-    fun open(loc: String, name: String) {
+    fun open(loc: String, name: String, folder: List<Pair<String, String>> = emptyList()) {
         when (kind(name)) {
-            "video", "audio" -> MediaPlay.play(loc, name)
+            "video", "audio" -> MediaPlay.play(loc, name, folder)
             "" -> {}
-            else -> cur = loc to name
+            else -> {
+                pictures = folder.filter { kind(it.second) == "image" }
+                cur = loc to name
+            }
         }
     }
 
@@ -262,11 +269,15 @@ private fun PdfPageItem(doc: PdfDoc, index: Int, wide: Int) {
 /** The viewer, over everything, while a file is open. */
 @Composable
 fun FileViewHost() {
-    val (loc, name) = FileView.cur ?: return
+    val (firstLoc, firstName) = FileView.cur ?: return
     val ctx = LocalContext.current
     Dialog({ FileView.cur = null }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        // a picture opened from a folder: a swipe steps to the one before or after it
+        val set = remember(firstLoc) { FileView.pictures.takeIf { l -> l.size > 1 && l.any { it.first == firstLoc } } ?: listOf(firstLoc to firstName) }
+        val pager = rememberPagerState(initialPage = set.indexOfFirst { it.first == firstLoc }.coerceAtLeast(0)) { set.size }
+        val (loc, name) = set[pager.currentPage.coerceIn(0, set.lastIndex)]
+        var zoomed by remember(loc) { mutableStateOf(false) }
         var error by remember(loc) { mutableStateOf("") }
-        var image by remember(loc) { mutableStateOf<Bitmap?>(null) }
         var text by remember(loc) { mutableStateOf<String?>(null) }
         var pdf by remember(loc) { mutableStateOf<PdfDoc?>(null) }
         val kind = FileView.kind(name)
@@ -275,15 +286,6 @@ fun FileViewHost() {
         LaunchedEffect(loc) {
             try {
                 when (kind) {
-                    "image" -> image = withContext(Dispatchers.IO) {
-                        val f = FileView.fetch(ctx, loc, name)
-                        // ImageDecoder turns the picture the way the camera held it, and shrinks big ones
-                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { d, info, _ ->
-                            val big = maxOf(info.size.width, info.size.height); var s = 1
-                            while (big / (s * 2) >= 2 * wide.coerceAtLeast(1080)) s *= 2
-                            d.setTargetSampleSize(s); d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        }
-                    }
                     "text" -> text = withContext(Dispatchers.IO) {
                         val c = AppState.conn ?: throw Exception("Not connected")
                         c.rawGet("/api/fs/read?preview=1&loc=" + URLEncoder.encode(loc, "UTF-8")).use { r ->
@@ -308,8 +310,10 @@ fun FileViewHost() {
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when {
+                    kind == "image" -> HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !zoomed, key = { set[it].first }) { i ->
+                        PicturePage(set[i].first, set[i].second, wide) { z -> if (i == pager.currentPage) zoomed = z }
+                    }
                     error.isNotEmpty() -> Text(error, color = Color.White, modifier = Modifier.padding(24.dp))
-                    image != null -> ZoomImage(image!!)
                     text != null -> SelectionContainer {
                         Text(text!!, color = Color(0xFFE6E6E6), fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp,
                             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp))
@@ -324,15 +328,46 @@ fun FileViewHost() {
     }
 }
 
-/** A picture that pinches to zoom and drags when zoomed; a double tap zooms in and back. */
+/** One picture of the viewer, read from the cluster. */
 @Composable
-private fun ZoomImage(b: Bitmap) {
+private fun PicturePage(loc: String, name: String, wide: Int, onZoomed: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    var image by remember(loc) { mutableStateOf<Bitmap?>(null) }
+    var error by remember(loc) { mutableStateOf("") }
+    LaunchedEffect(loc) {
+        try {
+            image = withContext(Dispatchers.IO) {
+                val f = FileView.fetch(ctx, loc, name)
+                // ImageDecoder turns the picture the way the camera held it, and shrinks big ones
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { d, info, _ ->
+                    val big = maxOf(info.size.width, info.size.height); var s = 1
+                    while (big / (s * 2) >= 2 * wide.coerceAtLeast(1080)) s *= 2
+                    d.setTargetSampleSize(s); d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            }
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+        catch (e: Exception) { error = e.message ?: "The file could not be opened" }
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        when {
+            error.isNotEmpty() -> Text(error, color = Color.White, modifier = Modifier.padding(24.dp))
+            image != null -> ZoomImage(image!!, onZoomed)
+            else -> CircularProgressIndicator(color = Color.White)
+        }
+    }
+}
+
+/** A picture that pinches to zoom and drags when zoomed; a double tap zooms in and back. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ZoomImage(b: Bitmap, onZoomed: (Boolean) -> Unit) {
     var scale by remember(b) { mutableFloatStateOf(1f) }
     var off by remember(b) { mutableStateOf(Offset.Zero) }
     val st = rememberTransformableState { z, pan, _ -> scale = (scale * z).coerceIn(1f, 8f); off = if (scale == 1f) Offset.Zero else off + pan }
+    LaunchedEffect(b, scale > 1f) { onZoomed(scale > 1f) }
     Image(b.asImageBitmap(), null, Modifier.fillMaxSize()
         .pointerInput(b) { detectTapGestures(onDoubleTap = { if (scale > 1f) { scale = 1f; off = Offset.Zero } else scale = 2.5f }) }
-        .transformable(st)
+        .transformable(st, canPan = { scale > 1f })
         .graphicsLayer { scaleX = scale; scaleY = scale; translationX = off.x; translationY = off.y },
         contentScale = ContentScale.Fit)
 }

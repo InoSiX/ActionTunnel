@@ -229,8 +229,13 @@ dialog.wtpick-dlg{max-width:min(94vw,980px);width:min(94vw,940px)}.wtpick-xw{hei
 .wttab{display:none}.wtg{position:relative}.wtg.wtc{grid-template-columns:1fr;grid-template-rows:none}.wtg.wtc .wts{position:absolute;top:0;right:0;bottom:0;width:min(320px,86%);transform:translateX(100%);transition:transform .2s;z-index:3;box-shadow:-8px 0 24px rgba(0,0,0,.35);border-left:1px solid var(--line);border-top:0}
 .wtg.wtc.open .wts{transform:none}.wtg.wtc .wttab{display:flex;align-items:center;justify-content:center;position:absolute;right:0;top:40%;width:26px;height:52px;border:1px solid var(--line);border-right:0;border-radius:10px 0 0 10px;background:var(--surface);color:var(--text);font-size:22px;line-height:1;z-index:4;cursor:pointer;opacity:.85;transition:right .2s}
 .wtg.wtc.open .wttab{right:min(320px,86%)}
+/* the one-person player has no left and right halves: its bar is one centred row */
+.wtsolo .wtbar{align-items:center;gap:6px;padding:6px 8px}.wtsolo .wtpos,.wtsolo .wtdur{line-height:1}.wtsolo .wtvol{flex:none;width:100px}
+/* a tick box stays beside its label; a long label wraps next to it, not under it */
+label.row:has(>input[type=checkbox]:first-child){flex-wrap:nowrap}label.row>input[type=checkbox]:first-child{flex:none}label.row>input[type=checkbox]:first-child~span{min-width:0}
+.rnrow{gap:6px;align-items:flex-end}.rnrow>label.f{flex:1 1 0}.rnrow>label.rnext{flex:0 0 96px}.rndot{padding-bottom:8px;color:var(--muted)}
 .wtfwd svg{transform:scaleX(-1)}.wtrate{width:auto;height:30px;min-height:30px;padding:0 6px;font-size:12px;flex:none}
-.wtbm{opacity:.45;transition:opacity .15s}.wtbm:hover,.wtbm:focus-visible{opacity:1}.wtbm.looping{opacity:1;color:var(--accent)}
+.wtbm svg{width:18px;height:18px}.wtbm.looping{opacity:1;color:var(--accent)}
 /* the bookmarks panel: floats over the page, dragged by its title. Small it is faint like the other
    floating panels; expanded (.full) it is solid and has what adds, edits and deletes */
 .wtbmp{position:fixed;left:0;top:0;z-index:2147483000;width:min(320px,calc(100vw - 8px));max-height:min(60vh,420px);display:flex;flex-direction:column;background:color-mix(in srgb,var(--surface) 82%,transparent);backdrop-filter:blur(6px);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.35);text-align:left;opacity:.3;transition:opacity .2s}

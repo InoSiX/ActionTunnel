@@ -266,8 +266,8 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  const g=box.querySelector(".wtg"),compact=()=>g.classList.toggle("wtc",!g.classList.contains("wtfs")&&(wtPhone()||wtTouchWeb()||box.clientWidth<760));compact();
  new ResizeObserver(compact).observe(box);
  const vid=box.querySelector("video"),cover=box.querySelector(".wtcover"),seek=box.querySelector(".wtseek"),vol=box.querySelector(".wtvol"),rate=box.querySelector(".wtrate"),codecEl=box.querySelector(".wtcodec");W.vid=vid;W.codecEl=codecEl;
- vid.volume=1;vid.muted=false;vol.value=100;if(!WT_VOLOK)vol.style.display="none";
- const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=v===0;box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1};
+ const v0=volLoad();if(!WT_VOLOK)vol.style.display="none";else vid.volume=v0.v/100;vid.muted=v0.m;vol.value=v0.v;
+ const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=v===0;volSave(v,vid.muted);box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1};box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1;
  vol.oninput=()=>setVol(+vol.value);
  vid.addEventListener("timeupdate",()=>{box.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!W.dragging)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
  vid.addEventListener("loadedmetadata",()=>{box.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtFollow(W,true);if(!W.mse)wtCodecShow(codecEl,null,W.room&&W.room.name);if(WV)wtNoPicture(box.querySelector(".wtstage"),vid,W.room&&wtAudio(W.room.name))});
@@ -294,7 +294,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   // 0.8.2: the people overlay: the host hands the room on, or removes someone
   mkhost:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Make ${esc(m.nick.split("@")[0])} the host? They will play, pause and choose what plays for everyone; you will follow like the others.`,"Make host"))ctl("host",{nick:m.nick})},
   kick:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Remove ${esc(m.nick.split("@")[0])} from the room? They leave its picture, chat and voice, and cannot come back to this room.`,"Remove",true,true))ctl("kick",{nick:m.nick})},
-  mute:()=>{vid.muted=!vid.muted;box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1},
+  mute:()=>{vid.muted=!vid.muted;volSave(+vol.value,vid.muted);box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1},
   full:()=>wtFull(g),
   pip:()=>{if(POP&&popPixel()){popMini(true,vid);return}if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
   marks:()=>wtMarks(W),
@@ -335,7 +335,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   try{fetch("/api/watch/ctl",{method:"POST",keepalive:true,credentials:"same-origin",headers:h,body:JSON.stringify({id,op:"leave",device:S.me.node})})}catch(e){}
   if(W.room)try{fetch("/api/chat",{method:"POST",keepalive:true,credentials:"same-origin",headers:h,body:JSON.stringify({chan:W.room.chan,text:"/part",device:S.me.node})})}catch(e){}});
  wtVoiceDraw();wtRoomLoop(W);wtClock(W);W.t=setInterval(()=>wtVoiceHeal(W),2500);W.ts=setInterval(()=>wtFollow(W,false),500);W.tt=setInterval(()=>{wtPeople(W);wtVoicePeople()},300)}
-const wtVol=()=>100;
+const wtVol=()=>volLoad().v;
 
 // 0.8.2: full screen for a player (g: its .wtg). The picture fills the screen; the controls, overlays
 // and the pointer hide after 3 quiet seconds of playback; moving the pointer, a click or a key brings
@@ -622,8 +622,8 @@ function wtSolo(host,o){
    ${WV?`<button class="btn sm ghost icon" data-ws="set" aria-label="Player settings" title="Player settings">${svg("settings",16)}</button>`:""}
    <button class="btn sm ghost icon" data-ws="full" aria-label="Full screen" title="Full screen (F or Alt+Enter)">${svg("full")}</button></div></div></div>`;
  const g=host.firstElementChild,vid=g.querySelector("video"),seek=g.querySelector(".wtseek"),vol=g.querySelector(".wtvol"),rate=g.querySelector(".wtrate"),pp=g.querySelector("[data-ws=pp]"),codecEl=g.querySelector(".wtcodec");
- vid.volume=1;vid.muted=false;vol.value=100;if(!WT_VOLOK)vol.style.display="none";vid.src=o.src;
- const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=v===0;g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1};
+ const v0=volLoad();if(!WT_VOLOK)vol.style.display="none";else vid.volume=v0.v/100;vid.muted=v0.m;vol.value=v0.v;vid.src=o.src;
+ const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=v===0;volSave(v,vid.muted);g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1};g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1;
  vol.oninput=()=>setVol(+vol.value);
  let drag=false;
  vid.addEventListener("timeupdate",()=>{g.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!drag)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
@@ -637,7 +637,7 @@ function wtSolo(host,o){
  // bookmarks: the room's dialog, with this player standing in for the room
  const W={room:{loc:o.loc,name:o.name,amHost:true},solo:true,vid,ctl:(op,x)=>{if(op==="seek")vid.currentTime=x.pos;return Promise.resolve()}};
  const act={pp:()=>{vid.paused?vid.play().catch(()=>{}):vid.pause()},back:()=>{vid.currentTime=Math.max(0,vid.currentTime-10)},fwd:()=>{vid.currentTime=Math.min(vid.duration||1e9,vid.currentTime+10)},
-  mute:()=>{vid.muted=!vid.muted;g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1},full:()=>wtFull(g),
+  mute:()=>{vid.muted=!vid.muted;volSave(+vol.value,vid.muted);g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1},full:()=>wtFull(g),
   pip:()=>{if(POP&&popPixel()){popMini(true,vid);return}if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
   marks:()=>{if(o.loc&&o.loc.startsWith("n/"))wtMarks(W)},
   set:()=>dialog({title:"Player settings",cancel:"Close",body:wtHwHtml(),init:wtHwWire})};
