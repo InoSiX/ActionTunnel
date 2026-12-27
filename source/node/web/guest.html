@@ -108,7 +108,7 @@ VK.outVol=1;
 // Unlock audio contexts on first user gesture (important on mobile browsers)
 ["pointerdown","touchstart","click","keydown"].forEach(ev=>addEventListener(ev,()=>{try{if(G.ctx&&G.ctx.state==="suspended")G.ctx.resume()}catch(_){}if(VK.unlock)VK.unlock()},{passive:true}));
 // 0.9.5: this browser's settings: push-to-talk key, voice activation level, microphone, open microphone
-const GC=Object.assign({ptt:"Space",vad:-50,mic:"",open:false},(()=>{try{return JSON.parse(localStorage.getItem("at_guest_cfg")||"{}")}catch(e){return {}}})());G.open=!!GC.open;
+const GC=Object.assign({ptt:"Space",vad:-50,mic:"",out:"",open:false},(()=>{try{return JSON.parse(localStorage.getItem("at_guest_cfg")||"{}")}catch(e){return {}}})());G.open=!!GC.open;
 const gcSave=()=>{try{localStorage.setItem("at_guest_cfg",JSON.stringify(GC))}catch(e){}};
 const keyName=c=>({MouseMiddle:"Middle mouse button",Mouse4:"Mouse button 4",Mouse5:"Mouse button 5",Space:"Space bar",ControlLeft:"Left Ctrl",ControlRight:"Right Ctrl",AltLeft:"Left Alt",AltRight:"Right Alt",ShiftLeft:"Left Shift",ShiftRight:"Right Shift",CapsLock:"Caps Lock",Backquote:"` (backquote)"})[c]||String(c).replace(/^Key/,"").replace(/^Digit/,"").replace(/^Numpad/,"Numpad ");
 const mouseCode=b=>({1:"MouseMiddle",3:"Mouse4",4:"Mouse5"})[b]||"";
@@ -254,8 +254,11 @@ function ctl(){const c=$("#ctl");if(!c)return;const tk=G.open?G.vadOn||G.held:G.
 function setOpen(on){G.open=on;GC.open=on;gcSave();send({t:"ptt",on:!on});G.held=false;G.vadOn=false;G.hang=0;if(on)talk(true,"open");else{G.stopAfter=2;G.tx=false;ctl()}}
 // 0.9.5: settings: push-to-talk key, voice activation level, microphone, noise removal, echo guard.
 // In Watch Together (ROOMV), screen-share options are omitted and the dialog pops out to the parent viewport.
-async function settings(){let devs=[];try{if(!VK.held){const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput"&&d.deviceId!=="default"&&d.deviceId!=="communications").map(d=>({deviceId:d.deviceId,label:d.label}))}catch(e){}
- if(IN_FRAME&&!OWN){parent.postMessage({t:"at-wt-voice-settings",ptt:GC.ptt,vad:GC.vad,mic:GC.mic,open:G.open,ns:VK.cfg.ns,echo:VK.cfg.echo,outVol:G.outVol,devs,diag:guestDiagExtra().voice},location.origin);return}
+// the speakers others are heard through: the voice's sound and a shared screen's (Firefox and Safari keep the system's choice)
+const canSink=typeof AudioContext!=="undefined"&&"setSinkId" in AudioContext.prototype;
+function applyOut(){if(!canSink)return;VK.setSink(GC.out);if(G.ctx)G.ctx.setSinkId(GC.out||"").catch(()=>{})}
+async function settings(){let devs=[],outs=[];try{if(!VK.held){const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}const all=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.deviceId!=="default"&&d.deviceId!=="communications"),of=k=>all.filter(d=>d.kind===k&&d.deviceId).map(d=>({deviceId:d.deviceId,label:d.label}));devs=of("audioinput");if(canSink)outs=of("audiooutput")}catch(e){}
+ if(IN_FRAME&&!OWN){parent.postMessage({t:"at-wt-voice-settings",ptt:GC.ptt,vad:GC.vad,mic:GC.mic,open:G.open,ns:VK.cfg.ns,echo:VK.cfg.echo,outVol:G.outVol,devs,outs,out:GC.out,diag:guestDiagExtra().voice},location.origin);return}
  let key=GC.ptt;const d=document.createElement("div");d.className="dlg";
  const ovPct=Math.round((G.outVol==null?1:G.outVol)*100);
  d.innerHTML=`<div role="dialog" aria-modal="true" aria-label="Settings"><h1 style="margin:0">${ROOMV?"Voice settings":"Settings"}</h1>
@@ -264,6 +267,7 @@ async function settings(){let devs=[];try{if(!VK.held){const s=await navigator.m
   <label class="fld"><span>Voice activation level (open microphone): <b id="svadv">${GC.vad} dB</b></span><input type="range" id="svad" min="-70" max="-10" value="${GC.vad}"></label>
   <label class="fld"><span>Voice volume: <b id="sovol">${ovPct}%</b></span><input type="range" id="sovo" min="0" max="200" step="5" value="${ovPct}"></label>
   <label class="fld"><span>Microphone</span><select id="smic"><option value="">The system's choice</option>${devs.map((x,i)=>`<option value="${esc(x.deviceId)}"${x.deviceId===GC.mic?" selected":""}>${esc(x.label||"Microphone "+(i+1))}</option>`).join("")}</select></label>
+  ${outs.length?`<label class="fld"><span>Speakers or headset</span><select id="sout"><option value="">The system's choice</option>${outs.map((x,i)=>`<option value="${esc(x.deviceId)}"${x.deviceId===GC.out?" selected":""}>${esc(x.label||"Speaker "+(i+1))}</option>`).join("")}</select></label>`:""}
   ${VK.cfgHTML({noShare:ROOMV})}
   ${VK.diagHTML()}
   <div class="row" style="justify-content:flex-end"><button class="btn" type="button" id="sno">Cancel</button><button class="btn pri" type="button" id="sok">Save</button></div></div>`;
@@ -276,7 +280,7 @@ async function settings(){let devs=[];try{if(!VK.held){const s=await navigator.m
   const h=ev=>{ev.preventDefault();ev.stopPropagation();if(ev.code!=="Escape")key=ev.code;fin()},m=ev=>{const c=mouseCode(ev.button);if(!c)return;ev.preventDefault();ev.stopPropagation();key=c;fin()};
   setTimeout(()=>{addEventListener("keydown",h,true);addEventListener("mousedown",m,true)},50)};
  d.querySelector("#sno").onclick=()=>d.remove();
- d.querySelector("#sok").onclick=()=>{GC.ptt=key;GC.vad=+d.querySelector("#svad").value;const mic=d.querySelector("#smic").value,ns=VK.cfg.ns;G.outVol=+d.querySelector("#sovo").value/100;VK.setOutVol(G.outVol);VK.cfgRead(d);const restart=mic!==GC.mic||ns!==VK.cfg.ns;GC.mic=mic;gcSave();
+ d.querySelector("#sok").onclick=()=>{GC.ptt=key;GC.vad=+d.querySelector("#svad").value;const mic=d.querySelector("#smic").value,ns=VK.cfg.ns;G.outVol=+d.querySelector("#sovo").value/100;VK.setOutVol(G.outVol);VK.cfgRead(d);const restart=mic!==GC.mic||ns!==VK.cfg.ns;GC.mic=mic;const out=d.querySelector("#sout");if(out)GC.out=out.value;gcSave();applyOut();
   const open=d.querySelector("#smode").value==="open";d.remove();if(open!==G.open)setOpen(open);
   const off=!VK.cfg.stay;if((restart||off&&VK.held)&&G.enc){const was=G.tx;micOff();if(off)VK.micRelease();if(was||G.open)talk(true,G.open?"open":undefined)}else if(off)VK.micRelease();if(G.me&&!ROOMV)VK.micHold(GC.mic);ctl()}}
 function guestDiagExtra(){
@@ -305,9 +309,9 @@ if(IN_FRAME)addEventListener("message",e=>{if(e.origin!==location.origin)return;
  else if(m.t==="at-voice-open"){if(G.open!==!!m.on)setOpen(!!m.on)}
  else if(m.t==="at-voice-key"){if(G.me&&!G.open&&m.code===GC.ptt)talk(!!m.down)}
  else if(m.t==="at-wt-get-diag"){parent.postMessage({t:"at-wt-diag",diag:guestDiagExtra().voice},location.origin)}
- else if(m.t==="at-wt-voice-cfg"){const restart=m.mic!==GC.mic||m.ns!==VK.cfg.ns;GC.ptt=m.ptt||GC.ptt;GC.vad=+m.vad||-50;GC.mic=m.mic||"";VK.cfg.ns=m.ns||"normal";VK.cfg.echo=!!m.echo;VK.cfgSave();gcSave();G.outVol=Math.max(0,Math.min(2,isNaN(+m.outVol)?1:+m.outVol));VK.setOutVol(G.outVol);if(!!m.open!==G.open)setOpen(!!m.open);if(restart&&G.enc){const was=G.tx;micOff();if(was||G.open)talk(true,G.open?"open":undefined)}ctl()}});
+ else if(m.t==="at-wt-voice-cfg"){const restart=m.mic!==GC.mic||m.ns!==VK.cfg.ns;GC.ptt=m.ptt||GC.ptt;GC.vad=+m.vad||-50;GC.mic=m.mic||"";if(typeof m.out==="string")GC.out=m.out;VK.cfg.ns=m.ns||"normal";VK.cfg.echo=!!m.echo;VK.cfgSave();gcSave();G.outVol=Math.max(0,Math.min(2,isNaN(+m.outVol)?1:+m.outVol));VK.setOutVol(G.outVol);applyOut();if(!!m.open!==G.open)setOpen(!!m.open);if(restart&&G.enc){const was=G.tx;micOff();if(was||G.open)talk(true,G.open?"open":undefined)}ctl()}});
 function connect(){clearTimeout(G.retryT);G.err="";G.users={};G.chans={};G.me=0;if(!G.stay)G.log=[];
- try{G.ctx=G.ctx||new AudioContext({sampleRate:48000});G.ctx.resume()}catch(_){}
+ try{G.ctx=G.ctx||new AudioContext({sampleRate:48000});G.ctx.resume();applyOut()}catch(_){}
  const ws=G.ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/guest/voice");ws.binaryType="arraybuffer";
  ws.onopen=()=>ws.send(JSON.stringify({t:"connect",password:G.ticketOverride||TOKEN,user:G.name,devId:DEV_ID}));
  ws.onmessage=e=>{if(ws!==G.ws)return;ws.seen=Date.now();if(typeof e.data!=="string"){const b=new Uint8Array(e.data);if(!VK.binIn(b))voice(b);return}let m;try{m=JSON.parse(e.data)}catch(_){return}
