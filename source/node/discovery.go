@@ -1074,19 +1074,30 @@ func (g *igd) client(role string) string {
 // mapping is removed and the next port tried. 0.9.1: prefer is skipped by avoid too, so a
 // device that once took the Cluster Master's outside port lets it go.
 func upnpMapFree(internal int, proto, desc string, prefer int, avoid map[int]bool, check func(ext int) bool, mine func(ext int) bool) (int, error) {
-	g, err := findIGD()
-	if err != nil {
-		return 0, err
-	}
+	return upnpMapFreeFrom(internal, internal, proto, desc, prefer, avoid, check, mine)
+}
+
+// upnpCandidates: the outside ports to ask for, in order: prefer, then up to 64 above first.
+func upnpCandidates(first, prefer int, avoid map[int]bool) []int {
 	cands := []int{}
 	if prefer > 0 && !avoid[prefer] {
 		cands = append(cands, prefer)
 	}
 	for i := 0; len(cands) < 11 && i < 64; i++ {
-		if p := internal + i; p < 65536 && p != prefer && !avoid[p] {
+		if p := first + i; p < 65536 && p != prefer && !avoid[p] {
 			cands = append(cands, p)
 		}
 	}
+	return cands
+}
+
+// upnpMapFreeFrom is upnpMapFree looking for an outside port from first upwards.
+func upnpMapFreeFrom(first, internal int, proto, desc string, prefer int, avoid map[int]bool, check func(ext int) bool, mine func(ext int) bool) (int, error) {
+	g, err := findIGD()
+	if err != nil {
+		return 0, err
+	}
+	cands := upnpCandidates(first, prefer, avoid)
 	var last error
 	taken := []string{}
 	cl := g.client(upnpRole(desc))
@@ -1272,6 +1283,17 @@ func (a *App) netChangeLoop() {
 	}
 }
 
+// netWaitLocked: how long until the next look at the router. A Cluster Master that just took
+// over and has no port yet tries again soon: phones away from home cannot reach it until then,
+// and ten minutes is a long outage. Caller holds a.mu.
+func (a *App) netWaitLocked(mapped bool) time.Duration {
+	c := a.relayChg
+	if !mapped && a.node.UPnP && c.To == a.node.NodeID && time.Since(c.T) < 15*time.Minute {
+		return 30 * time.Second
+	}
+	return 10 * time.Minute
+}
+
 func (a *App) netLoop() {
 	timer := time.NewTimer(10 * time.Second)
 	reset := false
@@ -1289,7 +1311,13 @@ func (a *App) netLoop() {
 		}
 		a.netOnce(reset)
 		reset = false
-		timer.Reset(10 * time.Minute)
+		netState.Lock()
+		mapped := netState.mapped
+		netState.Unlock()
+		a.mu.Lock()
+		wait := a.netWaitLocked(mapped)
+		a.mu.Unlock()
+		timer.Reset(wait)
 	}
 }
 

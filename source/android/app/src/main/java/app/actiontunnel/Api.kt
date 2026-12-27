@@ -263,6 +263,9 @@ class SiteConn(val site: SiteEntry) {
         (if (ping) longClient.newBuilder().pingInterval(20, TimeUnit.SECONDS).build() else longClient).newWebSocket(build("GET", p, null, null), l)
     }
 
+    /** A device's refusals are JSON with the reason; a plain-text 403 is some other service on that port. */
+    private fun notFromCluster(r: Response) = r.code == 403 && !r.peekBody(1).string().startsWith("{")
+
     suspend fun call(method: String, p: String, body: JSONObject? = null, node: String? = null, extraHeaders: Map<String, String> = emptyMap()): JSONObject =
         withContext(Dispatchers.IO) {
             if (addr.isEmpty() && !connect()) throw ApiError(0, "Can't reach ${site.name} right now. Check your connection, or wake one of your devices.")
@@ -293,7 +296,19 @@ class SiteConn(val site: SiteEntry) {
                 }
                 r!!
             }
-            val first = resp.use { r ->
+            // the port now leads to something else (the router's ports move, and a device's web
+            // interface relay answered on one): no reply to our request, so look for the cluster again
+            var reply = resp
+            if (notFromCluster(reply)) {
+                reply.close()
+                val was = addr
+                markBad(was)
+                Diag.log("request", "$method ${p.substringBefore('?')}: another service answered")
+                val lost = "Cannot reach ${site.name}: another service answered at its address"
+                if (!connect() || addr == was) throw ApiError(0, lost)
+                reply = try { cl.newCall(makeReq()).execute() } catch (e: IOException) { throw ApiError(0, "Cannot reach ${site.name}: ${e.message}") }
+            }
+            val first = reply.use { r ->
                 val txt = r.body?.string() ?: ""
                 val o = try { if (txt.startsWith("{")) JSONObject(txt) else JSONObject() } catch (_: Exception) { JSONObject() }
                 if (r.code == 401 && !p.startsWith("/api/login") && deviceLogin()) null
