@@ -436,10 +436,12 @@ VK.setToggle=()=>{if(document.getElementById("vkset"))VK.setClose();else VK.setO
 VK.setOpen=()=>{const S2=VK.share;VK.setClose();if(!S2||S2.cam||VK.isMobile())return;
  const el=document.createElement("div");el.id="vkset";el.className="vkset";el.setAttribute("role","dialog");el.setAttribute("aria-label","Share settings");
  const app=!!(VK.apps&&(S2.native||S2.app)),cur=S2.snd===undefined?-2:S2.snd;
- el.innerHTML=`<div class="vkphead" title="Drag to move"><b>Share settings</b><button type="button" data-p="close" aria-label="Close" title="Close (sharing goes on)">✕</button></div><div class="vkpbody">${S2.native?'<div data-p="pick"></div>':'<button type="button" class="btn sm" data-p="other">Share another screen or window…</button>'}
-  ${VK.vidHTML(VK.vidNow())}${app?`<label class="vkfld"><span>Sound</span><select data-p="snd">${VK.sndOptions(cur).map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("")}</select></label>`:`<label class="vkchk2"><input type="checkbox" data-p="mute"${S2.muteSnd?"":" checked"}${S2.sound==="on"?"":" disabled"}> Send the sound</label>`}
-  ${VK.oneHTML()}<p class="vkhint">Changes reach viewers at once.</p><div class="vkpend"><button type="button" class="btn sm pri" data-p="stop">Stop sharing</button></div></div>`;
+ el.innerHTML=`<div class="vkphead" title="Drag to move"><b>Share settings</b><span class="vkpbtns"><button type="button" data-p="min" aria-label="Minimize" title="Minimize (sharing goes on)">–</button><button type="button" data-p="close" aria-label="Close" title="Close (sharing goes on)">✕</button></span></div><div class="vkpbody">${S2.native?'<div class="vkcardbox" data-p="pick"></div>':'<button type="button" class="btn sm vkfull" data-p="other">Share another screen or window…</button>'}
+  <div class="vkcardbox">${VK.vidHTML(VK.vidNow())}${app?`<label class="vkfld"><span>Sound</span><select data-p="snd">${VK.sndOptions(cur).map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("")}</select></label>`:`<label class="vkchk2"><input type="checkbox" data-p="mute"${S2.muteSnd?"":" checked"}${S2.sound==="on"?"":" disabled"}> Send the sound</label>`}
+  ${VK.oneHTML()}<p class="vkhint" style="margin-bottom:0">Changes reach viewers at once.</p></div><div class="vkpend"><button type="button" class="btn sm pri vkfull" data-p="stop">Stop sharing</button></div></div>`;
  document.body.appendChild(el);
+ const minBtn=el.querySelector('[data-p="min"]');
+ minBtn.onclick=()=>{const m=el.classList.toggle("min");minBtn.textContent=m?"□":"–";minBtn.title=m?"Restore":"Minimize (sharing goes on)";minBtn.setAttribute("aria-label",m?"Restore":"Minimize")};
  el.querySelector('[data-p="close"]').onclick=()=>VK.setClose();el.querySelector('[data-p="stop"]').onclick=()=>VK.shareStop();
  el.querySelectorAll("[data-v]").forEach(s=>s.onchange=()=>VK.vidSet(s.dataset.v,s.value));VK.oneBind(el,true);
  const snd=el.querySelector('[data-p="snd"]');if(snd)snd.onchange=()=>{VK.sndChoice=+snd.value;VK.appSound(S2,+snd.value)};
@@ -982,8 +984,16 @@ VK.diagWire=(root,getExtra)=>{
 .vkthumb{display:grid;place-items:center;aspect-ratio:16/10;background:#000;border-radius:6px;overflow:hidden;color:#999;font-size:11px}.vkthumb img{width:100%;height:100%;object-fit:contain;display:block}
 .vkname,.vkextra{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vkextra{font-size:11px;color:var(--muted)}
 .vkvid{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin-top:8px}.vkfld{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:12px;color:var(--muted)}.vkfld select{min-width:0;width:100%}
-.vkset{position:fixed;right:12px;top:64px;z-index:401;width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 140px);display:flex;flex-direction:column;background:var(--surface,var(--card));color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px #0006}
-.vkphead{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);cursor:move;touch-action:none}.vkphead button{background:none;border:0;color:inherit;cursor:pointer}.vkpbody{padding:8px 12px 12px;overflow:auto}.vkpbody .vkfld{margin-top:8px}.vkpbody .vkvid .vkfld{margin-top:0}.vkchk2{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:13px}.vkpend{display:flex;justify-content:flex-end}
+.vkset{position:fixed;right:12px;top:64px;z-index:401;width:min(480px,calc(100vw - 24px));max-height:calc(100vh - 140px);display:flex;flex-direction:column;background:var(--surface,var(--card));color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px #0006}
+.vkset.min .vkpbody{display:none}
+.vkphead{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);cursor:move;touch-action:none}.vkset.min .vkphead{border-bottom:0}.vkpbtns{display:flex;align-items:center;gap:4px}.vkphead button{background:none;border:0;color:inherit;cursor:pointer;min-width:24px;height:24px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center}.vkphead button:hover{background:var(--raised,rgba(255,255,255,.12))}
+.vkpbody{padding:10px 12px 12px;overflow:auto;display:flex;flex-direction:column;gap:10px}.vkpbody .vkfld{margin-top:8px}.vkpbody .vkvid .vkfld{margin-top:0}.vkchk2{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:13px}.vkpend{display:flex;justify-content:center}
+.vkcardbox{background:var(--raised,rgba(255,255,255,.03));border:1px solid var(--line);border-radius:10px;padding:10px}
+.vkfull{width:100%;justify-content:center;text-align:center}
+.vkset .vksrc .vkgrid,.vksp .vksrc .vkgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.vkset .vksrc [data-ident],.vksp .vksrc [data-ident]{width:100%;justify-content:center;text-align:center;margin-top:8px}
+.vkset .vkvid,.vksp .vkvid{grid-template-columns:0.85fr 0.9fr 0.9fr 1.35fr;gap:6px;margin-top:0}
+@media(max-width:460px){.vkset .vkvid,.vksp .vkvid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .vklive i{flex:none;width:9px;height:9px;border-radius:50%;background:#fff;animation:vklive 1.6s infinite}@keyframes vklive{50%{opacity:.25}}
 .vklive span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vklive button{flex:none;border:0;border-radius:999px;padding:4px 12px;background:#fff;color:#8c1d18;font-weight:700;cursor:pointer}
 @media(max-width:760px){.vklive{bottom:calc(70px + env(safe-area-inset-bottom))}}

@@ -16,7 +16,7 @@ ACT.popOut=a=>{if(!a)return;$("#dlg").open&&$("#dlg").close();
  if(/^(screen|shortcut)\//.test(a))toast("Opening the screen…",4000);
  if(WV){WV.postMessage("win:pop:"+a);return}
  const base=location.href.split("#")[0];
- const w=window.open(base+"#/pop/"+a,"atpop_"+a.replace(/\W/g,"_"),a==="xfer"||a==="dupes"?"popup,width=1240,height=780":a==="folder"?"popup,width=980,height=700":a.startsWith("tile/")?"popup,width=380,height=320":a.startsWith("playhost/")?PLAY_POP:"popup,width=760,height=640");
+ const w=window.open(base+"#/pop/"+a,"atpop_"+a.replace(/\W/g,"_"),a==="xfer"||a==="dupes"?"popup,width=1240,height=780":a==="folder"?"popup,width=980,height=700":a==="sharepick"?"popup,width=500,height=640":a.startsWith("tile/")?"popup,width=380,height=320":a.startsWith("playhost/")?PLAY_POP:"popup,width=760,height=640");
  if(!w){toast("The browser blocked the window. Allow popups for this address and try again.",6000);return}
  try{w.focus()}catch(e){}};
 
@@ -25,7 +25,7 @@ function popMain(page){if(WV){WV.postMessage("win:main:"+page);return}
  const o=window.opener;try{if(o&&!o.closed){o.location.hash="#/"+page;o.focus();return}}catch(e){}
  window.open(location.href.split("#")[0]+"#/"+page,"atmain")}
 
-const POPKINDS={folder:["Files","folder"],monitor:["Monitor","monitor"],tile:["Tile","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],shortcut:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],share:["Screen","pc"],sharepick:["Share your screen","pc"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],xfer:["File transfer","transfers"],dupes:["Duplicate copies","copy"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"],playhost:["Play Together","play"],usbpad:["Controller","usb"]};
+const POPKINDS={folder:["Files","folder"],monitor:["Monitor","monitor"],tile:["Tile","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],shortcut:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],share:["Screen","pc"],sharepick:["Share settings","pc"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],xfer:["File transfer","transfers"],dupes:["Duplicate copies","copy"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"],playhost:["Play Together","play"],usbpad:["Controller","usb"]};
 // plain windows (0.7.1): minimise, maximise, close and the theme; no transparency or keep-on-top
 const popPlain=()=>POP&&/^(media|site|dupes|playhost|sharepick)$/.test(POP.kind);
 function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),"window"];
@@ -40,7 +40,7 @@ function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),
  if(POP.kind==="folder")return "Files";
  if(POP.kind==="dupes")return "Copies"+(DC.d?" · "+DC.d.name:"");
  if(POP.kind==="share")return String(VK.unhex(POP.arg)).split("@")[0]+(VK.popCam?"'s webcam":"'s screen");
- if(POP.kind==="sharepick")return "Share your screen";
+ if(POP.kind==="sharepick")return "Share settings";
  if(POP.kind==="watch")return WT.w&&WT.w.room?wtTitle(WT.w.room):"Watch Together";
  if(POP.kind==="addon"){const c=((S.conns2||{}).connectors||[]).find(x=>x.id===POP.arg);return c?c.name:"Addon"}
  if(POP.kind==="phone"){const d=(S.site.devices||[]).find(x=>x.id===POP.arg);return "Screen · "+(d?d.name.split(" (")[0]:"phone")}
