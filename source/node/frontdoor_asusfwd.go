@@ -335,7 +335,9 @@ func (a *App) asusForward(connID string, ext, port int) error {
 	if !changed && on {
 		return nil
 	}
-	if err := v.write(list, !on); err != nil {
+	err = v.write(list, !on)
+	a.routerRulesChanged() // also when it read back wrong: the router may have applied it
+	if err != nil {
 		return err
 	}
 	if _, again, _ := fdVtsPlan(v.list, ext, v.ip, port, v.fields, nil); again {
@@ -360,7 +362,9 @@ func (a *App) asusUnforward(connID string, ext, port int) error {
 	if !fdVtsReadable(v.list) {
 		return errors.New("the router's port forwarding list is in a form Action Tunnel does not know; it was left alone")
 	}
-	if err := v.write(list, false); err != nil {
+	err = v.write(list, false)
+	a.routerRulesChanged()
+	if err != nil {
 		return err
 	}
 	logf("front door: removed the router's port forward of outside port %d to this device", ext)

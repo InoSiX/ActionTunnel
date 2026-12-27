@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,4 +70,47 @@ func TestMappingLost(t *testing.T) {
 	if !mappingLost() {
 		t.Fatal("dropped mapping not reported")
 	}
+}
+
+// After the router's rules are saved, the kept mappings are asked for again and both the
+// device's own port and the web relay's are looked at at once.
+func TestRemapPorts(t *testing.T) {
+	var adds atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(b), "AddPortMapping") {
+			adds.Add(1)
+		}
+		io.WriteString(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:R/></s:Body></s:Envelope>`)
+	}))
+	defer srv.Close()
+	fake := &igd{control: srv.URL + "/ctl", svc: "urn:schemas-upnp-org:service:WANIPConnection:1", local: "127.0.0.1"}
+	upnpKeep.Lock()
+	old := upnpKeep.m
+	upnpKeep.m = map[string]upnpKept{"UDP/47112": {47112, "UDP", "Action Tunnel VPN"}}
+	upnpKeep.Unlock()
+	defer func() {
+		upnpKeep.Lock()
+		upnpKeep.m = old
+		upnpKeep.Unlock()
+		resetGateway()
+	}()
+	select {
+	case <-wuiKick:
+	default:
+	}
+
+	igdCache.Lock()
+	igdCache.g, igdCache.at = fake, time.Now()
+	igdCache.Unlock()
+
+	a := &App{netKick: make(chan bool, 1)}
+	a.remapPorts()
+	if adds.Load() != 1 {
+		t.Fatalf("kept mapping asked for %d times", adds.Load())
+	}
+	if len(a.netKick) != 1 || len(wuiKick) != 1 {
+		t.Fatal("the device's own port and the web relay's are not looked at at once")
+	}
+	<-wuiKick
 }

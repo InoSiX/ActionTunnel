@@ -37,6 +37,9 @@ type wuiTicket struct {
 	title            string // the device's (or addon's) name
 }
 
+// wuiKick: map the relay's router port again now (remap.go).
+var wuiKick = make(chan struct{}, 1)
+
 var wui = struct {
 	sync.Mutex
 	tickets  map[string]wuiTicket // one-time links
@@ -82,7 +85,13 @@ func (a *App) webUIRelayLoop() {
 			a.mu.Lock()
 			avoid := a.clusterOutsidePortsLocked()
 			a.mu.Unlock()
-			ext, err := upnpMapFreeFrom(port+wuiOutsideGap, port, "TCP", "Action Tunnel web interface relay", 0, avoid, nil, nil)
+			wui.Lock()
+			prefer := 0 // the port it had, so links and other devices' ports stay as they were
+			if wui.mapped {
+				prefer = wui.port
+			}
+			wui.Unlock()
+			ext, err := upnpMapFreeFrom(port+wuiOutsideGap, port, "TCP", "Action Tunnel web interface relay", prefer, avoid, nil, nil)
 			wui.Lock()
 			if err == nil {
 				wui.port, wui.mapped, wui.err = ext, true, ""
@@ -104,7 +113,10 @@ func (a *App) webUIRelayLoop() {
 			}
 		}
 		wui.Unlock()
-		time.Sleep(30 * time.Minute)
+		select {
+		case <-wuiKick:
+		case <-time.After(30 * time.Minute):
+		}
 	}
 }
 

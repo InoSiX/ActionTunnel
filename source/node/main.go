@@ -786,6 +786,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/push/send", a.unlessLocked(a.hPushSend))
 	// node to node
 	m.HandleFunc("POST /api/peer/sync", a.peer(a.hPeerSync))
+	m.HandleFunc("POST /api/peer/remap", a.peer(a.hPeerRemap))
 	m.HandleFunc("POST /api/peer/sync2", a.peer(a.hPeerSync2))
 	m.HandleFunc("POST /api/peer/sitekey", a.hPeerSiteKey)
 	m.HandleFunc("POST /api/peer/sitekey/fetch", a.hPeerSiteKeyFetch)
