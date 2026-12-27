@@ -305,17 +305,32 @@ function openWtVoiceSettings(data,srcWin){
  let key=data.ptt||"Space";const d=document.createElement("div");d.className="dlg";
  const devs=Array.isArray(data.devs)?data.devs:[];
  const outVol=Math.round((data.outVol==null?1:data.outVol)*100);
- d.innerHTML=`<div role="dialog" aria-modal="true" aria-label="Watch Together voice settings"><h1 style="margin:0">Voice settings</h1>
-  <p class="xs muted" style="margin:-6px 0 0">Settings for this Watch Together room's voice chat.</p>
-  <label class="fld"><span>How you are heard</span><select id="smode"><option value="ptt"${data.open?"":" selected"}>Push to talk: while you hold the key or the button</option><option value="open"${data.open?" selected":""}>Open microphone: whenever you speak</option></select></label>
-  <div class="fld"><span>Push-to-talk key</span><div class="row"><button class="btn sm" type="button" id="skey">${esc(keyName(key))}</button><span class="xs muted">Space works when no text box has the focus; F1–F12 also while typing.</span></div></div>
-  <label class="fld"><span>Voice activation level (open microphone): <b id="svadv">${data.vad} dB</b></span><input type="range" id="svad" min="-70" max="-10" value="${data.vad}"></label>
-  <label class="fld"><span>Voice volume: <b id="sovol">${outVol}%</b></span><input type="range" id="sovo" min="0" max="200" step="5" value="${outVol}"></label>
-  <label class="fld"><span>Microphone</span><select id="smic"><option value="">The system's choice</option>${devs.map((x,i)=>`<option value="${esc(x.deviceId)}"${x.deviceId===data.mic?" selected":""}>${esc(x.label||"Microphone "+(i+1))}</option>`).join("")}</select></label>
-  <label class="fld vkf"><span>Noise removal</span><select id="vkns"><option value="off"${data.ns==="off"?" selected":""}>Off</option><option value="normal"${data.ns==="normal"?" selected":""}>Normal (the browser's own)</option><option value="strong"${data.ns==="strong"?" selected":""}>Strong (RNNoise: keyboards, fans, background talk)</option></select></label>
-  <label class="vkchk"><input type="checkbox" id="vkecho"${data.echo?" checked":""}> Echo guard: while others are heard, the open microphone needs a louder voice, so their voice coming back from your speakers is not sent back to them</label>
-  ${VK.diagHTML()}
-  <div class="row" style="justify-content:flex-end"><button class="btn" type="button" id="sno">Cancel</button><button class="btn pri" type="button" id="sok">Save</button></div></div>`;
+ const pttTip="Space works when no text box has the focus; F1–F12 also while typing.";
+ const echoTip="While others are heard, the open microphone needs a louder voice, so their voice coming back from your speakers is not sent back to them.";
+ d.innerHTML=`<div role="dialog" aria-modal="true" aria-label="Watch Together voice settings" style="max-width:480px;width:min(480px,calc(100vw - 24px))"><h1 style="margin:0;font-size:16px">Voice settings</h1>
+  <div class="vkvs">
+   <div class="vkvscard">
+    <div class="vkvshead"><b>Microphone</b><span class="xs muted">Input</span></div>
+    <div class="vkvsrow">
+     <label class="fld"><span>How you are heard</span><select id="smode"><option value="ptt"${data.open?"":" selected"}>Push to talk (hold key)</option><option value="open"${data.open?" selected":""}>Open microphone</option></select></label>
+     <div class="vkvskeybox"><span class="vkvskeylbl">Key ${VK.tip(pttTip)}</span><button class="btn sm vkvskey" type="button" id="skey">${esc(keyName(key))}</button></div>
+    </div>
+    <label class="fld"><span>Voice activation level: <b id="svadv">${data.vad} dB</b></span><input type="range" id="svad" min="-70" max="-10" value="${data.vad}"></label>
+    <label class="fld"><span>Input device</span><select id="smic"><option value="">The system's choice</option>${devs.map((x,i)=>`<option value="${esc(x.deviceId)}"${x.deviceId===data.mic?" selected":""}>${esc(x.label||"Microphone "+(i+1))}</option>`).join("")}</select></label>
+    <div class="vkvsdiv">
+     <div class="vkvsnsrow">
+      <label class="vkvsns"><span>Noise removal</span><select id="vkns"><option value="off"${data.ns==="off"?" selected":""}>Off</option><option value="normal"${data.ns==="normal"?" selected":""}>Normal (browser's own)</option><option value="strong"${data.ns==="strong"?" selected":""}>Strong (RNNoise)</option></select></label>
+      <div class="vkvsecho"><label class="row" style="gap:5px;cursor:pointer"><input type="checkbox" id="vkecho"${data.echo?" checked":""}>Echo guard</label>${VK.tip(echoTip)}</div>
+     </div>
+    </div>
+   </div>
+   <div class="vkvscard">
+    <div class="vkvshead"><b>Speakers &amp; Output</b><span class="xs muted">Output</span></div>
+    <label class="vkvsvol"><span>Volume</span><input type="range" id="sovo" min="0" max="200" step="5" value="${outVol}"><b id="sovol">${outVol}%</b></label>
+   </div>
+   ${VK.diagRowHTML()}
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn" type="button" id="sno">Cancel</button><button class="btn pri" type="button" id="sok">Save</button></div></div>`;
  document.body.appendChild(d);const kb=d.querySelector("#skey");
  d.querySelector("#svad").oninput=e=>d.querySelector("#svadv").textContent=e.target.value+" dB";
  d.querySelector("#sovo").oninput=e=>d.querySelector("#sovol").textContent=e.target.value+"%";

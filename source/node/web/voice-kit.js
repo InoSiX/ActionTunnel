@@ -937,6 +937,8 @@ VK.diagExport=async(extra,name)=>{
  setTimeout(()=>URL.revokeObjectURL(url),2000);
 };
 VK.diagHTML=()=>`<div class="fld vkf" style="border-top:1px solid var(--line);padding-top:10px;gap:6px"><span>Diagnostics</span><div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn sm" id="vkdiagcp">Copy diagnostics</button><button type="button" class="btn sm" id="vkdiagdl">Export .txt</button><span class="xs muted" id="vkdiagmsg"></span></div><span class="xs muted">Includes browser/app version, codecs, audio/video state, and settings (no passwords or invite tokens).</span></div>`;
+VK.tip=text=>`<span class="vktip" tabindex="0" aria-label="${VK.esc(text)}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg><span class="vktippop">${VK.esc(text)}</span></span>`;
+VK.diagRowHTML=()=>`<div class="vkvscard vkvsdiag"><div class="vkvsdiagl"><b class="small">Diagnostics</b>${VK.tip("Includes browser/app version, codecs, audio/video state, and settings (no passwords or invite tokens).")}</div><div class="vkvsdiagr"><span class="xs muted" id="vkdiagmsg"></span><button type="button" class="btn sm" id="vkdiagcp">Copy</button><button type="button" class="btn sm" id="vkdiagdl">Export .txt</button></div></div>`;
 VK.diagWire=(root,getExtra)=>{
  const cp=root.querySelector("#vkdiagcp"),dl=root.querySelector("#vkdiagdl"),msg=root.querySelector("#vkdiagmsg");
  const say=t=>{if(msg)msg.textContent=t};
@@ -993,4 +995,49 @@ VK.diagWire=(root,getExtra)=>{
 .vkpbar button{border:0;background:none;color:inherit;border-radius:6px;cursor:pointer;padding:1px 7px;font-size:13px}.vkpbar button:hover{background:var(--raised,rgba(255,255,255,.15))}
 .vkpsnd{font-size:13px;padding:0 4px}
 .vkpfoot{display:flex;justify-content:flex-end;padding:4px 6px;background:var(--surface,var(--card,#171a21))}
-.vkprev.min{width:220px}.vkprev.min video,.vkprev.min .vkpfoot{display:none}`;document.head.appendChild(st)})();
+.vkprev.min{width:220px}.vkprev.min video,.vkprev.min .vkpfoot{display:none}
+dialog.vkvsdlg{width:min(480px,calc(100vw - 24px));max-width:480px}
+dialog.vkvsdlg .db{padding:12px}
+.vkvs{display:flex;flex-direction:column;gap:10px;max-width:480px;width:100%}
+.vkvscard{background:var(--raised,rgba(255,255,255,.03));border:1px solid var(--line);border-radius:10px;padding:11px 12px;display:flex;flex-direction:column;gap:9px;min-width:0}
+.vkvshead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.vkvshead b{display:inline-flex;align-items:center;gap:6px;font-size:12.5px}
+.vkvshead svg{color:var(--accent,#6c82f7);flex:none}
+.vkvsrow{display:flex;align-items:flex-end;gap:8px;min-width:0}
+.vkvsrow>.fld{flex:1;min-width:0}
+.vkvsrow select{width:100%;min-width:0}
+.vkvskeybox{flex:none;display:flex;flex-direction:column;gap:4px}
+.vkvskeylbl{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted)}
+.vkvskey{min-width:44px;height:32px;padding:0 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;justify-content:center}
+.vkvsmeter{display:flex;align-items:center;gap:8px;min-width:0}
+.vkvsmeter .bar{flex:1;height:10px;position:relative;overflow:visible}
+.vkvsdiv{border-top:1px solid var(--line);padding-top:9px;display:flex;flex-direction:column;gap:8px}
+.vkvsnsrow{display:flex;align-items:center;gap:10px;min-width:0}
+.vkvsns{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.vkvsns>span{font-size:11.5px;color:var(--muted);flex:none}
+.vkvsns>select{flex:1;min-width:0}
+.vkvsecho{display:flex;align-items:center;gap:5px;flex:none;padding-left:10px;border-left:1px solid var(--line);font-size:12px;white-space:nowrap}
+.vkvsecho input{margin:0;flex:none}
+.vkvsvolrow{display:flex;align-items:center;gap:10px;min-width:0}
+.vkvsvol{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:11.5px;color:var(--muted)}
+.vkvsvol input{flex:1;min-width:0}
+.vkvsvol b{color:var(--text);font-variant-numeric:tabular-nums;width:36px;text-align:right;flex:none}
+.vkvsvidrow{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.vkvsvidchk{display:flex;align-items:center;gap:7px;font-size:12.5px;min-width:0;cursor:pointer}
+.vkvsvidchk input{margin:0;flex:none}
+.vkvsstatus{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-left:21px;font-size:11.5px;color:var(--muted)}
+.vkvsbadge{font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid;flex:none}
+.vkvsbadge.ok{color:#6ee7b7;background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.35)}
+.vkvsbadge.warn{color:#fcd34d;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35)}
+.vkvshevc{border:1px solid rgba(245,158,11,.28);background:rgba(245,158,11,.08);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column;gap:7px;font-size:11.5px;line-height:1.38}
+.vkvshevc p{margin:0;color:var(--text)}
+.vkvshevcact{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.vkvshevcact .btn{font-size:11.5px;padding:4px 9px}
+.vkvshevcact .vkvsprice{margin-left:auto;font-size:10.5px;color:var(--muted)}
+.vkvsdiag{flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:9px 12px}
+.vkvsdiagl{display:inline-flex;align-items:center;gap:6px}
+.vkvsdiagr{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.vktip{position:relative;display:inline-flex;align-items:center;color:var(--muted);cursor:help;flex:none}
+.vktip:hover,.vktip:focus{color:var(--text);outline:none}
+.vktippop{position:absolute;right:0;bottom:calc(100% + 6px);width:240px;padding:8px 9px;border-radius:8px;background:var(--surface,#14151c);border:1px solid var(--line);color:var(--text);font-size:11.5px;font-weight:400;line-height:1.38;box-shadow:0 12px 28px rgba(0,0,0,.45);opacity:0;pointer-events:none;transform:translateY(3px);transition:opacity .12s,transform .12s;z-index:20;white-space:normal;text-align:left}
+.vktip:hover .vktippop,.vktip:focus-within .vktippop{opacity:1;pointer-events:auto;transform:translateY(0)}`;document.head.appendChild(st)})();
