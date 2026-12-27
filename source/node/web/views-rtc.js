@@ -367,10 +367,10 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   l.querySelector("input").onchange=e=>{SND.off=sndUsual=!e.target.checked;sndSave();if(sc)sc.sound=!SND.off;reopen()};drop.appendChild(l)}
  // share the clipboard (views-clip.js): this screen's while it is the one shown
  const share=phone?null:clipShare({node:n.id,name:n.name,send:t=>send({t:"clip",text:t}),active:()=>!closed&&!!R.up&&!R.held});
- const shareWant=()=>cfg.videoOnly?false:sc?!!sc.clip:clipShareKept();let shareBox=null,shareSaved=null;
+ const shareWant=()=>cfg.videoOnly?false:sc?!sc.noClip:clipShareKept();let shareBox=null,shareSaved=null;
  const shareShow=()=>{const on=share.isOn();if(shareBox)shareBox.checked=on;const b=w.querySelector("[data-rw=clip]")||document.querySelector("#popbar [data-rw=clip]");if(b){b.classList.toggle("on",on);b.title=on?"Clipboard: shared with this PC while connected":"Clipboard: share it, send text to this PC or get its clipboard"}};
  const shareSync=()=>{if(!share)return;share.set(shareWant());send({t:"clipshare",on:share.isOn()?1:0});shareShow()};
- const shareSet=on=>{if(sc){sc.clip=on;if(shareSaved)shareSaved.hidden=false}else clipShareKeep(on);shareSync()};
+ const shareSet=on=>{if(sc){sc.noClip=!on;if(shareSaved)shareSaved.hidden=false}else clipShareKeep(on);shareSync()};
  if(share){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title=CLIPSH_TIP;l.innerHTML='<input type="checkbox"> Share clipboard with this PC';shareBox=l.querySelector("input");shareBox.onchange=()=>shareSet(shareBox.checked);if(cfg.videoOnly)l.style.display="none";drop.appendChild(l);
   R.shareGet=()=>share.isOn();R.shareSet=shareSet;R.shareSync=shareSync;R.shareEnd=share.end}
  if(WV&&!RTC_DC265&&(phone?cfg.phoneH265!==false:(cfg.codecs||[]).includes("h265"))){const sel=phone?pcap:cdc;if(sel&&sel.parentNode){const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.textContent="(?) Why is H.265 greyed out?";b.title="What H.265 gains and how to turn it on";
@@ -385,7 +385,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   b.onblur=stop;l.querySelector("[data-nkoff]").onclick=()=>set("");drop.appendChild(l)}
  // Save as shortcut; in a shortcut's own window, "Save changes" once something here changed
  if(!phone){fitSel.value=fitGet();
-  const now=()=>({mon:tabs&&/^-?\d+$/.test(tabs.cur)?+tabs.cur:fixed!=null?fixed:+mon.value,q:qs.value,fps:fp.value?+fp.value:0,codec:kept265||(cdc?cdc.value:st.codec||""),fit:fitGet(),direct:pth?pth.value==="d":!!st.direct,sound:!SND.off,clip:share.isOn()});R.now=now;
+  const now=()=>({mon:tabs&&/^-?\d+$/.test(tabs.cur)?+tabs.cur:fixed!=null?fixed:+mon.value,q:qs.value,fps:fp.value?+fp.value:0,codec:kept265||(cdc?cdc.value:st.codec||""),fit:fitGet(),direct:pth?pth.value==="d":!!st.direct,sound:!SND.off,noClip:!share.isOn()});R.now=now;
   const btn=(label,cls)=>{const b=document.createElement("button");b.type="button";b.className="btn sm "+cls;b.innerHTML=label;drop.appendChild(b);return b};
   if(sc){const up=btn(svg("check",14)+" Save changes to shortcut","pri");up.hidden=!sc.changed;
    shareSaved=up;drop.addEventListener("change",()=>{up.hidden=false});

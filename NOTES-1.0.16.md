@@ -28,3 +28,15 @@
 - The Android app does the same. Per-person volume, mute, call or media audio and ducking work as before.
 - A screen shared from the phone goes to the voice server over WebRTC too, and viewers get it from there as video over WebRTC (H.264; H.265 and the shared sound take the previous route).
 - If WebRTC cannot connect, voice and sharing work as before, and everyone can talk with everyone.
+- "Share clipboard" is now ticked by default on remote screens, VNC, shortcuts (saved ones too) and the Android app. Unticking it is remembered. So what is on your clipboard goes to the PC when you connect, and a browser may ask once for permission to read it.
+
+## Remote screen on a locked PC
+- A locked or signed-out PC shows its lock and sign-in screens instead of black, and you can type the password.
+
+## Voice audio
+- The older voice route holds more audio in reserve when pieces arrive late, and less again when they arrive steadily.
+- The latency figure no longer jumps on one slow answer, and bad spells are written to the log.
+- The Diagnostics button on guest pages includes the voice details.
+
+## Files
+- When video thumbnails fail, the warning names the files and what is wrong, and a button shows them.

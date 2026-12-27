@@ -81,6 +81,20 @@ namespace ActionTunnel.Desktop
         uint clipSeq; string clipSame = ""; DateTime clipAt; // clipSeq, clipSame: the desk thread's own
         [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
+        /// <summary>
+        /// The clipboard needs a single-threaded apartment, which the desktop thread must not be
+        /// (see <see cref="DeskThread"/>): each use runs on a short thread of its own.
+        /// </summary>
+        static T Sta<T>(Func<T> f)
+        {
+            T r = default; Exception fail = null;
+            var t = new Thread(() => { try { r = f(); } catch (Exception e) { fail = e; } }) { IsBackground = true, Name = "rtc-clipboard" };
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start(); t.Join();
+            if (fail != null) throw new InvalidOperationException(fail.Message, fail);
+            return r;
+        }
+
         /// <summary>The clipboard text when something new was copied on this PC, else null. On the desk thread.</summary>
         string SharedClip()
         {
@@ -89,7 +103,7 @@ namespace ActionTunnel.Desktop
             if (held) { clipSeq = seq; return null; } // a hidden tab leaves it to the one in front
             try
             {
-                var t = Clipboard.ContainsText() ? Clipboard.GetText().Replace("\r\n", "\n") : "";
+                var t = Sta(() => Clipboard.ContainsText() ? Clipboard.GetText() : "").Replace("\r\n", "\n");
                 clipSeq = seq;
                 if (t.Length == 0 || t.Length > 60000 || t == clipSame) return null;
                 clipSame = t;
@@ -1328,13 +1342,13 @@ namespace ActionTunnel.Desktop
                     try
                     {
                         var t = Str(m, "text").Replace("\r\n", "\n");
-                        if (t.Length > 0) Clipboard.SetText(t.Replace("\n", "\r\n")); else Clipboard.Clear();
+                        Sta(() => { if (t.Length > 0) Clipboard.SetText(t.Replace("\n", "\r\n")); else Clipboard.Clear(); return 0; });
                         clipSame = t; clipSeq = GetClipboardSequenceNumber(); // not sent back
                     }
                     catch { }
                     break;
                 case "clipshare": clipShare = D(m, "on") != 0; clipSeq = GetClipboardSequenceNumber(); clipSame = ""; break;
-                case "clipget": try { clipOut = Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { clipOut = ""; } break;
+                case "clipget": try { clipOut = Sta(() => Clipboard.ContainsText() ? Clipboard.GetText() : ""); } catch { clipOut = ""; } break;
                 case "cad": // Ctrl+Alt+Del: only a service may ask for it, and only where the policy allows (SoftwareSASGeneration)
                     if (Agent) try { SendSAS(false); } catch { }
                     break;
@@ -1449,7 +1463,10 @@ namespace ActionTunnel.Desktop
                     }
                 }
             }) { IsBackground = true, Name = "rtc-desktop" };
-            t.SetApartmentState(ApartmentState.STA); // the clipboard needs a single-threaded apartment (0.7.4)
+            // Never a single-threaded apartment: COM gives such a thread a hidden window, and
+            // SetThreadDesktop refuses a thread that has one (error 170). It was one from 0.7.4 to
+            // 1.0.15, so the capture never reached the lock or sign-in screen and the viewer saw black.
+            t.SetApartmentState(ApartmentState.MTA);
             t.Start();
         }
 
