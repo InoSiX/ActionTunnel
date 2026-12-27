@@ -22,6 +22,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -37,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
@@ -71,6 +74,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -112,7 +116,7 @@ class PlayerActivity : ComponentActivity() {
         override fun onReceive(c: Context, i: Intent) {
             val p = player ?: return
             when (i.getIntExtra("do", 0)) {
-                1 -> p.seekTo((p.currentPosition - 10_000).coerceAtLeast(0))
+                1 -> skipBack(p)
                 2 -> toggle(p)
                 3 -> skipForward(p)
             }
@@ -155,6 +159,8 @@ class PlayerActivity : ComponentActivity() {
         else if (p.playWhenReady) p.pause() else p.play()
     }
 
+    private fun skipBack(p: ExoPlayer) = p.seekTo((p.currentPosition - 10_000).coerceAtLeast(0))
+
     private fun skipForward(p: ExoPlayer) {
         val to = p.currentPosition + 10_000
         p.seekTo(if (p.duration > 0) minOf(to, p.duration) else to)
@@ -191,6 +197,9 @@ class PlayerActivity : ComponentActivity() {
         var touched by remember { mutableLongStateOf(0L) }
         var rateMenu by remember { mutableStateOf(false) }
         var marks by remember { mutableStateOf(false) }
+        var scrub by remember { mutableStateOf<Pair<Long, Long>?>(null) } // a finger sliding: from, to (ms)
+        var skipped by remember { mutableStateOf<Pair<Boolean, Long>?>(null) } // a double tap: forward, when
+        LaunchedEffect(skipped) { if (skipped != null) { delay(600); skipped = null } }
         val scope = rememberCoroutineScope()
 
         val p = remember {
@@ -287,7 +296,7 @@ class PlayerActivity : ComponentActivity() {
                             volume(Modifier.width(140.dp).padding(end = 8.dp))
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton({ p.seekTo((p.currentPosition - 10_000).coerceAtLeast(0)); touch() }) { Icon(Icons.Outlined.Replay10, "Back 10 seconds", tint = Color.White) }
+                            IconButton({ skipBack(p); touch() }) { Icon(Icons.Outlined.Replay10, "Back 10 seconds", tint = Color.White) }
                             IconButton({ toggle(p); playing = p.playWhenReady; touch() }) { Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (playing) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(32.dp)) }
                             IconButton({ skipForward(p); touch() }) { Icon(Icons.Outlined.Forward10, "Forward 10 seconds", tint = Color.White) }
                             if (wide) Text(time, color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 4.dp))
@@ -313,16 +322,63 @@ class PlayerActivity : ComponentActivity() {
             }
         }
 
+        // on the picture: a tap shows or hides the controls, a double tap on a side skips 10 seconds,
+        // and sliding sideways seeks, showing the frame under the finger (the whole width is 2 minutes at most)
+        val gestures = Modifier.fillMaxSize()
+            .pointerInput(p) {
+                detectTapGestures(onDoubleTap = { at ->
+                    val forward = at.x > size.width / 2
+                    if (forward) skipForward(p) else skipBack(p)
+                    posMs = p.currentPosition
+                    skipped = forward to android.os.SystemClock.elapsedRealtime()
+                }, onTap = { controls = !controls; touch() })
+            }
+            .pointerInput(p) {
+                var from = 0L
+                var slid = 0f
+                fun done() {
+                    val to = scrub?.second ?: return
+                    p.setScrubbingModeEnabled(false)
+                    p.seekTo(to); posMs = to; scrub = null; touch()
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        if (p.duration > 0) { from = p.currentPosition; slid = 0f; scrub = from to from; p.setScrubbingModeEnabled(true) }
+                    },
+                    onDragEnd = { done() }, onDragCancel = { done() },
+                ) { change, by ->
+                    if (scrub != null) {
+                        change.consume()
+                        slid += by
+                        val to = (from + (slid / size.width * minOf(p.duration, 120_000L)).toLong()).coerceIn(0L, p.duration)
+                        scrub = from to to
+                        p.seekTo(to)
+                    }
+                }
+            }
+
         // a touch on the overlay itself keeps it up, rather than falling through to the video and hiding it
         val overlay = Modifier.background(Color(0x99000000)).clickable(interactionSource = null, indication = null) { touch() }.windowInsetsPadding(WindowInsets.displayCutout)
         // the video keeps the whole screen; the title and controls never take room from it
-        Box(Modifier.fillMaxSize().background(Color.Black).then(if (immersive || inPip) Modifier else Modifier.systemBarsPadding())
-            .clickable(interactionSource = null, indication = null) { controls = !controls; touch() }, contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(Color.Black).then(if (immersive || inPip) Modifier else Modifier.systemBarsPadding()), contentAlignment = Alignment.Center) {
             AndroidView({ c -> PlayerView(c).apply { useController = false; player = p } }, Modifier.fillMaxSize())
             if (isAudio && err.isEmpty()) Icon(Icons.Outlined.MusicNote, null, Modifier.size(72.dp), tint = Color.White)
-            if (buffering && err.isEmpty()) CircularProgressIndicator(color = Color.White)
+            if (!inPip) Box(gestures)
+            if (buffering && err.isEmpty() && scrub == null) CircularProgressIndicator(color = Color.White)
             if (err.isNotEmpty()) Text(err, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
-            if (showOver) {
+            val pill = Modifier.background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal = 16.dp, vertical = 8.dp)
+            scrub?.let { (from, to) ->
+                Column(pill, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${Rooms.fmt(to / 1000.0)} / ${Rooms.fmt(durMs / 1000.0)}", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    Text((if (to < from) "−" else "+") + Rooms.fmt(kotlin.math.abs(to - from) / 1000.0), color = Color.White, fontSize = 13.sp)
+                }
+            }
+            skipped?.let { (forward, _) ->
+                Text(if (forward) "+10 s" else "−10 s", color = Color.White, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(if (forward) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 48.dp).then(pill))
+            }
+            // out of the way while sliding, so the picture can be seen
+            if (showOver && scrub == null) {
                 title(Modifier.align(Alignment.TopCenter).then(overlay))
                 bar(Modifier.align(Alignment.BottomCenter).then(overlay))
             }
