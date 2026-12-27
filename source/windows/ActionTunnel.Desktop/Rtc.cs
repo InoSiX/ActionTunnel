@@ -305,7 +305,11 @@ namespace ActionTunnel.Desktop
                 if (soundOnly) while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open) await Task.Delay(500, stop.Token);
                 else await CaptureLoop();
             }
-            catch (Exception e) { why = e is OperationCanceledException ? null : (e.InnerException ?? e).Message; }
+            catch (Exception e)
+            {
+                why = e is OperationCanceledException ? null : (e.InnerException ?? e).Message;
+                if (why != null) WebViewDiag.Log("rtc session " + sid + " stopped: " + e);
+            }
             finally
             {
                 // 0.7.9: say why it ended, on the PC and to the viewer (it used to end in silence)
@@ -421,10 +425,10 @@ namespace ActionTunnel.Desktop
                         // the encoder and the capture are let go (a graphics card runs only so many
                         // at once) and made again when the tab is shown, which starts with a key frame
                         while (encq.Count > 0) { try { await encq.Dequeue(); } catch { } }
-                        { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => e0.Dispose()); }
-                        { var f0 = ffc; ffc = null; if (f0 != null) await Task.Run(() => f0.Dispose()); }
-                        CloseOwn();
-                        if (zc != null) await desk.Run(() => { var z0 = zc; zc = null; try { z0?.Dispose(); } catch { } return 0; });
+                        { var e0 = enc264; enc264 = null; if (e0 != null) await LetGo("encoder", () => Task.Run(() => e0.Dispose())); }
+                        { var f0 = ffc; ffc = null; if (f0 != null) await LetGo("ffmpeg", () => Task.Run(() => f0.Dispose())); }
+                        await LetGo("capture", () => { CloseOwn(); return Task.CompletedTask; });
+                        if (zc != null) await LetGo("graphics card capture", () => desk.Run(() => { var z0 = zc; zc = null; z0?.Dispose(); return 0; }));
                         try { await Task.Delay(40, stop.Token); } catch { }
                         force = true; lastSum = 0; sentFrames = 0; perfAt = DateTime.UtcNow;
                         waitPic = DateTime.MinValue; noPicStage = 0; wasHidden = true; // none is owed while hidden
@@ -598,6 +602,18 @@ namespace ActionTunnel.Desktop
 
         /// <summary>A line for the service's log (never shown to the viewer).</summary>
         Task Log(string text) => Note(new Dictionary<string, object> { { "log", text } });
+
+        /// <summary>Releases one part of a hidden tab's capture; a failure is logged and the stream goes on.</summary>
+        async Task LetGo(string what, Func<Task> release)
+        {
+            try { await release(); }
+            catch (Exception e)
+            {
+                var why = (e.InnerException ?? e).Message;
+                WebViewDiag.Log("rtc session " + sid + ": letting go of the " + what + ": " + e);
+                await Log("letting go of the " + what + " failed: " + why);
+            }
+        }
 
         static string CodecName(string c) => c == "h264" ? "H.264" : c == "h265" ? "H.265" : c == "jpeg" ? "JPEG" : c.ToUpperInvariant();
 
