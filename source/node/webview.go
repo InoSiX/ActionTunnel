@@ -434,6 +434,23 @@ function fitPlayer(g,h){
  w.style.setProperty("display","flex","important");w.style.flexDirection="column";w.style.minHeight="0";
  g.vid.style.cssText="flex:1;min-height:0;height:100%;max-height:100%;object-fit:contain";
 }
+// a saved video put where the site's player was can end up below the room the page keeps for it
+// (a frame shaped by padding, filled by a player laid over it): it is laid over that room, so
+// nothing under it moves. Done here, so copies already saved are put right too.
+function seatVideo(){
+ var b=document.querySelector("div[data-at-video]");if(!b||b.dataset.atSeated||!b.offsetHeight)return;
+ for(var p=b.parentElement,i=0;p&&p!==document.body&&i<5;p=p.parentElement,i++){
+  var s=getComputedStyle(p),pad=Math.max(parseFloat(s.paddingTop)||0,parseFloat(s.paddingBottom)||0);
+  if(!p.clientWidth||pad<p.clientWidth*.3)continue;
+  b.dataset.atSeated="1";
+  if(p.clientHeight>=pad+b.offsetHeight-2){ // below the room: laid over it
+   if(s.position==="static")p.style.position="relative";
+   b.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;z-index:1"
+  }
+  var v=b.querySelector("video");if(v){v.style.maxHeight="none";v.style.minHeight="0"} // the room sets the size
+  return
+ }
+}
 // a saved copy whose scripts are off has a player that cannot work: its bar stays hidden and its
 // buttons do nothing. The browser's own controls take over and the dead pieces are put away
 var DEAD=".vjs-control-bar,.vjs-poster,.vjs-big-play-button,.vjs-loading-spinner,.vjs-modal-dialog,.vjs-text-track-display,.plyr__controls,.plyr__poster,.plyr__control--overlaid,.jw-controls,.jw-preview,.fluid_controls_container,.fluid_initial_play,.fp-ui,.fp-controls,.mejs__controls,.mejs__overlay";
@@ -627,6 +644,7 @@ window.addEventListener("message",function(e){
 });
 try{parent.postMessage({at:"ready",path:location.pathname,scripts:window.__AT_SCRIPTS||[],videos:Math.max(pageVideos().length,vids.length)},"*")}catch(err){}
 // Reattach captured local videos when a saved page's JS player fails to load or leaves <video> detached.
+seatVideo();window.addEventListener("load",seatVideo);
 setTimeout(function(){attachAll(false);nativeControls()},400);
 setTimeout(function(){attachAll(true);nativeControls()},1800);
 if(window.MutationObserver&&document.documentElement){

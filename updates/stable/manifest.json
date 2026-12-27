@@ -1,54 +1,66 @@
 {
   "channel": "stable",
-  "expires": 1861380507,
+  "expires": 1861391481,
   "files": {
     "linux-amd64": {
-      "sha256": "dd431276f5d93f15b84ad1c5756cb6ac86294492bc844e7b10e3531f589c352b",
-      "size": "35467424",
+      "sha256": "330bc6cfc07d27fa1aea7523a46e388b3ccec7e33173f7d4afbff990796ea50b",
+      "size": "35545248",
       "url": "linux-x64/actiontunnel"
     },
+    "linux-amd64+applet": {
+      "file": "ActionTunnelApplet.exe",
+      "sha256": "7cf06c0fd950f02c9041795d4d89f78c9113a2afe2ce684ff536865ec648dcee",
+      "size": "1032704",
+      "url": "windows/ActionTunnelApplet.exe"
+    },
     "linux-arm64": {
-      "sha256": "7201a0f5a28cad59f3d31aa1f5a27bed82ab3265bf2916c1a79c2a2bdf18bf62",
-      "size": "33357984",
+      "sha256": "bb93534820eb7eb8c058b71e50cfcfb4fd46d17314ff0ae9fb089d16f7f76936",
+      "size": "33423520",
       "url": "raspberry-pi-arm64/actiontunnel"
+    },
+    "linux-arm64+applet": {
+      "file": "ActionTunnelApplet.exe",
+      "sha256": "7cf06c0fd950f02c9041795d4d89f78c9113a2afe2ce684ff536865ec648dcee",
+      "size": "1032704",
+      "url": "windows/ActionTunnelApplet.exe"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "c2cc3d18ffb92077cd12957f73a8486e4bcea30470be9035e3d6de8268d39afe",
+      "sha256": "5cf8398b415fb70de0f6b443ceed83dc1a6f058584f11e71fb3b0040e37aa315",
       "size": "34806549",
-      "url": "android/ActionTunnel-1.0.12.apk"
+      "url": "android/ActionTunnel-1.0.13.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "2e7d5bfdcb2e9195e4900529880f86b61c548edea4ff6ac0cf88d47da9a8b074",
-      "size": "11982552",
-      "url": "linux-x64/actiontunnel_1.0.12_amd64.deb"
+      "sha256": "1ab6dcb6a402e991a4a4b70407967d3a111e4008c1643bf4a81547f034b1a9e2",
+      "size": "12331550",
+      "url": "linux-x64/actiontunnel_1.0.13_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "7c07e027a043b85a51ada015a61cc9dc30edf6c5f44af4d90f567557bf09b652",
-      "size": "10911524",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.12_arm64.deb"
+      "sha256": "448d39c3483c48bd7c6afa40131f1fb92152b0f5dc1c8f9cb573c62bce8a3da0",
+      "size": "11256540",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.13_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "4b0d67915d20ba75b06822c5725d442315b31ce66e0fa1b7e1020afb9434da1a",
-      "size": "14510080",
-      "url": "synology/ActionTunnel-1.0.12-x86_64.spk"
+      "sha256": "1e644dd9cd9dc2af7e79517fc214fd8460d4de208b3a07fc051170d304f41750",
+      "size": "14919680",
+      "url": "synology/ActionTunnel-1.0.13-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "b8b11083de4b56ae43576a9a67aa20884bb9e8f9819b5bad11aad689da48b96b",
-      "size": "18268655",
-      "url": "windows/ActionTunnel-1.0.12-Setup.exe"
+      "sha256": "c6cdcc8830d8723fd16254f6d5a38e8534a22e73b94d47fe6daf877ec38c29b4",
+      "size": "18280078",
+      "url": "windows/ActionTunnel-1.0.13-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "b8b11083de4b56ae43576a9a67aa20884bb9e8f9819b5bad11aad689da48b96b",
-      "size": "18268655",
-      "url": "windows/ActionTunnel-1.0.12-Setup.exe"
+      "sha256": "c6cdcc8830d8723fd16254f6d5a38e8534a22e73b94d47fe6daf877ec38c29b4",
+      "size": "18280078",
+      "url": "windows/ActionTunnel-1.0.13-Setup.exe"
     }
   },
-  "notes": "Play Together controller and layout fixes with an optional Windows guest app, lower voice delay, Identify screens button, saved website pages look like the live ones, pop-outs without scroll bars, and fixes for shortcuts, File Drop and the Raspberry Pi app.",
-  "sig": "fl+hCJ04ZAhPzyvajmqgK1AnjXBC2c1sQQELaFCl7NLl7L7OzIfHS2Bfhoi8ar/z9Z42kOBsb4etk2yl5tNEBQ==",
-  "version": "1.0.12"
+  "notes": "H.265 starts without the wait, share clipboard with remote screens, Pi/Linux WebRTC screen (test build), guest applet on every master, saved video and date fixes.",
+  "sig": "9zz6/bjLMPaTZ+GpNYO++mKNWqmdjEm0WpSv26u+QeOlXjXnPwiLTWns1y/ovNrwxLLE74MOm76Njq2IkRRtDA==",
+  "version": "1.0.13"
 }

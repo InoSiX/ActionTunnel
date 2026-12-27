@@ -120,6 +120,7 @@ type NodeRec struct {
 	PawnIO    string          `json:"pawnio,omitempty"`   // Windows: "ok" or "missing" (temperatures and fans need it)
 	VNC       *VNCState       `json:"vnc,omitempty"`      // 0.8.8: its VNC server, port 5900 and sign-in (vnc.go)
 	Monitors  int             `json:"monitors,omitempty"` // Windows: how many screens it has, 0 = not known
+	RTC       bool            `json:"rtc,omitempty"`      // a Pi or Linux PC whose screen can be opened over WebRTC
 	NetWarn   string          `json:"netWarn,omitempty"`  // e.g. Windows treats the network as Public
 	VPNPub    string          `json:"vpnPub,omitempty"`   // WireGuard key, used while it holds the relay
 	VPNTCP    bool            `json:"vpnTcp,omitempty"`   // its VPN also answers over TCP

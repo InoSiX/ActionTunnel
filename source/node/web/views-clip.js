@@ -105,3 +105,43 @@ function clipDock(){let dk=document.getElementById("adocks");if(!dk){dk=document
  CLIP.seq=-1;clipPoll();
  // the dock shows only the newest three
  const st=document.createElement("style");st.textContent="#clipdock .clipit:nth-child(n+4){display:none}#clipdock .clipit .ctext{max-height:2.6em}";w.appendChild(st)}
+
+// ---------- share the clipboard with a connected screen ----------
+// A tick box on remote screens and VNC: while connected, text copied here goes to the PC and text
+// copied there comes here, with no history and no account setting (that is the universal clipboard).
+// The tick is remembered on this computer; a shortcut keeps its own.
+const clipShareKept=()=>{try{return localStorage.getItem("at_clipshare")==="1"}catch(e){return false}};
+const clipShareKeep=on=>{try{localStorage.setItem("at_clipshare",on?"1":"0")}catch(e){}};
+const CLIPSH_TIP="While connected, what you copy on this computer can be pasted on the PC, and what you copy on the PC can be pasted here. Text only.";
+const CLIPSH_SEEN={}; // per PC: what this computer's clipboard held when last dealt with, so nothing goes round
+const clipShNorm=t=>String(t||"").replace(/\r\n?/g,"\n");
+// send(text) puts it on the PC (true when it went); active() says whether this screen is the one in use
+function clipShare({node,name,send,active}){
+ let on=false,timer=0,pending=null,reading=false;
+ // whether the page may read the clipboard by itself: the desktop apps and Chromium can; Firefox and
+ // Safari ask at every read, so there it goes across when Ctrl+V is pressed
+ let canRead=!!WV;
+ if(!WV&&navigator.permissions&&navigator.clipboard&&navigator.clipboard.readText)
+  navigator.permissions.query({name:"clipboard-read"}).then(p=>{const set=()=>{canRead=p.state!=="denied"};p.onchange=set;set();push()}).catch(()=>{});
+ const give=t=>{t=clipShNorm(t);if(!t||t===CLIPSH_SEEN[node])return;
+  if(new TextEncoder().encode(JSON.stringify(t)).length>60000){CLIPSH_SEEN[node]=t;toast("Too long to share with "+name+": send it as a file instead",6000);return}
+  if(send(t)){CLIPSH_SEEN[node]=t;pending=null}};
+ const read=async()=>{try{return await clipRead()}catch(e){if(!WV&&e&&e.name==="NotAllowedError"&&document.hasFocus())canRead=false;return null}};
+ const push=async()=>{if(!on||!canRead||reading||!active()||!document.hasFocus())return;reading=true;const t=await read();reading=false;if(on&&t!==null&&active())give(t)};
+ const viaEvent=t=>new Promise((ok,no)=>{const f=e=>{e.preventDefault();e.clipboardData.setData("text/plain",t)};document.addEventListener("copy",f,{once:true});let done=false;try{done=document.execCommand("copy")}catch(e){}document.removeEventListener("copy",f);done?ok():no(new Error("copy refused"))});
+ const write=t=>{pending=t;(WV||navigator.clipboard?clipWrite(t):viaEvent(t)).then(()=>{if(pending===t){pending=null;CLIPSH_SEEN[node]=t}},()=>{})};
+ // a browser may refuse to write while the window is not in front: tried again at the next click,
+ // unless something newer was copied here meanwhile
+ const flush=async()=>{if(!on||pending===null)return push();
+  if(canRead){const t=await read();if(t!==null&&clipShNorm(t)&&clipShNorm(t)!==CLIPSH_SEEN[node]){pending=null;give(t);return}}
+  if(pending!==null)write(pending)};
+ const paste=e=>{if(!on||canRead||!active()||!e.clipboardData)return;const t=e.clipboardData.getData("text/plain");if(t)give(t)};
+ const blur=()=>{if(!canRead)pending=null};
+ const set=v=>{v=!!v;if(v===on)return;on=v;const f=v?addEventListener:removeEventListener;
+  f("focus",flush);f("pointerdown",flush,true);f("blur",blur);f("paste",paste,true);
+  clearInterval(timer);if(v){delete CLIPSH_SEEN[node];push();timer=setInterval(push,1500)}else pending=null};
+ return{set,push,isOn:()=>on,end:()=>set(false),
+  got:t=>{t=clipShNorm(t);if(on&&t&&t!==CLIPSH_SEEN[node])write(t)},
+  // Ctrl+V where the clipboard can't be read by itself: let the browser paste (which hands the
+  // text over), then send the key
+  pasteKey:(e,go)=>{if(!on||canRead||e.code!=="KeyV"||!(e.ctrlKey||e.metaKey))return false;e.stopPropagation();setTimeout(go,0);return true}}}

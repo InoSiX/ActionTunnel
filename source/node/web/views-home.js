@@ -22,7 +22,9 @@ const TILE_KINDS=[["cpu","CPU"],["temp","CPU temp"],["cpuGraph","CPU graph"],["m
 const DEFAULT_TILES=["cpu","temp","cpuGraph","mem","power","wake","web"];
 const isNas=n=>n&&n.os==="synology";
 // 0.8.9: a device that reports a VNC server counts too (a Pi on 0.8.8 never said "remote")
-const canRemote=n=>n&&!isNas(n)&&(hasCap(n,"remote")||n.os==="windows"||!!(n.vnc&&(n.vnc.on||n.vnc.server)));
+// its screen opens over WebRTC: a Windows PC, or a Pi / Linux PC that says it can
+const hasRtc=n=>!!n&&(n.os==="windows"||!!n.rtc);
+const canRemote=n=>n&&!isNas(n)&&(hasCap(n,"remote")||n.os==="windows"||!!n.rtc||!!(n.vnc&&(n.vnc.on||n.vnc.server)));
 function devIcon(n){return n.os==="synology"?"nas":n.os==="raspberrypi"?"pi":n.os==="android"?"phone":"pc"}
 function tileKinds(n){return TILE_KINDS.filter(t=>/^top/.test(t[0])?can("procs.view",n.id):t[0]==="power"?hasCap(n,"power"):t[0]==="remote"?canRemote(n):t[0]==="web"?!!n.webUi:t[0]==="gpu"?n.os==="windows":true)}
 function homeTiles(){if(Array.isArray(S.prefs.homeTiles))return S.prefs.homeTiles;

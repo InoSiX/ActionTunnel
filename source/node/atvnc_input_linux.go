@@ -234,6 +234,17 @@ func (u *vncUinput) Key(sym uint32, down bool) {
 	u.kbd.emit([3]int32{evKey, int32(code), 1}, [3]int32{evSyn, 0, 0})
 }
 
+// code presses or releases a key by its Linux code.
+func (u *vncUinput) code(c int, down bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	v := int32(0)
+	if down {
+		v = 1
+	}
+	u.kbd.emit([3]int32{evKey, int32(c), v}, [3]int32{evSyn, 0, 0})
+}
+
 // vncKeyCode: the Linux key code for an X keysym (US layout), and whether Shift makes it.
 func vncKeyCode(sym uint32) (int, bool) {
 	if sym >= 'a' && sym <= 'z' {

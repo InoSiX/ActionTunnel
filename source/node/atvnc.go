@@ -367,5 +367,6 @@ func vncServeInProcess(conn net.Conn, mode, password string, trust bool, onShown
 	cl := newVNCClient(conn, vncEngine(), in, mode, "Action Tunnel · "+vncHostName(), trust)
 	cl.onShown = onShown
 	cl.clip = setClipboard
+	cl.watch = watchClipboard
 	return cl.serve(password)
 }

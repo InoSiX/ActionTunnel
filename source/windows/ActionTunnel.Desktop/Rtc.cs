@@ -76,6 +76,27 @@ namespace ActionTunnel.Desktop
         string capVia = "";
         double capMs, encMs; int sentFrames;
         string clipOut; // the PC's clipboard text, waiting to go to the viewer
+        // "Share clipboard": what is copied here while connected goes to the viewer by itself
+        volatile bool clipShare;
+        uint clipSeq; string clipSame = ""; DateTime clipAt; // clipSeq, clipSame: the desk thread's own
+        [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+
+        /// <summary>The clipboard text when something new was copied on this PC, else null. On the desk thread.</summary>
+        string SharedClip()
+        {
+            var seq = GetClipboardSequenceNumber();
+            if (seq == clipSeq) return null;
+            if (held) { clipSeq = seq; return null; } // a hidden tab leaves it to the one in front
+            try
+            {
+                var t = Clipboard.ContainsText() ? Clipboard.GetText().Replace("\r\n", "\n") : "";
+                clipSeq = seq;
+                if (t.Length == 0 || t.Length > 60000 || t == clipSame) return null;
+                clipSame = t;
+                return t;
+            }
+            catch { return null; } // another program has it open: the next look reads it
+        }
         readonly ClientWebSocket ws = new ClientWebSocket();
         readonly CancellationTokenSource stop = new CancellationTokenSource();
         volatile bool force = true;
@@ -202,6 +223,7 @@ namespace ActionTunnel.Desktop
                 if (window != 0 && !play && !held) PlaySources.Raise(window);
                 recv = Task.Run(ReceiveLoop);
                 if (sound) StartSound();
+                if (!play && !soundOnly && !held) desk.Post(WakeDisplay);
                 if (soundOnly) while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open) await Task.Delay(500, stop.Token);
                 else await CaptureLoop();
             }
@@ -310,6 +332,12 @@ namespace ActionTunnel.Desktop
             {
                 while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open)
                 {
+                    if (clipShare && DateTime.UtcNow >= clipAt)
+                    {
+                        clipAt = DateTime.UtcNow.AddMilliseconds(300);
+                        var copied = await desk.Run(SharedClip);
+                        if (copied != null) await Note(new Dictionary<string, object> { { "clipShare", copied } });
+                    }
                     if (held)
                     {
                         // the encoder and the capture are let go (a graphics card runs only so many
@@ -470,6 +498,23 @@ namespace ActionTunnel.Desktop
             finally
             {
                 while (encq.Count > 0) try { var last = await encq.Dequeue(); if (last != null && ws.State == WebSocketState.Open) await SendRaw(last, CancellationToken.None); } catch { }
+            }
+        }
+
+        [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+
+        /// <summary>
+        /// A display that is off gives the capture nothing to take: it is turned on when someone
+        /// looks. The mouse moves a pixel and back, which wakes it as a real mouse would.
+        /// </summary>
+        static void WakeDisplay()
+        {
+            SetThreadExecutionState(0x00000002); // ES_DISPLAY_REQUIRED, once: restarts the idle time
+            foreach (var dx in new[] { 1, -1 })
+            {
+                var i = new INPUT { type = 0 };
+                i.u.mi = new MOUSEINPUT { dx = dx, dwFlags = 0x0001 }; // MOVE, relative
+                SendInput(1, new[] { i }, Marshal.SizeOf(typeof(INPUT)));
             }
         }
 
@@ -833,10 +878,12 @@ namespace ActionTunnel.Desktop
             // Eco: block in AcquireNextFrame up to one frame interval so we wake on DWM present and save data.
             int acqWait = (z.IsBusy || needForce) ? 0 : (repeatStatic ? 2 : (int)Math.Max(1, Math.Min(budget, 16)));
             double capStart = clock.Elapsed.TotalMilliseconds;
+            bool wasSeeded = z.Seeded;
             int got = await desk.Run(() => z.Capture(needForce, acqWait, repeatStatic));
             double capElapsed = clock.Elapsed.TotalMilliseconds - capStart;
             Slow("a capture call", clock, capStart);
-            if (got > 0) Mark("first screen picture from Desktop Duplication");
+            if (got > 0) Mark(z.Seeded ? "Desktop Duplication gave none, first screen picture from GDI" : "first screen picture from Desktop Duplication");
+            if (wasSeeded && !z.Seeded && got > 0) await Log("Desktop Duplication took over from GDI " + Secs((DateTime.UtcNow - zcOpenedAt).TotalMilliseconds) + " after opening");
             if (got < 0) Mark("capture reset (" + z.Error + ")");
             if (got < 0 && z.Window != 0 && z.Error == "the window changed size")
             {
@@ -1132,6 +1179,7 @@ namespace ActionTunnel.Desktop
                 // after 1.0.7: this tab was hidden or shown; a window's tab brings its window to the front
                 case "hold":
                     held = D(m, "on") != 0;
+                    if (!held && !play) WakeDisplay();
                     if (!held) { force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; if (window != 0 && !play) PlaySources.Raise(window); }
                     break;
                 case "allwide": allMax = Math.Max(0, Math.Min(8192, (int)D(m, "max"))); allTold = ""; force = true; break;
@@ -1171,7 +1219,16 @@ namespace ActionTunnel.Desktop
                     if (m.ContainsKey("h264Mode")) { zcEco = string.Equals(Str(m, "h264Mode"), "eco", StringComparison.OrdinalIgnoreCase); zcSmooth = !zcEco; }
                     force = true; reinit = true; break;
                 // 0.7.4: the viewer's clipboard: text to put here, or a request for what is here
-                case "clip": try { var t = Str(m, "text"); if (t.Length > 0) Clipboard.SetText(t); else Clipboard.Clear(); } catch { } break;
+                case "clip":
+                    try
+                    {
+                        var t = Str(m, "text").Replace("\r\n", "\n");
+                        if (t.Length > 0) Clipboard.SetText(t.Replace("\n", "\r\n")); else Clipboard.Clear();
+                        clipSame = t; clipSeq = GetClipboardSequenceNumber(); // not sent back
+                    }
+                    catch { }
+                    break;
+                case "clipshare": clipShare = D(m, "on") != 0; clipSeq = GetClipboardSequenceNumber(); clipSame = ""; break;
                 case "clipget": try { clipOut = Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { clipOut = ""; } break;
                 case "cad": // Ctrl+Alt+Del: only a service may ask for it, and only where the policy allows (SoftwareSASGeneration)
                     if (Agent) try { SendSAS(false); } catch { }

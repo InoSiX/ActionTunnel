@@ -16,6 +16,7 @@ import (
 	"image"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -36,6 +37,10 @@ type vncClient struct {
 	name  string
 	trust bool              // came through Action Tunnel's tunnel: no password asked
 	clip  func(string) bool // puts the viewer's clipboard text on this desktop's
+	// watch calls got with each new text copied on this desktop, until stop is closed
+	watch   func(stop <-chan struct{}, got func(string))
+	cut     *string // copied here, waiting to go to the viewer (mu)
+	cutSame string  // what both ends already have, so it is not sent back (mu)
 
 	mu       sync.Mutex
 	pf       vncPixFmt
@@ -90,6 +95,33 @@ func (c *vncClient) poke() {
 	}
 }
 
+// copied queues text copied on this desktop for the viewer (the writer sends it).
+func (c *vncClient) copied(text string) {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	c.mu.Lock()
+	if text == "" || len(text) > vncClipMax || text == c.cutSame {
+		c.mu.Unlock()
+		return
+	}
+	c.cut, c.cutSame = &text, text
+	c.mu.Unlock()
+	c.poke()
+}
+
+// vncCutText is a ServerCutText message. The protocol says Latin-1; text that does not fit goes
+// as UTF-8, which the page's viewer tells apart (views-vnc.js).
+func vncCutText(text string) []byte {
+	b := make([]byte, 0, len(text))
+	for _, r := range text {
+		if r > 0xff {
+			b = []byte(text)
+			break
+		}
+		b = append(b, byte(r))
+	}
+	return append(binary.BigEndian.AppendUint32([]byte{3, 0, 0, 0}, uint32(len(b))), b...)
+}
+
 // serve runs the session until the viewer leaves; password is asked only when !trust.
 func (c *vncClient) serve(password string) error {
 	defer c.conn.Close()
@@ -128,6 +160,9 @@ func (c *vncClient) serve(password string) error {
 	}
 	done := make(chan struct{})
 	go c.writer(done)
+	if c.watch != nil {
+		go c.watch(done, c.copied)
+	}
 	err = c.reader()
 	close(done)
 	return err
@@ -322,7 +357,11 @@ func (c *vncClient) reader() error {
 			}
 			// set before the next message is read, so that a Ctrl+V sent after it finds the text
 			if len(text) > 0 && c.clip != nil {
-				c.clip(vncClipText(text))
+				t := vncClipText(text)
+				c.mu.Lock()
+				c.cutSame = strings.ReplaceAll(t, "\r\n", "\n")
+				c.mu.Unlock()
+				c.clip(t)
 			}
 		default:
 			return fmt.Errorf("unknown VNC message %d", t)
@@ -364,6 +403,17 @@ func (c *vncClient) writer(done chan struct{}) {
 			return
 		case <-c.wake:
 		case <-tick.C:
+		}
+		c.mu.Lock()
+		cut := c.cut
+		c.cut = nil
+		c.mu.Unlock()
+		if cut != nil {
+			c.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			if _, err := c.conn.Write(vncCutText(*cut)); err != nil {
+				c.conn.Close()
+				return
+			}
 		}
 		c.fb.mu.RLock()
 		w, h := c.fb.w, c.fb.h

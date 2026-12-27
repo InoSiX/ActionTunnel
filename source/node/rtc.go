@@ -92,6 +92,9 @@ type rtcSession struct {
 	monitor   int
 	window    int64
 	soundOnly bool
+	// a Raspberry Pi or Linux PC serves its own screen (rtc_pi_linux.go)
+	stopLocal   func()
+	lastPerfLog time.Time
 }
 
 var rtcSessions sync.Map // id -> *rtcSession
@@ -125,6 +128,7 @@ func (s *rtcSession) close(why string) {
 	s.closed = true
 	h := s.helper
 	dc := s.screen
+	local := s.stopLocal
 	s.mu.Unlock()
 	if h != nil {
 		h.Close()
@@ -134,6 +138,9 @@ func (s *rtcSession) close(why string) {
 		b, _ := json.Marshal(map[string]string{"error": "The screen sharing ended: " + why + "."})
 		dc.SendText(string(b))
 		time.Sleep(300 * time.Millisecond)
+	}
+	if local != nil {
+		local()
 	}
 	if s.pc != nil {
 		s.pc.Close()
@@ -241,7 +248,10 @@ func iceForPion(l []map[string]any) []webrtc.ICEServer {
 // GET /api/rtc/config: whether this device can share its screen, and the ICE servers.
 func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	ok, why := true, ""
-	if !rtcOS {
+	pi, piWhy := a.rtcPiReady()
+	if piWhy != "" || pi {
+		ok, why = pi, piWhy
+	} else if !rtcOS {
 		ok, why = false, "Screen sharing over WebRTC needs a Windows PC."
 	} else if !a.helper.connected() && a.rtcAgentSession() < 0 {
 		ok, why = false, "Nobody is signed in to this PC's desktop, or the Action Tunnel tray app is not running there."
@@ -250,7 +260,7 @@ func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	mons := rtcMonitors.n
 	rtcMonitors.Unlock()
 	codecs, _, hasFF, codecWhy := a.rtcCodecsDetailed() // 0.9.3+: what this PC can send as video, best first
-	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs, "ffmpeg": hasFF, "codecWhy": codecWhy, "tabs": true, "liveCodec": true})
+	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs, "ffmpeg": hasFF, "codecWhy": codecWhy, "tabs": !pi, "liveCodec": !pi, "videoOnly": pi})
 }
 
 // POST /api/rtc/identify: every screen of this PC shows its number for a few seconds, so
@@ -309,10 +319,17 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 // play is set for a Play Together guest (after 1.0.2): the screen and controllers only.
 // On failure it gives the HTTP status and the reason.
 func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, string) {
-	if !rtcOS {
+	pi, piWhy := a.rtcPiReady()
+	if play != "" {
+		pi = false // Play Together is hosted by Windows PCs
+	}
+	if piWhy != "" && play == "" {
+		return nil, 409, piWhy
+	}
+	if !rtcOS && !pi {
 		return nil, 400, "screen sharing over WebRTC needs a Windows PC"
 	}
-	if !a.helper.connected() && a.rtcAgentSession() < 0 {
+	if !pi && !a.helper.connected() && a.rtcAgentSession() < 0 {
 		return nil, 409, "nobody is signed in to the desktop, or the Action Tunnel tray app is not running there"
 	}
 	// hidden tabs cost next to nothing: four pictures at once, twelve connections in all
@@ -526,7 +543,12 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			ov["ffmpeg"], ov["encoder"], ov["encArgs"] = a.ffmpegPath(), e, rtcEncoderArgs(e)
 		}
 	}
-	a.rtcStartCapture(s, ov, who, play)
+	if pi {
+		rtcApp = a
+		a.rtcPiStart(s, ov, who)
+	} else {
+		a.rtcStartCapture(s, ov, who, play)
+	}
 	// waited for last: the capture helper above starts while the addresses are still being found
 	gathered()
 	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil && vcodec == "h265", "codec": vcodec, "soundOnly": in.SoundOnly}, 0, ""

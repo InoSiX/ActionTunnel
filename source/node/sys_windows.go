@@ -1724,6 +1724,8 @@ func setClipboard(text string) bool {
 	}
 	defer closeC.Call()
 	empty.Call()
+	// Windows programs want CR LF line ends
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n")
 	w := utf16.Encode([]rune(text + "\x00"))
 	h, _, _ := galloc.Call(0x0002, uintptr(len(w)*2)) // GMEM_MOVEABLE
 	if h == 0 {
@@ -1734,6 +1736,59 @@ func setClipboard(text string) bool {
 	gunlock.Call(h)
 	r, _, _ := set.Call(13, h) // CF_UNICODETEXT
 	return r != 0
+}
+
+// watchClipboard calls got with each new text copied on the signed-in desktop, until stop closes.
+func watchClipboard(stop <-chan struct{}, got func(string)) {
+	number := windows.NewLazySystemDLL("user32.dll").NewProc("GetClipboardSequenceNumber")
+	last, _, _ := number.Call()
+	tick := time.NewTicker(300 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+		}
+		n, _, _ := number.Call()
+		if n == last {
+			continue
+		}
+		if text, ok := getClipboard(); ok {
+			last = n
+			got(text)
+		}
+	}
+}
+
+// getClipboard reads the clipboard's text ("" when it holds none); false while another
+// program has it open.
+func getClipboard() (string, bool) {
+	runtime.LockOSThread() // the clipboard is opened and closed by one thread
+	defer runtime.UnlockOSThread()
+	u32 := windows.NewLazySystemDLL("user32.dll")
+	if r, _, _ := u32.NewProc("OpenClipboard").Call(0); r == 0 {
+		return "", false
+	}
+	defer u32.NewProc("CloseClipboard").Call()
+	h, _, _ := u32.NewProc("GetClipboardData").Call(13) // CF_UNICODETEXT
+	if h == 0 {
+		return "", true
+	}
+	p, _, _ := kernel32.NewProc("GlobalLock").Call(h)
+	if p == 0 {
+		return "", true
+	}
+	defer kernel32.NewProc("GlobalUnlock").Call(h)
+	n, _, _ := kernel32.NewProc("GlobalSize").Call(h)
+	if n > vncClipMax*2 {
+		return "", true
+	}
+	buf := make([]uint16, n/2)
+	if len(buf) > 0 {
+		kernel32.NewProc("RtlMoveMemory").Call(uintptr(unsafe.Pointer(&buf[0])), p, uintptr(len(buf)*2))
+	}
+	return windows.UTF16ToString(buf), true
 }
 
 func showMessage(title, text string) {

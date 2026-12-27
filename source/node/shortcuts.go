@@ -22,6 +22,7 @@ type Shortcut struct {
 	Fit    string `json:"fit"`
 	Direct bool   `json:"direct"`
 	Sound  bool   `json:"sound"`
+	Clip   bool   `json:"clip"` // share the clipboard while connected
 	Full   bool   `json:"full"`
 	Game   bool   `json:"game"`
 	Wake   bool   `json:"wake"` // wake a sleeping PC first

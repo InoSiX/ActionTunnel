@@ -486,7 +486,7 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
             TileLabel("Remote desktop")
             // each word stays whole: with large text the last one goes to the next line
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (n.s("os") == "windows") Text("WebRTC", Modifier.clickable { openRtc(n.s("id")) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                if (n.s("os") == "windows" || n.b("rtc")) Text("WebRTC", Modifier.clickable { openRtc(n.s("id")) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 if (n.s("os") == "windows") Text("RDP", Modifier.combinedClickable(onLongClick = { RemoteDesktop.ask = n }, onClick = { remote(n, 3389) }), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 Text("VNC", Modifier.clickable { remote(n, 5900) }, maxLines = 1, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
             }
