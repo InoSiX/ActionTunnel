@@ -20,53 +20,92 @@ const playPadSvg=()=>`<svg viewBox="0 0 360 244" aria-hidden="true">${ATMap.DRAW
 function playLight(svgEl,down,axes){if(!svgEl)return;
  svgEl.querySelectorAll("[data-b]").forEach(n=>{const c=n.querySelector(".h");if(c)c.setAttribute("fill",down.has(+n.dataset.b)?"#4ade80":"transparent")});
  svgEl.querySelectorAll("[data-s]").forEach(n=>{const k=+n.dataset.s;n.setAttribute("cx",+n.dataset.x+(axes[k]||0)*9);n.setAttribute("cy",+n.dataset.y+(axes[k+1]||0)*9)})}
-const PLAY_CSS=`.plslots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:10px}
-@media (max-width:640px){.plslots{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.plslot{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;min-width:0;border-radius:12px;padding:6px}
-.plc{width:118px;height:118px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;padding:12px;background:none;color:inherit}
-.plc svg{width:100%;height:auto;display:block}.plc.empty{border-style:dashed;font-size:34px;cursor:pointer}.plc.off{opacity:.45}
+const PLAY_CSS=`#plr{gap:8px}
+.plclose{margin:0;padding:4px 10px;border-radius:8px;border:1px solid var(--line);background:var(--raised,rgba(255,255,255,.04));font-size:11px;line-height:1.35;text-align:center}
+#plr>.card{padding:10px 12px}
+#plr .pltop{display:flex;flex-direction:column;gap:8px}
+#plr .pllinkrow{display:flex;align-items:center;gap:6px;min-width:0}
+#plr .pllink{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+#plr .pllink .mono{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg,rgba(0,0,0,.2));font-size:11.5px}
+#plr .plvstrip{display:flex;align-items:stretch;gap:6px;padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--bg,rgba(0,0,0,.18))}
+#plr .plvgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;flex:1;min-width:0}
+#plr .plvpill{display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;background:var(--card,var(--surface));min-width:0;font-size:11.5px}
+#plr .plvpill.on{border-color:color-mix(in srgb,#34d399 50%,var(--line));background:color-mix(in srgb,#34d399 8%,var(--card,var(--surface)))}
+#plr .plvorb{width:8px;height:8px;border-radius:50%;background:var(--muted);opacity:.45;flex:none;transition:background .12s,box-shadow .12s,opacity .12s}
+#plr .plvorb.on{background:#34d399;opacity:1;box-shadow:0 0 0 2px rgba(52,211,153,.22),0 0 7px rgba(52,211,153,.8)}
+#plr .plvname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+#plr .plvlat{margin-left:auto;flex:none;font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--muted)}
+#plr .plvlat.good{color:var(--good,#34d399)}#plr .plvlat.warn{color:var(--warn,#fbbf24)}#plr .plvlat.crit{color:var(--crit,#f87171)}
+#plr .plvgear{flex:none;width:28px;min-width:28px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+#plr .plvacts{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+#plr .plvacts .btn{padding:3px 8px;font-size:11.5px}
+#plr .vksrc .vktabs button{padding:5px 8px;font-size:12px}
+#plr .vksrc .vkhint{margin:4px 0;font-size:11px}
+#plr .vksrc .vkgrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;height:112px;max-height:112px;overflow-y:auto;align-content:start;padding:2px}
+#plr .vksrc .vkcard{padding:4px;border-radius:8px;gap:2px}
+#plr .vksrc .vkthumb{aspect-ratio:16/9;border-radius:5px}
+#plr .vksrc .vkname{font-size:11px}
+#plr .vksrc .vkextra{font-size:10px}
+#plr .vksrc [data-ident]{margin-top:6px}
+#plr .vkvid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:0}
+#plr .plsndrow{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+#plr .plsndrow select{flex:1;min-width:0}
+.plslots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.plslot{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;min-width:0;border:1px solid var(--line);border-radius:10px;padding:8px}
+.plslot.empty{border-style:dashed;justify-content:center}
+.plslot-hd{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;font-size:11.5px}
+.plslot-hd b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plslot-hd [data-ping]{flex:none;font-variant-numeric:tabular-nums}
+.plc{width:108px;height:108px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;padding:10px;background:none;color:inherit}
+.plc svg{width:100%;height:auto;display:block}.plc.empty{border-style:dashed;font-size:30px;cursor:pointer}.plc.off{opacity:.45}
 .plslot.sel,.plchip.sel{outline:2px solid var(--acc,#5b8cff)}.plslot.over,.plun.over{outline:2px dashed var(--acc,#5b8cff)}
-.plun{border:1px dashed var(--line);border-radius:12px;padding:10px;margin-top:10px;min-height:52px}
-.plchip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:4px 12px;margin:0 6px 6px 0}.plchip svg{width:44px}
-@media (min-width:1000px){body.popwin #plr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto 1fr;align-items:start}body.popwin #plr>.plshare{grid-column:2;grid-row:1/span 2}}`;
-// the room's window in the two-column size: wide enough for two columns, as tall as they need
+.plslot select{width:100%;max-width:100%;font-size:11.5px}
+.plun{border:1px dashed var(--line);border-radius:10px;padding:6px 8px;margin-top:8px;min-height:42px;display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.plchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:2px 10px 2px 6px}.plchip svg{width:34px}`;
+// the room's window in the compact vertical layout: narrow enough to sit beside a game, as tall as it needs
 // (Windows and Linux apps; a browser popup is opened at PLAY_POP)
-const PLAY_W=1180,PLAY_POP="popup,width="+PLAY_W+",height=860";
+const PLAY_W=500,PLAY_POP="popup,width="+PLAY_W+",height=760";
 function playFit(root){requestAnimationFrame(()=>{const bar=$("#popbar"),m=root.closest("main");if(!WV||!POP||!m)return;
  const pad=parseFloat(getComputedStyle(m).paddingTop)+parseFloat(getComputedStyle(m).paddingBottom);
- // the window may still be narrower than two columns: measured at the width asked for
- const was=root.style.cssText;root.style.width=(PLAY_W-26)+"px";root.style.display="grid";root.style.gridTemplateColumns="repeat(2,minmax(0,1fr))";root.style.alignItems="start";root.style.gridTemplateRows="auto 1fr";
- const sh=root.querySelector(".plshare");sh.style.gridColumn="2";sh.style.gridRow="1/span 2";
- const h=Math.ceil(root.offsetHeight+pad+(bar!==NOWHERE?bar.offsetHeight:40)+48);root.style.cssText=was;sh.style.cssText="";
+ const was=root.style.cssText;root.style.width=(PLAY_W-26)+"px";root.style.display="flex";root.style.flexDirection="column";
+ const h=Math.ceil(root.offsetHeight+pad+(bar!==NOWHERE?bar.offsetHeight:40)+48);root.style.cssText=was;
  WV.postMessage("win:fit:"+PLAY_W+":"+h)})}
 VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node);
  const R={st:null,v:"",sv:"",src:null,edit:false,pick:"",key:"",srcKey:"",me:0,over:false};
  try{R.me=+localStorage.getItem("at_playme")||0}catch(e){}
- V.innerHTML=`<style>${PLAY_CSS}</style><div class="col" style="gap:12px" id="plr">
-  <section class="card"><div class="row between"><h3 class="ell" id="pltitle">Play Together on ${esc(pc)}</h3></div><div id="pllink"><p class="small muted"><span class="spin"></span> Opening the room…</p></div>
-   <p class="xs muted">This window is the room: closing it ends the link and stops the sharing.</p><p class="small warn hide" id="plwarn"></p><div id="plvoicebox"></div></section>
-  <section class="card plshare"><div class="row between"><h3>Shared with the room</h3><div class="row" style="gap:6px"><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div></div><div id="plsrc"></div><div id="plvid"></div><label class="f" style="margin-top:10px">Sound<select id="plsnd"></select></label><p class="xs muted" style="margin:4px 0 0">What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer).</p></section>
-  <section class="card"><div class="row between"><h3>Players</h3><button class="btn sm" type="button" id="pledit">Edit</button></div><p class="xs muted" id="plhint"></p><div id="plpeople"></div></section></div>`;
+ V.innerHTML=`<style>${PLAY_CSS}</style><div class="col" id="plr">
+  <p class="xs muted plclose" id="pltitlewrap">This window is the room: closing it ends the link and stops the sharing.</p>
+  <section class="card pltop"><div class="pllinkrow"><div class="pllink" id="pllink"><span class="small muted"><span class="spin"></span> Opening the room…</span></div><div class="row" style="gap:5px;flex:none" id="plvtop"></div></div><p class="small warn hide" id="plwarn"></p><div id="plvoicebox"></div></section>
+  <section class="card plshare"><div class="row between"><h3 class="small" style="margin:0">Shared with the room</h3><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div><div id="plsrc"></div></section>
+  <section class="card"><div class="row between"><h3 class="small" style="margin:0">Players</h3><div class="row" style="gap:6px"><span class="xs muted" id="plhint" title="Friends take the next open place with their first button press. Right-click a person to remove them."></span><button class="btn sm" type="button" id="pledit">Edit</button></div></div><div id="plpeople"></div></section>
+  <section class="card"><div id="plvid"></div><label class="plsndrow"><span class="xs muted" style="flex:none">Sound</span><select id="plsnd" title="What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer)."></select></label></section></div>`;
  const q=s=>V.querySelector(s),root=q("#plr");
  const post=async body=>{try{await api("/api/play/host","POST",{link,...body},node)}catch(e){toast(e.message,6000)}};
  const locals=()=>navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[];
  const guest=sid=>(R.st.guests||[]).find(g=>g.sid===sid);
  const url=()=>liveUrl(R.st,"/guest/play?n="+encodeURIComponent(node));
- function drawLink(){const u=url();q("#pllink").innerHTML=u?copyField("Link",u,u):'<p class="small crit">No internet address is known for the cluster.</p>';
+ function drawLink(){const u=url();q("#pllink").innerHTML=u?`<span class="mono sel" tabindex="0" title="${esc(u)}">${esc(u)}</span><button class="btn sm" type="button" data-act="copy" data-arg="${esc(u)}" title="Copy guest link">${svg("copy",14)}Copy</button>`:'<span class="small crit">No internet address is known for the cluster.</span>';
   drawVoice()}
- // the room's voice channel: the same one the guests' page joins
-function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||!canAny("voice.use"))return;
+ // the room's voice channel: compact 2x2 pill roster (up to 4) with talking orb, name, latency and settings gear
+function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.voice;if(!el||!top||!ch||!canAny("voice.use"))return;
   const on=MB.wantChan===ch&&MB.ws&&MB.ws.readyState<2,me=on&&MB.me?MB.users[MB.me]||{}:null,talking=MB.open?!!MB.vadOn||MB.held:MB.tx;
   const there=me?Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)&&u.session!==MB.me):[];
-  const k=JSON.stringify([R.anyway,R.st.window,on,!!me,MB.open,MB.muted,talking,there.map(u=>[u.name,mbTalking(u)])]);if(k===R.vk&&el.firstChild)return;
+  const myMs=VK.myLat();
+  const k=JSON.stringify([R.anyway,R.st.window,on,!!me,MB.open,MB.muted,talking,myMs,there.slice(0,3).map(u=>[u.session,u.name,mbTalking(u),+u.latency||0])]);if(k===R.vk&&el.firstChild)return;
   if(R.talk)return; R.vk=k; // never rebuilt under a held talk button
   const echo=!WV&&S.me&&node===S.me.node&&!R.st.window&&!R.anyway;
-  el.innerHTML=!on&&echo?`<p class="small warn" style="margin:0">To talk, open this room in the Action Tunnel app: from a browser on ${esc(pc)} the guests would hear themselves. <button class="btn sm ghost" type="button" data-pv="anyway">I am not at ${esc(pc)}</button></p>`
-   :!on?`<div class="row" style="gap:8px"><button class="btn sm pri" type="button" data-pv="join">${svg("mic",14)}Join voice</button><span class="xs muted">Talk with the people in this room.</span></div>`
-   :`<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm${talking?" pri":""}" type="button" data-pv="talk"${MB.open?" disabled":""}>${svg("mic",14)}${MB.open?(talking?"Speaking…":"Open mic"):talking?"Talking…":"Hold to talk"}</button><button class="btn sm${MB.open?" pri":""}" type="button" data-pv="open">Open mic</button><button class="btn sm${MB.muted?" pri":""}" type="button" data-pv="mute">${MB.muted?"Unmute":"Mute"}</button><button class="btn sm" type="button" data-pv="set">Settings</button><button class="btn sm ghost" type="button" data-pv="leave">Leave voice</button></div>
-     <p class="xs muted" style="margin:6px 0 0">${me?(there.length?there.map(u=>mbTalking(u)?`<b class="good">${esc(u.name)}</b>`:esc(u.name)).join(", "):"Nobody else is in voice yet."):"Connecting…"}</p>`;
-  if(on&&!WV&&!R.st.window)el.insertAdjacentHTML("beforeend",'<p class="xs warn" style="margin:4px 0 0">In a browser on the sharing PC, voices are part of the PC\'s sound and the guests hear themselves. Use the Windows app to keep them out.</p>');
-  el.querySelectorAll("[data-pv]").forEach(b=>{const a=b.dataset.pv;
+  if(!on){
+    top.innerHTML=`<button class="btn sm pri" type="button" data-pv="join" title="Talk with the people in this room">${svg("mic",14)}Voice</button><button class="btn sm ghost plvgear" type="button" data-pv="set" title="Voice settings" aria-label="Voice settings">${svg("settings",14)}</button>`;
+    el.innerHTML=echo?`<p class="xs warn" style="margin:6px 0 0">To talk, open this room in the Action Tunnel app: from a browser on ${esc(pc)} the guests would hear themselves. <button class="btn sm ghost" type="button" data-pv="anyway">I am not at ${esc(pc)}</button></p>`:"";
+  }else{
+    top.innerHTML=`<button class="btn sm ghost" type="button" data-pv="leave" title="Leave voice">Leave</button>`;
+    const roster=[...(me?[{name:"You",talk:talking&&!MB.muted,ms:myMs,self:true}]:[]),...there.slice(0,me?3:4).map(u=>({name:u.name,talk:mbTalking(u),ms:+u.latency||0,self:false}))];
+    const pill=u=>`<div class="plvpill${u.talk?" on":""}" title="${esc(u.name)}${u.ms?" · "+u.ms+" ms":""}"><span class="plvorb${u.talk?" on":""}"></span><span class="plvname">${esc(u.name)}</span><span class="plvlat ${u.self?"":u.ms?VK.latCls(u.ms):""}">${u.self?(u.ms?u.ms+" ms":"host"):(u.ms?u.ms+" ms":"")}</span></div>`;
+    el.innerHTML=`<div class="plvstrip"><div class="plvgrid">${roster.length?roster.map(pill).join(""):`<div class="xs muted" style="grid-column:1/span 2;padding:3px 6px">Connecting…</div>`}</div><button class="btn sm ghost plvgear" type="button" data-pv="set" title="Voice settings" aria-label="Voice settings">${svg("settings",14)}</button></div>`
+      +`<div class="plvacts" style="margin-top:6px"><button class="btn sm${talking?" pri":""}" type="button" data-pv="talk"${MB.open?" disabled":""}>${svg("mic",14)}${MB.open?(talking?"Speaking…":"Open mic"):talking?"Talking…":"Hold to talk"}</button><button class="btn sm${MB.open?" pri":""}" type="button" data-pv="open">Open mic</button><button class="btn sm${MB.muted?" pri":""}" type="button" data-pv="mute">${MB.muted?"Unmute":"Mute"}</button></div>`;
+    if(!WV&&!R.st.window)el.insertAdjacentHTML("beforeend",'<p class="xs warn" style="margin:4px 0 0">In a browser on the sharing PC, voices are part of the PC\'s sound and the guests hear themselves. Use the Windows app to keep them out.</p>');
+  }
+  q(".pltop").querySelectorAll("[data-pv]").forEach(b=>{const a=b.dataset.pv;
    if(a==="talk"){b.onpointerdown=e=>{e.preventDefault();R.talk=true;b.setPointerCapture(e.pointerId);mbTalk(true)};b.onpointerup=b.onpointercancel=()=>{R.talk=false;mbTalk(false)};return}
    b.onclick=()=>{if(a==="anyway")R.anyway=true;else if(a==="join"){MB.wantChan=ch;mbConnect({server:""})}else if(a==="open")ACT.mbOpen(null,{checked:!MB.open});else if(a==="mute")ACT.mbMute();else if(a==="set")ACT.mbAudio();else{MB.wantChan="";ACT.mbBye()}R.vk="";drawVoice()}})}
  // the same picker as a voice share: Windows and Screens with pictures, two screens with Ctrl
@@ -76,9 +115,9 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
   picker.set(R.src,srcSel())}
  function drawVideo(){const el=q("#plvid"),st=R.st,v={codec:st.h264?"h264":"h265",mode:st.eco?"eco":"smooth",fps:st.fps||60,q:st.width||3840};
   if(el.contains(document.activeElement))return;
+  const note=st.mixed?"Each guest gets the best codec their browser plays, so your PC may make H.265 and H.264 at the same time.":"H.265 while every guest can play it. When a guest who cannot joins or leaves, everyone's picture pauses for a moment while it changes.";
   el.innerHTML=VK.vidHTML(v,[[1280,"1280 wide"],[1920,"1920 wide"],[2560,"2560 wide"],[3840,"Full (up to 4K)"]]).replace(/<option value="(45|20|15|10|0)"[^>]*>[^<]*<\/option>/g,"")
-   +`<label class="row small" style="gap:8px;margin:8px 0 0"><input type="checkbox" data-one${st.mixed?"":" checked"}> Use one video codec for everyone</label>`
-   +`<p class="xs muted" style="margin:4px 0 0">${st.mixed?"Each guest gets the best codec their browser plays, so your PC may make H.265 and H.264 at the same time.":"H.265 while every guest can play it. When a guest who cannot joins or leaves, everyone's picture pauses for a moment while it changes."} Changes here reach guests without reconnecting; two screens together are sent as H.264.</p>`;
+   +`<div class="row between" style="margin-top:8px;gap:8px"><label class="row small" style="gap:6px"><input type="checkbox" data-one${st.mixed?"":" checked"}> Use one video codec for everyone</label><span class="muted" style="flex:none;cursor:help" title="${esc(note+" Changes here reach guests without reconnecting; two screens together are sent as H.264.")}">${svg("info",14)}</span></div>`;
   const one=el.querySelector("[data-one]");one.onchange=()=>{one.blur();post({op:"video",width:v.q,fps:v.fps,eco:v.mode==="eco",h264:v.codec==="h264",mixed:!one.checked})};
   el.querySelectorAll("[data-v]").forEach(i=>i.onchange=()=>{const g=k=>el.querySelector(`[data-v="${k}"]`).value;i.blur();post({op:"video",width:+g("q"),fps:+g("fps"),eco:g("mode")==="eco",h264:g("codec")==="h264"})})}
 // what the guests hear. Action Tunnel's own sound (the voice chat) is never part of it
@@ -93,14 +132,14 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
  function drawPeople(){const gs=R.st.guests||[],mine=locals();
   if(!mine.some(g=>g.index===R.me)&&mine.length)R.me=mine[0].index;
   const seat=s=>gs.find(g=>g.slot===s),move=R.edit?' draggable="true"':"";
-  const slot=s=>{const g=seat(s);return g?`<div class="plslot${R.pick===g.sid?" sel":""}" data-slot="${s}" data-sid="${esc(g.sid)}"${move}><div class="plc${g.connected?"":" off"}">${playPadSvg()}</div><b class="small ell" style="max-width:100%">${esc(g.name)}</b><span class="xs muted" data-ping></span></div>`
-    :`<div class="plslot" data-slot="${s}"><button type="button" class="plc empty" title="${R.edit?"Move here":"Copy the link to invite someone"}">+</button><span class="small muted">Player ${s}</span></div>`};
+  const slot=s=>{const g=seat(s);return g?`<div class="plslot${R.pick===g.sid?" sel":""}" data-slot="${s}" data-sid="${esc(g.sid)}"${move}><div class="plslot-hd"><b>${esc(g.name)}</b><span class="xs muted" data-ping></span></div><div class="plc${g.connected?"":" off"}">${playPadSvg()}</div></div>`
+    :`<div class="plslot empty" data-slot="${s}"><button type="button" class="plc empty" title="${R.edit?"Move here":"Copy the link to invite someone"}">+</button><span class="xs muted">Player ${s}</span></div>`};
   const un=gs.filter(g=>!g.slot);
-  q("#plpeople").innerHTML=`<div class="plslots"><div class="plslot" data-slot="1"><div class="plc${mine.length?"":" off"}" id="plme">${playPadSvg()}</div><b class="small">You (player 1)</b>
-    ${mine.length?`<select id="plmine" aria-label="Your controller" style="max-width:100%">${mine.map(g=>`<option value="${g.index}"${g.index===R.me?" selected":""}>${esc((g.id||"Controller").replace(/\s*\(.*\)\s*$/,"").slice(0,30))} ${g.index+1}</option>`).join("")}</select>`:'<span class="xs muted">Press a button on your controller</span>'}</div>${[2,3,4].map(slot).join("")}</div>
-   ${un.length||R.edit?`<div class="plun" data-slot="0"><div class="xs muted">Unassigned</div>${un.map(g=>`<span class="plchip${R.pick===g.sid?" sel":""}" data-sid="${esc(g.sid)}"${move}>${playPadSvg()}<span class="small">${esc(g.name)}</span> <span class="xs muted" data-ping></span></span>`).join("")}</div>`:""}`;
+  q("#plpeople").innerHTML=`<div class="plslots"><div class="plslot" data-slot="1"><div class="plslot-hd"><b>You (P1)</b></div><div class="plc${mine.length?"":" off"}" id="plme">${playPadSvg()}</div>
+    ${mine.length?`<select id="plmine" aria-label="Your controller">${mine.map(g=>`<option value="${g.index}"${g.index===R.me?" selected":""}>${esc((g.id||"Controller").replace(/\s*\(.*\)\s*$/,"").slice(0,30))} ${g.index+1}</option>`).join("")}</select>`:'<span class="xs muted">Press a button</span>'}</div>${[2,3,4].map(slot).join("")}</div>
+   ${un.length||R.edit?`<div class="plun" data-slot="0"><span class="xs muted">Unassigned:</span>${un.map(g=>`<span class="plchip${R.pick===g.sid?" sel":""}" data-sid="${esc(g.sid)}"${move}>${playPadSvg()}<span class="small">${esc(g.name)}</span> <span class="xs muted" data-ping></span></span>`).join("")}</div>`:""}`;
   const m=q("#plmine");if(m)m.onchange=()=>{R.me=+m.value;try{localStorage.setItem("at_playme",R.me)}catch(e){}};
-  q("#plhint").textContent=R.edit?"Drag a person (or tap them, then a place) to move them. Someone already there swaps with them.":"Friends take the next open place with their first button press. Right-click a person to remove them.";
+  q("#plhint").textContent=R.edit?"Drag or tap to swap":"Right-click to remove";
   bind()}
  const place=(sid,s)=>{R.pick="";R.key="";if(s!==1&&guest(sid))post({op:"move",guest:sid,slot:s});else drawPeople()};
  function bind(){const box=q("#plpeople");
@@ -121,7 +160,7 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
   const me=locals().find(g=>g.index===R.me),el=q("#plme");
   if(me&&el){const s=new Set();me.buttons.forEach((b,i)=>{if(b.pressed||b.value>0.5)s.add(i)});playLight(el.querySelector("svg"),s,me.axes)}}
  function apply(st){R.st=st;R.v=String(st.v);
-  if(st.label){const n="Play Together - "+st.label;if(document.title!==n)document.title=n;if(q("#pltitle").textContent!==n)q("#pltitle").textContent=n}
+  if(st.label){const n="Play Together - "+st.label;if(document.title!==n)document.title=n}
   const w=q("#plwarn");w.classList.toggle("hide",!st.padError);w.textContent=st.padError||"";
   const lk=[url(),st.voice].join();if(lk!==R.lk){R.lk=lk;drawLink()}
   if(st.sources!==undefined){R.src=st.sources;R.sv=String(st.sv)}
