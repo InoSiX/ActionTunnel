@@ -797,6 +797,7 @@ ACT.mbAudio=async(a,b,withVideo,opts)=>{
  const defIn=(devs.find(d=>d.kind==="audioinput"&&d.deviceId==="default")||{}).label||"",defOut=(devs.find(d=>d.kind==="audiooutput"&&d.deviceId==="default")||{}).label||"";
  const opt=(l,cur,def)=>`<option value="">${esc("In use now"+(def?": "+def.replace(/^Default - /,""):" (the system's choice)"))}</option>`+l.map((d,i)=>`<option value="${esc(d.deviceId)}" ${d.deviceId===cur?"selected":""}>${esc(d.label||"Device "+(i+1))}</option>`).join("");
  let ptt=MBDEV.ptt,stopTest=()=>{};
+ const isOpen=MB.me?MB.open:MBDEV.mode==="open"; // not in voice yet: the saved choice
  const pttTip="Press the button, then the key to hold while talking. Space works when no text box has the focus; function keys (F1–F12), Pause and Scroll Lock work even while typing.";
  const micTestTip="Speak: the bar moves when the microphone hears you. You also hear yourself through the speakers below.";
  const echoTip="While others are heard, the open microphone needs a louder voice, so their voice coming back from your speakers is not sent back to them.";
@@ -804,12 +805,12 @@ ACT.mbAudio=async(a,b,withVideo,opts)=>{
   <div class="vkvscard">
    <div class="vkvshead"><b>${svg("mic",14)}Microphone</b><span class="xs muted" id="mdmstat">Input</span></div>
    <div class="vkvsrow">
-    <label class="fld"><span>How you are heard</span><select id="mdmode"><option value="ptt" ${MB.open?"":"selected"}>Push to talk (hold key)</option><option value="open" ${MB.open?"selected":""}>Open microphone (voice activation)</option></select></label>
-    <div class="vkvskeybox" id="mdpttf" ${MB.open?"hidden":""}><span class="vkvskeylbl">Key ${VK.tip(pttTip)}</span><button class="btn sm vkvskey" type="button" id="mdptt">${esc(keyName(ptt))}</button></div>
+    <label class="fld"><span>How you are heard</span><select id="mdmode"><option value="ptt" ${isOpen?"":"selected"}>Push to talk (hold key)</option><option value="open" ${isOpen?"selected":""}>Open microphone (voice activation)</option></select></label>
+    <div class="vkvskeybox" id="mdpttf" ${isOpen?"hidden":""}><span class="vkvskeylbl">Key ${VK.tip(pttTip)}</span><button class="btn sm vkvskey" type="button" id="mdptt">${esc(keyName(ptt))}</button></div>
    </div>
-   <label class="fld" id="mdvadf" ${MB.open?"":"hidden"}><span>Voice activation level: <b id="mdvadv">${+MBDEV.vad||-50} dB</b></span><input type="range" id="mdvad" min="-70" max="-10" step="1" value="${+MBDEV.vad||-50}"></label>
+   <label class="fld" id="mdvadf" ${isOpen?"":"hidden"}><span>Voice activation level: <b id="mdvadv">${+MBDEV.vad||-50} dB</b></span><input type="range" id="mdvad" min="-70" max="-10" step="1" value="${+MBDEV.vad||-50}"></label>
    <label class="fld"><span>Input device</span><select id="mdin">${opt(ins,MBDEV.in,defIn)}</select></label>
-   <div class="vkvsmeter"><button class="btn sm" type="button" id="mdtin">${svg("audio",14)}Test mic</button><div class="bar mdmeter"><i id="mdlvl" style="width:0%;transition:width .08s"></i><b id="mdmark" title="Voice activation level" ${MB.open?"":"hidden"}></b></div>${VK.tip(micTestTip)}</div>
+   <div class="vkvsmeter"><button class="btn sm" type="button" id="mdtin">${svg("audio",14)}Test mic</button><div class="bar mdmeter"><i id="mdlvl" style="width:0%;transition:width .08s"></i><b id="mdmark" title="Voice activation level" ${isOpen?"":"hidden"}></b></div>${VK.tip(micTestTip)}</div>
    <div class="vkvsdiv">
     <div class="vkvsnsrow">
      <label class="vkvsns"><span>Noise removal</span><select id="vkns"><option value="off"${VK.cfg.ns==="off"?" selected":""}>Off</option><option value="normal"${VK.cfg.ns==="normal"?" selected":""}>Normal (browser's own)</option><option value="strong"${VK.cfg.ns==="strong"?" selected":""}>Strong (RNNoise)</option></select></label>

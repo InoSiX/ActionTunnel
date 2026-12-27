@@ -823,12 +823,21 @@ class WebWindow(Gtk.ApplicationWindow):
 
     def fit(self, wh):
         # 0.7.7: a pop-out opens at the size its page asks for (once, when it has no saved size)
-        if self.fitted or (Settings.get("bounds", {}).get(self.key) and not self.key.startswith("pop-voice")):
+        # the Play Together room's height follows its contents every time the page asks
+        room = self.key.startswith("pop-playhost")
+        saved = Settings.get("bounds", {}).get(self.key)
+        if not room and (self.fitted or (saved and not self.key.startswith("pop-voice"))):
             return
         try:
             w, h = (int(float(x)) for x in wh.split(":")[:2])
         except ValueError:
             return
+        if room:
+            # the width changes only between one column and two
+            asked, self.room_width = w, getattr(self, "room_width", 500)
+            if asked == self.room_width and (saved or self.fitted):
+                w = self.get_size()[0]
+            self.room_width = asked
         self.fitted = True
         mon = self.get_display().get_monitor_at_window(self.get_window()) if self.get_window() else None
         if mon:

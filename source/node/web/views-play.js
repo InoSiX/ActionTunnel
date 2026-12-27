@@ -41,15 +41,25 @@ const PLAY_CSS=`#plr{gap:8px}
 #plr .plvacts .btn{padding:3px 8px;font-size:11.5px}
 #plr .vksrc .vktabs button{padding:5px 8px;font-size:12px}
 #plr .vksrc .vkhint{margin:4px 0;font-size:11px}
-#plr .vksrc .vkgrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;height:112px;max-height:112px;overflow-y:auto;align-content:start;padding:2px}
+#plr .vksrc .vkgrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:none;overflow:visible;align-content:start;padding:2px}
 #plr .vksrc .vkcard{padding:4px;border-radius:8px;gap:2px}
 #plr .vksrc .vkthumb{aspect-ratio:16/9;border-radius:5px}
 #plr .vksrc .vkname{font-size:11px}
 #plr .vksrc .vkextra{font-size:10px}
-#plr .vksrc [data-ident]{margin-top:6px}
+#plr .vksrc [data-ident]{margin-top:6px}#plr .vksrc [data-ident][hidden]{display:none}
+#plr.two{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto 1fr;align-items:start}
+#plr.two>.plclose{grid-column:1/-1}#plr.two>.plshare{grid-column:1;grid-row:2/span 2}#plr.two>.pltop{grid-column:2;grid-row:2}#plr.two>#plcard{grid-column:2;grid-row:3}
+#plr.two .plc{width:76px;height:76px;padding:7px}
 #plr .vkvid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:0}
 #plr .plsndrow{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
 #plr .plsndrow select{flex:1;min-width:0}
+#plr .plvidbox{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+#plr .plvidbox summary{display:flex;align-items:baseline;gap:8px;cursor:pointer;min-width:0}
+#plr .plvidbox summary::before{content:"▸";color:var(--muted);font-size:11px;flex:none}#plr .plvidbox[open] summary::before{content:"▾"}
+#plr .plvidbox summary b{flex:none;font-size:12.5px}
+#plr .plvidsum{min-width:0;font-size:11px;color:var(--muted)}#plr .plvidbox[open] .plvidsum{display:none}
+#plr .plvidbox #plvid{margin-top:8px}
+#plr .plhead{display:flex;align-items:center;gap:8px}#plr .plhead h3{margin:0;flex:none}#plr .plhead #pledit{margin-left:auto;flex:none}
 .plslots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
 .plslot{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;min-width:0;border:1px solid var(--line);border-radius:10px;padding:8px}
 .plslot.empty{border-style:dashed;justify-content:center}
@@ -60,25 +70,38 @@ const PLAY_CSS=`#plr{gap:8px}
 .plc svg{width:100%;height:auto;display:block}.plc.empty{border-style:dashed;font-size:30px;cursor:pointer}.plc.off{opacity:.45}
 .plslot.sel,.plchip.sel{outline:2px solid var(--acc,#5b8cff)}.plslot.over,.plun.over{outline:2px dashed var(--acc,#5b8cff)}
 .plslot select{width:100%;max-width:100%;font-size:11.5px}
-.plun{border:1px dashed var(--line);border-radius:10px;padding:6px 8px;margin-top:8px;min-height:42px;display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-.plchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:2px 10px 2px 6px}.plchip svg{width:34px}`;
+.plun{flex:1;min-width:0;border:1px dashed var(--line);border-radius:10px;padding:3px 8px;display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.plchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:1px 8px 1px 6px}.plchip svg{width:24px}`;
 // the room's window in the compact vertical layout: narrow enough to sit beside a game, as tall as it needs
 // (Windows and Linux apps; a browser popup is opened at PLAY_POP)
-const PLAY_W=500,PLAY_POP="popup,width="+PLAY_W+",height=760";
-function playFit(root){requestAnimationFrame(()=>{const bar=$("#popbar"),m=root.closest("main");if(!WV||!POP||!m)return;
- const pad=parseFloat(getComputedStyle(m).paddingTop)+parseFloat(getComputedStyle(m).paddingBottom);
- const was=root.style.cssText;root.style.width=(PLAY_W-26)+"px";root.style.display="flex";root.style.flexDirection="column";
- const h=Math.ceil(root.offsetHeight+pad+(bar!==NOWHERE?bar.offsetHeight:40)+48);root.style.cssText=was;
- WV.postMessage("win:fit:"+PLAY_W+":"+h)})}
+const PLAY_W=500,PLAY_WIDE=940,PLAY_POP="popup,width="+PLAY_W+",height=760";
+// the window is as tall as what is in it: asked again whenever that changes (the list of windows, the
+// video options rolled open, a new row of voices, the Voice settings dialog). Too tall for the screen
+// as one column, it goes to two side by side.
+function playFit(root){const m=root.closest("main"),dlg=$("#dlg");if(!POP||!m||(!WV&&!window.opener))return;let lastW=PLAY_W,lastH=0,timer=0;
+ const ask=()=>{timer=0;if(!root.isConnected)return;const bar=$("#popbar"),cs=getComputedStyle(m);
+  const around=parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom)+(bar!==NOWHERE?bar.offsetHeight:40)+4;
+  // the height the page would have in a window that wide
+  const tall=(w,two)=>{root.classList.toggle("two",two);root.style.cssText=`display:flex;flex-direction:column;width:${w-26}px`;const h=Math.ceil(root.offsetHeight+around);root.style.cssText="";return h};
+  let w=PLAY_W,h=tall(w,false);
+  if(h>screen.availHeight-(WV?0:80)&&screen.availWidth>=PLAY_WIDE){w=PLAY_WIDE;h=tall(w,true)}
+  const db=dlg!==NOWHERE&&dlg.open&&dlg.querySelector(".db");if(db)h=Math.max(h,Math.ceil((db.scrollHeight+136)/.88)); // a dialog is at most 88% of the window
+  if(w===lastW&&Math.abs(h-lastH)<3)return;const wider=w-lastW;lastW=w;lastH=h;
+  if(WV)WV.postMessage("win:fit:"+w+":"+h);
+  else resizeTo(wider?w+outerWidth-innerWidth:outerWidth,Math.min(screen.availHeight,h+outerHeight-innerHeight))};
+ const soon=()=>{if(!timer)timer=setTimeout(ask,60)};
+ new ResizeObserver(soon).observe(root);
+ if(dlg!==NOWHERE)new MutationObserver(soon).observe(dlg,{attributes:true,childList:true,subtree:true});
+ soon()}
 VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node);
  const R={st:null,v:"",sv:"",src:null,edit:false,pick:"",key:"",srcKey:"",me:0,over:false};
  try{R.me=+localStorage.getItem("at_playme")||0}catch(e){}
  V.innerHTML=`<style>${PLAY_CSS}</style><div class="col" id="plr">
   <p class="xs muted plclose" id="pltitlewrap">This window is the room: closing it ends the link and stops the sharing.</p>
   <section class="card pltop"><div class="pllinkrow"><div class="pllink" id="pllink"><span class="small muted"><span class="spin"></span> Opening the room…</span></div><div class="row" style="gap:5px;flex:none" id="plvtop"></div></div><p class="small warn hide" id="plwarn"></p><div id="plvoicebox"></div></section>
-  <section class="card plshare"><div class="row between"><h3 class="small" style="margin:0">Shared with the room</h3><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div><div id="plsrc"></div></section>
-  <section class="card"><div class="row between"><h3 class="small" style="margin:0">Players</h3><div class="row" style="gap:6px"><span class="xs muted" id="plhint" title="Friends take the next open place with their first button press. Right-click a person to remove them."></span><button class="btn sm" type="button" id="pledit">Edit</button></div></div><div id="plpeople"></div></section>
-  <section class="card"><div id="plvid"></div><label class="plsndrow"><span class="xs muted" style="flex:none">Sound</span><select id="plsnd" title="What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer)."></select></label></section></div>`;
+  <section class="card plshare"><div class="row between"><h3 class="small" style="margin:0">Shared with the room</h3><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div><div id="plsrc"></div>
+   <details class="plvidbox"><summary><b>Video &amp; sound</b><span class="plvidsum" id="plvidsum"></span></summary><div id="plvid"></div><label class="plsndrow"><span class="xs muted" style="flex:none">Sound</span><select id="plsnd" title="What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer)."></select></label></details></section>
+  <section class="card" id="plcard"><div class="plhead"><h3 class="small" title="Friends take the next open place with their first button press. Right-click a person to remove them.">Players</h3><div class="plun hide" data-slot="0" id="plun"></div><button class="btn sm" type="button" id="pledit" title="Move people between places">Edit</button></div><div id="plpeople"></div></section></div>`;
  const q=s=>V.querySelector(s),root=q("#plr");
  const post=async body=>{try{await api("/api/play/host","POST",{link,...body},node)}catch(e){toast(e.message,6000)}};
  const locals=()=>navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[];
@@ -88,15 +111,17 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
   drawVoice()}
  // the room's voice channel: compact 2x2 pill roster (up to 4) with talking orb, name, latency and settings gear
 function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.voice;if(!el||!top||!ch||!canAny("voice.use"))return;
-  const on=MB.wantChan===ch&&MB.ws&&MB.ws.readyState<2,me=on&&MB.me?MB.users[MB.me]||{}:null,talking=MB.open?!!MB.vadOn||MB.held:MB.tx;
+  const failed=MB.wantChan===ch&&!MB.me&&!MB.resume?MB.err:""; // could not join: say why, offer Join again
+  const on=!failed&&MB.wantChan===ch&&MB.ws&&MB.ws.readyState<2,me=on&&MB.me?MB.users[MB.me]||{}:null,talking=MB.open?!!MB.vadOn||MB.held:MB.tx;
   const there=me?Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)&&u.session!==MB.me):[];
   const myMs=VK.myLat();
-  const k=JSON.stringify([R.anyway,R.st.window,on,!!me,MB.open,MB.muted,talking,myMs,there.slice(0,3).map(u=>[u.session,u.name,mbTalking(u),+u.latency||0])]);if(k===R.vk&&el.firstChild)return;
+  const k=JSON.stringify([R.anyway,R.st.window,failed,on,!!me,MB.open,MB.muted,talking,myMs,there.slice(0,3).map(u=>[u.session,u.name,mbTalking(u),+u.latency||0])]);if(k===R.vk&&top.firstChild)return; // a rebuilt button loses the click on it
   if(R.talk)return; R.vk=k; // never rebuilt under a held talk button
   const echo=!WV&&S.me&&node===S.me.node&&!R.st.window&&!R.anyway;
   if(!on){
-    top.innerHTML=`<button class="btn sm pri" type="button" data-pv="join" title="Talk with the people in this room">${svg("mic",14)}Voice</button><button class="btn sm ghost plvgear" type="button" data-pv="set" title="Voice settings" aria-label="Voice settings">${svg("settings",14)}</button>`;
+    top.innerHTML=`<button class="btn sm pri" type="button" data-pv="join" title="Talk with the people in this room">${svg("mic",14)}Join voice</button><button class="btn sm ghost plvgear" type="button" data-pv="set" title="Voice settings" aria-label="Voice settings">${svg("settings",14)}</button>`;
     el.innerHTML=echo?`<p class="xs warn" style="margin:6px 0 0">To talk, open this room in the Action Tunnel app: from a browser on ${esc(pc)} the guests would hear themselves. <button class="btn sm ghost" type="button" data-pv="anyway">I am not at ${esc(pc)}</button></p>`:"";
+    if(failed)el.insertAdjacentHTML("beforeend",`<p class="xs crit" style="margin:6px 0 0">${esc(failed)}</p>`);
   }else{
     top.innerHTML=`<button class="btn sm ghost" type="button" data-pv="leave" title="Leave voice">Leave</button>`;
     const roster=[...(me?[{name:"You",talk:talking&&!MB.muted,ms:myMs,self:true}]:[]),...there.slice(0,me?3:4).map(u=>({name:u.name,talk:mbTalking(u),ms:+u.latency||0,self:false}))];
@@ -107,7 +132,7 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
   }
   q(".pltop").querySelectorAll("[data-pv]").forEach(b=>{const a=b.dataset.pv;
    if(a==="talk"){b.onpointerdown=e=>{e.preventDefault();R.talk=true;b.setPointerCapture(e.pointerId);mbTalk(true)};b.onpointerup=b.onpointercancel=()=>{R.talk=false;mbTalk(false)};return}
-   b.onclick=()=>{if(a==="anyway")R.anyway=true;else if(a==="join"){MB.wantChan=ch;mbConnect({server:""})}else if(a==="open")ACT.mbOpen(null,{checked:!MB.open});else if(a==="mute")ACT.mbMute();else if(a==="set")ACT.mbAudio(null,null,true,{noShare:true});else{MB.wantChan="";ACT.mbBye()}R.vk="";drawVoice()}})}
+   b.onclick=()=>{if(a==="anyway")R.anyway=true;else if(a==="join"){MB.wantChan=ch;mbConnect({server:""})}else if(a==="open")ACT.mbOpen(null,{checked:!MB.open});else if(a==="mute")ACT.mbMute();else if(a==="set"){ACT.mbAudio(null,null,false,{noShare:true});return}else{MB.wantChan="";ACT.mbBye()}R.vk="";drawVoice()}})}
  // the same picker as a voice share: Windows and Screens with pictures, two screens with Ctrl
  let picker=null;
  const srcSel=()=>({mon:R.st.monitor,mon2:R.st.window?-1:R.st.monitor2,win:R.st.window||0});
@@ -120,6 +145,9 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
    +`<div class="row between" style="margin-top:8px;gap:8px"><label class="row small" style="gap:6px"><input type="checkbox" data-one${st.mixed?"":" checked"}> Use one video codec for everyone</label><span class="muted" style="flex:none;cursor:help" title="${esc(note+" Changes here reach guests without reconnecting; two screens together are sent as H.264.")}">${svg("info",14)}</span></div>`;
   const one=el.querySelector("[data-one]");one.onchange=()=>{one.blur();post({op:"video",width:v.q,fps:v.fps,eco:v.mode==="eco",h264:v.codec==="h264",mixed:!one.checked})};
   el.querySelectorAll("[data-v]").forEach(i=>i.onchange=()=>{const g=k=>el.querySelector(`[data-v="${k}"]`).value;i.blur();post({op:"video",width:+g("q"),fps:+g("fps"),eco:g("mode")==="eco",h264:g("codec")==="h264"})})}
+// what is chosen, shown while the video options are rolled up
+ function drawSum(){const st=R.st,w=st.width||3840,s=st.sound||0,app=((st.sources||{}).windows||[]).find(x=>x.h===s);
+  q("#plvidsum").textContent=[st.h264?"H.264":"H.265",st.eco?"Eco":"Smooth",(st.fps||60)+" fps",w>=3840?"Full size":w+" wide",s===0?"sound automatic":s===-1?"all PC sound":s===-2?"no sound":"sound: "+(app?app.app:"closed program"),st.mixed?"codec per guest":""].filter(Boolean).join(" · ")}
 // what the guests hear. Action Tunnel's own sound (the voice chat) is never part of it
  function drawSound(){const el=q("#plsnd"),s=R.st.sources;if(!el||!s)return;const cur=R.st.sound||0;
   const apps=new Map();for(const x of s.windows){if(!x.app||/^(ApplicationFrameHost|ActionTunnel\.Desktop)$/i.test(x.app))continue;if(!apps.has(x.app)||x.h===cur)apps.set(x.app,x)}
@@ -132,17 +160,17 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
  function drawPeople(){const gs=R.st.guests||[],mine=locals();
   if(!mine.some(g=>g.index===R.me)&&mine.length)R.me=mine[0].index;
   const seat=s=>gs.find(g=>g.slot===s),move=R.edit?' draggable="true"':"";
-  const slot=s=>{const g=seat(s);return g?`<div class="plslot${R.pick===g.sid?" sel":""}" data-slot="${s}" data-sid="${esc(g.sid)}"${move}><div class="plslot-hd"><b>${esc(g.name)}</b><span class="xs muted" data-ping></span></div><div class="plc${g.connected?"":" off"}">${playPadSvg()}</div></div>`
+  const slot=s=>{const g=seat(s);return g?`<div class="plslot${R.pick===g.sid?" sel":""}" data-slot="${s}" data-sid="${esc(g.sid)}" title="Right-click to remove"${move}><div class="plslot-hd"><b>${esc(g.name)}</b><span class="xs muted" data-ping></span></div><div class="plc${g.connected?"":" off"}">${playPadSvg()}</div></div>`
     :`<div class="plslot empty" data-slot="${s}"><button type="button" class="plc empty" title="${R.edit?"Move here":"Copy the link to invite someone"}">+</button><span class="xs muted">Player ${s}</span></div>`};
   const un=gs.filter(g=>!g.slot);
   q("#plpeople").innerHTML=`<div class="plslots"><div class="plslot" data-slot="1"><div class="plslot-hd"><b>You (P1)</b></div><div class="plc${mine.length?"":" off"}" id="plme">${playPadSvg()}</div>
-    ${mine.length?`<select id="plmine" aria-label="Your controller">${mine.map(g=>`<option value="${g.index}"${g.index===R.me?" selected":""}>${esc((g.id||"Controller").replace(/\s*\(.*\)\s*$/,"").slice(0,30))} ${g.index+1}</option>`).join("")}</select>`:'<span class="xs muted">Press a button</span>'}</div>${[2,3,4].map(slot).join("")}</div>
-   ${un.length||R.edit?`<div class="plun" data-slot="0"><span class="xs muted">Unassigned:</span>${un.map(g=>`<span class="plchip${R.pick===g.sid?" sel":""}" data-sid="${esc(g.sid)}"${move}>${playPadSvg()}<span class="small">${esc(g.name)}</span> <span class="xs muted" data-ping></span></span>`).join("")}</div>`:""}`;
+    ${mine.length?`<select id="plmine" aria-label="Your controller">${mine.map(g=>`<option value="${g.index}"${g.index===R.me?" selected":""}>${esc((g.id||"Controller").replace(/\s*\(.*\)\s*$/,"").slice(0,30))} ${g.index+1}</option>`).join("")}</select>`:'<span class="xs muted">Press a button</span>'}</div>${[2,3,4].map(slot).join("")}</div>`;
+  const u=q("#plun");u.classList.toggle("hide",!un.length&&!R.edit);
+  u.innerHTML=(un.length?"":'<span class="xs muted">Unassigned: none</span>')+un.map(g=>`<span class="plchip${R.pick===g.sid?" sel":""}" data-sid="${esc(g.sid)}" title="Unassigned"${move}>${playPadSvg()}<span class="small">${esc(g.name)}</span> <span class="xs muted" data-ping></span></span>`).join("");
   const m=q("#plmine");if(m)m.onchange=()=>{R.me=+m.value;try{localStorage.setItem("at_playme",R.me)}catch(e){}};
-  q("#plhint").textContent=R.edit?"Drag or tap to swap":"Right-click to remove";
   bind()}
  const place=(sid,s)=>{R.pick="";R.key="";if(s!==1&&guest(sid))post({op:"move",guest:sid,slot:s});else drawPeople()};
- function bind(){const box=q("#plpeople");
+ function bind(){const box=q("#plcard");
   box.querySelectorAll("[data-sid]").forEach(el=>{el.oncontextmenu=e=>{e.preventDefault();const g=guest(el.dataset.sid);if(!g)return;
      VK.menu(e.clientX,e.clientY,g.name,[{label:"Remove "+g.name+" from the room",cls:"crit",fn:()=>post({op:"remove",guest:g.sid})}])};
    el.ondragstart=e=>{e.dataTransfer.setData("text/plain",el.dataset.sid);e.dataTransfer.effectAllowed="move";R.over=true};el.ondragend=()=>{R.over=false}});
@@ -154,7 +182,7 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
    if(R.pick&&z&&(!p||p.dataset.sid!==R.pick))place(R.pick,+z.dataset.slot);
    else if(p){R.pick=R.pick===p.dataset.sid?"":p.dataset.sid;drawPeople()}}}
  function lights(){if(!R.st)return;
-  for(const g of R.st.guests||[]){const el=V.querySelector(`#plpeople [data-sid="${g.sid}"]`);if(!el)continue;
+  for(const g of R.st.guests||[]){const el=V.querySelector(`#plcard [data-sid="${g.sid}"]`);if(!el)continue;
    playLight(el.querySelector("svg"),playDown(g),(g.axes||[]).map((v,i)=>(i%2?-v:v)/32767));
    el.querySelector("[data-ping]").textContent=!g.connected?"connecting…":g.ping?g.ping+" ms":""}
   const me=locals().find(g=>g.index===R.me),el=q("#plme");
@@ -165,10 +193,9 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
   const lk=[url(),st.voice].join();if(lk!==R.lk){R.lk=lk;drawLink()}
   if(st.sources!==undefined){R.src=st.sources;R.sv=String(st.sv)}
   st.sources=R.src; // sent only when the list is new
-  const sk=JSON.stringify([R.sv,st.monitor,st.monitor2,st.window,st.sound]);if(sk!==R.srcKey){R.srcKey=sk;drawSources();drawSound()}
-  const vk=[st.width,st.fps,st.eco,st.h264,st.mixed].join();if(vk!==R.vidKey){R.vidKey=vk;drawVideo()}
+  const sk=JSON.stringify([R.sv,st.monitor,st.monitor2,st.window,st.sound]);if(sk!==R.srcKey){R.srcKey=sk;drawSources();drawSound();drawSum()}
+  const vk=[st.width,st.fps,st.eco,st.h264,st.mixed].join();if(vk!==R.vidKey){R.vidKey=vk;drawVideo();drawSum()}
   people();lights()
-  // once, when the pictures of the screens and windows are in, so the height is the real one
   if(!R.fitted&&R.src){R.fitted=true;playFit(root)}}
  function people(){if(!R.st||R.over)return;
   const k=JSON.stringify([R.edit,R.pick,(R.st.guests||[]).map(g=>[g.sid,g.name,g.slot,g.connected]),locals().map(g=>g.index)]);

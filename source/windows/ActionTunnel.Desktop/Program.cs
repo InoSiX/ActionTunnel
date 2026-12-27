@@ -1233,6 +1233,16 @@ namespace ActionTunnel.Desktop
             Bounds = new Rectangle(x, y, ww, hh);
         }
 
+        /// <summary>Makes the page area h page pixels tall; width and place kept, moved up if it would leave the screen.</summary>
+        protected void ResizeHeight(int h)
+        {
+            if (WindowState != FormWindowState.Normal || fullScreen) return;
+            double k = (DeviceDpi > 0 ? DeviceDpi : 96) / 96.0;
+            var wa = Screen.FromControl(this).WorkingArea;
+            int hh = Math.Min(wa.Height, Math.Max(MinimumSize.Height, (int)Math.Round(h * k) + (Height - ClientSize.Height)));
+            Bounds = new Rectangle(Left, Math.Max(wa.Top, Math.Min(Top, wa.Bottom - hh)), Width, hh);
+        }
+
         /// <summary>Makes the browser; video pop-outs can use the isolated hardware-decoding environment.</summary>
         public void PostPage(string m)
         {
@@ -2477,19 +2487,25 @@ namespace ActionTunnel.Desktop
 
         readonly bool saved;
         bool fitted;
+        int roomWidth = 500; // the width the Play Together room's page last asked for
         /// <summary>
         /// 0.7.7: the voice window always opens at the size its page asks for (every control
         /// visible, no scroll bars), keeping its place; another pop-out only when it has no
-        /// remembered size yet. Once per window.
+        /// remembered size yet. Once per window, except the Play Together room, which follows its
+        /// contents every time the page asks: the height, and the width when the page changes
+        /// between one column and two (else a width the person chose is kept).
         /// </summary>
         protected override void FitTo(string wh)
         {
-            if (fitted) return;
+            bool room = route.StartsWith("playhost/"), first = !fitted;
+            if (!first && !room) return;
             fitted = true;
-            if (saved && !route.StartsWith("voice")) return;
+            if (saved && !room && !route.StartsWith("voice")) return;
             var p = wh.Split(':');
-            if (p.Length == 2 && int.TryParse(p[0], out var w) && int.TryParse(p[1], out var h) && w > 200 && h > 150 && w < 4000 && h < 3000)
-                ResizeClient(w, h);
+            if (p.Length != 2 || !int.TryParse(p[0], out var w) || !int.TryParse(p[1], out var h) || w <= 200 || h <= 150 || w >= 4000 || h >= 6000) return;
+            bool sameWidth = first ? saved && w == roomWidth : w == roomWidth;
+            roomWidth = w;
+            if (room && sameWidth) ResizeHeight(h); else ResizeClient(w, h);
         }
 
         // 0.7.2: whether the pointer is over the window, from its bounds. The page's own
