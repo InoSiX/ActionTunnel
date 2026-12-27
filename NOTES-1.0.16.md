@@ -21,3 +21,10 @@
 - Android player: Previous and Next buttons at the left and right edges while the controls are up.
 - Android picture viewer: swipe to the next or previous picture in the folder.
 - Filtering with * finds names that end that way (*room finds Backroom), also in type-to-find and the title search.
+
+## Voice chat over WebRTC
+- In the Windows app, the web page and guest links, voices now come straight from the voice server over WebRTC, each person as a sound stream of their own. The browser evens out network delays and fills in lost bits, as it does in Play Together.
+- The voice server opens one UDP port on the router (47300-47309, UPnP) while anyone is connected this way.
+- The Android app does the same. Per-person volume, mute, call or media audio and ducking work as before.
+- A screen shared from the phone goes to the voice server over WebRTC too, and viewers get it from there as video over WebRTC (H.264; H.265 and the shared sound take the previous route).
+- If WebRTC cannot connect, voice and sharing work as before, and everyone can talk with everyone.

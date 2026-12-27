@@ -219,7 +219,7 @@ object NativeVoice {
         send(jobj("t" to "bye"))
         val w = ws; ws = null; gen++
         try { w?.close(1000, "bye") } catch (_: Exception) {}
-        Mic.stop(); Speaker.stop(); VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop()
+        Mic.stop(); Speaker.stop(); VoiceSfu.stop(); VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop()
         videoWanted = false; watchedCodecs.clear()
         ui { status = "off"; me = 0; users.clear(); chans.clear(); talking.clear(); perms.clear(); hiddenShares.clear(); held = false; speaking = false; target = VoiceTarget() }
         VoiceService.stop(AppState.ctx)
@@ -239,7 +239,7 @@ object NativeVoice {
     fun send(o: JSONObject) { try { ws?.send(o.toString()) } catch (_: Exception) {} }
     /** Bytes waiting to leave on the voice socket: a slow upload. */
     fun queued(): Long = ws?.queueSize() ?: 0L
-    fun sendVoice(b: ByteArray) { try { ws?.send(b.toByteString()) } catch (_: Exception) {} }
+    fun sendVoice(b: ByteArray) { if (VoiceSfu.send(b)) return; try { ws?.send(b.toByteString()) } catch (_: Exception) {} }
 
     private class Listener(val g: Int) : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -275,25 +275,31 @@ object NativeVoice {
             if (deaf) return
             val s = ByteBuffer.wrap(b, 0, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffffffffL
             if (s !in sessMuted) Speaker.frame(s, b, 5, b.size - 5)
-            val until = System.currentTimeMillis() + 350
-            if ((talking[s] ?: 0L) < System.currentTimeMillis()) ui { talking[s] = until } else talkUntil[s] = until
+            lightUp(s)
         }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (g != gen) return
             VLog.w("socket failed: $t")
-            VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop(); videoWanted = false; watchedCodecs.clear()
+            VoiceSfu.stop(); VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop(); videoWanted = false; watchedCodecs.clear()
             ui { if (g == gen) { dropped("connection lost (${t.javaClass.simpleName}: ${t.message ?: "network"})"); if (stay) err = "Voice lost its connection: ${t.message ?: "network"}. Reconnecting…"; status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (g != gen) return
             VLog.i("socket closed: $code $reason")
-            VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop(); videoWanted = false; watchedCodecs.clear()
+            VoiceSfu.stop(); VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop(); videoWanted = false; watchedCodecs.clear()
             ui { if (g == gen) { dropped("connection closed ($code ${reason.ifEmpty { "no reason" }})"); status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
     }
     private val talkUntil = ConcurrentHashMap<Long, Long>()
+    /** Someone is being heard: their talk light, for a moment. */
+    private fun lightUp(s: Long) {
+        val until = System.currentTimeMillis() + 350
+        if ((talking[s] ?: 0L) < System.currentTimeMillis()) ui { talking[s] = until } else talkUntil[s] = until
+    }
+    /** The same for a voice that arrives as a WebRTC track ([VoiceSfu]). */
+    internal fun heard(s: Long) { markSound(); if (!deaf) lightUp(s) }
 
     private fun onJson(m: JSONObject) {
         when (m.s("t")) {
@@ -304,6 +310,7 @@ object NativeVoice {
                 Speaker.start() // plays silence until someone talks: keeps call audio steady
                 rootPerms = m.optLong("perms", VP_TEXT or VP_MAKE_TEMP)
                 sendPtt(); pingAt = 0L
+                VoiceSfu.start()
                 if (wantChan.isNotEmpty()) send(jobj("t" to "mkchan", "name" to wantChan))
                 if (muted || deaf) send(jobj("t" to if (deaf) "deaf" else "mute", "on" to true))
                 Mic.update(); VoiceService.refresh()
@@ -373,10 +380,11 @@ object NativeVoice {
             "pong" -> { val d = System.currentTimeMillis() - m.optDouble("ts", 0.0).toLong(); if (d in 0..59_999) rtt = if (rtt == 0L) d else (rtt * 3 + d * 2) / 5 }
             "lat" -> srv = m.optLong("server")
             "vkey" -> { VoiceScreenShare.requestKeyFrame(); VoiceCamera.requestKeyFrame() }
+            "vsfu" -> VoiceSfu.onMessage(m)
             "vsig" -> VoiceRtcVideo.onAnswer(m.optLong("session"), m.s("sdp"))
             "vsig_end" -> { val s = m.optLong("session"); VoiceRtcVideo.redo(s); requestKeyFrame(s) }
-            "error" -> { VLog.w("server error: ${m.s("text")}"); dropped(m.s("text")); err = m.s("text"); me = 0; status = "off" }
-            "closed" -> { VLog.w("voice server closed: ${m.s("text")}"); dropped(m.s("text")); if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop(); VoiceScreenShare.stop(); VoiceCamera.stop() }
+            "error" -> { VoiceSfu.stop(); VLog.w("server error: ${m.s("text")}"); dropped(m.s("text")); err = m.s("text"); me = 0; status = "off" }
+            "closed" -> { VoiceSfu.stop(); VLog.w("voice server closed: ${m.s("text")}"); dropped(m.s("text")); if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop(); VoiceScreenShare.stop(); VoiceCamera.stop() }
         }
         tick++
     }

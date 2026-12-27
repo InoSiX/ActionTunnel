@@ -143,6 +143,7 @@ object VoiceScreenShare {
             dup = d
             running = true
             announced = true
+            overRtc.fill(false)
             sendingHevc = false
             twinLive = false; hevcWanted = false; hevcMixed = false
             val label = ENGINES.firstOrNull { it.first == engine }?.second ?: engine
@@ -165,12 +166,25 @@ object VoiceScreenShare {
         if (key) sendingHevc = ScreenDup.startsWithParams(payload, "h265")
         pkt[1] = ((if (key) 1 else 0) or (if (sendingHevc) 2 else 0) or (if (twinLive && !sendingHevc) 4 else 0)).toByte()
         System.arraycopy(payload, 0, pkt, 2, payload.size)
-        NativeVoice.sendVoice(pkt)
+        if (!sendPicture(pkt, key, 0)) return
         statFrames.incrementAndGet(); statBytes.addAndGet(pkt.size.toLong())
         if (key) lastKeyAt = System.currentTimeMillis()
     }
 
     @Volatile private var sendingHevc = false
+
+    // which way each stream's pictures go (0: the share, 1: its H.265 twin); it changes only at
+    // a key frame, so the server never gets pictures that build on ones that went the other way
+    private val overRtc = booleanArrayOf(false, false)
+
+    private fun sendPicture(pkt: ByteArray, key: Boolean, stream: Int): Boolean {
+        if (key) overRtc[stream] = VoiceSfu.videoOpen
+        if (!overRtc[stream]) { NativeVoice.sendVoice(pkt); return true }
+        if (VoiceSfu.sendVideo(pkt)) return true
+        if (!VoiceSfu.videoOpen) overRtc[stream] = false // gone: the next key frame takes the voice socket
+        requestKeyFrame()
+        return false
+    }
 
     // the second stream is out: the H.264 pictures are marked as one of a pair from here on
     @Volatile private var twinLive = false
@@ -184,7 +198,7 @@ object VoiceScreenShare {
         pkt[1] = ((if (key) 1 else 0) or 6).toByte()
         System.arraycopy(payload, 0, pkt, 2, payload.size)
         twinLive = true
-        NativeVoice.sendVoice(pkt)
+        if (!sendPicture(pkt, key, 1)) return
         statBytes.addAndGet(pkt.size.toLong())
     }
 
@@ -218,7 +232,7 @@ object VoiceScreenShare {
         val fps = statFrames.getAndSet(0) / secs
         val bytes = statBytes.getAndSet(0) / secs
         val want = optsFor(VoiceCfg.shareEngine).fps
-        val lim = if (NativeVoice.queued() > 1_500_000) "net" else if (fps < want * 0.8) "still" else ""
+        val lim = if (maxOf(NativeVoice.queued(), VoiceSfu.videoQueued()) > 1_500_000) "net" else if (fps < want * 0.8) "still" else ""
         val w = d.w; val h = d.h
         NativeVoice.send(jobj("t" to "vstats", "s" to jobj("codec" to if (sendingHevc) "hvc1" else codecName, "w" to w, "h" to h,
             "fps" to (fps * 10).roundToInt() / 10.0, "want" to want, "bytes" to bytes.roundToInt(), "lim" to lim)))

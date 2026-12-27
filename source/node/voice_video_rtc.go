@@ -131,7 +131,8 @@ func (v *voiceVideoPeer) close() {
 
 // voiceVideoRTCOpen accepts a browser's recvonly H.264 SDP offer for one sharer's screen
 // and returns the peer + SDP answer. reqKey asks that sharer for a fresh IDR.
-func (a *App) voiceVideoRTCOpen(offerSDP string, reqKey func(), onClose func()) (*voiceVideoPeer, string, error) {
+// upnp: the name of a router port to share, or "" for none.
+func (a *App) voiceVideoRTCOpen(offerSDP string, reqKey func(), onClose func(), upnp string) (*voiceVideoPeer, string, error) {
 	m := &webrtc.MediaEngine{}
 	if err := m.RegisterCodec(webrtc.RTPCodecParameters{
 		RTPCodecCapability: webrtc.RTPCodecCapability{
@@ -146,9 +147,14 @@ func (a *App) voiceVideoRTCOpen(offerSDP string, reqKey func(), onClose func()) 
 	}
 	se := webrtc.SettingEngine{}
 	se.SetICETimeouts(6*time.Second, 20*time.Second, 2*time.Second)
+	var port *rtcUPNPMapping
+	if upnp != "" {
+		port = rtcUPNPOpen(&se, upnp)
+	}
 	api := webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithSettingEngine(se))
 	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: iceForPion(a.rtcICE())})
 	if err != nil {
+		port.close()
 		return nil, "", err
 	}
 
@@ -159,12 +165,14 @@ func (a *App) voiceVideoRTCOpen(offerSDP string, reqKey func(), onClose func()) 
 	}, "video", "vshare")
 	if err != nil {
 		_ = pc.Close()
+		port.close()
 		return nil, "", err
 	}
 
 	snd, err := pc.AddTrack(track)
 	if err != nil {
 		_ = pc.Close()
+		port.close()
 		return nil, "", err
 	}
 
@@ -174,7 +182,12 @@ func (a *App) voiceVideoRTCOpen(offerSDP string, reqKey func(), onClose func()) 
 		pay:     &codecs.H264Payloader{},
 		ssrc:    rand.Uint32(),
 		waitKey: true,
-		onClose: onClose,
+		onClose: func() {
+			port.close()
+			if onClose != nil {
+				onClose()
+			}
+		},
 	}
 
 	askKey := func() {
@@ -236,5 +249,5 @@ func (a *App) voiceVideoRTCOpen(offerSDP string, reqKey func(), onClose func()) 
 		return nil, "", err
 	}
 	gathered()
-	return v, pc.LocalDescription().SDP, nil
+	return v, port.advertise(pc.LocalDescription().SDP), nil
 }
