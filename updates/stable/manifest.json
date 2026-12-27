@@ -1,66 +1,66 @@
 {
   "channel": "stable",
-  "expires": 1861426226,
+  "expires": 1861478652,
   "files": {
     "linux-amd64": {
-      "sha256": "a87284bacb8eafdf5ac4c429efe97239a0f0bbc5e198c8327f22cde60b7f04ac",
-      "size": "35688608",
+      "sha256": "840a1c0166fffd10def2a1db66c501f7b4c3057c7c65cb0459910126c2a759ef",
+      "size": "35819680",
       "url": "linux-x64/actiontunnel"
     },
     "linux-amd64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "fac5a82a5aa96cb21ce09e25dc847d79cbc8fe54fc85e5df3915ae2a28015fdc",
-      "size": "1032704",
+      "sha256": "660aea1b65b75997c939755e6288068988b0240d139ca10c7dfad64c0170d399",
+      "size": "1036288",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "linux-arm64": {
-      "sha256": "48a65c6de6b36546984661c647509a5c5931087e6e47ad47b41eadc4c0f548ae",
-      "size": "33554592",
+      "sha256": "598377330f211ebf4fc9403c1d4c0df7831679435835156e4179c27f0aad4963",
+      "size": "33685664",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "linux-arm64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "fac5a82a5aa96cb21ce09e25dc847d79cbc8fe54fc85e5df3915ae2a28015fdc",
-      "size": "1032704",
+      "sha256": "660aea1b65b75997c939755e6288068988b0240d139ca10c7dfad64c0170d399",
+      "size": "1036288",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "5d413121f46337c467255d5b7f757aced7e650b405f296b9d103b25d23770f5b",
-      "size": "34822929",
-      "url": "android/ActionTunnel-1.0.15.apk"
+      "sha256": "25e68753be47c97fc3ed806d869db857895211cbed5d81e83e9b653b6f703fa9",
+      "size": "34888469",
+      "url": "android/ActionTunnel-1.0.16.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "672aaa3ebdcd9a255a32de9c3c0141519e837c4a9fb2c309d71bbc42ab628c9a",
-      "size": "12368924",
-      "url": "linux-x64/actiontunnel_1.0.15_amd64.deb"
+      "sha256": "58f5760f30a50ba72e1661d141347193bafaf792231c2432f3957a9b9473cf33",
+      "size": "12419176",
+      "url": "linux-x64/actiontunnel_1.0.16_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "b596c205650fa8d7aa045ad51257ee6d2be659869a3e96b09ba1e1fb88d8f6f9",
-      "size": "11293976",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.15_arm64.deb"
+      "sha256": "589c626e2fd01f94ba218657e22004d6a6c63e019c1f8be6b8814a377d12b2b8",
+      "size": "11337294",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.16_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "d33b46eda2c2405eaf7aa6deb778a2cbbeb11896adae2e18f89a92b57e7a8932",
-      "size": "14970880",
-      "url": "synology/ActionTunnel-1.0.15-x86_64.spk"
+      "sha256": "9217c5b1db5c391f85f7ee1695d0ba374b34f3e723966600b51a36d9f3e85535",
+      "size": "15022080",
+      "url": "synology/ActionTunnel-1.0.16-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "0565efcdc2b583eb322523d1f7e2d65fc4998f1c0c8f11e2a4e24ef1af33c3a0",
-      "size": "18316756",
-      "url": "windows/ActionTunnel-1.0.15-Setup.exe"
+      "sha256": "0d58dfec9dc2ecf3dd9935a0c45050c409fc9605faac18e05d9921b9a0c05882",
+      "size": "18367959",
+      "url": "windows/ActionTunnel-1.0.16-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "0565efcdc2b583eb322523d1f7e2d65fc4998f1c0c8f11e2a4e24ef1af33c3a0",
-      "size": "18316756",
-      "url": "windows/ActionTunnel-1.0.15-Setup.exe"
+      "sha256": "0d58dfec9dc2ecf3dd9935a0c45050c409fc9605faac18e05d9921b9a0c05882",
+      "size": "18367959",
+      "url": "windows/ActionTunnel-1.0.16-Setup.exe"
     }
   },
-  "notes": "Security fix: Voice no longer lets others in your room view your PC screen unless you are sharing it. Update every PC. Also router port recovery for phones.",
-  "sig": "TORoFYVgwz2P0kLb1Ud9qy10LwqQ5kJC9jY+M33t9pY1Pv2Vm7hUkNXaT3IPzfsS0Vb4ifXqNimc8Jrt+NYaBA==",
-  "version": "1.0.15"
+  "notes": "Lock screen no longer black, voice over WebRTC, share clipboard on by default, Files and player changes, Play Together and controller fixes",
+  "sig": "jcr6NplDFay8MNlz94WyqcG0XXCWqmE6OuVWRB5+3nTylNau5g0v4gCcsNjrTWRqYcr0WsA03Ve3FvauscXgBg==",
+  "version": "1.0.16"
 }
