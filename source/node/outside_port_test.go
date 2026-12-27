@@ -1,6 +1,10 @@
 package main
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -24,18 +28,45 @@ func TestWebRelayOutsidePortsStayOffDevicePorts(t *testing.T) {
 	}
 }
 
-func TestNetWaitShortAfterTakeover(t *testing.T) {
-	a := &App{}
-	a.node.NodeID, a.node.UPnP = "pi", true
-	a.relayChg = relayChange{From: "nas", To: "pi", T: time.Now().Add(-3 * time.Minute)}
-	if d := a.netWaitLocked(false); d != 30*time.Second {
-		t.Fatalf("unmapped after a takeover: %s", d)
+// An ASUS drops its UPnP mappings when its forwarding rules are applied.
+func TestMappingLost(t *testing.T) {
+	var there atomic.Bool
+	there.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !there.Load() {
+			w.WriteHeader(500)
+			io.WriteString(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><detail><UPnPError><errorCode>714</errorCode><errorDescription>NoSuchEntryInArray</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>`)
+			return
+		}
+		io.WriteString(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:R/></s:Body></s:Envelope>`)
+	}))
+	defer srv.Close()
+	igdCache.Lock()
+	oldG, oldAt := igdCache.g, igdCache.at
+	igdCache.g, igdCache.at = &igd{control: srv.URL + "/ctl", svc: "urn:schemas-upnp-org:service:WANIPConnection:1", local: "127.0.0.1"}, time.Now()
+	igdCache.Unlock()
+	netState.Lock()
+	netState.mapped, netState.port, netState.listed = true, 47125, false
+	netState.Unlock()
+	defer func() {
+		igdCache.Lock()
+		igdCache.g, igdCache.at = oldG, oldAt
+		igdCache.Unlock()
+		netState.Lock()
+		netState.mapped, netState.port, netState.listed = false, 0, false
+		netState.Unlock()
+	}()
+
+	there.Store(false)
+	if mappingLost() {
+		t.Fatal("never listed (a forward made by hand), yet reported lost")
 	}
-	if d := a.netWaitLocked(true); d != 10*time.Minute {
-		t.Fatalf("mapped: %s", d)
+	there.Store(true)
+	if mappingLost() {
+		t.Fatal("listed, yet reported lost")
 	}
-	a.relayChg.T = time.Now().Add(-time.Hour)
-	if d := a.netWaitLocked(false); d != 10*time.Minute {
-		t.Fatalf("long after: %s", d)
+	there.Store(false)
+	if !mappingLost() {
+		t.Fatal("dropped mapping not reported")
 	}
 }

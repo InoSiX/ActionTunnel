@@ -1241,6 +1241,7 @@ var netState struct {
 	checkedAt time.Time
 	resetAt   time.Time
 	doubleNAT bool // the router's internet side has a private address (0.6.3)
+	listed    bool // the router showed our mapping since it was made
 }
 
 // netChangeLoop (0.7.5): a PC that moves to another network (a phone's hotspot, another
@@ -1283,23 +1284,49 @@ func (a *App) netChangeLoop() {
 	}
 }
 
-// netWaitLocked: how long until the next look at the router. A Cluster Master that just took
-// over and has no port yet tries again soon: phones away from home cannot reach it until then,
-// and ten minutes is a long outage. Caller holds a.mu.
-func (a *App) netWaitLocked(mapped bool) time.Duration {
-	c := a.relayChg
-	if !mapped && a.node.UPnP && c.To == a.node.NodeID && time.Since(c.T) < 15*time.Minute {
-		return 30 * time.Second
+// mappingLost: the router showed this device's port mapping before and no longer does. An
+// ASUS drops every UPnP mapping when its port forwarding rules are applied (the front door
+// does that when the Cluster Master changes) or when it restarts. A forward made by hand is
+// never listed, so it is never reported lost.
+func mappingLost() bool {
+	netState.Lock()
+	mapped, port, listed := netState.mapped, netState.port, netState.listed
+	netState.Unlock()
+	if !mapped {
+		return false
 	}
-	return 10 * time.Minute
+	g, err := findIGD()
+	if err != nil {
+		return false
+	}
+	_, err = g.soap("GetSpecificPortMappingEntry", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", "TCP"}})
+	netState.Lock()
+	defer netState.Unlock()
+	if err == nil {
+		netState.listed = true
+		return false
+	}
+	if !listed || !strings.Contains(err.Error(), "714") {
+		return false
+	}
+	netState.listed = false
+	return true
 }
 
 func (a *App) netLoop() {
 	timer := time.NewTimer(10 * time.Second)
 	reset := false
+	check := time.NewTicker(time.Minute)
+	defer check.Stop()
 	for {
 		select {
 		case <-timer.C:
+		case <-check.C:
+			if !mappingLost() {
+				continue
+			}
+			logf("UPnP: the router no longer has this device's port mapping; mapping it again")
+			timer.Stop()
 		case r := <-a.netKick:
 			reset = reset || r
 			if !timer.Stop() {
@@ -1311,13 +1338,8 @@ func (a *App) netLoop() {
 		}
 		a.netOnce(reset)
 		reset = false
-		netState.Lock()
-		mapped := netState.mapped
-		netState.Unlock()
-		a.mu.Lock()
-		wait := a.netWaitLocked(mapped)
-		a.mu.Unlock()
-		timer.Reset(wait)
+		mappingLost() // notes that the router lists it
+		timer.Reset(10 * time.Minute)
 	}
 }
 
