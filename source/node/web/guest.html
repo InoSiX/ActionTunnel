@@ -312,7 +312,7 @@ function connect(){clearTimeout(G.retryT);G.err="";G.users={};G.chans={};G.me=0;
  ws.onopen=()=>ws.send(JSON.stringify({t:"connect",password:G.ticketOverride||TOKEN,user:G.name,devId:DEV_ID}));
  ws.onmessage=e=>{if(ws!==G.ws)return;ws.seen=Date.now();if(typeof e.data!=="string"){const b=new Uint8Array(e.data);if(!VK.binIn(b))voice(b);return}let m;try{m=JSON.parse(e.data)}catch(_){return}
   if(VK.onMsg(m)){if(m.t==="lat")extras((G.users[G.me]||{}).channel||0);return}
-  switch(m.t){case"ready":{G.me=m.me;G.joined=true;G.tries=0;G.wasIn=true;if(!ROOMV){VK.micHold(GC.mic);if(TOKEN&&!G.ticketOverride)try{sessionStorage.setItem("at_guest_in","1")}catch(_){}}VK.pingStart(send);VK.udpStart(send,b=>{if(ws===G.ws)voice(b)});const st=G.stay;G.stay=null;
+  switch(m.t){case"ready":{G.me=m.me;G.joined=true;G.tries=0;G.wasIn=true;if(!ROOMV){VK.micHold(GC.mic);if(TOKEN&&!G.ticketOverride)try{sessionStorage.setItem("at_guest_in","1")}catch(_){}}VK.pingStart(send);VK.udpStart(send,b=>{if(ws===G.ws)voice(b)},{ctx:()=>G.ctx,name:s=>(G.users[s]||{}).name||"",talk:h=>{if(ws===G.ws)voice(h)}});const st=G.stay;G.stay=null;
     setTimeout(()=>{send({t:"ptt",on:!G.open});if(st){if(st.channel)send({t:"join",channel:st.channel});if(G.deaf)send({t:"deaf",on:true});else if(G.muted)send({t:"mute",on:true})}},200);
     if(st)G.log.push({sys:1,text:"Reconnected"});if(G.open&&!G.muted)setTimeout(()=>talk(true,"open"),300);break}
    case"state":m.users.forEach(u=>G.users[u.session]=u);m.channels.forEach(c=>G.chans[c.id]=c);break;

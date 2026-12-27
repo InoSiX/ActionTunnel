@@ -58,6 +58,7 @@ const (
 	mVideoStats = 208 // a sharer's figures: [json] in, [session 4][json] out to its viewers
 	mVideoCodec = 209 // to a sharer: [1] everyone watching plays H.265, [1] nobody is watching, [1] only some play it
 	mVideoSig   = 210 // direct WebRTC signaling between viewer and sharer: [target 4][json] in, [from 4][json] out
+	mVoiceSig   = 212 // voice over WebRTC with this server (voice_sfu.go): json both ways
 	// chat messages carry an id (field usTextID) so an administrator can delete one.
 	// mTextIDs: from a client, empty: "I know ids"; to a sender: {1: id, 2: ref} for their own line.
 	// mTextDelete: {1: id}, from an administrator and on to everyone who knows ids.
@@ -115,6 +116,8 @@ type mumbleSess struct {
 	toldIdle   bool                 // as a sharer: told that nobody watches
 	textIDs    bool                 // knows chat message ids (can be told one was deleted)
 	vwait      map[uint32]bool      // sharers whose frames are skipped until their next keyframe
+	sfu        *sfuPeer             // voice over WebRTC (voice_sfu.go)
+	sfuAsked   time.Time
 	vkeyAt     map[uint32]time.Time // when a keyframe was last asked of a sharer for this viewer
 	vout       chan []byte          // screen-share frames: dropped, never queued, when full
 	aout       chan []byte          // screen-share sound (50 Hz): kept separate so it never evicts video
@@ -303,6 +306,9 @@ func (ms *mumbleServer) chanState(c *mumbleChan) []byte {
 }
 
 func (ms *mumbleServer) broadcastLocked(t uint16, p []byte, skip uint32) {
+	if t == mUserState || t == mUserRemove {
+		defer ms.sfuAssignLocked() // who is in which channel may have changed
+	}
 	for id, s := range ms.sess {
 		if id != skip {
 			s.queue(t, p)
@@ -608,6 +614,8 @@ func (ms *mumbleServer) serve(c net.Conn) {
 	defer func() {
 		s.close()
 		ms.mu.Lock()
+		s.sfu.close() // also when they were removed
+		s.sfu = nil
 		if ms.sess[s.id] == s {
 			delete(ms.sess, s.id)
 			ms.broadcastLocked(mUserRemove, pbuf{}.uint(1, uint64(s.id)), 0)
@@ -687,6 +695,10 @@ func (ms *mumbleServer) serve(c net.Conn) {
 				}
 				ms.mu.Unlock()
 			}
+		case mVoiceSig:
+			if len(b) <= 65536 {
+				ms.sfuSig(s, b)
+			}
 		case mUDPTunnel:
 			ms.voice(s, b)
 		case mUserState:
@@ -739,7 +751,7 @@ func (ms *mumbleServer) voice(s *mumbleSess, b []byte) {
 		return
 	}
 	for id, o := range ms.sess {
-		if id != s.id && o.ch == s.ch && !o.selfDeaf && !o.deaf {
+		if id != s.id && o.ch == s.ch && !o.selfDeaf && !o.deaf && !ms.sfuVoiceLocked(o, s.id, out) {
 			o.queue(mUDPTunnel, out)
 		}
 	}

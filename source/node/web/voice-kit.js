@@ -134,8 +134,9 @@ VK.appletSwitchDialog=(pageUrl,onLeave)=>{if(!VK.canOfferApplet())return;const l
 // When the unordered, never-retransmitted "voice" DataChannel opens, 20 ms Opus frames
 // flow over UDP; if UDP/TURN is blocked, voice stays silently on WebSocket/TCP.
 VK.udp={pc:null,dc:null,open:false,gen:0};
-VK.udpStop=()=>{const u=VK.udp;u.gen++;u.open=false;const d=u.dc,p=u.pc;u.dc=u.pc=null;try{d&&d.close()}catch(_){}try{p&&p.close()}catch(_){}};
-VK.udpStart=async(send,onFrame)=>{VK.udpStop();if(typeof RTCPeerConnection==="undefined")return;
+VK.udpStop=()=>{VK.sfuStop();const u=VK.udp;u.gen++;u.open=false;const d=u.dc,p=u.pc;u.dc=u.pc=null;try{d&&d.close()}catch(_){}try{p&&p.close()}catch(_){}};
+VK.udpStart=async(send,onFrame,sfu)=>{VK.udpStop();if(typeof RTCPeerConnection==="undefined")return;
+ if(sfu)VK.sfuStart(send,sfu);
  const g=VK.udp.gen;
  try{const pc=new RTCPeerConnection({iceServers:[{urls:["stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}]});
   const dc=pc.createDataChannel("voice",{ordered:false,maxRetransmits:0});dc.binaryType="arraybuffer";
@@ -151,10 +152,52 @@ VK.udpStart=async(send,onFrame)=>{VK.udpStop();if(typeof RTCPeerConnection==="un
   send({t:"vrtc",sdp:pc.localDescription.sdp});
  }catch(e){if(VK.udp.gen===g)VK.udpStop()}};
 VK.udpAnswer=async m=>{const u=VK.udp;if(!u.pc||!m||!m.sdp)return;try{await u.pc.setRemoteDescription({type:"answer",sdp:m.sdp})}catch(_){VK.udpStop()}};
-VK.udpSend=d=>{const u=VK.udp;if(u.open&&u.dc&&u.dc.readyState==="open"){try{u.dc.send(d);return true}catch(_){u.open=false}}return false};
-VK.udpState=()=>VK.udp.open?"udp":"tcp";
+VK.udpSend=d=>{if(VK.sfuSend(d))return true;const u=VK.udp;if(u.open&&u.dc&&u.dc.readyState==="open"){try{u.dc.send(d);return true}catch(_){u.open=false}}return false};
+VK.udpState=()=>VK.sfu.open?"webrtc":VK.udp.open?"udp":"tcp";
 
-VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vrtc"){VK.udpAnswer(m);return true}if(m.t==="vvrtc"||m.t==="vsig"){VK.vrtcAnswer(m);return true}if(m.t==="vsig_end"){VK.vrtcRedo(m.session);return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc,!!m.mixed);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
+// ---- voice over WebRTC straight from the voice server (voice_sfu.go) ----
+// Each person heard arrives as an audio track of their own, so the browser's jitter buffer and
+// loss concealment do the timing; our microphone frames go up a data channel on the same
+// connection. Only Action Tunnel's own server answers. Until it does, and whenever the
+// connection is away, voice goes the other ways below.
+// o: {ctx():AudioContext, name(session), talk(header): someone is speaking}
+VK.sfu={pc:null,dc:null,open:false,gen:0,seq:0,slots:[],who:[],o:null,tries:0};
+VK.sfuStop=()=>{const u=VK.sfu;u.gen++;u.open=false;clearTimeout(u.retry);
+ for(const sl of u.slots){if(!sl)continue;try{sl.src&&sl.src.disconnect()}catch(_){}sl.el.srcObject=null}u.slots=[];u.who=[];
+ const p=u.pc;u.pc=u.dc=null;try{p&&p.close()}catch(_){}};
+VK.sfuStart=async(send,o,again)=>{const u=VK.sfu;if(!again)u.tries=0;const g=u.gen;u.o=o;
+ try{const pc=new RTCPeerConnection({iceServers:[{urls:["stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}]});u.pc=pc;
+  const dc=u.dc=pc.createDataChannel("voice",{ordered:false,maxRetransmits:0});
+  for(let i=0;i<12;i++)pc.addTransceiver("audio",{direction:"recvonly"});
+  pc.ontrack=ev=>{if(u.gen!==g)return;const id=ev.streams&&ev.streams[0]&&ev.streams[0].id||"",n=/^slot(\d+)$/.exec(id);if(!n)return;
+   const i=+n[1],stream=new MediaStream([ev.track]),el=new Audio();
+   // the browser only feeds a remote track to the audio graph while an element plays it
+   el.muted=true;el.srcObject=stream;el.play().catch(()=>{});
+   u.slots[i]={el,stream,src:null};VK.sfuWire(i)};
+  pc.onconnectionstatechange=()=>{if(u.gen!==g)return;u.open=pc.connectionState==="connected";
+   if(pc.connectionState==="failed"){VK.sfuStop();if(++u.tries<=3){const g2=u.gen;u.retry=setTimeout(()=>{if(u.gen===g2)VK.sfuStart(send,o,true)},3000*u.tries)}}};
+  const off=await pc.createOffer();await pc.setLocalDescription(off);
+  await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,1200);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
+  if(u.gen!==g||!pc.localDescription)return;
+  send({t:"vsfu",sdp:pc.localDescription.sdp});
+ }catch(e){if(u.gen===g){VK.noteErr("voice-webrtc",(e&&e.message)||e);VK.sfuStop()}}};
+// connects a slot's track to the volume of the person it carries now
+VK.sfuWire=i=>{const u=VK.sfu,sl=u.slots[i];if(!sl||!u.o)return;const ctx=u.o.ctx();if(!ctx)return;
+ try{if(!sl.src)sl.src=ctx.createMediaStreamSource(sl.stream);
+  const s=u.who[i],to=s?VK.gain(ctx,s,u.o.name(s)):null;
+  if(to!==sl.to){sl.src.disconnect();if(to)sl.src.connect(to);sl.to=to}}catch(e){VK.noteErr("voice-webrtc",(e&&e.message)||e)}};
+VK.sfuMsg=m=>{const u=VK.sfu;if(!u.pc)return;
+ if(m.k==="answer"){u.pc.setRemoteDescription({type:"answer",sdp:m.sdp}).catch(e=>{VK.noteErr("voice-webrtc",(e&&e.message)||e);VK.sfuStop()});return}
+ if(m.k==="slot"){u.who[m.i]=m.s;VK.sfuWire(m.i);return} // may come before the track itself
+ if(m.k==="talk"){u.who.forEach((s,i)=>{if(s===m.s)VK.sfuWire(i)});
+  const name=u.o.name(m.s);if(!VK.lmute(name)&&VK.vol(name)>0)VK.heardAt=Math.max(VK.heardAt,Date.now()+450);
+  const h=new Uint8Array(5);new DataView(h.buffer).setUint32(0,m.s);u.o.talk(h)}};
+// a microphone frame ([last][Opus]), numbered so that a lost one leaves its gap
+VK.sfuSend=d=>{const u=VK.sfu;if(!u.open||!u.dc||u.dc.readyState!=="open")return false;
+ const p=new Uint8Array(d.length+2),n=u.seq=(u.seq+1)&0xffff;p[0]=d[0];p[1]=n>>8;p[2]=n&255;p.set(d.subarray(1),3);
+ try{u.dc.send(p);return true}catch(_){u.open=false;return false}};
+
+VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vrtc"){VK.udpAnswer(m);return true}if(m.t==="vsfu"){VK.sfuMsg(m);return true}if(m.t==="vvrtc"||m.t==="vsig"){VK.vrtcAnswer(m);return true}if(m.t==="vsig_end"){VK.vrtcRedo(m.session);return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc,!!m.mixed);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
 VK.myLat=()=>VK.rtt||VK.srv?Math.round(VK.rtt+VK.srv):0;
 VK.latCls=ms=>ms<100?"good":ms<250?"warn":"crit";
 VK.latHTML=ms=>ms?`<span class="vklat ${VK.latCls(ms)}" title="Latency: ${ms} ms">${ms} ms</span>`:"";
