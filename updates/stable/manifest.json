@@ -1,66 +1,66 @@
 {
   "channel": "stable",
-  "expires": 1861391481,
+  "expires": 1861419438,
   "files": {
     "linux-amd64": {
-      "sha256": "330bc6cfc07d27fa1aea7523a46e388b3ccec7e33173f7d4afbff990796ea50b",
-      "size": "35545248",
+      "sha256": "6be44598f9c328a42b07a3894bfab359f487acb0c9fdf8d157ed0eb394f7ce6e",
+      "size": "35680416",
       "url": "linux-x64/actiontunnel"
     },
     "linux-amd64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "7cf06c0fd950f02c9041795d4d89f78c9113a2afe2ce684ff536865ec648dcee",
+      "sha256": "b17e6bd5bb699d5399ad0ceef0cf35787c1c97bce1670f91eb1ca18116c9b5fe",
       "size": "1032704",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "linux-arm64": {
-      "sha256": "bb93534820eb7eb8c058b71e50cfcfb4fd46d17314ff0ae9fb089d16f7f76936",
-      "size": "33423520",
+      "sha256": "0a61702575d5ee4425a729259f0e161bfe58f08a3f3203cc9542075c784c3acb",
+      "size": "33489056",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "linux-arm64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "7cf06c0fd950f02c9041795d4d89f78c9113a2afe2ce684ff536865ec648dcee",
+      "sha256": "b17e6bd5bb699d5399ad0ceef0cf35787c1c97bce1670f91eb1ca18116c9b5fe",
       "size": "1032704",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "5cf8398b415fb70de0f6b443ceed83dc1a6f058584f11e71fb3b0040e37aa315",
-      "size": "34806549",
-      "url": "android/ActionTunnel-1.0.13.apk"
+      "sha256": "6e0260fe5665d6e5d3792ace741ce4c26a693fd23c6aea026301da200205b8ee",
+      "size": "34822933",
+      "url": "android/ActionTunnel-1.0.14.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "1ab6dcb6a402e991a4a4b70407967d3a111e4008c1643bf4a81547f034b1a9e2",
-      "size": "12331550",
-      "url": "linux-x64/actiontunnel_1.0.13_amd64.deb"
+      "sha256": "1bf7fb6a71871d7369aab35a49cc7677fa735eb4c98638095d8afecd4d411816",
+      "size": "12366494",
+      "url": "linux-x64/actiontunnel_1.0.14_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "448d39c3483c48bd7c6afa40131f1fb92152b0f5dc1c8f9cb573c62bce8a3da0",
-      "size": "11256540",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.13_arm64.deb"
+      "sha256": "bbeff36692a5709316a9383a2434b3a068d6a8c5c2b5f4cb975c4d6563e5a722",
+      "size": "11292712",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.14_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "1e644dd9cd9dc2af7e79517fc214fd8460d4de208b3a07fc051170d304f41750",
-      "size": "14919680",
-      "url": "synology/ActionTunnel-1.0.13-x86_64.spk"
+      "sha256": "21d3b79495cc64e53086f179f76f252f7b8a81be1f0192bc21bb61193112b868",
+      "size": "14960640",
+      "url": "synology/ActionTunnel-1.0.14-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "c6cdcc8830d8723fd16254f6d5a38e8534a22e73b94d47fe6daf877ec38c29b4",
-      "size": "18280078",
-      "url": "windows/ActionTunnel-1.0.13-Setup.exe"
+      "sha256": "49b52aa278fa777225fa33b7b502b0cec0da9923c4efd6e61b8c6f7d5bb4850b",
+      "size": "18313971",
+      "url": "windows/ActionTunnel-1.0.14-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "c6cdcc8830d8723fd16254f6d5a38e8534a22e73b94d47fe6daf877ec38c29b4",
-      "size": "18280078",
-      "url": "windows/ActionTunnel-1.0.13-Setup.exe"
+      "sha256": "49b52aa278fa777225fa33b7b502b0cec0da9923c4efd6e61b8c6f7d5bb4850b",
+      "size": "18313971",
+      "url": "windows/ActionTunnel-1.0.14-Setup.exe"
     }
   },
-  "notes": "H.265 starts without the wait, share clipboard with remote screens, Pi/Linux WebRTC screen (test build), guest applet on every master, saved video and date fixes.",
-  "sig": "9zz6/bjLMPaTZ+GpNYO++mKNWqmdjEm0WpSv26u+QeOlXjXnPwiLTWns1y/ovNrwxLLE74MOm76Njq2IkRRtDA==",
-  "version": "1.0.13"
+  "notes": "Direct voice screen sharing, Android player gestures, new voice and video settings, new Play Together and Watch Together layouts, dead screen tab fix.",
+  "sig": "I7RZMCtvPdK6ChDxFjpXRAXy+xZ4OXiMDE5gn3YzbBu1fJvesTZ80YfSxeUNVphwsYRM1xQ0ckzNkNemzpxqBg==",
+  "version": "1.0.14"
 }
