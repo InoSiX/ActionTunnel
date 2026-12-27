@@ -56,6 +56,7 @@ const (
 	mShareAudio = 203
 	mVideoStats = 208 // a sharer's figures: [json] in, [session 4][json] out to its viewers
 	mVideoCodec = 209 // to a sharer: [1] everyone watching plays H.265, [1] nobody is watching, [1] only some play it
+	mVideoSig   = 210 // direct WebRTC signaling between viewer and sharer: [target 4][json] in, [from 4][json] out
 	// chat messages carry an id (field usTextID) so an administrator can delete one.
 	// mTextIDs: from a client, empty: "I know ids"; to a sender: {1: id, 2: ref} for their own line.
 	// mTextDelete: {1: id}, from an administrator and on to everyone who knows ids.
@@ -115,6 +116,7 @@ type mumbleSess struct {
 	vwait      map[uint32]bool      // sharers whose frames are skipped until their next keyframe
 	vkeyAt     map[uint32]time.Time // when a keyframe was last asked of a sharer for this viewer
 	vout       chan []byte          // screen-share frames: dropped, never queued, when full
+	aout       chan []byte          // screen-share sound (50 Hz): kept separate so it never evicts video
 	c          net.Conn
 	out        chan []byte
 	once       sync.Once
@@ -169,7 +171,7 @@ func (s *mumbleSess) close() {
 func (s *mumbleSess) writer() {
 	for {
 		var b []byte
-		// voice and state first; a screen-share frame only when nothing else waits
+		// voice and state first, then screen sound, then screen-share video
 		select {
 		case <-s.closed:
 			return
@@ -179,7 +181,15 @@ func (s *mumbleSess) writer() {
 			case <-s.closed:
 				return
 			case b = <-s.out:
-			case b = <-s.vout:
+			case b = <-s.aout:
+			default:
+				select {
+				case <-s.closed:
+					return
+				case b = <-s.out:
+				case b = <-s.aout:
+				case b = <-s.vout:
+				}
 			}
 		}
 		s.c.SetWriteDeadline(time.Now().Add(15 * time.Second))
@@ -526,7 +536,7 @@ func (ms *mumbleServer) serve(c net.Conn) {
 	if dev := mumlaDev(pass); dev != "" {
 		roomVoice = ms.a.watchVoiceFor(user, dev)
 	}
-	s := &mumbleSess{name: disp, user: user, devId: devId, c: c, out: make(chan []byte, 512), vout: make(chan []byte, 24), closed: make(chan struct{})}
+	s := &mumbleSess{name: disp, user: user, devId: devId, c: c, out: make(chan []byte, 512), aout: make(chan []byte, 48), vout: make(chan []byte, 96), closed: make(chan struct{})}
 	if aid, ok := strings.CutPrefix(user, "gacc:"); ok {
 		s.guest = "ga:" + aid
 		if acc := ms.a.voiceAccountByID(aid); acc != nil {
@@ -655,6 +665,19 @@ func (ms *mumbleServer) serve(c net.Conn) {
 					if o := ms.sess[binary.BigEndian.Uint32(b)]; o != nil && o.share != "" && o.ch == s.ch {
 						ms.askKeyLocked(s, o)
 					}
+				}
+				ms.mu.Unlock()
+			}
+		case mVideoSig:
+			if len(b) >= 4 && len(b) <= 65536 {
+				target := binary.BigEndian.Uint32(b[:4])
+				ms.mu.Lock()
+				o := ms.sess[target]
+				if o != nil && o != s && o.ch == s.ch && !ms.isWatchSessLocked(s) {
+					out := make([]byte, len(b))
+					binary.BigEndian.PutUint32(out[:4], s.id)
+					copy(out[4:], b[4:])
+					o.queue(mVideoSig, out)
 				}
 				ms.mu.Unlock()
 			}
@@ -788,7 +811,7 @@ func (ms *mumbleServer) shareAudioIn(s *mumbleSess, b []byte) {
 	for id, o := range ms.sess {
 		if id != s.id && o.ch == s.ch && o.video {
 			select {
-			case o.vout <- mframe(mShareAudio, out):
+			case o.aout <- mframe(mShareAudio, out):
 			default:
 			}
 		}

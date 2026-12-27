@@ -25,9 +25,9 @@ function popMain(page){if(WV){WV.postMessage("win:main:"+page);return}
  const o=window.opener;try{if(o&&!o.closed){o.location.hash="#/"+page;o.focus();return}}catch(e){}
  window.open(location.href.split("#")[0]+"#/"+page,"atmain")}
 
-const POPKINDS={folder:["Files","folder"],monitor:["Monitor","monitor"],tile:["Tile","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],shortcut:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],share:["Screen","pc"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],xfer:["File transfer","transfers"],dupes:["Duplicate copies","copy"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"],playhost:["Play Together","play"],usbpad:["Controller","usb"]};
+const POPKINDS={folder:["Files","folder"],monitor:["Monitor","monitor"],tile:["Tile","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],shortcut:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],share:["Screen","pc"],sharepick:["Share your screen","pc"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],xfer:["File transfer","transfers"],dupes:["Duplicate copies","copy"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"],playhost:["Play Together","play"],usbpad:["Controller","usb"]};
 // plain windows (0.7.1): minimise, maximise, close and the theme; no transparency or keep-on-top
-const popPlain=()=>POP&&/^(media|site|dupes|playhost)$/.test(POP.kind);
+const popPlain=()=>POP&&/^(media|site|dupes|playhost|sharepick)$/.test(POP.kind);
 function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),"window"];
  // the mini player's title is the media's own name
  if(POP.mini&&POP.kind==="watch"&&WT.w&&WT.w.room)return WT.w.room.title||WT.w.room.name||"Watch Together";
@@ -40,6 +40,7 @@ function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),
  if(POP.kind==="folder")return "Files";
  if(POP.kind==="dupes")return "Copies"+(DC.d?" · "+DC.d.name:"");
  if(POP.kind==="share")return String(VK.unhex(POP.arg)).split("@")[0]+(VK.popCam?"'s webcam":"'s screen");
+ if(POP.kind==="sharepick")return "Share your screen";
  if(POP.kind==="watch")return WT.w&&WT.w.room?wtTitle(WT.w.room):"Watch Together";
  if(POP.kind==="addon"){const c=((S.conns2||{}).connectors||[]).find(x=>x.id===POP.arg);return c?c.name:"Addon"}
  if(POP.kind==="phone"){const d=(S.site.devices||[]).find(x=>x.id===POP.arg);return "Screen · "+(d?d.name.split(" (")[0]:"phone")}

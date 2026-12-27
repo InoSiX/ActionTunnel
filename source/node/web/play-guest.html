@@ -45,6 +45,17 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .helpq:hover,.helpq:focus-visible{color:var(--text);border-color:var(--accent)}
 .appbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .appbar a.btn{text-decoration:none}
+.at-ap-card{margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--raised);display:flex;flex-direction:column;gap:8px}
+.at-ap-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.at-ap-title{display:inline-flex;align-items:center;gap:7px;font-weight:600;font-size:13px}
+.at-ap-badge{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.at-ap-list{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;font-size:12px;color:var(--muted)}
+.at-ap-list li{display:flex;gap:6px;align-items:flex-start}.at-ap-list li>span{color:var(--good);font-weight:700}
+.at-ap-list b{color:var(--text)}
+.at-ap-acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.at-ap-acts a.btn{text-decoration:none}
+.at-ap-note{margin:0;font-size:11px;color:var(--muted)}
+.btn.soft{background:rgba(91,140,255,.16);border-color:rgba(91,140,255,.45);color:var(--text)}
+@media (max-width:520px){.at-ap-list{grid-template-columns:1fr}}
 .hlist{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
 .pad{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:7px 8px}
 .fsw{display:none;position:absolute;left:50%;top:0;transform:translateX(-50%);z-index:5;flex-direction:column;align-items:center}
@@ -93,6 +104,21 @@ function padState(g){let b=0;const B=g.buttons;for(let i=0;i<BIT.length&&i<B.len
  const t=i=>Math.round(Math.max(0,Math.min(1,B[i]?B[i].value:0))*255),A=g.axes;
  return [b,t(6),t(7),s16(A[0]),-s16(A[1]),s16(A[2]),-s16(A[3])]}
 const IS_WIN=/Windows/i.test(navigator.userAgent||"");
+const isMobile=()=>/Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent||"");
+const canOfferApplet=()=>{if(isMobile()||window.ATApplet||window.ATNativePad||(window.chrome&&window.chrome.webview))return false;const p=(navigator.userAgentData&&navigator.userAgentData.platform)||"";if(p)return /^Windows$/i.test(p);const ua=navigator.userAgent||"",plat=navigator.platform||"";return /Windows NT/i.test(ua)&&/^Win/i.test(plat)&&!/Android|iPhone|iPad|iPod|CrOS|Linux|Macintosh|X11/i.test(ua)};
+const appletOpenUrl=()=>"actiontunnel-applet://open?url="+encodeURIComponent(roomURL());
+const appletIcon={
+ desk:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+ open:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14L21 3"/></svg>',
+ dl:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>'};
+const appletBenefitsHTML=()=>`<ul class="at-ap-list"><li><span>✓</span><div><b>Native controllers</b><br>250 Hz direct USB / XInput</div></li><li><span>✓</span><div><b>Works in background</b><br>No dropped buttons when unfocused</div></li><li><span>✓</span><div><b>Its own window</b><br>Stays apart from browser tabs</div></li><li><span>✓</span><div><b>No install required</b><br>Single portable .exe file</div></li></ul>`;
+const appletHintHTML=()=>!canOfferApplet()?"":`<div class="at-ap-card"><div class="at-ap-hd"><div class="at-ap-title">${appletIcon.desk}<span>Better on Windows with the desktop applet</span></div><span class="at-ap-badge">Optional</span></div>${appletBenefitsHTML()}<div class="at-ap-acts"><a class="btn sm soft" href="${esc(appletOpenUrl())}" data-ap-open>${appletIcon.open} Open in Applet</a><a class="btn sm" href="${esc(NATIVE_DL)}" download="ActionTunnelApplet.exe" data-ap-dl>${appletIcon.dl} Download .exe</a></div><p class="at-ap-note">Already downloaded? Click <b>Open in Applet</b> to launch straight in.</p></div>`;
+function appletSwitchDialog(){if(!canOfferApplet())return;const bg=document.createElement("div");bg.className="dlg";bg.setAttribute("role","dialog");bg.setAttribute("aria-modal","true");
+ bg.innerHTML=`<div><div class="row"><div class="row grow" style="gap:7px">${appletIcon.desk}<h2 style="font-size:16px;margin:0">Switch to Desktop Applet?</h2></div><button type="button" class="btn sm" data-ap-close aria-label="Close">×</button></div><p class="small muted" style="margin:0">This will <b>leave your browser session</b> and open this exact Play Together room in <b>ActionTunnelApplet</b> so you don't appear twice.</p>${appletBenefitsHTML()}<div style="display:flex;flex-direction:column;gap:8px"><button type="button" class="btn pri" data-ap-go>${appletIcon.open} Open in Applet &amp; leave browser</button><a class="btn" style="text-decoration:none" href="${esc(NATIVE_DL)}" download="ActionTunnelApplet.exe" data-ap-dl>${appletIcon.dl} Download ActionTunnelApplet.exe</a><button type="button" class="btn" data-ap-close>Stay in browser</button></div><p class="xs muted" style="margin:0">Only one copy is needed. Run it once so Windows remembers the <b>Open in Applet</b> link.</p></div>`;
+ const close=()=>bg.remove();bg.onclick=e=>{if(e.target===bg)close()};bg.querySelectorAll("[data-ap-close]").forEach(b=>b.onclick=close);
+ const dl=bg.querySelector("[data-ap-dl]");if(dl)dl.onclick=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
+ bg.querySelector("[data-ap-go]").onclick=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}const u=appletOpenUrl();close();try{leave()}catch(_){}location.href=u};
+ document.body.appendChild(bg)}
 const NATIVE_DL="/guest/applet/ActionTunnelApplet.exe"+(NODE?"?n="+encodeURIComponent(NODE):"");
 const verOlder=(a,b)=>{const p=s=>String(s||"").split(".").map(x=>parseInt(x,10)||0),A=p(a),B=p(b);for(let i=0;i<3;i++){if(A[i]<B[i])return true;if(A[i]>B[i])return false}return false};
 const appOutdated=()=>!!(window.ATNativePad&&window.ATNativePadVersion&&ST.j&&ST.j.appVersion&&verOlder(window.ATNativePadVersion,ST.j.appVersion));
@@ -158,7 +184,7 @@ function rumble(slot,large,small){for(const s of slots.values())if(s.slot===slot
 // ---------- the page ----------
 // iPhones keep the volume at 100% (only the phone's buttons change it): the slider is hidden there
 const VOL_OK=(()=>{try{const a=document.createElement("audio");a.volume=0.5;return Math.abs(a.volume-0.5)<0.01}catch(_){return true}})();
-function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<div class="top"><div class="grow"><h1 class="ell">Play Together</h1><div class="xs muted" id="sub">Joining…</div></div><button class="btn sm" id="bleave" type="button">Leave</button></div>
+function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<div class="top"><div class="grow"><h1 class="ell">Play Together</h1><div class="xs muted" id="sub">Joining…</div></div>${canOfferApplet()?`<button class="btn sm soft" id="toapp" type="button" title="Leave this browser tab and open in ActionTunnelApplet">${appletIcon.open} Open in Applet</button>`:""}<button class="btn sm" id="bleave" type="button">Leave</button></div>
  <div class="g"><div class="vw" id="vw"><div class="box"><div class="stage" id="stage"><canvas id="cv"></canvas><audio id="aud" autoplay></audio>
  <div class="hud" id="hud" title="Drag to move" hidden></div><div class="cover" id="cover"><span class="spin"></span><span>Connecting…</span></div>
  <div class="fsw" id="fsw"><div class="fsd" id="fsd" hidden role="dialog" aria-label="Full screen controls"><button class="btn pri" id="fsexit" type="button">Exit full screen</button><button class="btn" id="fsmute" type="button">Mute</button>
@@ -180,6 +206,7 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  <p class="xs muted" style="margin:8px 0 0">Your controller uses its own fast lane that skips waiting for lost messages—the newest button press always wins. Your mouse stays on your own PC, and only controller buttons reach the host.</p></section></div></div>`;
  $("#bfs").onclick=()=>{const s=$("#stage");if(document.fullscreenElement)exitFs();else if(s.requestFullscreen)s.requestFullscreen().catch(()=>{})};
  $("#bleave").onclick=leave;
+ if($("#toapp"))$("#toapp").onclick=appletSwitchDialog;
  const a=$("#aud"),bm=$("#bmute");const vols=[...document.querySelectorAll(".vol")];
  const snd=()=>{bm.textContent=$("#fsmute").textContent=a.muted?"Unmute":"Mute";const n=Math.round(a.volume*100);vols.forEach(v=>v.value=n);if($("#volv"))$("#volv").textContent=n+"%"};
  // as Watch Together: the slider at 0 is mute, and unmuting from there goes back to full
@@ -239,7 +266,10 @@ const lone=(html)=>`<div class="card lone">${html}</div>`; // join, left and err
 function ask(why){const d=$("#app");
  d.innerHTML=lone(`<h1>Play Together</h1><p class="small muted">You are invited to play on someone's PC. You will see its screen and hear it, and your game controller (or your keyboard, played as one) works there as if it were plugged in. Nothing to install: type your name and join.</p>
  <div class="row" style="margin-top:12px;flex-wrap:nowrap"><input type="text" id="nm" maxlength="40" placeholder="Your name" aria-label="Your name" value="${esc(ST.name)}" autocomplete="nickname"><button class="btn pri" id="go" type="button">Join</button></div>
- <p class="crit small" id="jerr">${why?esc(why):""}</p>`);
+ <p class="crit small" id="jerr">${why?esc(why):""}</p>${appletHintHTML()}`);
+ const ao=d.querySelector("[data-ap-open]"),ad=d.querySelector("[data-ap-dl]");
+ if(ao)ao.onclick=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
+ if(ad)ad.onclick=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
  const nm=d.querySelector("#nm"),go=d.querySelector("#go");nm.focus();
  const join=async()=>{const name=nm.value.trim();if(!name){nm.focus();return}go.disabled=true;
   try{const j=await API("join",{token:TOKEN,name,sid:ST.sid});ST.sid=j.sid;ST.name=j.name;ST.j=j;sessionStorage.setItem("at_play_sid",j.sid);localStorage.setItem("at_play_name",name);start()}

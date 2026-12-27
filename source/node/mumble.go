@@ -211,6 +211,7 @@ type mumbleConn struct {
 	srvRTT   atomic.Int64
 	video    atomic.Bool // the page shows screen shares
 	videoOut func(b []byte)
+	sigOut   func(from uint32, raw []byte)
 	// 1.0: the page plays the sound of shared screens (it said so: older pages and the
 	// phone app before 1.0 do not, and never get it)
 	shareAudio atomic.Bool
@@ -369,6 +370,10 @@ func (m *mumbleConn) reader() error {
 			m.out(map[string]any{"t": "vcodec", "hevc": len(b) > 0 && b[0] == 1, "idle": len(b) > 1 && b[1] == 1, "mixed": len(b) > 2 && b[2] == 1})
 		case mVideoKey:
 			m.out(map[string]any{"t": "vkey"})
+		case mVideoSig:
+			if len(b) > 4 && m.sigOut != nil {
+				m.sigOut(binary.BigEndian.Uint32(b[:4]), append([]byte(nil), b[4:]...))
+			}
 		case mReject:
 			why := ""
 			for _, f := range pbRead(b) {
@@ -714,6 +719,31 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 		var mc *mumbleConn
 		var vrtc *voiceRTCPeer
 		var vrtcMu sync.Mutex
+		vvrtc := map[uint32]*voiceVideoPeer{}
+		var vvrtcMu sync.Mutex
+		// Direct P2P WebRTC sessions (reusing Play Together's rtcOpen + rtc_switch + UPnP)
+		var vshareMu sync.Mutex
+		type vshareCfg struct {
+			Mon, Mon2 int
+			Win       int64
+			Width     int
+			FPS       int
+			Sound     int64
+		}
+		var vcfg vshareCfg
+		vrtcSessions := map[uint32]string{} // viewer session id -> rtcSession id
+		vrtcCloseAll := func() {
+			vshareMu.Lock()
+			old := vrtcSessions
+			vrtcSessions = map[uint32]string{}
+			vshareMu.Unlock()
+			for _, id := range old {
+				if v, ok := rtcSessions.Load(id); ok {
+					go v.(*rtcSession).close("voice share ended")
+				}
+			}
+		}
+		defer vrtcCloseAll()
 		closeVRTC := func() {
 			vrtcMu.Lock()
 			p := vrtc
@@ -721,6 +751,13 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 			vrtcMu.Unlock()
 			if p != nil {
 				p.close()
+			}
+			vvrtcMu.Lock()
+			old := vvrtc
+			vvrtc = map[uint32]*voiceVideoPeer{}
+			vvrtcMu.Unlock()
+			for _, vp := range old {
+				vp.close()
 			}
 		}
 		defer func() {
@@ -777,6 +814,12 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				ID       uint64          `json:"id"`      // "textdel": the chat line
 				Ref      uint64          `json:"ref"`     // "text": the page's own number for the line
 				SDP      string          `json:"sdp"`     // "vrtc": optional WebRTC UDP voice offer
+				Mon      int             `json:"mon"`
+				Mon2     int             `json:"mon2"`
+				Win      int64           `json:"win"`
+				Width    int             `json:"width"`
+				FPS      int             `json:"fps"`
+				Sound    int64           `json:"snd"`
 			}
 			if json.Unmarshal([]byte(txt), &in) != nil {
 				continue
@@ -823,12 +866,23 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 					}
 				}
 				// 0.9.5: screen-share frames go to the page by a queue of their own, so a slow
-				// page skips frames (until the sharer's next keyframe) and voice never waits
-				vq := make(chan []byte, 48) // 1.0.2: was 16; screen sound (50 packets a second) shares it now
+				// page skips frames (until the sharer's next keyframe) and voice never waits.
+				// Screen sound (50 packets/s) uses a separate queue so it never evicts video frames.
+				vq := make(chan []byte, 120)
+				aq := make(chan []byte, 48)
 				wait := map[uint32]bool{}
 				m := mc
 				mc.videoOut = func(b []byte) {
 					sess, key := binary.BigEndian.Uint32(b), b[4]&1 != 0
+					// Route H.264 screen-share frames straight into the viewer's WebRTC video track when open.
+					if (b[4] & 2) == 0 {
+						vvrtcMu.Lock()
+						vp := vvrtc[sess]
+						vvrtcMu.Unlock()
+						if vp != nil && vp.isOpen() && vp.writeH264(key, b[5:]) {
+							return
+						}
+					}
 					if wait[sess] && !key {
 						return
 					}
@@ -845,13 +899,80 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				// 1.0: a shared screen's sound goes the same way; a full line drops it (no keyframes)
 				mc.audioOut = func(b []byte) {
 					select {
-					case vq <- append([]byte{0xFF, 0xFF, 0xFF, 0xFE}, b...):
+					case aq <- append([]byte{0xFF, 0xFF, 0xFF, 0xFE}, b...):
 					default:
+					}
+				}
+				mc.sigOut = func(from uint32, raw []byte) {
+					var sm struct {
+						T   string `json:"t"`
+						SDP string `json:"sdp"`
+					}
+					if json.Unmarshal(raw, &sm) != nil {
+						return
+					}
+					switch sm.T {
+					case "answer":
+						sendJSON(map[string]any{"t": "vsig", "session": from, "sdp": sm.SDP})
+					case "bye":
+						vshareMu.Lock()
+						old := vrtcSessions[from]
+						delete(vrtcSessions, from)
+						vshareMu.Unlock()
+						if old != "" {
+							if v, ok := rtcSessions.Load(old); ok {
+								go v.(*rtcSession).close("viewer closed")
+							}
+						}
+					case "offer":
+						if sm.SDP == "" {
+							return
+						}
+						go func(from uint32, sdp string) {
+							vshareMu.Lock()
+							cfg := vcfg
+							vshareMu.Unlock()
+							if cfg.Width <= 0 {
+								cfg.Width = 2560
+							}
+							if cfg.FPS <= 0 {
+								cfg.FPS = 60
+							}
+							res, code, msg := a.rtcOpen(rtcOfferIn{
+								SDP:     sdp,
+								Codec:   "h264",
+								Monitor: cfg.Mon,
+								Window:  cfg.Win,
+								Width:   cfg.Width,
+								FPS:     cfg.FPS,
+								Audio:   cfg.Sound != -2,
+							}, "Voice", "voice")
+							if code != 0 {
+								logf("voice webrtc: offer from %d failed (%d): %s", from, code, msg)
+								return
+							}
+							id, _ := res["id"].(string)
+							ans, _ := res["sdp"].(string)
+							vshareMu.Lock()
+							old := vrtcSessions[from]
+							vrtcSessions[from] = id
+							vshareMu.Unlock()
+							if old != "" {
+								if v, ok := rtcSessions.Load(old); ok {
+									go v.(*rtcSession).close("replaced by new offer")
+								}
+							}
+							js, _ := json.Marshal(map[string]any{"t": "answer", "sdp": ans})
+							pkt := make([]byte, 4+len(js))
+							binary.BigEndian.PutUint32(pkt[:4], from)
+							copy(pkt[4:], js)
+							m.send(mVideoSig, pkt)
+						}(from, sm.SDP)
 					}
 				}
 				go func() {
 					for {
-						// Always drain queued voice frames before screen-share video/audio.
+						// Always drain queued voice frames, then screen audio, before screen-share video.
 						select {
 						case <-m.closed:
 							return
@@ -863,8 +984,19 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 								return
 							case b := <-voiceQ:
 								sendBin(b)
-							case b := <-vq:
+							case b := <-aq:
 								sendBin(b)
+							default:
+								select {
+								case <-m.closed:
+									return
+								case b := <-voiceQ:
+									sendBin(b)
+								case b := <-aq:
+									sendBin(b)
+								case b := <-vq:
+									sendBin(b)
+								}
 							}
 						}
 					}
@@ -989,6 +1121,72 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 					}
 					sendJSON(map[string]any{"t": "vrtc", "sdp": ans})
 				}(in.SDP)
+			case "vvrtc": // WebRTC H.264 video track for one sharer's screen (per viewer/sharer pair)
+				if mc == nil || in.Session == 0 || in.SDP == "" {
+					continue
+				}
+				m := mc
+				sess := in.Session
+				go func(sdp string) {
+					p, ans, err := a.voiceVideoRTCOpen(sdp, func() {
+						m.send(mVideoKey, binary.BigEndian.AppendUint32(nil, sess))
+					}, func() {
+						vvrtcMu.Lock()
+						if cur, ok := vvrtc[sess]; ok && !cur.isOpen() {
+							delete(vvrtc, sess)
+						}
+						vvrtcMu.Unlock()
+					})
+					if err != nil {
+						return
+					}
+					select {
+					case <-m.closed:
+						p.close()
+						return
+					default:
+					}
+					vvrtcMu.Lock()
+					old := vvrtc[sess]
+					vvrtc[sess] = p
+					vvrtcMu.Unlock()
+					if old != nil {
+						old.close()
+					}
+					sendJSON(map[string]any{"t": "vvrtc", "session": sess, "sdp": ans})
+				}(in.SDP)
+			case "vvrtc_close":
+				if in.Session != 0 {
+					vvrtcMu.Lock()
+					old := vvrtc[in.Session]
+					delete(vvrtc, in.Session)
+					vvrtcMu.Unlock()
+					if old != nil {
+						old.close()
+					}
+				}
+			case "vshare_cfg":
+				vshareMu.Lock()
+				vcfg = vshareCfg{Mon: max(in.Mon, 0), Mon2: in.Mon2, Win: max(in.Win, 0), Width: in.Width, FPS: in.FPS, Sound: in.Sound}
+				vshareMu.Unlock()
+			case "vsig": // viewer -> sharer direct P2P WebRTC offer via Mumble mVideoSig
+				if mc == nil || in.Session == 0 || in.SDP == "" {
+					continue
+				}
+				js, _ := json.Marshal(map[string]any{"t": "offer", "sdp": in.SDP})
+				pkt := make([]byte, 4+len(js))
+				binary.BigEndian.PutUint32(pkt[:4], in.Session)
+				copy(pkt[4:], js)
+				mc.send(mVideoSig, pkt)
+			case "vsig_bye":
+				if mc == nil || in.Session == 0 {
+					continue
+				}
+				js := []byte(`{"t":"bye"}`)
+				pkt := make([]byte, 4+len(js))
+				binary.BigEndian.PutUint32(pkt[:4], in.Session)
+				copy(pkt[4:], js)
+				mc.send(mVideoSig, pkt)
 			case "bye":
 				return
 			}

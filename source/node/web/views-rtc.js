@@ -60,7 +60,7 @@ function rtcDc265(show,kf,fail){let dec=null,size="",gen=null,wr=null,n=0,need=t
    try{if(key){const s=rtcHevcSize(a);if(s&&(!dec||size!==s.w+"x"+s.h)){drop();dec=new VideoDecoder({output:out,error:bad});
       dec.configure({codec:"hev1.1.6.L153.B0",codedWidth:s.w,codedHeight:s.h,hardwareAcceleration:"prefer-hardware",optimizeForLatency:true});size=s.w+"x"+s.h}
      if(dec)need=false}
-    if(!key&&dec&&dec.decodeQueueSize>8)need=true; // the decoder is behind: start again at a key frame
+    if(!key&&dec&&dec.decodeQueueSize>24)need=true; // the decoder is behind: start again at a key frame
     if(need||!dec){ask();return}
     dec.decode(new EncodedVideoChunk({type:key?"key":"delta",timestamp:n++*16667,data:a}))}catch(e){bad()}},
   close(){done=true;drop();try{wr&&wr.close().catch(()=>{})}catch(e){}try{gen&&gen.stop()}catch(e){}}};

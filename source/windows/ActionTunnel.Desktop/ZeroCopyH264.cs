@@ -99,6 +99,10 @@ namespace ActionTunnel.Desktop
         readonly object mftInLock = new object();
         readonly ConcurrentQueue<byte[]> outq = new ConcurrentQueue<byte[]>();
         readonly SemaphoreSlim outSig = new SemaphoreSlim(0);
+        int droppedOutput;
+
+        /// <summary>True if any encoded frame was dropped due to output queue overflow since the last call.</summary>
+        public bool TakeDropped() => Interlocked.Exchange(ref droppedOutput, 0) != 0;
 
         static bool mfStarted;
         static readonly object mfLock = new object();
@@ -614,20 +618,14 @@ namespace ActionTunnel.Desktop
             {
                 SetCodecBool(CODECAPI_AVLowLatencyMode, true);
                 SetCodecBool(CODECAPI_AVEncCommonRealTime, true);
-                // Prefer constant-quality mode (3) so static desktop frames drop to ~1-2 Mbps instead
-                // of CBR-stuffing full target bitrate; fall back to PeakVBR (1), then CBR (0).
-                if (SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 3u) >= 0)
-                {
-                    SetCodecU32(CODECAPI_AVEncCommonQuality, (uint)Quality);
-                }
-                else
-                {
-                    if (SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 1u) < 0)
-                        SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 0u);
-                    SetCodecU32(CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
-                }
-                SetCodecU32(CODECAPI_AVEncCommonQualityVsSpeed, 0u);           // favor speed/lowest latency on iGPU
-                SetCodecU32(CODECAPI_AVEncMPVGOPSize, (uint)(fps * 4));
+                // Prefer CBR (0) / PeakVBR (1) with the configured bitrate instead of Quality (3)
+                // (some NVIDIA drivers with AVLowLatencyMode + Quality/CQP emit corrupt/smeared
+                // reference frames under forced keyframes).
+                if (SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 1u) < 0)
+                    SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 0u);
+                SetCodecU32(CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
+                SetCodecU32(CODECAPI_AVEncCommonQualityVsSpeed, 50u);          // balanced quality/speed (was 0 fastest)
+                SetCodecU32(CODECAPI_AVEncMPVGOPSize, (uint)(fps * 2));        // 2 s GOP for fast clean recovery
                 SetCodecU32(CODECAPI_AVEncMPVDefaultBPictureCount, 0u);        // 0 B-frames for minimal latency
                 if (!Hevc) SetCodecBool(CODECAPI_AVEncH264CABACEnable, false); // Baseline disallows CABAC (HEVC always uses it)
             }
@@ -1103,8 +1101,14 @@ namespace ActionTunnel.Desktop
                             var raw = new byte[len];
                             Marshal.Copy(p, raw, 0, (int)len);
                             var frame = Hevc ? H264Encoder.WithHeadersHevc(raw, seqHeader, ref inband) : H264Encoder.WithHeaders(raw, seqHeader, ref inband);
-                            // Drop oldest if consumer falls way behind so latency stays low
-                            while (outq.Count >= 8 && outq.TryDequeue(out _)) { }
+                            // If consumer falls far behind, drop stale frames and force a clean keyframe
+                            // instead of silently evicting a keyframe or referenced P-frame.
+                            if (outq.Count >= 24)
+                            {
+                                while (outq.TryDequeue(out _)) { }
+                                Interlocked.Exchange(ref droppedOutput, 1);
+                                KeyFrame();
+                            }
                             outq.Enqueue(frame);
                             try { outSig.Release(); } catch { }
                         }

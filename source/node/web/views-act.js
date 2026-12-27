@@ -472,6 +472,40 @@ VK.popFn=name=>ACT.popOut("share/"+VK.hex(name));
 VIEWS.share=V=>{document.body.classList.add("mediapop");const name=VK.unhex(POP?POP.arg:S.sub);
  V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><button type="button" data-vk="snd">🔊</button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="100" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">${atIcon("full",14)}</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
  const el=$("#vkpv");el.querySelector('[data-vk="full"]').onclick=e=>{e.stopPropagation();VK.fullToggle(el)};el.querySelector(".vkvbar").ondblclick=e=>e.stopPropagation();el.ondblclick=()=>VK.fullToggle(el);VK.popView(el,name)};
+// Standalone pop-out screen/window selector for the Windows app so it can be moved outside the main window.
+VIEWS.sharepick=V=>{document.body.classList.add("mediapop");
+ const bc=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("at_vkpick"):null;
+ const closeWin=()=>{if(WV)WV.postMessage("win:close");else window.close()};
+ let sel={mon:-1,mon2:-1,win:0},done=false;
+ const reply=m=>{if(done)return;done=true;try{bc&&bc.postMessage(m)}catch(e){}try{bc&&bc.close()}catch(e){}closeWin()};
+ V.innerHTML=`<div class="card" style="margin:0;border-radius:0;min-height:calc(100vh - 48px);display:flex;flex-direction:column;gap:10px;padding:14px">
+  <div id="vkpick"></div>
+  ${VK.vidHTML(VK.vidNow())}
+  <div id="vkpicksnd"></div>
+  ${VK.oneHTML()}
+  <p class="xs muted" style="margin:0">You can change these while sharing.</p>
+  <label class="vkchk"><input type="checkbox" name="own"> Use the browser's own picker instead (to share a single tab)</label>
+  <div class="row" style="justify-content:flex-end;gap:8px;margin-top:auto;padding-top:8px">
+   <button type="button" class="btn" id="vkpcancel">Cancel</button>
+   <button type="button" class="btn pri" id="vkpgo">Start sharing</button>
+  </div>
+ </div>`;
+ VK.oneBind(V);
+ let list=null;
+ const sndBox=V.querySelector("#vkpicksnd");
+ const renderSnd=()=>{if(VK.apps&&VK.cfg.shareSound){sndBox.innerHTML=`<label class="vkfld" style="margin-top:4px"><span>Sound</span><select name="snd">${VK.sndOptions(0).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join("")}</select></label>`;list=sndBox.querySelector('[name="snd"]')}};
+ if(VK.canNativeShare())VK.appList().then(renderSnd);
+ const pk=VK.picker(V.querySelector("#vkpick"),{sel,pick:s=>{const was=sel.win;sel=s;if(list)VK.sndFollow(list,s,was)}});
+ let busy=false;const look=async()=>{if(busy||!V.isConnected||document.hidden)return;busy=true;const src=await VK.srcList();busy=false;if(!V.isConnected)return;if(src)pk.set(src);else pk.none("The list of windows did not come. The main screen is shared.")};
+ look();const t=setInterval(()=>{if(!V.isConnected){clearInterval(t);return}look()},3000);
+ V.querySelector("#vkpcancel").onclick=()=>{clearInterval(t);reply({t:"cancel"})};
+ V.querySelector("#vkpgo").onclick=()=>{clearInterval(t);
+  const v={};V.querySelectorAll("[data-v]").forEach(el=>{v[el.dataset.v]=el.value});
+  const one=V.querySelector("[data-one]");
+  const own=V.querySelector('[name="own"]');
+  reply({t:"pick",sel,vid:v,one:!!(one&&one.checked),snd:list?+list.value:0,own:!!(own&&own.checked)})};
+ addEventListener("pagehide",()=>{clearInterval(t);if(!done){try{bc&&bc.postMessage({t:"cancel"})}catch(e){}try{bc&&bc.close()}catch(e){}}});
+};
 VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="margin:0;border-radius:0"></section></div>';
  // 0.7.7: the window takes over the session the main window had (or had last), rather than a second one
  const h=mbHandTake();if(h&&!MB.me)mbConnect(h.v,h);mbDraw();mbFit();
@@ -551,9 +585,24 @@ function mbMenu(s,x,y){const u=MB.users[s];if(!u)return;const redraw=()=>{mbDraw
   it.push({label:u.mute?"Let them talk again":"Mute for everyone",fn:()=>mbSend({t:"smute",session:s,on:!u.mute})},{label:u.deaf?"Undeafen for everyone":"Deafen for everyone",fn:()=>mbSend({t:"sdeaf",session:s,on:!u.deaf})})}
  if(MB.mod||mine)it.push(null,{label:u.guestBy?"Remove this guest from voice…":"Remove from voice…",cls:"crit",fn:async()=>{const r=await dialog({big:true,title:"Remove "+u.name+" from voice?",body:u.guestBy?`<p class="small muted">They came in by ${mine?"your":esc(u.guestBy)+"'s"} guest link. They can join again by it while it lasts: end the link under Invite to keep them out.</p>`:"",fields:[{key:"why",label:"Reason (everyone sees it; optional)"}],ok:"Remove",okDanger:true});if(r)mbSend({t:"kick",session:s,text:r.why||""})}});
  VK.menu(x,y,u.name,it)}
-// the Windows app: its own picker (Windows and Screens with pictures); a browser asks for itself
-// after the picture settings. Answers "native", "standard" or "" (cancelled).
-async function mbShareDialog(){const app=VK.canNativeShare();let sel={mon:-1,mon2:-1,win:0};
+// the Windows app: its own pop-out picker (movable outside the main window, Windows and Screens
+// with pictures); a browser asks in-page before its own picker. Answers "native", "standard" or "" (cancelled).
+async function mbShareDialog(){const app=VK.canNativeShare();
+ if(app&&typeof BroadcastChannel!=="undefined"){
+  const res=await new Promise(resolve=>{
+   const bc=new BroadcastChannel("at_vkpick");
+   let settled=false;
+   const fin=v=>{if(settled)return;settled=true;try{bc.close()}catch(e){}resolve(v)};
+   bc.onmessage=e=>{const m=e.data||{};if(m.t==="pick")fin(m);else if(m.t==="cancel")fin(null)};
+   ACT.popOut("sharepick");
+  });
+  if(!res)return "";
+  for(const k of ["codec","mode","fps","q"])if(res.vid&&res.vid[k]!==undefined)VK.vidSet(k,res.vid[k]);
+  VK.cfg.oneCodec=!!res.one;VK.cfgSave();
+  VK.sel=res.sel||{mon:-1,mon2:-1,win:0};VK.sndChoice=+res.snd||0;
+  return !res.own?"native":"standard";
+ }
+ let sel={mon:-1,mon2:-1,win:0};
  const snd=app&&VK.apps&&VK.cfg.shareSound?`<label class="vkfld" style="margin-top:8px"><span>Sound</span><select name="snd">${VK.sndOptions(0).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join("")}</select></label>`:"";
  const r=await dialog({title:"Share your screen",wide:app,ok:"Start sharing",
   body:(app?'<div id="vkpick"></div>':'<p class="small muted">Your browser asks which screen, window or tab next.</p>')+VK.vidHTML(VK.vidNow())+snd+VK.oneHTML()+`<p class="xs muted">You can change these while sharing.</p>`+(app?'<label class="vkchk"><input type="checkbox" name="own"> Use the browser\'s own picker instead (to share a single tab)</label>':""),

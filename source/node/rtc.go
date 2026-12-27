@@ -93,7 +93,9 @@ type rtcSession struct {
 	window    int64
 	soundOnly bool
 	// a Raspberry Pi or Linux PC serves its own screen (rtc_pi_linux.go)
-	stopLocal   func()
+	// dynamic UPnP UDP port mapping for direct low-latency P2P (Play Together / Voice WebRTC)
+	upnp      *rtcUPNPMapping
+	stopLocal func()
 	lastPerfLog time.Time
 }
 
@@ -144,6 +146,9 @@ func (s *rtcSession) close(why string) {
 	}
 	if s.pc != nil {
 		s.pc.Close()
+	}
+	if s.upnp != nil {
+		s.upnp.close()
 	}
 	s.mu.Lock()
 	stopAgt := s.stopAgt
@@ -348,9 +353,14 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	se := webrtc.SettingEngine{}
 	se.SetICETimeouts(8*time.Second, 25*time.Second, 2*time.Second)
+	var upnp *rtcUPNPMapping
+	if play != "" {
+		upnp = rtcUPNPOpen(&se, "Action Tunnel Play Together")
+	}
 	resendPlain := &atomic.Bool{} // set below for a track that can change codec
 	api, err := rtcSwitchAPI(se, resendPlain)
 	if err != nil {
+		upnp.close()
 		return nil, 500, err.Error()
 	}
 	ice := a.rtcICE()
@@ -359,9 +369,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: iceForPion(ice)})
 	if err != nil {
+		upnp.close()
 		return nil, 500, err.Error()
 	}
-	s := &rtcSession{id: randHex(8), user: who, pc: pc, input: make(chan string, 256), ready: make(chan struct{}), started: time.Now(),
+	s := &rtcSession{id: randHex(8), user: who, pc: pc, upnp: upnp, input: make(chan string, 256), ready: make(chan struct{}), started: time.Now(),
 		play: play, pad: make(chan []byte, 64), monitor: in.Monitor, window: in.Window, soundOnly: in.SoundOnly}
 	s.held.Store(in.Held && play == "")
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
