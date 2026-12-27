@@ -46,7 +46,7 @@ window.ATD=(()=>{
   out.push("",...(log.length?log:["(no errors recorded)"]));if(repeats)out.push(`  (the line above ${repeats} more times)`);return out.join("\n")+"\n"};
  async function report(activity){
   const extra={activity:activity||document.title};
-  if(window.VK&&VK.diagText)try{return await VK.diagText(extra)}catch(e){add("diagnostics",why(e))}
+  if(typeof VK!=="undefined"&&VK.diagText)try{return await VK.diagText(extra)}catch(e){add("diagnostics",why(e))}
   return ["Diagnostics Report","Generated (ISO): "+new Date().toISOString(),"Generated (local): "+new Date(),"Activity: "+extra.activity,"Page Path: "+location.pathname,
    "App Version: "+((window.S&&S.status&&S.status.version)||"unknown"),"User-Agent: "+navigator.userAgent,"Secure Context: "+window.isSecureContext,"Online: "+navigator.onLine,
    `Viewport: ${innerWidth}x${innerHeight} @ ${devicePixelRatio||1}x`].join("\n")+"\n"+section()}
