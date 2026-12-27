@@ -219,6 +219,14 @@ type mumbleConn struct {
 	audioOut   func(b []byte)
 }
 
+// ownName is this person's name on the voice server.
+func (m *mumbleConn) ownName() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	name, _ := m.users[m.session.Load()]["name"].(string)
+	return name
+}
+
 // peersChanged ends the direct screen sessions of people no longer in this channel.
 func (m *mumbleConn) peersChanged() {
 	if m.peers == nil {
@@ -739,6 +747,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 			wmu.Unlock()
 		}
 		var mc *mumbleConn
+		var health voiceHealth
 		var vrtc *voiceRTCPeer
 		var vrtcMu sync.Mutex
 		vvrtc := map[uint32]*voiceVideoPeer{}
@@ -820,6 +829,10 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				Parent   uint32          `json:"parent"`  // 0.8.7: mkchan under this channel (else Root)
 				TS       float64         `json:"ts"`      // 0.9.5: ping
 				RTT      float64         `json:"rtt"`     // 0.9.5: the page's last measured round trip (ms)
+				Late     int             `json:"late"`    // "ping": voice pieces that came too late since the last
+				Drop     int             `json:"drop"`    // "ping": and those skipped to stay close to live
+				Hold     int             `json:"hold"`    // "ping": ms of voice the page holds in reserve
+				Via      string          `json:"via"`     // "ping": "udp" or "tcp"
 				ID       uint64          `json:"id"`      // "textdel": the chat line
 				Ref      uint64          `json:"ref"`     // "text": the page's own number for the line
 				SDP      string          `json:"sdp"`     // "vrtc": optional WebRTC UDP voice offer
@@ -1070,6 +1083,11 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 			case "ping": // 0.9.5: answered, so the page can time the trip; it tells the last one it timed
 				if in.RTT > 0 && in.RTT < 60000 && mc != nil {
 					mc.pageRTT.Store(int64(in.RTT))
+				}
+				if mc != nil {
+					if line := health.note(time.Now(), int64(in.RTT), mc.srvRTT.Load(), in.Late, in.Drop, in.Hold, in.Via); line != "" {
+						logf("voice: %q: %s", mc.ownName(), line)
+					}
 				}
 				if in.TS != 0 {
 					sendJSON(map[string]any{"t": "pong", "ts": in.TS})

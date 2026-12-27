@@ -37,10 +37,27 @@ VK.setSink=id=>{VK.sinkId=id||"";if(VK.sctx&&VK.sctx.setSinkId)VK.sctx.setSinkId
 // set their screen's sound, turn it back on if it was off, and keep its tile in step
 VK.screenVol=(name,v)=>{const u=VK.sharer(name);if(u){VK.sndOff[u.session]=v<=0;if(v<=0)VK.sndDrop(String(u.session));const el=VK.views[u.session]&&VK.views[u.session].el,sl=el&&el.querySelector('[data-vk="svol"]'),bt=el&&el.querySelector('[data-vk="snd"]');if(sl)sl.value=Math.round(v*100);if(bt)bt.textContent=v<=0?"🔇":"🔊"}VK.unlock();VK.setPref(name,{sv:v})};
 VK.unlock=()=>{if(VK.sctx&&VK.sctx.state==="suspended")VK.sctx.resume().catch(()=>{})};
+// how much of each person's voice is held in reserve. It starts at 50 ms, grows each time their
+// audio arrives too late to play on time, and shrinks again while it arrives steadily.
+VK.jit={};VK.late=0;VK.dropped=0;
+VK.jitMin=0.05;VK.jitMax=0.3;
+VK.jitOf=s=>VK.jit[s]||(VK.jit[s]={res:VK.jitMin,at:0,calm:0,ended:false,fresh:true});
+// a packet arrived; last marks the end of what they were saying, so the gap after it is not lateness
+VK.arrive=(s,last)=>{const j=VK.jitOf(s);if(j.ended)j.fresh=true;j.ended=!!last};
+// when to play a piece of dur seconds, given the end of what is queued; -1: too far behind, drop it
+VK.slot=(s,queued,now,dur)=>{const j=VK.jitOf(s),gap=now-j.at;j.at=now;let t=queued||0;
+ if(t<now+0.005){ // nothing left to play: a new sentence, or this piece is late
+  if(!j.fresh&&gap<1){j.res=Math.min(VK.jitMax,j.res+0.06);VK.late++;j.calm=0}
+  t=now+j.res}
+ else if(t>now+j.res+0.4){VK.dropped++;return -1} // a burst after a stall: stay close to live
+ else{j.calm+=dur;if(j.calm>=10){j.calm=0;j.res=Math.max(VK.jitMin,j.res-0.02)}}
+ j.fresh=false;return t};
+// the reserve now held, in ms (the largest among the people heard)
+VK.reserve=()=>Math.round(1000*Math.max(VK.jitMin,...Object.values(VK.jit).map(j=>j.res)));
 // a decoded 20 ms of someone's voice, played in order after what is already queued for them
 VK.play=(ctx,s,name,a,next)=>{const n=a.numberOfFrames,buf=ctx.createBuffer(1,n,a.sampleRate),ch=new Float32Array(n);
  try{a.copyTo(ch,{planeIndex:0,format:"f32-planar"})}catch(e){try{a.copyTo(ch,{planeIndex:0})}catch(_){a.close();return}}a.close();buf.copyToChannel(ch,0);
- const src=ctx.createBufferSource();src.buffer=buf;src.connect(VK.gain(ctx,s,name));const now=ctx.currentTime;let t=next[s]||0;if(t<now+0.02||t>now+0.35)t=now+0.05;src.start(t);next[s]=t+buf.duration;
+ const src=ctx.createBufferSource();src.buffer=buf;src.connect(VK.gain(ctx,s,name));const now=ctx.currentTime;const t=VK.slot(s,next[s],now,buf.duration);if(t<0)return;src.start(t);next[s]=t+buf.duration;
  // the echo guard: until what is playing ends (and a moment), the open microphone needs a louder voice
  if(!VK.lmute(name)&&VK.vol(name)>0)VK.heardAt=Math.max(VK.heardAt,Date.now()+(t+buf.duration-now)*1000+250)};
 // how much louder (dB) a voice must be to open the open microphone right now
@@ -93,8 +110,17 @@ VK.cfgRead=d=>{const st=d.querySelector("#vkstay");if(st)VK.cfg.stay=st.checked;
 
 // ---- latency: page to the device it is connected to (timed here), plus that device to the
 // voice server (it tells us) ----
-VK.pingStart=send=>{clearInterval(VK.pingT);const go=()=>send({t:"ping",ts:performance.now(),rtt:Math.round(VK.rtt)});VK.pingT=setInterval(go,5000);setTimeout(go,300)};
-VK.pingStop=()=>{clearInterval(VK.pingT);VK.rtt=VK.srv=0};
+// a few quick pings on joining, then one every 5 s. The number shown is the middle one of the last
+// five, so one slow answer (while the page is still loading, say) does not linger in it.
+VK.pings=[];VK.pingLog=[];VK.pingQuick=[];
+VK.pingStart=send=>{VK.pingEnd();VK.jit={};VK.late=VK.dropped=0;VK.pings=[];let told=0,toldD=0;
+ const go=()=>{const late=VK.late-told,drop=VK.dropped-toldD;told=VK.late;toldD=VK.dropped;
+  send({t:"ping",ts:performance.now(),rtt:Math.round(VK.rtt),late,drop,hold:VK.reserve(),via:VK.udpState()})};
+ VK.pingT=setInterval(go,5000);VK.pingQuick=[300,1300,2300,3300].map(ms=>setTimeout(go,ms))};
+VK.pingEnd=()=>{clearInterval(VK.pingT);VK.pingQuick.forEach(clearTimeout)};
+VK.pingStop=()=>{VK.pingEnd();VK.pings=[];VK.rtt=VK.srv=0};
+VK.pong=d=>{VK.pings=VK.pings.concat(d).slice(-5);const a=[...VK.pings].sort((x,y)=>x-y);VK.rtt=a[(a.length-1)>>1];
+ VK.pingLog=VK.pingLog.concat(new Date().toISOString().slice(11,19)+" "+Math.round(d)+" ms, "+VK.udpState()+", late "+VK.late+", dropped "+VK.dropped).slice(-60)};
 // kickBox: the person who was removed gets a large box that stays until they press OK (a toast or a
 // small line was easy to miss). Its own <dialog>, so it works on every page and over full screen.
 // open(true/false) lets the room-voice frame grow while it shows.
@@ -154,7 +180,7 @@ VK.udpAnswer=async m=>{const u=VK.udp;if(!u.pc||!m||!m.sdp)return;try{await u.pc
 VK.udpSend=d=>{const u=VK.udp;if(u.open&&u.dc&&u.dc.readyState==="open"){try{u.dc.send(d);return true}catch(_){u.open=false}}return false};
 VK.udpState=()=>VK.udp.open?"udp":"tcp";
 
-VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vrtc"){VK.udpAnswer(m);return true}if(m.t==="vvrtc"||m.t==="vsig"){VK.vrtcAnswer(m);return true}if(m.t==="vsig_end"){VK.vrtcRedo(m.session);return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc,!!m.mixed);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
+VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.pong(d);return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vrtc"){VK.udpAnswer(m);return true}if(m.t==="vvrtc"||m.t==="vsig"){VK.vrtcAnswer(m);return true}if(m.t==="vsig_end"){VK.vrtcRedo(m.session);return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc,!!m.mixed);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
 VK.myLat=()=>VK.rtt||VK.srv?Math.round(VK.rtt+VK.srv):0;
 VK.latCls=ms=>ms<100?"good":ms<250?"warn":"crit";
 VK.latHTML=ms=>ms?`<span class="vklat ${VK.latCls(ms)}" title="Latency: ${ms} ms">${ms} ms</span>`:"";
@@ -928,6 +954,8 @@ VK.diagText=async extra=>{
  kv("Output sinkId",VK.sinkId||"(default)");
  kv("Latency (page RTT / server / total)",`${Math.round(VK.rtt)} ms / ${Math.round(VK.srv)} ms / ${VK.myLat()} ms`);
  kv("Voice transport",VK.udpState());
+ kv("Voice audio late / dropped / held in reserve",VK.late+" / "+VK.dropped+" / "+VK.reserve()+" ms");
+ if(VK.pingLog.length){sec("Recent pings (UTC)");VK.pingLog.forEach(l=>lines.push(l))}
  if(extra.voice){for(const [k,v] of Object.entries(extra.voice))kv(k,typeof v==="object"?JSON.stringify(v):v)}
  if(VK.share){kv("Sharing screen",`${VK.share.codec||"active"} (${VK.share.mode||"unknown"}, scale=${VK.share.scale||1})`);kv("Sharing sound status",VK.share.sound||"none");try{const at=VK.share.atrack||VK.share.stream.getAudioTracks()[0],vs=VK.share.track.getSettings();kv("Sharing sound packets sent",String(VK.share.sndSent||0));kv("Sharing surface",vs.displaySurface||"?");if(at){const as=at.getSettings();kv("Sharing sound track",`restrictOwnAudio=${as.restrictOwnAudio}, asked=${(at.getConstraints()||{}).restrictOwnAudio}, rate=${as.sampleRate||"?"}, ch=${as.channelCount||"?"}, state=${at.readyState}`)}else kv("Sharing sound track","none")}catch(e){}}
  const viewKeys=Object.keys(VK.views||{});

@@ -349,7 +349,7 @@ document.addEventListener("visibilitychange",()=>{if(document.visibilityState!==
  // a call or another app may have taken the microphone meanwhile
  setTimeout(()=>{if(!G.me||document.hidden)return;if(G.stream&&!VK.micLive(G.stream)){micOff();VK.micRelease();if(G.open&&!G.muted)talk(true,"open")}if(!ROOMV)VK.micHold(GC.mic)},1000)});
 addEventListener("online",()=>{if(G.joined&&!G.me&&(!G.ws||G.ws.readyState>1)){G.tries=0;connect()}});
-function voice(b){if(G.deaf||!G.ctx||!can)return;const s=new DataView(b.buffer,b.byteOffset).getUint32(0);
+function voice(b){if(G.deaf||!G.ctx||!can)return;const s=new DataView(b.buffer,b.byteOffset).getUint32(0);VK.arrive(s,b[4]&1);
  const first=!(G.talk[s]>Date.now());G.talk[s]=Date.now()+350;clearTimeout(G.tt);G.tt=setTimeout(draw,400);if(first)draw();
  let d=G.dec[s];if(!d||d.state==="closed"){d=G.dec[s]=new AudioDecoder({output:a=>VK.play(G.ctx,s,(G.users[s]||{}).name||"",a,G.next),error:()=>{delete G.dec[s]}});d.configure({codec:"opus",sampleRate:48000,numberOfChannels:1});d._ts=0}
  const data=b.subarray(5);if(!data.length)return;try{d.decode(new EncodedAudioChunk({type:"key",timestamp:(d._ts+=20000),data}))}catch(_){}}
