@@ -146,6 +146,8 @@ type NodeConf struct {
 	DDNSProv    string `json:"ddnsProvider"` // duckdns, url
 	DDNSDomain  string `json:"ddnsDomain"`
 	PublicPort  int    `json:"publicPort,omitempty"` // router's outside port, when it differs from Port
+	LeasePort   int    `json:"leasePort,omitempty"`  // the outside ports leased to this device (portlease.go)
+	LeaseWeb    int    `json:"leaseWeb,omitempty"`   // for its own port and its web interface relay
 	DDNSToken   string `json:"ddnsToken"`
 	DDNSURL     string `json:"ddnsUrl"`
 	DDNSUser    string `json:"ddnsUser,omitempty"`

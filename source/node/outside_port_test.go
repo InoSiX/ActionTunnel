@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -113,4 +114,30 @@ func TestRemapPorts(t *testing.T) {
 		t.Fatal("the web relay's port is not looked at at once")
 	}
 	<-wuiKick
+}
+
+// A port leased to another device stays its own while that device is off; two devices
+// that hold the same one settle on the lower id.
+func TestPortLeases(t *testing.T) {
+	a := newTestApp(t)
+	a.node.LeasePort = 47120
+	put := func(id string, ports ...int) {
+		b, _ := json.Marshal(NodeRec{Leases: ports})
+		a.db.Recs[rkey("node", id)] = &Record{Kind: "node", ID: id, Data: b}
+	}
+	put("a0", 47115)
+	put("z9", 47117, 47120)
+	a.mu.Lock()
+	avoid := a.clusterOutsidePortsLocked()
+	a.mu.Unlock()
+	if !avoid[47115] || !avoid[47117] {
+		t.Fatal("another device's leased port is free to take")
+	}
+	if a.leasedByOthersLocked()[47120] {
+		t.Fatal("the lower id gives up its own lease")
+	}
+	put("a0", 47120)
+	if !a.leasedByOthersLocked()[47120] {
+		t.Fatal("the higher id keeps a lease the lower one holds")
+	}
 }

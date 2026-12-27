@@ -127,6 +127,7 @@ type NodeRec struct {
 	NoWake    bool            `json:"noWake,omitempty"`   // wake-on-LAN turned off for this device
 	AppVer    string          `json:"appVer,omitempty"`
 	PubPort   int             `json:"pubPort,omitempty"`   // outside port on the router, when not Port (0.6.2)
+	Leases    []int           `json:"leases,omitempty"`    // outside ports held for this device (portlease.go)
 	UPnP      string          `json:"upnp,omitempty"`      // "", "ok" or the router's error, for diagnostics (0.6.2)
 	Updating  string          `json:"updating,omitempty"`  // the version being installed right now (0.6.2)
 	UpdWait   string          `json:"updWait,omitempty"`   // an update waiting for the other Cluster Master (updstagger.go)

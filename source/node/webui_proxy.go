@@ -84,9 +84,9 @@ func (a *App) webUIRelayLoop() {
 		if upnp {
 			a.mu.Lock()
 			avoid := a.clusterOutsidePortsLocked()
+			prefer := a.node.LeaseWeb // the port leased to it, so links stay as they were
 			a.mu.Unlock()
 			wui.Lock()
-			prefer := 0 // the port it had, so links and other devices' ports stay as they were
 			if wui.mapped {
 				prefer = wui.port
 			}
@@ -99,6 +99,9 @@ func (a *App) webUIRelayLoop() {
 				wui.port, wui.mapped, wui.err = port, false, err.Error() // an old outside port no longer applies
 			}
 			wui.Unlock()
+			if err == nil {
+				a.keepLease(&a.node.LeaseWeb, ext)
+			}
 		}
 		// forget expired links and sessions
 		wui.Lock()
