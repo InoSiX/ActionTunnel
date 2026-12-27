@@ -107,7 +107,7 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
   }
   q(".pltop").querySelectorAll("[data-pv]").forEach(b=>{const a=b.dataset.pv;
    if(a==="talk"){b.onpointerdown=e=>{e.preventDefault();R.talk=true;b.setPointerCapture(e.pointerId);mbTalk(true)};b.onpointerup=b.onpointercancel=()=>{R.talk=false;mbTalk(false)};return}
-   b.onclick=()=>{if(a==="anyway")R.anyway=true;else if(a==="join"){MB.wantChan=ch;mbConnect({server:""})}else if(a==="open")ACT.mbOpen(null,{checked:!MB.open});else if(a==="mute")ACT.mbMute();else if(a==="set")ACT.mbAudio();else{MB.wantChan="";ACT.mbBye()}R.vk="";drawVoice()}})}
+   b.onclick=()=>{if(a==="anyway")R.anyway=true;else if(a==="join"){MB.wantChan=ch;mbConnect({server:""})}else if(a==="open")ACT.mbOpen(null,{checked:!MB.open});else if(a==="mute")ACT.mbMute();else if(a==="set")ACT.mbAudio(null,null,true,{noShare:true});else{MB.wantChan="";ACT.mbBye()}R.vk="";drawVoice()}})}
  // the same picker as a voice share: Windows and Screens with pictures, two screens with Ctrl
  let picker=null;
  const srcSel=()=>({mon:R.st.monitor,mon2:R.st.window?-1:R.st.monitor2,win:R.st.window||0});
