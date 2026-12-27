@@ -42,7 +42,13 @@ select{font:inherit;color:var(--text);background:var(--raised);border:1px solid 
 #tf{flex-wrap:nowrap}#tf input{flex:1;width:auto;min-width:0}
 .mbu .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 input[type=password]{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:9px;height:38px;padding:0 11px;width:100%}
-.vvol{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.vvol input[type=range]{width:84px;accent-color:var(--accent);cursor:pointer}
+.vvol{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.vvol input[type=range]{width:84px;accent-color:var(--accent);cursor:pointer}.vvol b{flex:none;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
+/* the voice buttons: one row where they fit, otherwise two full rows, never one left over */
+.mbm{container-type:inline-size}
+#ctl:has(>.cg){flex-direction:column;align-items:stretch;flex-wrap:nowrap}#ctl .cg{display:flex;align-items:center;gap:6px;min-width:0}
+#ctl .cg>.btn{flex:1 1 auto;min-width:0;padding:0 6px;overflow:hidden}#ctl .om{flex:none;gap:5px;white-space:nowrap}#ctl .cg>.vvol{flex:1 1 110px;min-width:100px}#ctl .cg>.vvol input[type=range]{flex:1;min-width:30px;width:0}
+@container (min-width:700px){#ctl:has(>.cg){flex-direction:row;align-items:center}#ctl .cg{display:contents}#ctl .cg>.btn{flex:none;padding:0 10px}#ctl .cg>.vvol{justify-content:flex-end;order:1}#ctl .cg>.vvol input[type=range]{max-width:110px}#mu,#de{order:2}}
+@container (max-width:359px){#ctl .cg>.vvol{flex-basis:80px;min-width:80px}#ctl .cg>.vvol span{display:none}#ctl .btn{font-size:12px;padding:0 3px}#ctl .om{font-size:12px}#ctl .ic{display:none}#ctl .cg{gap:4px}}
 body.roomv main{max-width:none;padding:0;height:100vh;display:flex;flex-direction:column}
 body.roomv .rvcard{display:flex;flex-direction:column;height:100%;background:transparent;border:0;border-radius:0}
 body.roomv .rvlist{flex:1;overflow:auto;padding:4px 6px;display:flex;flex-direction:column;gap:2px}
@@ -226,7 +232,7 @@ function draw(){const el=$("#app");
 function extras(cur){if(!ROOMV)VK.sync($("#shares"),G.users,G.me,cur,send);const ms=VK.myLat();if(ROOMV&&IN_FRAME){try{parent.postMessage({t:"at-wt-voice-lat",ms},location.origin)}catch(_){}}const l=$("#lat");if(l){l.innerHTML=ms?`Latency <b class="vklat ${VK.latCls(ms)}">${ms} ms</b>`:""}}
 function ctl(){const c=$("#ctl");if(!c)return;const tk=G.open?G.vadOn||G.held:G.tx;
  tell({t:"at-voice-state",muted:G.muted,open:G.open});
- const lbl="🎙 "+(G.muted?"Muted":G.open?(tk?"Speaking…":"Open mic"):tk?"Talking…":"Hold to talk");
+ const lbl=(!ROOMV&&c.clientWidth<360?"":"🎙 ")+(G.muted?"Muted":G.open?(tk?"Speaking…":"Open mic"):tk?"Talking…":"Hold to talk");
  // 0.8.9: the talk button is kept, not drawn again, while the settings are the same: drawing it
  // again under the finger let go of it on phones
  const ovPct=Math.round((G.outVol==null?1:G.outVol)*100);
@@ -238,10 +244,11 @@ function ctl(){const c=$("#ctl");if(!c)return;const tk=G.open?G.vadOn||G.held:G.
    <div class="rvrow"><label class="row xs"><input type="checkbox" id="om" ${G.open?"checked":""}> Open mic</label>
    <label class="vvol"><span>Vol</span><input type="range" id="ovol" min="0" max="200" step="5" value="${ovPct}" aria-label="Voice volume"><b id="ovolv">${ovPct}%</b></label></div>`;
  } else {
-  c.innerHTML=`<button class="btn pri ptt${tk?" on":""}" id="ptt" title="Hold to talk (or hold ${esc(keyName(GC.ptt))})">${lbl}</button>
-   <label class="row small"><input type="checkbox" id="om" ${G.open?"checked":""}> Open microphone</label>${VK.showShare()?`<button class="btn sm${VK.share&&!VK.share.cam?" on":""}" id="shr" title="Share your screen (or a window) with your room">🖥 ${VK.share&&!VK.share.cam?"Stop sharing":"Share screen"}</button>`:""}${VK.canCam()?`<button class="btn sm${VK.share&&VK.share.cam?" on":""}" id="cam" title="Share your camera with your room">📷 ${VK.share&&VK.share.cam?"Stop camera":"Camera"}</button>`:""}<span class="grow"></span>
-   <label class="vvol" title="Output volume"><span>Vol</span><input type="range" id="ovol" min="0" max="200" step="5" value="${ovPct}" aria-label="Voice volume"><b id="ovolv">${ovPct}%</b></label>
-   <button class="btn sm${G.muted?" on":""}" id="mu">${G.muted?"Unmute":"Mute"}</button><button class="btn sm${G.deaf?" on":""}" id="de">${G.deaf?"Undeafen":"Deafen"}</button>`;
+  c.innerHTML=`<div class="cg"><button class="btn pri ptt${tk?" on":""}" id="ptt" title="Hold to talk (or hold ${esc(keyName(GC.ptt))})">${lbl}</button>
+   <label class="row small om" title="Open microphone: heard whenever you speak"><input type="checkbox" id="om" ${G.open?"checked":""}> Open mic</label>
+   <label class="vvol" title="Output volume"><span>Vol</span><input type="range" id="ovol" min="0" max="200" step="5" value="${ovPct}" aria-label="Voice volume"><b id="ovolv">${ovPct}%</b></label></div>
+   <div class="cg">${VK.showShare()?`<button class="btn sm${VK.share&&!VK.share.cam?" on":""}" id="shr" title="Share your screen (or a window) with your room"><span class="ic">🖥 </span>${VK.share&&!VK.share.cam?"Stop sharing":"Share"}</button>`:""}${VK.canCam()?`<button class="btn sm${VK.share&&VK.share.cam?" on":""}" id="cam" title="Share your camera with your room"><span class="ic">📷 </span>${VK.share&&VK.share.cam?"Stop camera":"Camera"}</button>`:""}
+   <button class="btn sm${G.muted?" on":""}" id="mu">${G.muted?"Unmute":"Mute"}</button><button class="btn sm${G.deaf?" on":""}" id="de">${G.deaf?"Undeafen":"Deafen"}</button></div>`;
  }
  pttBind($("#ptt"),()=>talk(true),()=>talk(false));
  $("#om").onchange=e=>setOpen(e.target.checked);
