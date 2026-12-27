@@ -24,7 +24,9 @@ namespace ActionTunnel.Desktop
         volatile bool stopping;
         public string Error { get; private set; } = "";
         public int Bitrate = 128000;
-        /// <summary>A process whose sound, with its children's (the app's WebView2 pages), is left out; 0 for none.</summary>
+        /// <summary>A process whose sound, with its children's, is left out; 0 for none. For the app's own
+        /// sound this is its WebView2 browser process (<see cref="AppSoundProcess"/>), not the app: the
+        /// sound plays in a grandchild of the app, and leaving out the app's tree does not reach it.</summary>
         public int LeaveOutApp;
         /// <summary>Only this process tree's sound (a shared window's program); 0 for the PC's sound.</summary>
         public int OnlyProcess;
@@ -44,6 +46,24 @@ namespace ActionTunnel.Desktop
                     try { if (p.Id != me.Id && p.SessionId == me.SessionId) return p.Id; }
                     catch { }
             return me.Id;
+        }
+
+        /// <summary>The process to leave out so the app's pages (and the voice chat in them) are not
+        /// heard: the main WebView2 browser process started by that app, or the app where none is found.
+        /// Video pop-outs with hardware decoding have a browser process of their own, which stays in:
+        /// Windows can leave out only one process tree.</summary>
+        public static int AppSoundProcess(int app)
+        {
+            try
+            {
+                var q = "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='msedgewebview2.exe' AND ParentProcessId=" + app;
+                using (var s = new System.Management.ManagementObjectSearcher(q))
+                    foreach (System.Management.ManagementObject o in s.Get())
+                        if ((o["CommandLine"] as string ?? "").IndexOf(@"\ActionTunnel\WebView2\", StringComparison.OrdinalIgnoreCase) >= 0)
+                            return Convert.ToInt32(o["ProcessId"]);
+            }
+            catch { }
+            return app;
         }
 
         public LoopbackAudio(Action<byte[]> onFrame)

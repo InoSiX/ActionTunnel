@@ -2060,7 +2060,7 @@ namespace ActionTunnel.Desktop
                 a.OnlyProcess = PlaySources.SoundProcess(hwnd);
                 if (a.OnlyProcess == 0) { PostPage("vsound:err:that program has closed"); return; }
             }
-            else a.LeaveOutApp = Process.GetCurrentProcess().Id;
+            else a.LeaveOutApp = (int)web.CoreWebView2.BrowserProcessId; // where this app's pages, and the voice chat, play
             voiceSound = a;
             a.Start();
         }
