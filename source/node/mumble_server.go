@@ -20,6 +20,7 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -673,7 +674,12 @@ func (ms *mumbleServer) serve(c net.Conn) {
 				target := binary.BigEndian.Uint32(b[:4])
 				ms.mu.Lock()
 				o := ms.sess[target]
-				if o != nil && o != s && o.ch == s.ch && !ms.isWatchSessLocked(s) {
+				// an offer asks the other side to send their screen: only while they share one
+				var sig struct {
+					T string `json:"t"`
+				}
+				json.Unmarshal(b[4:], &sig)
+				if o != nil && o != s && o.ch == s.ch && !ms.isWatchSessLocked(s) && (sig.T != "offer" || o.share != "" && !o.cam) {
 					out := make([]byte, len(b))
 					binary.BigEndian.PutUint32(out[:4], s.id)
 					copy(out[4:], b[4:])
