@@ -18,3 +18,5 @@
 - Media players remember volume and mute.
 - Favorites roll up. Right-click a favorite to give it a name of its own; its tooltip shows the device and folder path.
 - Media viewer: the control bar is one level row again, and the bookmarks button is no longer faint.
+- Android player: Previous and Next buttons at the left and right edges while the controls are up.
+- Android picture viewer: swipe to the next or previous picture in the folder.

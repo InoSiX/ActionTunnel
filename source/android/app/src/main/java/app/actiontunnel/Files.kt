@@ -514,7 +514,9 @@ fun EntryRow(p: Pane, e: JSONObject, source: Boolean, onFocus: () -> Unit) {
     val remote = !dir && !p.loc.startsWith(PHONE_KEY) && p.loc.count { it == '/' } >= 2 && AppState.canAny("files.download")
     val view = remote && FileView.viewable(name)
     var menu by remember { mutableStateOf(false) }
-    fun go() { if (dir) open() else if (view) { onFocus(); FileView.open(loc, name) } }
+    // the folder's files as listed, so the viewer and player can step through them
+    fun folder() = p.shown().map { it.value }.filter { !it.b("dir") }.map { (p.loc.trimEnd('/') + "/" + it.s("name")) to it.s("name") }
+    fun go() { if (dir) open() else if (view) { onFocus(); FileView.open(loc, name, folder()) } }
     Box {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
         .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
@@ -535,7 +537,7 @@ fun EntryRow(p: Pane, e: JSONObject, source: Boolean, onFocus: () -> Unit) {
         }
     }
     androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
-        if (view) androidx.compose.material3.DropdownMenuItem({ Text("View") }, { menu = false; onFocus(); FileView.open(loc, name) })
+        if (view) androidx.compose.material3.DropdownMenuItem({ Text("View") }, { menu = false; onFocus(); FileView.open(loc, name, folder()) })
         androidx.compose.material3.DropdownMenuItem({ Text("Open in another app…") }, { menu = false; AppState.scope.launchSafe { FileView.openExternal(ctx, loc, name) } })
         if (source) androidx.compose.material3.DropdownMenuItem({ Text(if (on) "Unselect" else "Select") }, { menu = false; toggle() })
     }
@@ -566,7 +568,8 @@ fun SourceBar(ctx: android.content.Context, onOk: () -> Unit, onRename: () -> Un
                 }
             // 0.7.6: videos and music play in the app (PlayerActivity)
             if (one != null && !one.b("dir") && MediaPlay.playable(one.s("name")) && AppState.canAny("files.download"))
-                SmallIcon(Icons.Outlined.PlayArrow, "Play") { MediaPlay.play(st.src.loc.trimEnd('/') + "/" + one.s("name"), one.s("name")) }
+                SmallIcon(Icons.Outlined.PlayArrow, "Play") { MediaPlay.play(st.src.loc.trimEnd('/') + "/" + one.s("name"), one.s("name"),
+                    st.src.shown().map { it.value }.filter { !it.b("dir") }.map { (st.src.loc.trimEnd('/') + "/" + it.s("name")) to it.s("name") }) }
             // 0.8.2: a room for this file (watch together), opened natively
             if (one != null && !one.b("dir") && Rooms.media(one.s("name")) && st.src.loc.startsWith("n/") && AppState.canAny("files.read"))
                 SmallIcon(Icons.Outlined.Groups, "Watch together") { val loc = st.src.loc.trimEnd('/') + "/" + one.s("name"); AppState.scope.launch { try { Rooms.open(Rooms.create(loc)) } catch (e: Exception) { AppState.toast(e.message ?: "The room could not be made") } } }

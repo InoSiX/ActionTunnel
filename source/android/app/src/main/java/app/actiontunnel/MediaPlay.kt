@@ -22,6 +22,7 @@ object MediaPlay {
 
     var cur by mutableStateOf<Pair<String, String>?>(null) // loc to name
     var owner: Any? = null // the player window that shows it
+    var list: List<Pair<String, String>> = emptyList() // the folder's videos and music: Previous and Next step through them
 
     private const val ROUTE_IDLE_MS = 6 * 3600_000L
     private class Route(val loc: String, @Volatile var touched: Long = System.currentTimeMillis())
@@ -29,7 +30,8 @@ object MediaPlay {
     private var server: ServerSocket? = null
     private val routes = java.util.concurrent.ConcurrentHashMap<String, Route>()
 
-    fun play(loc: String, name: String) {
+    fun play(loc: String, name: String, folder: List<Pair<String, String>> = emptyList()) {
+        list = folder.filter { playable(it.second) }
         cur = loc to name
         AppState.ctx.startActivity(android.content.Intent(AppState.ctx, PlayerActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
