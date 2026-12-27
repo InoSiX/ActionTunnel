@@ -213,6 +213,7 @@ type mumbleConn struct {
 	videoOut func(b []byte)
 	sigOut   func(from uint32, raw []byte)
 	peers    func(stays func(uint32) bool) // people moved or left: who is still in this channel
+	ours     atomic.Bool                   // the server is Action Tunnel's own (it knows mVoiceSig)
 	// 1.0: the page plays the sound of shared screens (it said so: older pages and the
 	// phone app before 1.0 do not, and never get it)
 	shareAudio atomic.Bool
@@ -363,8 +364,20 @@ func (m *mumbleConn) reader() error {
 			return err
 		}
 		switch t {
+		case mVersion:
+			for _, f := range pbRead(b) {
+				if f.n == 2 && strings.HasPrefix(string(f.b), "Action Tunnel") {
+					m.ours.Store(true)
+				}
+			}
 		case mUDPTunnel:
 			m.voiceIn(b)
+		case mVoiceSig: // voice over WebRTC with the server: passed to the page as it is
+			var v map[string]any
+			if json.Unmarshal(b, &v) == nil && v != nil {
+				v["t"] = "vsfu"
+				m.out(v)
+			}
 		case mPing: // 0.9.5: our own ping answered: the time it took
 			for _, f := range pbRead(b) {
 				if f.n == 1 && f.wt == 0 {
@@ -1126,6 +1139,11 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 					}
 					sendJSON(map[string]any{"t": "vrtc", "sdp": ans})
 				}(in.SDP)
+			case "vsfu": // voice over WebRTC straight from the server (our own servers only)
+				if mc != nil && mc.ours.Load() && in.SDP != "" && len(in.SDP) <= 60000 {
+					js, _ := json.Marshal(map[string]any{"sdp": in.SDP})
+					mc.send(mVoiceSig, js)
+				}
 			case "vvrtc": // WebRTC H.264 video track for one sharer's screen (per viewer/sharer pair)
 				if mc == nil || in.Session == 0 || in.SDP == "" {
 					continue
@@ -1141,7 +1159,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 							delete(vvrtc, sess)
 						}
 						vvrtcMu.Unlock()
-					})
+					}, "")
 					if err != nil {
 						return
 					}

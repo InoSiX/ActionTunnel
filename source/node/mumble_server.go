@@ -59,6 +59,7 @@ const (
 	mVideoCodec  = 209 // to a sharer: [1] everyone watching plays H.265, [1] nobody is watching, [1] only some play it
 	mVideoDirect = 211 // [sharer session 4][1 byte]: the viewer has that picture directly (1) or wants it here again (0)
 	mVideoSig    = 210 // direct WebRTC signaling between viewer and sharer: [target 4][json] in, [from 4][json] out
+	mVoiceSig    = 212 // voice over WebRTC with this server (voice_sfu.go): json both ways
 	// chat messages carry an id (field usTextID) so an administrator can delete one.
 	// mTextIDs: from a client, empty: "I know ids"; to a sender: {1: id, 2: ref} for their own line.
 	// mTextDelete: {1: id}, from an administrator and on to everyone who knows ids.
@@ -117,6 +118,13 @@ type mumbleSess struct {
 	textIDs    bool                 // knows chat message ids (can be told one was deleted)
 	vwait      map[uint32]bool      // sharers whose frames are skipped until their next keyframe
 	direct     map[uint32]bool      // sharers whose picture this session gets over WebRTC, not from here
+	sfu        *sfuPeer             // voice over WebRTC (voice_sfu.go)
+	sfuAsked   time.Time
+	// a screen share that comes over WebRTC (voice_sfu_video.go)
+	sfuVideo, sfuH265 bool
+	sfuViewers        map[uint32]*sfuViewer // who gets it as a track, by session
+	sfuOffered        map[uint32]time.Time  // as a viewer: when each sharer was last asked
+	sfuKeyAt          time.Time
 	vkeyAt     map[uint32]time.Time // when a keyframe was last asked of a sharer for this viewer
 	vout       chan []byte          // screen-share frames: dropped, never queued, when full
 	aout       chan []byte          // screen-share sound (50 Hz): kept separate so it never evicts video
@@ -309,6 +317,10 @@ func (ms *mumbleServer) chanState(c *mumbleChan) []byte {
 }
 
 func (ms *mumbleServer) broadcastLocked(t uint16, p []byte, skip uint32) {
+	if t == mUserState || t == mUserRemove {
+		defer ms.sfuAssignLocked() // who is in which channel may have changed
+		defer ms.sfuVideoPruneLocked()
+	}
 	for id, s := range ms.sess {
 		if id != skip {
 			s.queue(t, p)
@@ -614,6 +626,12 @@ func (ms *mumbleServer) serve(c net.Conn) {
 	defer func() {
 		s.close()
 		ms.mu.Lock()
+		s.sfu.close() // also when they were removed
+		s.sfu = nil
+		for _, w := range s.sfuViewers {
+			w.close()
+		}
+		s.sfuViewers = nil
 		if ms.sess[s.id] == s {
 			delete(ms.sess, s.id)
 			ms.broadcastLocked(mUserRemove, pbuf{}.uint(1, uint64(s.id)), 0)
@@ -641,6 +659,7 @@ func (ms *mumbleServer) serve(c net.Conn) {
 			}
 			s.queue(mPing, pbuf{}.uint(1, ts))
 		case mVideo:
+			ms.sfuTCPFrame(s)
 			ms.videoIn(s, b)
 		case mShareAudio:
 			ms.shareAudioIn(s, b)
@@ -687,16 +706,21 @@ func (ms *mumbleServer) serve(c net.Conn) {
 				o := ms.sess[target]
 				// an offer asks the other side to send their screen: only while they share one
 				var sig struct {
-					T string `json:"t"`
+					T   string `json:"t"`
+					SDP string `json:"sdp"`
 				}
 				json.Unmarshal(b[4:], &sig)
-				if o != nil && o != s && o.ch == s.ch && !ms.isWatchSessLocked(s) && (sig.T != "offer" || o.share != "" && !o.cam) {
+				if o != nil && o != s && o.ch == s.ch && !ms.isWatchSessLocked(s) && (sig.T != "offer" || o.share != "" && !o.cam) && !ms.sfuVideoSigLocked(s, o, sig.T, sig.SDP) {
 					out := make([]byte, len(b))
 					binary.BigEndian.PutUint32(out[:4], s.id)
 					copy(out[4:], b[4:])
 					o.queue(mVideoSig, out)
 				}
 				ms.mu.Unlock()
+			}
+		case mVoiceSig:
+			if len(b) <= 65536 {
+				ms.sfuSig(s, b)
 			}
 		case mUDPTunnel:
 			ms.voice(s, b)
@@ -750,7 +774,7 @@ func (ms *mumbleServer) voice(s *mumbleSess, b []byte) {
 		return
 	}
 	for id, o := range ms.sess {
-		if id != s.id && o.ch == s.ch && !o.selfDeaf && !o.deaf {
+		if id != s.id && o.ch == s.ch && !o.selfDeaf && !o.deaf && !ms.sfuVoiceLocked(o, s.id, out) {
 			o.queue(mUDPTunnel, out)
 		}
 	}
@@ -809,6 +833,7 @@ func (ms *mumbleServer) videoIn(s *mumbleSess, b []byte) {
 			ms.vqueueLocked(o, s, key, out)
 		}
 	}
+	ms.sfuTracksLocked(s, b)
 }
 
 // videoDirect: a viewer says it has a sharer's picture over WebRTC, so the frames need not be
