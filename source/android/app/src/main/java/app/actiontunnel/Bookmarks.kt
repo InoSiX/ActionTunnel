@@ -34,6 +34,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -113,7 +126,6 @@ private fun secs(t: String): Double? = if (!Regex("\\s*(\\d+:){0,2}\\d+(\\.\\d+)
 @Composable
 fun BookmarksDialog(loc: String, bm: Bookmarks, now: Double, canMove: Boolean, onGo: (Double) -> Unit, refused: () -> Unit = {}, onDismiss: () -> Unit) {
     var err by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
     var edit by remember { mutableStateOf<JSONObject?>(null) }
     val t0 = remember { now }
     fun post(vararg body: Pair<String, Any?>, done: (List<JSONObject>) -> Unit = {}) {
@@ -130,61 +142,87 @@ fun BookmarksDialog(loc: String, bm: Bookmarks, now: Double, canMove: Boolean, o
     }
     LaunchedEffect(loc) { try { bm.take(AppState.api("GET", "/api/watch/marks?loc=" + enc(loc)).a("marks").objs()) } catch (e: Exception) { err = e.message ?: ""; bm.take(emptyList()) } }
 
-    edit?.let { m ->
-        val was = remember(m) { if (m.d("end") > 0) Rooms.fmt(m.d("end")) else "" }
-        var text by remember(m) { mutableStateOf(m.s("note")) }
-        var end by remember(m) { mutableStateOf(was) }
-        AppDialog(onDismissRequest = { edit = null }, title = { Text("Edit the bookmark at ${Rooms.fmt(m.d("t"))}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("Note") }, minLines = 3, maxLines = 5)
-                    OutlinedTextField(end, { end = it }, Modifier.fillMaxWidth(), label = { Text("End, e.g. 1:25 (optional)") }, singleLine = true)
-                    if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 13.sp)
-                }
-            },
-            confirmButton = {
-                TextButton({
-                    val v = if (end.isBlank()) 0.0 else secs(end)
-                    if (end == was) { post("op" to "edit", "id" to m.s("id"), "note" to text); edit = null }
-                    else if (v == null) err = "Type the end as minutes:seconds, such as 1:25"
-                    else { post("op" to "edit", "id" to m.s("id"), "note" to text, "end" to v) { if (v > 0) kept(m.s("id"), it) }; edit = null }
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton({ edit = null }) { Text("Cancel") } })
-        return
+    var adding by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("") }
+    var end by remember { mutableStateOf("") }
+    var endWas by remember { mutableStateOf("") }
+    fun close() { adding = false; edit = null; err = "" }
+    fun save() {
+        val m = edit
+        if (m == null) { post("op" to "add", "t" to t0, "note" to text); close(); return }
+        val v = if (end.isBlank()) 0.0 else secs(end)
+        if (end == endWas) post("op" to "edit", "id" to m.s("id"), "note" to text)
+        else if (v == null) { err = "Type the end as minutes:seconds, such as 1:25"; return }
+        else post("op" to "edit", "id" to m.s("id"), "note" to text, "end" to v) { if (v > 0) kept(m.s("id"), it) }
+        close()
     }
 
-    AppDialog(onDismissRequest = onDismiss, title = { Text("Bookmarks") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // 0.8.2: the note across the dialog, room for a few lines, and Add under it
-                OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().heightIn(min = 96.dp), placeholder = { Text("A note (optional)") }, minLines = 3, maxLines = 5)
-                Button({ post("op" to "add", "t" to t0, "note" to note) { note = "" } }, Modifier.fillMaxWidth()) { Text("Add at ${Rooms.fmt(t0)}") }
-                if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 13.sp)
-                val l = bm.marks
-                Box(Modifier.heightIn(max = 300.dp)) {
-                    when {
-                        l == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        l.isEmpty() -> Text("No bookmarks yet.", fontSize = 13.sp, color = muted())
-                        else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(l.sortedBy { it.d("t") }, key = { it.s("id") }) { m ->
-                                val loop = m.d("end") > m.d("t")
-                                Column(Modifier.fillMaxWidth()) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        TextButton({ if (canMove) { bm.from(m); onGo(m.d("t")); onDismiss() } else refused() }) { Text(Rooms.fmt(m.d("t")) + if (loop) " – " + Rooms.fmt(m.d("end")) else "") }
-                                        // a long note scrolls in its own space
-                                        Box(Modifier.weight(1f).heightIn(max = 44.dp).verticalScroll(rememberScrollState())) {
-                                            Text(m.s("note").ifEmpty { "No note" }, fontSize = 14.sp, color = if (m.s("note").isEmpty()) muted() else MaterialTheme.colorScheme.onSurface)
+    // wider than an ordinary dialog and tight in height, for a phone held sideways
+    Dialog(onDismissRequest = { if (adding || edit != null) close() else onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val shape = RoundedCornerShape(20.dp)
+        Surface(Modifier.padding(12.dp).widthIn(max = 760.dp).fillMaxWidth()
+            .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (Theme.dark) 0.55f else 0.45f), shape),
+            shape = shape, color = MaterialTheme.colorScheme.surface) {
+            BoxWithConstraints {
+                val wide = maxWidth >= 480.dp
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    val writing = adding || edit != null
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(edit?.let { "Bookmark at ${Rooms.fmt(it.d("t"))}" } ?: if (adding) "New bookmark at ${Rooms.fmt(t0)}" else "Bookmarks",
+                            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        if (!writing) Button({ adding = true; text = ""; err = "" }) { Text("Add at ${Rooms.fmt(t0)}", fontSize = 12.sp) }
+                        IconButton({ if (writing) close() else onDismiss() }) { Icon(Icons.Outlined.Close, if (writing) "Cancel" else "Close", Modifier.size(20.dp)) }
+                    }
+                    if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 12.sp)
+                    if (writing) {
+                        // the note is typed only here; scrolls when the keyboard leaves little room
+                        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val small = LocalTextStyle.current.copy(fontSize = 13.sp)
+                            OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), textStyle = small, placeholder = { Text("A note (optional)", fontSize = 13.sp) }, maxLines = 3)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (edit != null) OutlinedTextField(end, { end = it }, Modifier.weight(1f), textStyle = small, placeholder = { Text("End, e.g. 1:25 (optional)", fontSize = 13.sp) }, singleLine = true)
+                                else Spacer(Modifier.weight(1f))
+                                Button(::save) { Text("Save", fontSize = 12.sp) }
+                            }
+                        }
+                    } else {
+                        val l = bm.marks
+                        Box(Modifier.weight(1f, fill = false).heightIn(max = 360.dp)) {
+                            when {
+                                l == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                l.isEmpty() -> Text("No bookmarks yet.", fontSize = 12.sp, color = muted(), modifier = Modifier.padding(vertical = 8.dp))
+                                else -> LazyColumn {
+                                    items(l.sortedBy { it.d("t") }, key = { it.s("id") }) { m ->
+                                        val loop = m.d("end") > m.d("t")
+                                        val time: @Composable () -> Unit = {
+                                            TextButton({ if (canMove) { bm.from(m); onGo(m.d("t")); onDismiss() } else refused() }, if (wide) Modifier.width(132.dp) else Modifier) {
+                                                Text(Rooms.fmt(m.d("t")) + if (loop) " – " + Rooms.fmt(m.d("end")) else "", fontSize = 12.sp, maxLines = 1)
+                                            }
                                         }
-                                    }
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        if (loop) {
-                                            Checkbox(m.s("id") in bm.loopOn, { bm.tick(m, it) }, enabled = canMove)
-                                            Text("Loop", fontSize = 13.sp)
-                                        } else TextButton({ post("op" to "edit", "id" to m.s("id"), "end" to now) { kept(m.s("id"), it) } }, enabled = now > m.d("t")) { Text("Set end") }
-                                        Box(Modifier.weight(1f))
-                                        IconButton({ err = ""; edit = m }) { Icon(Icons.Outlined.Edit, "Edit", Modifier.size(18.dp)) }
-                                        IconButton({ post("op" to "del", "id" to m.s("id")) }) { Icon(Icons.Outlined.Delete, "Delete", Modifier.size(18.dp)) }
+                                        val words: @Composable (Modifier) -> Unit = { mod ->
+                                            // a long note scrolls in its own space
+                                            Box(mod.heightIn(max = 36.dp).verticalScroll(rememberScrollState())) {
+                                                Text(m.s("note").ifEmpty { "No note" }, fontSize = 12.sp, lineHeight = 16.sp, color = if (m.s("note").isEmpty()) muted() else MaterialTheme.colorScheme.onSurface)
+                                            }
+                                        }
+                                        val looping: @Composable () -> Unit = {
+                                            if (loop) Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Checkbox(m.s("id") in bm.loopOn, { bm.tick(m, it) }, enabled = canMove)
+                                                Text("Loop", fontSize = 12.sp)
+                                            } else TextButton({ post("op" to "edit", "id" to m.s("id"), "end" to now) { kept(m.s("id"), it) } }, enabled = now > m.d("t")) { Text("Set end", fontSize = 12.sp) }
+                                        }
+                                        val buttons: @Composable () -> Unit = {
+                                            IconButton({ err = ""; edit = m; text = m.s("note"); endWas = if (m.d("end") > 0) Rooms.fmt(m.d("end")) else ""; end = endWas }) { Icon(Icons.Outlined.Edit, "Edit", Modifier.size(18.dp)) }
+                                            IconButton({ post("op" to "del", "id" to m.s("id")) }) { Icon(Icons.Outlined.Delete, "Delete", Modifier.size(18.dp)) }
+                                        }
+                                        if (wide) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            time(); words(Modifier.weight(1f))
+                                            Box(Modifier.width(88.dp), contentAlignment = Alignment.Center) { looping() }
+                                            Row { buttons() }
+                                        } else Column(Modifier.fillMaxWidth()) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) { time(); words(Modifier.weight(1f)) }
+                                            Row(verticalAlignment = Alignment.CenterVertically) { looping(); Spacer(Modifier.weight(1f)); buttons() }
+                                        }
                                     }
                                 }
                             }
@@ -192,6 +230,6 @@ fun BookmarksDialog(loc: String, bm: Bookmarks, now: Double, canMove: Boolean, o
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onDismiss) { Text("Close") } })
+        }
+    }
 }

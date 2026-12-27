@@ -259,8 +259,11 @@ function rtcTabs(n,cfg,first,sc){let kept={};try{kept=JSON.parse(sessionStorage.
  const keep=()=>{try{sessionStorage.setItem("at_rtctabs",JSON.stringify({cur:T.cur,wins:T.wins}))}catch(e){}};
  const winOf=k=>k[0]==="w"?T.wins.find(x=>"w"+x.win===k):null;
  const open=k=>{const t=winOf(k);T.map[k]=rtcWindow(n,cfg,t?0:+k,true,null,T,{win:t?t.win:0,title:t?t.title:"",held:k!==T.cur},sc);return T.map[k]};
- T.to=k=>{const was=T.map[T.cur];if(k===T.cur&&was)return;const full=was&&document.fullscreenElement===was.w;
-  T.cur=k;if(was)was.hold(true);const now=T.map[k]||open(k);now.hold(false);if(full&&now.w.requestFullscreen)now.w.requestFullscreen().catch(()=>{});keep();T.draw()};
+ T.to=k=>{const was=T.map[T.cur];if(k===T.cur&&was&&!was.dead)return;const full=was&&document.fullscreenElement===was.w;
+  if(was)was.hold(true);T.cur=k;
+  // a tab whose sharing ended connects again (it used to show the dead connection for good)
+  if(T.map[k]&&T.map[k].dead){T.map[k].shut();delete T.map[k]}
+  const now=T.map[k]||open(k);now.hold(false);if(full&&now.w.requestFullscreen)now.w.requestFullscreen().catch(()=>{});keep();T.draw()};
  T.shut=k=>{T.wins=T.wins.filter(x=>"w"+x.win!==k);if(T.cur===k)T.to("0");const R=T.map[k];delete T.map[k];if(R)R.shut();keep();T.draw()};
  T.draw=()=>Object.entries(T.map).forEach(([mine,R])=>{const box=R.scr;if(!box)return;
   const b=(k,label,title,extra)=>`<button class="btn sm ghost" type="button" data-tab="${k}" aria-pressed="${k===T.cur}" title="${esc(title)}" aria-label="${esc(title)}" ${extra||""}>${label}</button>`;
@@ -493,7 +496,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const note=t=>{let j;try{j=JSON.parse(t)}catch(e){return}
   if(j.clip!==undefined&&R.wantClip){R.wantClip=false;const c=j.clip;clipWrite(c).then(()=>toast(c?"Copied "+n.name+"'s clipboard here":n.name+"'s clipboard holds no text")).catch(()=>dialog({title:n.name+"'s clipboard",cancel:"Close",body:copyField("Text",c,c)}));return}
   if(j.clipShare!==undefined){if(share&&!R.held)share.got(j.clipShare);return}
-  if(j.error){say(esc(j.error),true);stEl.textContent="Stopped";return}
+  if(j.error){R.dead=true;say(esc(j.error),true);stEl.textContent="Stopped";return}
   if(j.sources){tabs&&tabs.pick(j.sources);return}
   if(j.dragout){dd&&dd.offered(j.dragout);return}
   if(j.sound){R.sndWhy=j.sound==="off"?(j.why||`the ${DW} could not capture its sound`):"";sndShow();if(R.sndWhy)toast("No sound from "+n.name+": "+R.sndWhy,8000);return}
@@ -621,12 +624,12 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    R.trackMs=new MediaStream([e.track]);if(R.dcOn)return;vid.srcObject=R.trackMs;vid.play().catch(()=>{})};
   // 0.7.8: a connection that does not come up in 25 s is given up, and the keyboard and mouse
   // are given back to the app (it looked frozen while WebRTC kept trying)
-  const giveUp=why=>{if(R.up||closed)return;R.active=false;try{if(locked())document.exitPointerLock()}catch(_){}try{navigator.keyboard&&navigator.keyboard.unlock&&navigator.keyboard.unlock()}catch(_){}
+  const giveUp=why=>{if(R.up||closed)return;R.dead=true;R.active=false;try{if(locked())document.exitPointerLock()}catch(_){}try{navigator.keyboard&&navigator.keyboard.unlock&&navigator.keyboard.unlock()}catch(_){}
    if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
    try{pc.close()}catch(_){}stEl.textContent="Failed";say(why+(phone?"":` <button class="btn sm" type="button" data-rtcalt="${esc(n.id)}">Use Remote Desktop or VNC instead</button>`),true);
    const b=w.querySelector("[data-rtcalt]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}};
   R.giveUp=setTimeout(()=>giveUp(`The screen of ${esc(n.name)} did not connect within 25 seconds.`),25000);
-  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="connected"){R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);R.shareSync&&R.shareSync();if(tabs&&!R.held)tabs.up()}
+  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"||s==="closed")R.dead=true;if(s==="connected"){R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);R.shareSync&&R.shareSync();if(tabs&&!R.held)tabs.up()}
    if(s==="failed"){clearTimeout(R.giveUp);giveUp(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`);return}
    if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
   // 1.0.2: the PC's sound in stereo (a browser decodes Opus to mono unless its own offer asks for two channels)

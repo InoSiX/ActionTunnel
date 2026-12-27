@@ -371,7 +371,7 @@ VK.shareIdle=idle=>{const S2=VK.share;if(!S2||!!S2.idle===idle)return;S2.idle=id
  if(S2.native)try{window.chrome.webview.postMessage("vshare:pause:"+(idle?1:0))}catch(e){}VK.shareMark()};
 // Stop chosen in the Windows app's tray or screen-edge tab
 if(window.chrome&&window.chrome.webview&&window.chrome.webview.addEventListener)window.chrome.webview.addEventListener("message",ev=>{if(ev.data==="vshare:stopui")VK.shareStop()});
-VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;VK.twinClose(S2);VK.setClose();VK.shareMark();VK.appSoundEnd(S2);if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
+VK.shareStop=(silent)=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;VK.twinClose(S2);VK.setClose();VK.shareMark();VK.appSoundEnd(S2);if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}if(silent!==true)S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}if(silent!==true)S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
 
 // ---- choosing what to share (after 1.0.9) ----
 // Tabs of Windows and Screens with a small picture of each, as a browser's own picker has.
@@ -436,10 +436,12 @@ VK.setToggle=()=>{if(document.getElementById("vkset"))VK.setClose();else VK.setO
 VK.setOpen=()=>{const S2=VK.share;VK.setClose();if(!S2||S2.cam||VK.isMobile())return;
  const el=document.createElement("div");el.id="vkset";el.className="vkset";el.setAttribute("role","dialog");el.setAttribute("aria-label","Share settings");
  const app=!!(VK.apps&&(S2.native||S2.app)),cur=S2.snd===undefined?-2:S2.snd;
- el.innerHTML=`<div class="vkphead" title="Drag to move"><b>Share settings</b><button type="button" data-p="close" aria-label="Close" title="Close (sharing goes on)">✕</button></div><div class="vkpbody">${S2.native?'<div data-p="pick"></div>':'<button type="button" class="btn sm" data-p="other">Share another screen or window…</button>'}
-  ${VK.vidHTML(VK.vidNow())}${app?`<label class="vkfld"><span>Sound</span><select data-p="snd">${VK.sndOptions(cur).map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("")}</select></label>`:`<label class="vkchk2"><input type="checkbox" data-p="mute"${S2.muteSnd?"":" checked"}${S2.sound==="on"?"":" disabled"}> Send the sound</label>`}
-  ${VK.oneHTML()}<p class="vkhint">Changes reach viewers at once.</p><div class="vkpend"><button type="button" class="btn sm pri" data-p="stop">Stop sharing</button></div></div>`;
+ el.innerHTML=`<div class="vkphead" title="Drag to move"><b>Share settings</b><span class="vkpbtns"><button type="button" data-p="min" aria-label="Minimize" title="Minimize (sharing goes on)">–</button><button type="button" data-p="close" aria-label="Close" title="Close (sharing goes on)">✕</button></span></div><div class="vkpbody">${S2.native?'<div class="vkcardbox" data-p="pick"></div>':'<button type="button" class="btn sm vkfull" data-p="other">Share another screen or window…</button>'}
+  <div class="vkcardbox">${VK.vidHTML(VK.vidNow())}${app?`<label class="vkfld"><span>Sound</span><select data-p="snd">${VK.sndOptions(cur).map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("")}</select></label>`:`<label class="vkchk2"><input type="checkbox" data-p="mute"${S2.muteSnd?"":" checked"}${S2.sound==="on"?"":" disabled"}> Send the sound</label>`}
+  ${VK.oneHTML()}<p class="vkhint" style="margin-bottom:0">Changes reach viewers at once.</p></div><div class="vkpend"><button type="button" class="btn sm pri vkfull" data-p="stop">Stop sharing</button></div></div>`;
  document.body.appendChild(el);
+ const minBtn=el.querySelector('[data-p="min"]');
+ minBtn.onclick=()=>{const m=el.classList.toggle("min");minBtn.textContent=m?"□":"–";minBtn.title=m?"Restore":"Minimize (sharing goes on)";minBtn.setAttribute("aria-label",m?"Restore":"Minimize")};
  el.querySelector('[data-p="close"]').onclick=()=>VK.setClose();el.querySelector('[data-p="stop"]').onclick=()=>VK.shareStop();
  el.querySelectorAll("[data-v]").forEach(s=>s.onchange=()=>VK.vidSet(s.dataset.v,s.value));VK.oneBind(el,true);
  const snd=el.querySelector('[data-p="snd"]');if(snd)snd.onchange=()=>{VK.sndChoice=+snd.value;VK.appSound(S2,+snd.value)};
@@ -723,7 +725,7 @@ VK.sync=(box,users,me,chan,send)=>{VK.send=send;VK.last=box?{box,users,me,chan,s
   el.ondblclick=()=>VK.fullToggle(el);
   VK.idleWire(el);box.appendChild(el);VK.viewDec(u.session);VK.vrtcOpen(u.session,send);send({t:"vkey",session:u.session})}
  box.classList.toggle("on",want.length>0)};
-VK.reset=()=>{VK.last=null;VK.udpStop();VK.popNote([]);for(const s of Object.keys(VK.views)){VK.vrtcClose(s);try{VK.views[s].dec&&VK.views[s].dec.close()}catch(e){}VK.maxDrop(VK.views[s].el)}VK.views={};VK.want=false;VK.pingStop();VK.sndReset();if(VK.share){VK.share.stopped=true;VK.shareEnd(VK.share);try{VK.share.track.onended=VK.share.track.onunmute=null;VK.share.track.stop()}catch(e){}try{VK.share.enc&&VK.share.enc.close()}catch(e){}const e=VK.share.onEnd;VK.share=null;if(e)e()}};
+VK.reset=()=>{VK.last=null;VK.udpStop();VK.popNote([]);for(const s of Object.keys(VK.views)){VK.vrtcClose(s);try{VK.views[s].dec&&VK.views[s].dec.close()}catch(e){}VK.maxDrop(VK.views[s].el)}VK.views={};VK.want=false;VK.pingStop();VK.sndReset();if(VK.share)VK.shareStop(true);else VK.shareMark()};
 
 // ---- a shared screen in a window of its own (0.9.9) ----
 // The window ("#/pop/share/<name in hex>") has no voice connection of its own: the page that is
@@ -937,6 +939,8 @@ VK.diagExport=async(extra,name)=>{
  setTimeout(()=>URL.revokeObjectURL(url),2000);
 };
 VK.diagHTML=()=>`<div class="fld vkf" style="border-top:1px solid var(--line);padding-top:10px;gap:6px"><span>Diagnostics</span><div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn sm" id="vkdiagcp">Copy diagnostics</button><button type="button" class="btn sm" id="vkdiagdl">Export .txt</button><span class="xs muted" id="vkdiagmsg"></span></div><span class="xs muted">Includes browser/app version, codecs, audio/video state, and settings (no passwords or invite tokens).</span></div>`;
+VK.tip=text=>`<span class="vktip" tabindex="0" aria-label="${VK.esc(text)}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg><span class="vktippop">${VK.esc(text)}</span></span>`;
+VK.diagRowHTML=()=>`<div class="vkvscard vkvsdiag"><div class="vkvsdiagl"><b class="small">Diagnostics</b>${VK.tip("Includes browser/app version, codecs, audio/video state, and settings (no passwords or invite tokens).")}</div><div class="vkvsdiagr"><span class="xs muted" id="vkdiagmsg"></span><button type="button" class="btn sm" id="vkdiagcp">Copy</button><button type="button" class="btn sm" id="vkdiagdl">Export .txt</button></div></div>`;
 VK.diagWire=(root,getExtra)=>{
  const cp=root.querySelector("#vkdiagcp"),dl=root.querySelector("#vkdiagdl"),msg=root.querySelector("#vkdiagmsg");
  const say=t=>{if(msg)msg.textContent=t};
@@ -982,8 +986,16 @@ VK.diagWire=(root,getExtra)=>{
 .vkthumb{display:grid;place-items:center;aspect-ratio:16/10;background:#000;border-radius:6px;overflow:hidden;color:#999;font-size:11px}.vkthumb img{width:100%;height:100%;object-fit:contain;display:block}
 .vkname,.vkextra{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vkextra{font-size:11px;color:var(--muted)}
 .vkvid{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin-top:8px}.vkfld{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:12px;color:var(--muted)}.vkfld select{min-width:0;width:100%}
-.vkset{position:fixed;right:12px;top:64px;z-index:401;width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 140px);display:flex;flex-direction:column;background:var(--surface,var(--card));color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px #0006}
-.vkphead{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);cursor:move;touch-action:none}.vkphead button{background:none;border:0;color:inherit;cursor:pointer}.vkpbody{padding:8px 12px 12px;overflow:auto}.vkpbody .vkfld{margin-top:8px}.vkpbody .vkvid .vkfld{margin-top:0}.vkchk2{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:13px}.vkpend{display:flex;justify-content:flex-end}
+.vkset{position:fixed;right:12px;top:64px;z-index:401;width:min(480px,calc(100vw - 24px));max-height:calc(100vh - 140px);display:flex;flex-direction:column;background:var(--surface,var(--card));color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px #0006}
+.vkset.min .vkpbody{display:none}
+.vkphead{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);cursor:move;touch-action:none}.vkset.min .vkphead{border-bottom:0}.vkpbtns{display:flex;align-items:center;gap:4px}.vkphead button{background:none;border:0;color:inherit;cursor:pointer;min-width:24px;height:24px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center}.vkphead button:hover{background:var(--raised,rgba(255,255,255,.12))}
+.vkpbody{padding:10px 12px 12px;overflow:auto;display:flex;flex-direction:column;gap:10px}.vkpbody .vkfld{margin-top:8px}.vkpbody .vkvid .vkfld{margin-top:0}.vkchk2{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:13px}.vkpend{display:flex;justify-content:center}
+.vkcardbox{background:var(--raised,rgba(255,255,255,.03));border:1px solid var(--line);border-radius:10px;padding:10px}
+.vkfull{width:100%;justify-content:center;text-align:center}
+.vkset .vksrc .vkgrid,.vksp .vksrc .vkgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.vkset .vksrc [data-ident],.vksp .vksrc [data-ident]{width:100%;justify-content:center;text-align:center;margin-top:8px}
+.vkset .vkvid,.vksp .vkvid{grid-template-columns:0.85fr 0.9fr 0.9fr 1.35fr;gap:6px;margin-top:0}
+@media(max-width:460px){.vkset .vkvid,.vksp .vkvid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .vklive i{flex:none;width:9px;height:9px;border-radius:50%;background:#fff;animation:vklive 1.6s infinite}@keyframes vklive{50%{opacity:.25}}
 .vklive span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vklive button{flex:none;border:0;border-radius:999px;padding:4px 12px;background:#fff;color:#8c1d18;font-weight:700;cursor:pointer}
 @media(max-width:760px){.vklive{bottom:calc(70px + env(safe-area-inset-bottom))}}
@@ -993,4 +1005,49 @@ VK.diagWire=(root,getExtra)=>{
 .vkpbar button{border:0;background:none;color:inherit;border-radius:6px;cursor:pointer;padding:1px 7px;font-size:13px}.vkpbar button:hover{background:var(--raised,rgba(255,255,255,.15))}
 .vkpsnd{font-size:13px;padding:0 4px}
 .vkpfoot{display:flex;justify-content:flex-end;padding:4px 6px;background:var(--surface,var(--card,#171a21))}
-.vkprev.min{width:220px}.vkprev.min video,.vkprev.min .vkpfoot{display:none}`;document.head.appendChild(st)})();
+.vkprev.min{width:220px}.vkprev.min video,.vkprev.min .vkpfoot{display:none}
+dialog.vkvsdlg{width:min(480px,calc(100vw - 24px));max-width:480px}
+dialog.vkvsdlg .db{padding:12px}
+.vkvs{display:flex;flex-direction:column;gap:10px;max-width:480px;width:100%}
+.vkvscard{background:var(--raised,rgba(255,255,255,.03));border:1px solid var(--line);border-radius:10px;padding:11px 12px;display:flex;flex-direction:column;gap:9px;min-width:0}
+.vkvshead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.vkvshead b{display:inline-flex;align-items:center;gap:6px;font-size:12.5px}
+.vkvshead svg{color:var(--accent,#6c82f7);flex:none}
+.vkvsrow{display:flex;align-items:flex-end;gap:8px;min-width:0}
+.vkvsrow>.fld{flex:1;min-width:0}
+.vkvsrow select{width:100%;min-width:0}
+.vkvskeybox{flex:none;display:flex;flex-direction:column;gap:4px}
+.vkvskeylbl{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted)}
+.vkvskey{min-width:44px;height:32px;padding:0 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;justify-content:center}
+.vkvsmeter{display:flex;align-items:center;gap:8px;min-width:0}
+.vkvsmeter .bar{flex:1;height:10px;position:relative;overflow:visible}
+.vkvsdiv{border-top:1px solid var(--line);padding-top:9px;display:flex;flex-direction:column;gap:8px}
+.vkvsnsrow{display:flex;align-items:center;gap:10px;min-width:0}
+.vkvsns{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.vkvsns>span{font-size:11.5px;color:var(--muted);flex:none}
+.vkvsns>select{flex:1;min-width:0}
+.vkvsecho{display:flex;align-items:center;gap:5px;flex:none;padding-left:10px;border-left:1px solid var(--line);font-size:12px;white-space:nowrap}
+.vkvsecho input{margin:0;flex:none}
+.vkvsvolrow{display:flex;align-items:center;gap:10px;min-width:0}
+.vkvsvol{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:11.5px;color:var(--muted)}
+.vkvsvol input{flex:1;min-width:0}
+.vkvsvol b{color:var(--text);font-variant-numeric:tabular-nums;width:36px;text-align:right;flex:none}
+.vkvsvidrow{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.vkvsvidchk{display:flex;align-items:center;gap:7px;font-size:12.5px;min-width:0;cursor:pointer}
+.vkvsvidchk input{margin:0;flex:none}
+.vkvsstatus{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-left:21px;font-size:11.5px;color:var(--muted)}
+.vkvsbadge{font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid;flex:none}
+.vkvsbadge.ok{color:#6ee7b7;background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.35)}
+.vkvsbadge.warn{color:#fcd34d;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35)}
+.vkvshevc{border:1px solid rgba(245,158,11,.28);background:rgba(245,158,11,.08);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column;gap:7px;font-size:11.5px;line-height:1.38}
+.vkvshevc p{margin:0;color:var(--text)}
+.vkvshevcact{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.vkvshevcact .btn{font-size:11.5px;padding:4px 9px}
+.vkvshevcact .vkvsprice{margin-left:auto;font-size:10.5px;color:var(--muted)}
+.vkvsdiag{flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:9px 12px}
+.vkvsdiagl{display:inline-flex;align-items:center;gap:6px}
+.vkvsdiagr{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.vktip{position:relative;display:inline-flex;align-items:center;color:var(--muted);cursor:help;flex:none}
+.vktip:hover,.vktip:focus{color:var(--text);outline:none}
+.vktippop{position:absolute;right:0;bottom:calc(100% + 6px);width:240px;padding:8px 9px;border-radius:8px;background:var(--surface,#14151c);border:1px solid var(--line);color:var(--text);font-size:11.5px;font-weight:400;line-height:1.38;box-shadow:0 12px 28px rgba(0,0,0,.45);opacity:0;pointer-events:none;transform:translateY(3px);transition:opacity .12s,transform .12s;z-index:20;white-space:normal;text-align:left}
+.vktip:hover .vktippop,.vktip:focus-within .vktippop{opacity:1;pointer-events:auto;transform:translateY(0)}`;document.head.appendChild(st)})();

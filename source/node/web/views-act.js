@@ -472,38 +472,36 @@ VK.popFn=name=>ACT.popOut("share/"+VK.hex(name));
 VIEWS.share=V=>{document.body.classList.add("mediapop");const name=VK.unhex(POP?POP.arg:S.sub);
  V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><button type="button" data-vk="snd">🔊</button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="100" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">${atIcon("full",14)}</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
  const el=$("#vkpv");el.querySelector('[data-vk="full"]').onclick=e=>{e.stopPropagation();VK.fullToggle(el)};el.querySelector(".vkvbar").ondblclick=e=>e.stopPropagation();el.ondblclick=()=>VK.fullToggle(el);VK.popView(el,name)};
-// Standalone pop-out screen/window selector for the Windows app so it can be moved outside the main window.
+// Standalone pop-out Share settings window for the Windows app so it can be moved outside the main window.
 VIEWS.sharepick=V=>{document.body.classList.add("mediapop");
  const bc=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("at_vkpick"):null;
  const closeWin=()=>{if(WV)WV.postMessage("win:close");else window.close()};
  let sel={mon:-1,mon2:-1,win:0},done=false;
  const reply=m=>{if(done)return;done=true;try{bc&&bc.postMessage(m)}catch(e){}try{bc&&bc.close()}catch(e){}closeWin()};
- V.innerHTML=`<div class="card" style="margin:0;border-radius:0;min-height:calc(100vh - 48px);display:flex;flex-direction:column;gap:10px;padding:14px">
-  <div id="vkpick"></div>
-  ${VK.vidHTML(VK.vidNow())}
-  <div id="vkpicksnd"></div>
-  ${VK.oneHTML()}
-  <p class="xs muted" style="margin:0">You can change these while sharing.</p>
-  <label class="vkchk"><input type="checkbox" name="own"> Use the browser's own picker instead (to share a single tab)</label>
-  <div class="row" style="justify-content:flex-end;gap:8px;margin-top:auto;padding-top:8px">
-   <button type="button" class="btn" id="vkpcancel">Cancel</button>
-   <button type="button" class="btn pri" id="vkpgo">Start sharing</button>
+ V.innerHTML=`<div class="vksp" style="min-height:calc(100vh - 48px);display:flex;flex-direction:column;gap:10px;padding:12px;box-sizing:border-box">
+  <div class="vkcardbox" id="vkpick"></div>
+  <div class="vkcardbox">
+   ${VK.vidHTML(VK.vidNow())}
+   <div id="vkpicksnd"></div>
+   ${VK.oneHTML()}
+   <p class="vkhint" style="margin-bottom:0">Changes reach viewers at once.</p>
+  </div>
+  <div class="vkpend" style="margin-top:auto">
+   <button type="button" class="btn pri vkfull" id="vkpgo">Start sharing</button>
   </div>
  </div>`;
  VK.oneBind(V);
  let list=null;
  const sndBox=V.querySelector("#vkpicksnd");
- const renderSnd=()=>{if(VK.apps&&VK.cfg.shareSound){sndBox.innerHTML=`<label class="vkfld" style="margin-top:4px"><span>Sound</span><select name="snd">${VK.sndOptions(0).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join("")}</select></label>`;list=sndBox.querySelector('[name="snd"]')}};
+ const renderSnd=()=>{if(VK.apps&&VK.cfg.shareSound){sndBox.innerHTML=`<label class="vkfld" style="margin-top:8px"><span>Sound</span><select name="snd">${VK.sndOptions(0).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join("")}</select></label>`;list=sndBox.querySelector('[name="snd"]')}};
  if(VK.canNativeShare())VK.appList().then(renderSnd);
  const pk=VK.picker(V.querySelector("#vkpick"),{sel,pick:s=>{const was=sel.win;sel=s;if(list)VK.sndFollow(list,s,was)}});
  let busy=false;const look=async()=>{if(busy||!V.isConnected||document.hidden)return;busy=true;const src=await VK.srcList();busy=false;if(!V.isConnected)return;if(src)pk.set(src);else pk.none("The list of windows did not come. The main screen is shared.")};
  look();const t=setInterval(()=>{if(!V.isConnected){clearInterval(t);return}look()},3000);
- V.querySelector("#vkpcancel").onclick=()=>{clearInterval(t);reply({t:"cancel"})};
  V.querySelector("#vkpgo").onclick=()=>{clearInterval(t);
   const v={};V.querySelectorAll("[data-v]").forEach(el=>{v[el.dataset.v]=el.value});
   const one=V.querySelector("[data-one]");
-  const own=V.querySelector('[name="own"]');
-  reply({t:"pick",sel,vid:v,one:!!(one&&one.checked),snd:list?+list.value:0,own:!!(own&&own.checked)})};
+  reply({t:"pick",sel,vid:v,one:!!(one&&one.checked),snd:list?+list.value:0,own:false})};
  addEventListener("pagehide",()=>{clearInterval(t);if(!done){try{bc&&bc.postMessage({t:"cancel"})}catch(e){}try{bc&&bc.close()}catch(e){}}});
 };
 VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="margin:0;border-radius:0"></section></div>';
@@ -802,27 +800,42 @@ ACT.mbAudio=async(a,b,withVideo,opts)=>{
  const defIn=(devs.find(d=>d.kind==="audioinput"&&d.deviceId==="default")||{}).label||"",defOut=(devs.find(d=>d.kind==="audiooutput"&&d.deviceId==="default")||{}).label||"";
  const opt=(l,cur,def)=>`<option value="">${esc("In use now"+(def?": "+def.replace(/^Default - /,""):" (the system's choice)"))}</option>`+l.map((d,i)=>`<option value="${esc(d.deviceId)}" ${d.deviceId===cur?"selected":""}>${esc(d.label||"Device "+(i+1))}</option>`).join("");
  let ptt=MBDEV.ptt,stopTest=()=>{};
- const r=await dialog({title:withVideo?"Voice and video settings":"Voice settings",ok:"Save",body:`<div class="col" style="gap:12px">
-  <label class="fld"><span>How you are heard</span><select id="mdmode"><option value="ptt" ${MB.open?"":"selected"}>Push to talk: only while you hold the key or button</option><option value="open" ${MB.open?"selected":""}>Open microphone (voice activation): whenever you speak</option></select></label>
-  <label class="fld" id="mdpttf" ${MB.open?"hidden":""}><span>Push-to-talk key</span><div class="row" style="gap:8px"><button class="btn sm" type="button" id="mdptt">${esc(keyName(ptt))}</button><span class="xs muted">Press the button, then the key to hold while talking. Space works when no text box has the focus; function keys (F1–F12), Pause and Scroll Lock work even while typing.</span></div></label>
-  <label class="fld"><span>Microphone</span><select id="mdin">${opt(ins,MBDEV.in,defIn)}</select></label>
-  <div class="row" style="gap:8px"><button class="btn sm" type="button" id="mdtin">${svg("audio",14)}Test the microphone</button><div class="bar grow mdmeter" style="height:10px;position:relative;overflow:visible"><i id="mdlvl" style="width:0%;transition:width .08s"></i><b id="mdmark" title="Voice activation level" ${MB.open?"":"hidden"}></b></div></div>
-  <label class="fld" id="mdvadf" ${MB.open?"":"hidden"}><span>Voice activation level (open microphone): <b id="mdvadv">${+MBDEV.vad||-50} dB</b></span><input type="range" id="mdvad" min="-70" max="-10" step="1" value="${+MBDEV.vad||-50}"><span class="xs muted">With the open microphone on, voice is sent only while it is louder than this. Test the microphone: speak normally and set the mark just under where the bar reaches, above the background noise.</span></label>
-  <p class="xs muted" id="mdtinh">Speak: the bar moves when the microphone hears you. You also hear yourself through the speakers below.</p>
-  <label class="fld"><span>Voice output volume: <b id="mdovv">${Math.round((VK.outVol==null?1:VK.outVol)*100)}%</b></span><input type="range" id="mdov" min="0" max="200" step="5" value="${Math.round((VK.outVol==null?1:VK.outVol)*100)}"></label>
-  ${VK.cfgHTML({noShare})}
-  <label class="fld"><span>Speakers or headset</span><select id="mdout" ${"setSinkId" in AudioContext.prototype?"":"disabled title=\"This browser always uses the system's choice\""}>${opt(outs,MBDEV.out,defOut)}</select></label>
-  <div><button class="btn sm" type="button" id="mdtout">${svg("audio",14)}Play a test sound</button></div>
+ const pttTip="Press the button, then the key to hold while talking. Space works when no text box has the focus; function keys (F1–F12), Pause and Scroll Lock work even while typing.";
+ const micTestTip="Speak: the bar moves when the microphone hears you. You also hear yourself through the speakers below.";
+ const echoTip="While others are heard, the open microphone needs a louder voice, so their voice coming back from your speakers is not sent back to them.";
+ const r=await dialog({title:withVideo?"Voice and video settings":"Voice settings",ok:"Save",body:`<div class="vkvs">
+  <div class="vkvscard">
+   <div class="vkvshead"><b>${svg("mic",14)}Microphone</b><span class="xs muted" id="mdmstat">Input</span></div>
+   <div class="vkvsrow">
+    <label class="fld"><span>How you are heard</span><select id="mdmode"><option value="ptt" ${MB.open?"":"selected"}>Push to talk (hold key)</option><option value="open" ${MB.open?"selected":""}>Open microphone (voice activation)</option></select></label>
+    <div class="vkvskeybox" id="mdpttf" ${MB.open?"hidden":""}><span class="vkvskeylbl">Key ${VK.tip(pttTip)}</span><button class="btn sm vkvskey" type="button" id="mdptt">${esc(keyName(ptt))}</button></div>
+   </div>
+   <label class="fld" id="mdvadf" ${MB.open?"":"hidden"}><span>Voice activation level: <b id="mdvadv">${+MBDEV.vad||-50} dB</b></span><input type="range" id="mdvad" min="-70" max="-10" step="1" value="${+MBDEV.vad||-50}"></label>
+   <label class="fld"><span>Input device</span><select id="mdin">${opt(ins,MBDEV.in,defIn)}</select></label>
+   <div class="vkvsmeter"><button class="btn sm" type="button" id="mdtin">${svg("audio",14)}Test mic</button><div class="bar mdmeter"><i id="mdlvl" style="width:0%;transition:width .08s"></i><b id="mdmark" title="Voice activation level" ${MB.open?"":"hidden"}></b></div>${VK.tip(micTestTip)}</div>
+   <div class="vkvsdiv">
+    <div class="vkvsnsrow">
+     <label class="vkvsns"><span>Noise removal</span><select id="vkns"><option value="off"${VK.cfg.ns==="off"?" selected":""}>Off</option><option value="normal"${VK.cfg.ns==="normal"?" selected":""}>Normal (browser's own)</option><option value="strong"${VK.cfg.ns==="strong"?" selected":""}>Strong (RNNoise)</option></select></label>
+     <div class="vkvsecho"><label class="row" style="gap:5px;cursor:pointer"><input type="checkbox" id="vkecho"${VK.cfg.echo?" checked":""}>Echo guard</label>${VK.tip(echoTip)}</div>
+    </div>
+   </div>
+  </div>
+  <div class="vkvscard">
+   <div class="vkvshead"><b>${svg("audio",14)}Speakers &amp; Output</b><span class="xs muted">Output</span></div>
+   <label class="fld"><span>Speakers or headset</span><select id="mdout" ${"setSinkId" in AudioContext.prototype?"":"disabled title=\"This browser always uses the system's choice\""}>${opt(outs,MBDEV.out,defOut)}</select></label>
+   <div class="vkvsvolrow"><button class="btn sm" type="button" id="mdtout">${svg("audio",14)}Test sound</button><label class="vkvsvol"><span>Volume</span><input type="range" id="mdov" min="0" max="200" step="5" value="${Math.round((VK.outVol==null?1:VK.outVol)*100)}"><b id="mdovv">${Math.round((VK.outVol==null?1:VK.outVol)*100)}%</b></label></div>
+  </div>
   ${withVideo&&WV?wtHwHtml():""}
-  ${VK.diagHTML()}
+  ${VK.diagRowHTML()}
  </div>`,init:d=>{
+  d.classList.add("vkvsdlg");
   wtHwWire(d);
-  const lvl=d.querySelector("#mdlvl"),bin=d.querySelector("#mdtin");
-  stopTest=()=>{if(bin._s){bin._s.getTracks().forEach(t=>t.stop());bin._c.close().catch(()=>{});bin._s=null;cancelAnimationFrame(bin._r);lvl.style.width="0%";bin.innerHTML=svg("audio",14)+"Test the microphone"}};
+  const lvl=d.querySelector("#mdlvl"),bin=d.querySelector("#mdtin"),ms=d.querySelector("#mdmstat");
+  stopTest=()=>{if(bin._s){bin._s.getTracks().forEach(t=>t.stop());bin._c.close().catch(()=>{});bin._s=null;cancelAnimationFrame(bin._r);lvl.style.width="0%";bin.innerHTML=svg("audio",14)+"Test mic";if(ms)ms.textContent="Input"}};
   bin.onclick=async e=>{e.preventDefault();if(bin._s){stopTest();return}
    try{const s=await navigator.mediaDevices.getUserMedia({audio:mbAudioIn(d.querySelector("#mdin").value)}),c=new AudioContext();if(c.setSinkId)await c.setSinkId(d.querySelector("#mdout").value||"").catch(()=>{});
     const src=c.createMediaStreamSource(s),an=c.createAnalyser();an.fftSize=1024;src.connect(an);const dl=c.createDelay(1);dl.delayTime.value=0.25;src.connect(dl);dl.connect(c.destination);
-    bin._s=s;bin._c=c;bin.innerHTML=svg("x",14)+"Stop the test";const buf=new Float32Array(an.fftSize);
+    bin._s=s;bin._c=c;bin.innerHTML=svg("x",14)+"Stop test";if(ms)ms.innerHTML='<span style="color:#6ee7b7">● Monitoring</span>';const buf=new Float32Array(an.fftSize);
     const tick=()=>{an.getFloatTimeDomainData(buf);let q=0;for(const v of buf)q+=v*v;const db=20*Math.log10(Math.sqrt(q/buf.length)+1e-9);lvl.style.width=Math.max(0,Math.min(100,(db+70)/60*100))+"%";lvl.style.background=db>=+d.querySelector("#mdvad").value?"var(--good)":"var(--muted)";bin._r=requestAnimationFrame(tick)};tick();
     setTimeout(stopTest,15000)}catch(x){toast("The microphone could not be used: "+x.message,6000)}};
   d.querySelector("#mdin").onchange=()=>{if(bin._s){stopTest();bin.click()}};

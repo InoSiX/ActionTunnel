@@ -97,6 +97,7 @@ type rtcSession struct {
 	upnp      *rtcUPNPMapping
 	stopLocal func()
 	lastPerfLog time.Time
+	helperErr   string // why the helper said it stopped, in its own words
 }
 
 var rtcSessions sync.Map // id -> *rtcSession
@@ -128,6 +129,7 @@ func (s *rtcSession) close(why string) {
 		return
 	}
 	s.closed = true
+	said := s.helperErr
 	h := s.helper
 	dc := s.screen
 	local := s.stopLocal
@@ -137,7 +139,11 @@ func (s *rtcSession) close(why string) {
 	}
 	// 0.7.9: the viewer is told why, instead of a bare "disconnected"
 	if dc != nil && dc.ReadyState() == webrtc.DataChannelStateOpen && !strings.Contains(why, "viewer") {
-		b, _ := json.Marshal(map[string]string{"error": "The screen sharing ended: " + why + "."})
+		text := "The screen sharing ended: " + why + "."
+		if said != "" {
+			text = said // the helper's own reason says more than ours
+		}
+		b, _ := json.Marshal(map[string]string{"error": text})
 		dc.SendText(string(b))
 		time.Sleep(300 * time.Millisecond)
 	}
@@ -946,7 +952,16 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 		for {              // frames (binary) and notes (text) from the helper to the viewer
 			var msg []byte
 			if err := websocket.Message.Receive(ws, &msg); err != nil {
+				s.mu.Lock()
+				closed := s.closed
+				s.mu.Unlock()
+				if !closed { // not ended from this side
+					logf("remote screen: session %s: lost the capture helper: %v (%s)", s.id, err, s.videoState())
+				}
 				break
+			}
+			if bytes.HasPrefix(msg, []byte(`{"error":`)) {
+				s.noteHelperError(msg) // and on to the viewer below
 			}
 			// after 1.0.4: H.265 for a viewer that decodes it itself
 			s.mu.Lock()
@@ -1066,6 +1081,21 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 		}
 		s.close("the tray app stopped")
 	}}.ServeHTTP(w, r)
+}
+
+// noteHelperError logs why the helper stopped and keeps it for close, which would
+// otherwise tell the viewer only that the tray app stopped.
+func (s *rtcSession) noteHelperError(msg []byte) {
+	var n struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(msg, &n) != nil || n.Error == "" {
+		return
+	}
+	s.mu.Lock()
+	s.helperErr = n.Error
+	s.mu.Unlock()
+	logf("remote screen: session %s: %s", s.id, n.Error)
 }
 
 // rtcNoteMonitors keeps the screen count a helper's note names.
