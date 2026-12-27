@@ -154,7 +154,7 @@ VK.udpAnswer=async m=>{const u=VK.udp;if(!u.pc||!m||!m.sdp)return;try{await u.pc
 VK.udpSend=d=>{const u=VK.udp;if(u.open&&u.dc&&u.dc.readyState==="open"){try{u.dc.send(d);return true}catch(_){u.open=false}}return false};
 VK.udpState=()=>VK.udp.open?"udp":"tcp";
 
-VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vrtc"){VK.udpAnswer(m);return true}if(m.t==="vvrtc"||m.t==="vsig"){VK.vrtcAnswer(m);return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc,!!m.mixed);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
+VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vrtc"){VK.udpAnswer(m);return true}if(m.t==="vvrtc"||m.t==="vsig"){VK.vrtcAnswer(m);return true}if(m.t==="vsig_end"){VK.vrtcRedo(m.session);return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc,!!m.mixed);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
 VK.myLat=()=>VK.rtt||VK.srv?Math.round(VK.rtt+VK.srv):0;
 VK.latCls=ms=>ms<100?"good":ms<250?"warn":"crit";
 VK.latHTML=ms=>ms?`<span class="vklat ${VK.latCls(ms)}" title="Latency: ${ms} ms">${ms} ms</span>`:"";
@@ -692,6 +692,8 @@ VK.vrtcOpen=async(s,send)=>{const v=VK.views[s];if(!v||typeof RTCPeerConnection=
   send({t:"vsig",session:+s,sdp:pc.localDescription.sdp});
  }catch(e){if(v.rtcGen===g)VK.vrtcClose(s)}};
 VK.vrtcAnswer=async m=>{if(!m||!m.session||!m.sdp)return;const v=VK.views[m.session];if(!v||!v.rtc)return;try{await v.rtc.setRemoteDescription({type:"answer",sdp:m.sdp})}catch(e){VK.vrtcClose(m.session)}};
+// the sharer changed what they share: the direct picture is made anew
+VK.vrtcRedo=s=>{if(!VK.views[s]||!VK.send)return;VK.vrtcOpen(s,VK.send);VK.viewReset(s);VK.send({t:"vkey",session:+s})};
 VK.videoIn=b=>{const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(4),key=b[8]&1,data=b.subarray(9),hevc=!!(b[8]&2),v=VK.views[s];VK.popFwd(s,key,data,hevc);if(v)v.nb=(v.nb||0)+data.length;if(!v||v.rtcLive||!v.dec||v.dec.state==="closed")return;
  if(v.dec.decodeQueueSize>60){if(!v.wait)VK.viewReset(s);return}
  if(v.wait&&!key)return;if(!VK.fmt(v,v.codec,hevc,!!key,data))return;v.wait=false;const ts=Math.max((v.ts||0)+1,Math.round(performance.now()*1000));v.ts=ts;try{v.dec.decode(new EncodedVideoChunk({type:key?"key":"delta",timestamp:ts,data}))}catch(e){VK.viewReset(s)}};

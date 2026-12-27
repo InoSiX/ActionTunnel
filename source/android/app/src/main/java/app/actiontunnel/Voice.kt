@@ -374,6 +374,7 @@ object NativeVoice {
             "lat" -> srv = m.optLong("server")
             "vkey" -> { VoiceScreenShare.requestKeyFrame(); VoiceCamera.requestKeyFrame() }
             "vsig" -> VoiceRtcVideo.onAnswer(m.optLong("session"), m.s("sdp"))
+            "vsig_end" -> { val s = m.optLong("session"); VoiceRtcVideo.redo(s); requestKeyFrame(s) }
             "error" -> { VLog.w("server error: ${m.s("text")}"); dropped(m.s("text")); err = m.s("text"); me = 0; status = "off" }
             "closed" -> { VLog.w("voice server closed: ${m.s("text")}"); dropped(m.s("text")); if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop(); VoiceScreenShare.stop(); VoiceCamera.stop() }
         }

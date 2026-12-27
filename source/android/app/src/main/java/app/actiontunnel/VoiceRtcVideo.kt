@@ -80,6 +80,11 @@ object VoiceRtcVideo {
         }
     }
 
+    /** The sharer changed what they share: the direct picture is made anew. */
+    fun redo(session: Long) {
+        if (entries.containsKey(session)) open(session)
+    }
+
     fun open(session: Long) {
         close(session)
         val g = genSeq.incrementAndGet()

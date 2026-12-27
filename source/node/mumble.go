@@ -212,10 +212,30 @@ type mumbleConn struct {
 	video    atomic.Bool // the page shows screen shares
 	videoOut func(b []byte)
 	sigOut   func(from uint32, raw []byte)
+	peers    func(stays func(uint32) bool) // people moved or left: who is still in this channel
 	// 1.0: the page plays the sound of shared screens (it said so: older pages and the
 	// phone app before 1.0 do not, and never get it)
 	shareAudio atomic.Bool
 	audioOut   func(b []byte)
+}
+
+// peersChanged ends the direct screen sessions of people no longer in this channel.
+func (m *mumbleConn) peersChanged() {
+	if m.peers == nil {
+		return
+	}
+	m.peers(func(viewer uint32) bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		me, v := m.users[m.session.Load()], m.users[viewer]
+		return me != nil && v != nil && fmt.Sprint(me["channel"]) == fmt.Sprint(v["channel"])
+	})
+}
+
+// sendSig sends direct-screen signaling to another person, through the voice server.
+func sendSig(m *mumbleConn, to uint32, v any) {
+	js, _ := json.Marshal(v)
+	m.send(mVideoSig, append(binary.BigEndian.AppendUint32(nil, to), js...))
 }
 
 func (m *mumbleConn) send(t uint16, payload []byte) error {
@@ -501,6 +521,7 @@ func (m *mumbleConn) reader() error {
 			}
 			m.mu.Unlock()
 			m.out(cp)
+			m.peersChanged()
 		case mUserRemove:
 			// 0.8.7: who removed them and why (a kick), when it was not just leaving
 			var sess, actor uint64
@@ -530,6 +551,7 @@ func (m *mumbleConn) reader() error {
 				gone["reason"] = reason
 			}
 			m.out(gone)
+			m.peersChanged()
 		case mTextMessage:
 			var actor uint64
 			text, private := "", false
@@ -721,28 +743,15 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 		var vrtcMu sync.Mutex
 		vvrtc := map[uint32]*voiceVideoPeer{}
 		var vvrtcMu sync.Mutex
-		// Direct P2P WebRTC sessions (reusing Play Together's rtcOpen + rtc_switch + UPnP)
-		var vshareMu sync.Mutex
-		type vshareCfg struct {
-			Mon, Mon2 int
-			Win       int64
-			Width     int
-			FPS       int
-			Sound     int64
-		}
-		var vcfg vshareCfg
-		vrtcSessions := map[uint32]string{} // viewer session id -> rtcSession id
-		vrtcCloseAll := func() {
-			vshareMu.Lock()
-			old := vrtcSessions
-			vrtcSessions = map[uint32]string{}
-			vshareMu.Unlock()
-			for _, id := range old {
-				if v, ok := rtcSessions.Load(id); ok {
-					go v.(*rtcSession).close("voice share ended")
-				}
+		// Direct P2P WebRTC sessions (reusing Play Together's rtcOpen + rtc_switch + UPnP),
+		// for this computer's own share only (voice_p2p.go)
+		gate := &vshareGate{local: localVoicePage(r)}
+		closeViewers := func(m map[uint32]string) {
+			for _, id := range m {
+				closeRtcSession(id, "voice share ended")
 			}
 		}
+		vrtcCloseAll := func() { closeViewers(gate.reset()) }
 		defer vrtcCloseAll()
 		closeVRTC := func() {
 			vrtcMu.Lock()
@@ -827,6 +836,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 			switch in.T {
 			case "connect":
 				closeVRTC()
+				vrtcCloseAll()
 				if mc != nil {
 					mc.close()
 				}
@@ -915,23 +925,17 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 					case "answer":
 						sendJSON(map[string]any{"t": "vsig", "session": from, "sdp": sm.SDP})
 					case "bye":
-						vshareMu.Lock()
-						old := vrtcSessions[from]
-						delete(vrtcSessions, from)
-						vshareMu.Unlock()
-						if old != "" {
-							if v, ok := rtcSessions.Load(old); ok {
-								go v.(*rtcSession).close("viewer closed")
-							}
+						for _, id := range gate.drop(func(v uint32) bool { return v != from }) {
+							closeRtcSession(id, "viewer closed")
 						}
+					case "end": // what the sharer captures changed: the page offers again
+						sendJSON(map[string]any{"t": "vsig_end", "session": from})
 					case "offer":
-						if sm.SDP == "" {
+						cfg, gen, ok := gate.offer()
+						if sm.SDP == "" || !ok { // not sharing this screen: the voice server carries the picture
 							return
 						}
 						go func(from uint32, sdp string) {
-							vshareMu.Lock()
-							cfg := vcfg
-							vshareMu.Unlock()
 							if cfg.Width <= 0 {
 								cfg.Width = 2560
 							}
@@ -953,21 +957,19 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 							}
 							id, _ := res["id"].(string)
 							ans, _ := res["sdp"].(string)
-							vshareMu.Lock()
-							old := vrtcSessions[from]
-							vrtcSessions[from] = id
-							vshareMu.Unlock()
-							if old != "" {
-								if v, ok := rtcSessions.Load(old); ok {
-									go v.(*rtcSession).close("replaced by new offer")
-								}
+							old, ok := gate.add(from, id, gen)
+							if !ok {
+								closeRtcSession(id, "voice share ended")
+								return
 							}
-							js, _ := json.Marshal(map[string]any{"t": "answer", "sdp": ans})
-							pkt := make([]byte, 4+len(js))
-							binary.BigEndian.PutUint32(pkt[:4], from)
-							copy(pkt[4:], js)
-							m.send(mVideoSig, pkt)
+							closeRtcSession(old, "replaced by new offer")
+							sendSig(m, from, map[string]any{"t": "answer", "sdp": ans})
 						}(from, sm.SDP)
+					}
+				}
+				mc.peers = func(stays func(uint32) bool) {
+					for _, id := range gate.drop(stays) {
+						closeRtcSession(id, "viewer left")
 					}
 				}
 				go func() {
@@ -1078,6 +1080,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				}
 			case "share": // 0.9.5: sharing the screen (name: the codec) or not ("")
 				if mc != nil && len(in.Name) <= 40 {
+					closeViewers(gate.share(in.Name, in.Cam))
 					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session.Load())).str(usShare, in.Name).boolean(usCam, in.Cam))
 				}
 			case "vstats": // the figures of the screen this page shares
@@ -1166,9 +1169,13 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 					}
 				}
 			case "vshare_cfg":
-				vshareMu.Lock()
-				vcfg = vshareCfg{Mon: max(in.Mon, 0), Mon2: in.Mon2, Win: max(in.Win, 0), Width: in.Width, FPS: in.FPS, Sound: in.Sound}
-				vshareMu.Unlock()
+				ended := gate.config(vshareCfg{Mon: max(in.Mon, 0), Mon2: in.Mon2, Win: max(in.Win, 0), Width: in.Width, FPS: in.FPS, Sound: in.Sound})
+				closeViewers(ended)
+				if mc != nil {
+					for viewer := range ended {
+						sendSig(mc, viewer, map[string]any{"t": "end"})
+					}
+				}
 			case "vsig": // viewer -> sharer direct P2P WebRTC offer via Mumble mVideoSig
 				if mc == nil || in.Session == 0 || in.SDP == "" {
 					continue
