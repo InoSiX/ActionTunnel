@@ -1040,6 +1040,7 @@ dialog.vkvsdlg .db{padding:12px}
 .vkvsbadge.ok{color:#6ee7b7;background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.35)}
 .vkvsbadge.warn{color:#fcd34d;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35)}
 .vkvshevc{border:1px solid rgba(245,158,11,.28);background:rgba(245,158,11,.08);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column;gap:7px;font-size:11.5px;line-height:1.38}
+.vkvshevc[hidden]{display:none}
 .vkvshevc p{margin:0;color:var(--text)}
 .vkvshevcact{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .vkvshevcact .btn{font-size:11.5px;padding:4px 9px}

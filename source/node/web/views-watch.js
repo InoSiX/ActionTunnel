@@ -375,16 +375,34 @@ function wtHwSet(on){try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(e){}i
 // 0.8.2: video decoding changes (and newly installed Windows video extensions) apply only to a new
 // browser: the app closes completely and opens again (a page reload or the service restart is not enough)
 async function wvRestartAsk(why){if(!WV)return;const r=await dialog({title:"Restart the app?",ok:"Restart now",cancel:"Later",body:`<p>${esc(why||"This applies once the app restarts.")} The app closes completely and opens again in a few seconds.</p><p class="xs muted">Later: tray icon › Restart the tray app.</p>`});if(r)WV.postMessage("win:relaunch")}
+// The window asking may not be one that plays video: only a video pop-out decodes with the graphics
+// card, so elsewhere (the main window, where Voice settings opens) the browser says no to HEVC even
+// with the extensions installed. So a "no" here is not "not installed": the app is asked for that.
+const wtVideoWin=()=>!!POP&&["screen","shortcut","phone","media","watch"].includes(POP.kind);
+// ext: the extensions are installed (null: the app did not say); [badge, good, advice]
+const wtHevcState=(ok,ext,hw,videoWin)=>ok?["Hardware ready",true,""]
+ :ext===false?["Not installed",false,"store"]
+ :ext===null?["Could not check",false,""]
+ :!hw?["Turn on graphics card decoding",false,""]
+ :!videoWin?["Ready in video pop-outs",true,""]
+ :["Not supported here",false,"The HEVC Video Extensions are installed. If Action Tunnel was not restarted since, restart it. Otherwise this graphics card cannot decode H.265."];
+const wtHevcStore=()=>`<p>Install the Windows <b>HEVC Video Extensions</b> codec so H.265 streams show video instead of audio only. Restart the pop-out window after installing.</p><div class="vkvshevcact"><a class="btn sm" href="https://apps.microsoft.com/detail/9nmzlz57r3t7" target="_blank" rel="noopener noreferrer" data-hevc-store>Get on Microsoft Store</a><button type="button" class="btn sm mono" data-hevc-winget title="Copy winget install command">winget install 9NMZLZ57R3T7</button><span class="vkvsprice">~$0.99 · Microsoft</span></div>`;
 const wtHwHtml=()=>{if(!WV||window.AT_DESKTOP==="linux")return"";const ok=wtHevcOk();
  const tip="Needed for HEVC (H.265) videos, which otherwise play their sound with no picture. Off by default: with some graphics drivers it hangs remote screens. The same setting as in a remote screen's settings.";
  return `<div class="vkvscard"><div class="vkvshead"><b>${svg("monitor",14)}Video Playback</b><span class="xs muted">Watching</span></div>
   <div class="vkvsvidrow"><label class="vkvsvidchk"><input type="checkbox" id="wthw" ${wtHw()?"checked":""}><span>Graphics card decodes video <span class="xs muted">(${POP?"reopens window":"in pop-out windows"})</span></span></label>${VK.tip(tip)}</div>
-  <div class="vkvsstatus"><span>HEVC (H.265) playback</span><span class="vkvsbadge ${ok?"ok":"warn"}">${ok?"Hardware ready":"Not supported yet"}</span></div>
-  ${ok?"":`<div class="vkvshevc"><p>Install the Windows <b>HEVC Video Extensions</b> codec so H.265 streams show video instead of audio only. Restart the pop-out window after installing.</p><div class="vkvshevcact"><a class="btn sm" href="https://apps.microsoft.com/detail/9nmzlz57r3t7" target="_blank" rel="noopener noreferrer" data-hevc-store>Get on Microsoft Store</a><button type="button" class="btn sm mono" data-hevc-winget title="Copy winget install command">winget install 9NMZLZ57R3T7</button><span class="vkvsprice">~$0.99 · Microsoft</span></div></div>`}</div>`};
+  <div class="vkvsstatus"><span>HEVC (H.265) playback</span><span class="vkvsbadge ${ok?"ok":""}" data-hevc-badge>${ok?"Hardware ready":"Checking…"}</span></div>
+  <div class="vkvshevc" data-hevc-help hidden></div></div>`};
 const wtHevcOk=()=>{try{return !!(window.MediaSource&&MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"'))}catch(e){return false}};
-function wtHwWire(d){const c=d.querySelector("#wthw");if(c)c.onchange=()=>wtHwSet(c.checked);
- const st=d.querySelector("[data-hevc-store]");if(st&&WV)st.onclick=e=>{e.preventDefault();WV.postMessage("win:hevcstore:paid")};
- const wg=d.querySelector("[data-hevc-winget]");if(wg)wg.onclick=async e=>{e.preventDefault();try{await navigator.clipboard.writeText("winget install 9NMZLZ57R3T7");wg.textContent="Copied";setTimeout(()=>{wg.textContent="winget install 9NMZLZ57R3T7"},1500)}catch(_){toast("winget install 9NMZLZ57R3T7")}}}
+function wtHwWire(d){const ask=wtHevcOk()?Promise.resolve(true):wvAsk("hevc").then(x=>x==="1",()=>null);
+ const show=async()=>{const ext=await ask,badge=d.querySelector("[data-hevc-badge]"),help=d.querySelector("[data-hevc-help]");if(!badge||!help)return;
+  const [text,good,advice]=wtHevcState(wtHevcOk(),ext,wtHw(),wtVideoWin());
+  badge.textContent=text;badge.className="vkvsbadge "+(good?"ok":"warn");help.hidden=!advice;
+  help.innerHTML=advice==="store"?wtHevcStore():advice?`<p>${advice}</p>`:"";
+  const st=help.querySelector("[data-hevc-store]");if(st&&WV)st.onclick=e=>{e.preventDefault();WV.postMessage("win:hevcstore:paid")};
+  const wg=help.querySelector("[data-hevc-winget]");if(wg)wg.onclick=async e=>{e.preventDefault();try{await navigator.clipboard.writeText("winget install 9NMZLZ57R3T7");wg.textContent="Copied";setTimeout(()=>{wg.textContent="winget install 9NMZLZ57R3T7"},1500)}catch(_){toast("winget install 9NMZLZ57R3T7")}}};
+ const c=d.querySelector("#wthw");if(c)c.onchange=()=>{wtHwSet(c.checked);show()};
+ show()}
 // a video that loads with sound and no picture: its format cannot be decoded here; say why, and how.
 // 0.8.2: in the Windows app that is HEVC (H.265) without Microsoft's HEVC Video Extensions, or with
 // the graphics card not decoding video: say which, with the button for it.
