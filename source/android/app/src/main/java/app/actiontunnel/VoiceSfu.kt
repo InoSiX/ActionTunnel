@@ -117,8 +117,9 @@ internal object VoiceSfu {
                 }
             }) ?: return
             val init = DataChannel.Init().apply { ordered = false; maxRetransmits = 0 }
-            // pictures: in order, and a piece is given up after half a second (the server then asks for a key frame)
-            val pictures = DataChannel.Init().apply { ordered = true; maxRetransmitTimeMs = 500 }
+            // pictures: in order and nothing given up: a picture lost would freeze the viewers until
+            // the next key frame. What the line cannot take is skipped before it is queued.
+            val pictures = DataChannel.Init().apply { ordered = true }
             val v = p.createDataChannel("screen", pictures)
             v.registerObserver(object : DataChannel.Observer {
                 override fun onBufferedAmountChange(previous: Long) {}
@@ -175,7 +176,9 @@ internal object VoiceSfu {
     /** A microphone frame ([last][Opus]), numbered so that a lost one leaves its gap. */
     fun send(frame: ByteArray): Boolean = synchronized(lock) {
         val d = dc
-        if (!open || d == null || frame.size < 2) return false
+        // only the microphone's frames (first byte 0 or 1): screen sound (0x11), webcam and screen
+        // pictures (0x10) share the voice socket's sender and must stay on it
+        if (!open || d == null || frame.size < 2 || (frame[0] != 0.toByte() && frame[0] != 1.toByte())) return false
         try {
             if (d.state() != DataChannel.State.OPEN) return false
             seq = (seq + 1) and 0xffff

@@ -143,7 +143,7 @@ object VoiceScreenShare {
             dup = d
             running = true
             announced = true
-            overRtc.fill(false)
+            overRtc.fill(false); behind.fill(false)
             sendingHevc = false
             twinLive = false; hevcWanted = false; hevcMixed = false
             val label = ENGINES.firstOrNull { it.first == engine }?.second ?: engine
@@ -176,13 +176,23 @@ object VoiceScreenShare {
     // which way each stream's pictures go (0: the share, 1: its H.265 twin); it changes only at
     // a key frame, so the server never gets pictures that build on ones that went the other way
     private val overRtc = booleanArrayOf(false, false)
+    // a picture was skipped because the line was behind: the ones that build on it are skipped too
+    private val behind = booleanArrayOf(false, false)
+    @Volatile private var caughtUpAskedAt = 0L
 
     private fun sendPicture(pkt: ByteArray, key: Boolean, stream: Int): Boolean {
         if (key) overRtc[stream] = VoiceSfu.videoOpen
         if (!overRtc[stream]) { NativeVoice.sendVoice(pkt); return true }
+        if (key) behind[stream] = false
+        if (behind[stream]) {
+            // one key frame once the line has caught up (asking while it is behind only adds to it)
+            val now = System.currentTimeMillis()
+            if (VoiceSfu.videoQueued() < 500_000 && now - caughtUpAskedAt > 1_000) { caughtUpAskedAt = now; requestKeyFrame() }
+            return false
+        }
         if (VoiceSfu.sendVideo(pkt)) return true
-        if (!VoiceSfu.videoOpen) overRtc[stream] = false // gone: the next key frame takes the voice socket
-        requestKeyFrame()
+        if (VoiceSfu.videoOpen) behind[stream] = true
+        else { overRtc[stream] = false; requestKeyFrame() } // gone: the next key frame takes the voice socket
         return false
     }
 
