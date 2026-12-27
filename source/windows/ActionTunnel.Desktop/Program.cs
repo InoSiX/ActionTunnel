@@ -2399,7 +2399,7 @@ namespace ActionTunnel.Desktop
             MinimumSize = new Size(300, 220);
             saved = WinStore.Get(Key, "bounds") != "";
             // voice opens at the size its controls need (0.7.7), the others at a fixed default
-            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route == "sharepick") PlaceWindow(760, 640); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else if (route.StartsWith("playhost/")) PlaceWindow(1180, 820); else PlaceWindow(760, 620);
+            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route == "sharepick") PlaceWindow(540, 780); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else if (route.StartsWith("playhost/")) PlaceWindow(1180, 820); else PlaceWindow(760, 620);
             ShowInTaskbar = true;
             if (route.StartsWith("shortcut/"))
             {

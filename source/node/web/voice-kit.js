@@ -223,7 +223,7 @@ VK.sndOptions=cur=>{const o=[[0,"Everything except Action Tunnel (recommended)"]
  if(!o.some(x=>x[0]===cur))o.splice(-1,0,[cur,"The program chosen before"]);return o};
 VK.appSoundEnd=S2=>{if(!S2||!S2.onSound)return;const w=window.chrome.webview;w.removeEventListener("message",S2.onSound);S2.onSound=null;w.postMessage("vsound:stop")};
 VK.appSound=(S2,pick)=>{VK.appSoundEnd(S2);S2.app=true;S2.snd=pick;
- if(pick===-2){S2.sound="No sound: you chose none.";VK.previewNote(S2);return}
+ if(pick===-2){S2.sound="No sound: you chose none.";VK.previewNote(S2);VK.winState();return}
  const w=window.chrome.webview;S2.sound="on";
  S2.onSound=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(VK.share!==S2)return;
   if(m.startsWith("vsound:err:")){S2.sound="No sound: Windows could not capture it ("+m.slice(11)+"). Pick a program under Sound.";VK.noteErr("share-appsound",m.slice(11));VK.previewNote(S2);return}
@@ -231,7 +231,7 @@ VK.appSound=(S2,pick)=>{VK.appSoundEnd(S2);S2.app=true;S2.snd=pick;
   let raw;try{raw=atob(m.slice(9))}catch(e){return}
   if(raw.length>4000)return;const d=new Uint8Array(raw.length+1);d[0]=0x11;for(let i=0;i<raw.length;i++)d[i+1]=raw.charCodeAt(i);
   S2.ws.send(d);S2.sndSent=(S2.sndSent||0)+1};
- w.addEventListener("message",S2.onSound);w.postMessage("vsound:start:"+pick);VK.previewNote(S2)};
+ w.addEventListener("message",S2.onSound);w.postMessage("vsound:start:"+pick);VK.previewNote(S2);VK.winState()};
 // the choice while sharing: a list at the button
 VK.sndMenu=async(el)=>{const S2=VK.share;if(!S2||!S2.app)return;await VK.appList();if(VK.share!==S2||!VK.apps)return;const r=el.getBoundingClientRect();
  VK.menu(r.left,r.bottom+4,"Sound of your share",VK.sndOptions(S2.snd).map(([v,t])=>({label:(v===S2.snd?"✓ ":"")+t,fn:()=>{VK.sndChoice=v;VK.appSound(S2,v)}})))};
@@ -371,7 +371,7 @@ VK.shareIdle=idle=>{const S2=VK.share;if(!S2||!!S2.idle===idle)return;S2.idle=id
  if(S2.native)try{window.chrome.webview.postMessage("vshare:pause:"+(idle?1:0))}catch(e){}VK.shareMark()};
 // Stop chosen in the Windows app's tray or screen-edge tab
 if(window.chrome&&window.chrome.webview&&window.chrome.webview.addEventListener)window.chrome.webview.addEventListener("message",ev=>{if(ev.data==="vshare:stopui")VK.shareStop()});
-VK.shareStop=(silent)=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;VK.twinClose(S2);VK.setClose();VK.shareMark();VK.appSoundEnd(S2);if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}if(silent!==true)S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}if(silent!==true)S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
+VK.shareStop=(silent)=>{const S2=VK.share;if(!S2)return;if(!S2.cam)VK.winEnd();S2.stopped=true;VK.share=null;VK.twinClose(S2);VK.setClose();VK.shareMark();VK.appSoundEnd(S2);if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}if(silent!==true)S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}if(silent!==true)S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
 
 // ---- choosing what to share (after 1.0.9) ----
 // Tabs of Windows and Screens with a small picture of each, as a browser's own picker has.
@@ -430,15 +430,49 @@ VK.oneNote=one=>one?"H.265 while everyone watching can play it. When someone who
 VK.oneHTML=()=>`<label class="vkchk2"><input type="checkbox" name="one" data-one${VK.cfg.oneCodec?" checked":""}> Use one video codec for everyone</label><p class="vkhint" data-onenote>${VK.oneNote(VK.cfg.oneCodec)}</p>`;
 VK.oneBind=(el,apply)=>{const c=el.querySelector("[data-one]");if(c)c.onchange=()=>{el.querySelector("[data-onenote]").textContent=VK.oneNote(c.checked);if(apply){VK.cfg.oneCodec=c.checked;VK.cfgSave();if(VK.share)VK.shareHevc(!!VK.share.hevcOk)}}};
 
-// ---- the settings of a share that is running: a small window on this computer ----
+// ---- share settings: one layout, before a share starts and while it runs ----
+VK.sndSelHTML=cur=>`<label class="vkfld"><span>Sound</span><select data-p="snd">${VK.sndOptions(cur).map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("")}</select></label>`;
+// o: picker (else the browser's "another screen" button), sound (that row), vid (the values), on (sharing)
+VK.setHTML=o=>`${o.picker?'<div class="vkcardbox" data-p="pick"></div>':'<button type="button" class="btn sm vkfull" data-p="other">Share another screen or window…</button>'}
+  <div class="vkcardbox">${VK.vidHTML(o.vid)}${o.sound}
+  ${VK.oneHTML()}<p class="vkhint" style="margin-bottom:0">Changes reach viewers at once.</p></div><div class="vkpend"><button type="button" class="btn sm pri vkfull" data-p="${o.on?"stop":"start"}">${o.on?"Stop sharing":"Start sharing"}</button></div>`;
+
+// The Windows app shows the settings in a window of its own (VIEWS.sharepick), which can be moved
+// outside the app. The page that is in voice does the sharing: the two talk over this channel, and
+// only a page with a share to start or running answers.
+VK.winOK=()=>VK.canNativeShare()&&typeof BroadcastChannel!=="undefined";
+VK.winBc=null;VK.winPending=null;
+VK.winPost=m=>{try{VK.winBc&&VK.winBc.postMessage(m)}catch(e){}};
+VK.winOwns=()=>!!VK.winPending||!!(VK.share&&!VK.share.cam);
+VK.winState=()=>{if(!VK.winBc||!VK.winOwns())return;const S2=VK.share&&!VK.share.cam?VK.share:null;
+ VK.winPost({t:"state",sharing:!!S2,sel:VK.sel,vid:VK.vidNow(),one:!!VK.cfg.oneCodec,snd:S2?(S2.snd===undefined?-2:S2.snd):VK.cfg.shareSound?VK.sndChoice:-2})};
+VK.winSettle=v=>{const f=VK.winPending;VK.winPending=null;if(f)f(v)};
+VK.winHost=m=>{if(!VK.winOwns())return;const S2=VK.share&&!VK.share.cam?VK.share:null;
+ if(m.t==="hello")VK.winState();
+ else if(m.t==="start")VK.winSettle(m);
+ else if(m.t==="cancel")VK.winSettle(null);
+ else if(!S2)return;
+ else if(m.t==="vid")VK.vidSet(m.k,m.val);
+ else if(m.t==="one"){VK.cfg.oneCodec=!!m.on;VK.cfgSave();VK.shareHevc(!!S2.hevcOk)}
+ else if(m.t==="sel"){VK.sel=m.sel;VK.shareApply()}
+ else if(m.t==="snd"){VK.sndChoice=+m.snd;VK.appSound(S2,+m.snd)}
+ else if(m.t==="stop")VK.shareStop()};
+// opens (or brings forward) the window; while a share runs it shows that share
+VK.winShow=()=>{if(!VK.winBc){VK.winBc=new BroadcastChannel("at_vkpick");VK.winBc.onmessage=e=>VK.winHost(e.data||{})}ACT.popOut("sharepick");VK.winState()};
+// before a share: what was chosen when Start sharing is pressed there, or null when it was closed
+VK.winPick=()=>new Promise(res=>{VK.winSettle(null);VK.winPending=res;VK.winShow()});
+VK.winEnd=()=>{VK.winSettle(null);VK.winPost({t:"end"})};
+addEventListener("pagehide",()=>{if(VK.winOwns())VK.winEnd()});
+
+// ---- the settings of a share that is running, in a browser: a small window on the page ----
 VK.setClose=()=>{clearInterval(VK.setT);const el=document.getElementById("vkset");if(el)el.remove()};
 VK.setToggle=()=>{if(document.getElementById("vkset"))VK.setClose();else VK.setOpen()};
 VK.setOpen=()=>{const S2=VK.share;VK.setClose();if(!S2||S2.cam||VK.isMobile())return;
+ if(S2.native&&VK.winOK()){VK.winShow();return}
  const el=document.createElement("div");el.id="vkset";el.className="vkset";el.setAttribute("role","dialog");el.setAttribute("aria-label","Share settings");
  const app=!!(VK.apps&&(S2.native||S2.app)),cur=S2.snd===undefined?-2:S2.snd;
- el.innerHTML=`<div class="vkphead" title="Drag to move"><b>Share settings</b><span class="vkpbtns"><button type="button" data-p="min" aria-label="Minimize" title="Minimize (sharing goes on)">–</button><button type="button" data-p="close" aria-label="Close" title="Close (sharing goes on)">✕</button></span></div><div class="vkpbody">${S2.native?'<div class="vkcardbox" data-p="pick"></div>':'<button type="button" class="btn sm vkfull" data-p="other">Share another screen or window…</button>'}
-  <div class="vkcardbox">${VK.vidHTML(VK.vidNow())}${app?`<label class="vkfld"><span>Sound</span><select data-p="snd">${VK.sndOptions(cur).map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("")}</select></label>`:`<label class="vkchk2"><input type="checkbox" data-p="mute"${S2.muteSnd?"":" checked"}${S2.sound==="on"?"":" disabled"}> Send the sound</label>`}
-  ${VK.oneHTML()}<p class="vkhint" style="margin-bottom:0">Changes reach viewers at once.</p></div><div class="vkpend"><button type="button" class="btn sm pri vkfull" data-p="stop">Stop sharing</button></div></div>`;
+ el.innerHTML=`<div class="vkphead" title="Drag to move"><b>Share settings</b><span class="vkpbtns"><button type="button" data-p="min" aria-label="Minimize" title="Minimize (sharing goes on)">–</button><button type="button" data-p="close" aria-label="Close" title="Close (sharing goes on)">✕</button></span></div><div class="vkpbody">${VK.setHTML({picker:S2.native,vid:VK.vidNow(),on:true,
+  sound:app?VK.sndSelHTML(cur):`<label class="vkchk2"><input type="checkbox" data-p="mute"${S2.muteSnd?"":" checked"}${S2.sound==="on"?"":" disabled"}> Send the sound</label>`})}</div>`;
  document.body.appendChild(el);
  const minBtn=el.querySelector('[data-p="min"]');
  minBtn.onclick=()=>{const m=el.classList.toggle("min");minBtn.textContent=m?"□":"–";minBtn.title=m?"Restore":"Minimize (sharing goes on)";minBtn.setAttribute("aria-label",m?"Restore":"Minimize")};
@@ -996,6 +1030,7 @@ VK.diagWire=(root,getExtra)=>{
 .vkfull{width:100%;justify-content:center;text-align:center}
 .vkset .vksrc .vkgrid,.vksp .vksrc .vkgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .vkset .vksrc [data-ident],.vksp .vksrc [data-ident]{width:100%;justify-content:center;text-align:center;margin-top:8px}
+.vksp{max-width:520px;width:100%;margin:0 auto}
 .vkset .vkvid,.vksp .vkvid{grid-template-columns:0.85fr 0.9fr 0.9fr 1.35fr;gap:6px;margin-top:0}
 @media(max-width:460px){.vkset .vkvid,.vksp .vkvid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .vklive i{flex:none;width:9px;height:9px;border-radius:50%;background:#fff;animation:vklive 1.6s infinite}@keyframes vklive{50%{opacity:.25}}
@@ -1042,6 +1077,7 @@ dialog.vkvsdlg .db{padding:12px}
 .vkvsbadge.ok{color:#6ee7b7;background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.35)}
 .vkvsbadge.warn{color:#fcd34d;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35)}
 .vkvshevc{border:1px solid rgba(245,158,11,.28);background:rgba(245,158,11,.08);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column;gap:7px;font-size:11.5px;line-height:1.38}
+.vkvshevc[hidden]{display:none}
 .vkvshevc p{margin:0;color:var(--text)}
 .vkvshevcact{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .vkvshevcact .btn{font-size:11.5px;padding:4px 9px}

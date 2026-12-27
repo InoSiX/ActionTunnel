@@ -472,37 +472,40 @@ VK.popFn=name=>ACT.popOut("share/"+VK.hex(name));
 VIEWS.share=V=>{document.body.classList.add("mediapop");const name=VK.unhex(POP?POP.arg:S.sub);
  V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><button type="button" data-vk="snd">🔊</button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="100" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">${atIcon("full",14)}</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
  const el=$("#vkpv");el.querySelector('[data-vk="full"]').onclick=e=>{e.stopPropagation();VK.fullToggle(el)};el.querySelector(".vkvbar").ondblclick=e=>e.stopPropagation();el.ondblclick=()=>VK.fullToggle(el);VK.popView(el,name)};
-// Standalone pop-out Share settings window for the Windows app so it can be moved outside the main window.
+// Share settings as a window of its own (the Windows app), before the share starts and while it
+// runs. It shows and sends choices; the page that is in voice shares (VK.winHost).
 VIEWS.sharepick=V=>{document.body.classList.add("mediapop");
- const bc=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("at_vkpick"):null;
- const closeWin=()=>{if(WV)WV.postMessage("win:close");else window.close()};
- let sel={mon:-1,mon2:-1,win:0},done=false;
- const reply=m=>{if(done)return;done=true;try{bc&&bc.postMessage(m)}catch(e){}try{bc&&bc.close()}catch(e){}closeWin()};
- V.innerHTML=`<div class="vksp" style="min-height:calc(100vh - 48px);display:flex;flex-direction:column;gap:10px;padding:12px;box-sizing:border-box">
-  <div class="vkcardbox" id="vkpick"></div>
-  <div class="vkcardbox">
-   ${VK.vidHTML(VK.vidNow())}
-   <div id="vkpicksnd"></div>
-   ${VK.oneHTML()}
-   <p class="vkhint" style="margin-bottom:0">Changes reach viewers at once.</p>
-  </div>
-  <div class="vkpend" style="margin-top:auto">
-   <button type="button" class="btn pri vkfull" id="vkpgo">Start sharing</button>
-  </div>
- </div>`;
- VK.oneBind(V);
- let list=null;
- const sndBox=V.querySelector("#vkpicksnd");
- const renderSnd=()=>{if(VK.apps&&VK.cfg.shareSound){sndBox.innerHTML=`<label class="vkfld" style="margin-top:8px"><span>Sound</span><select name="snd">${VK.sndOptions(0).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join("")}</select></label>`;list=sndBox.querySelector('[name="snd"]')}};
- if(VK.canNativeShare())VK.appList().then(renderSnd);
- const pk=VK.picker(V.querySelector("#vkpick"),{sel,pick:s=>{const was=sel.win;sel=s;if(list)VK.sndFollow(list,s,was)}});
- let busy=false;const look=async()=>{if(busy||!V.isConnected||document.hidden)return;busy=true;const src=await VK.srcList();busy=false;if(!V.isConnected)return;if(src)pk.set(src);else pk.none("The list of windows did not come. The main screen is shared.")};
- look();const t=setInterval(()=>{if(!V.isConnected){clearInterval(t);return}look()},3000);
- V.querySelector("#vkpgo").onclick=()=>{clearInterval(t);
-  const v={};V.querySelectorAll("[data-v]").forEach(el=>{v[el.dataset.v]=el.value});
-  const one=V.querySelector("[data-one]");
-  reply({t:"pick",sel,vid:v,one:!!(one&&one.checked),snd:list?+list.value:0,own:false})};
- addEventListener("pagehide",()=>{clearInterval(t);if(!done){try{bc&&bc.postMessage({t:"cancel"})}catch(e){}try{bc&&bc.close()}catch(e){}}});
+ const bc=new BroadcastChannel("at_vkpick"),post=m=>{try{bc.postMessage(m)}catch(e){}};
+ let done=false,st=null,apps=false,shown=false,sel={mon:-1,mon2:-1,win:0},pk=null,snd=null,timer=0;
+ const close=()=>{if(done)return;done=true;clearInterval(timer);try{bc.close()}catch(e){}if(WV)WV.postMessage("win:close");else window.close()};
+ V.innerHTML='<div class="vksp" style="display:flex;flex-direction:column;gap:10px;padding:12px;box-sizing:border-box"><p class="vkhint"><span class="spin"></span> Loading…</p></div>';
+ const box=V.firstElementChild;
+ const look=async()=>{if(done||!V.isConnected){clearInterval(timer);return}if(document.hidden||look.busy)return;look.busy=true;const src=await VK.srcList();look.busy=false;if(!V.isConnected)return;if(src)pk.set(src,st.sharing?sel:null);else pk.none("The list of windows did not come. The main screen is shared.")};
+ const values=()=>{const v={};box.querySelectorAll("[data-v]").forEach(el=>{v[el.dataset.v]=el.value});return v};
+ const paint=()=>{if(done||!st||!apps)return;
+  if(!shown){shown=true;sel=Object.assign({},st.sel);VK.cfg.oneCodec=st.one;
+   box.innerHTML=VK.setHTML({picker:true,vid:st.vid,on:st.sharing,sound:VK.apps?VK.sndSelHTML(st.snd):""});
+   snd=box.querySelector('[data-p="snd"]');VK.oneBind(box);
+   box.querySelector("[data-one]").addEventListener("change",e=>{if(st.sharing)post({t:"one",on:e.target.checked})});
+   box.querySelectorAll("[data-v]").forEach(el=>el.onchange=()=>{if(st.sharing)post({t:"vid",k:el.dataset.v,val:el.value})});
+   if(snd)snd.onchange=()=>{if(st.sharing)post({t:"snd",snd:+snd.value})};
+   pk=VK.picker(box.querySelector('[data-p="pick"]'),{sel,pick:s=>{const was=sel.win;sel=s;if(st.sharing)post({t:"sel",sel});
+     const want=snd?VK.sndFollow(snd,s,was):null;if(want!==null&&st.sharing)post({t:"snd",snd:want})}});
+   box.querySelector(".vkpend button").onclick=e=>{const b=e.currentTarget;if(b.dataset.p==="stop"){post({t:"stop"});return}
+    b.disabled=true;const one=box.querySelector("[data-one]");post({t:"start",sel,vid:values(),one:one.checked,snd:snd?+snd.value:0})};
+   look();timer=setInterval(look,3000);return}
+  // changed elsewhere, or the share has just started
+  if(!st.sharing)return;sel=Object.assign({},st.sel);
+  box.querySelectorAll("[data-v]").forEach(el=>{el.value=String(st.vid[el.dataset.v])});
+  const one=box.querySelector("[data-one]");one.checked=st.one;box.querySelector("[data-onenote]").textContent=VK.oneNote(st.one);
+  if(snd){if(![...snd.options].some(o=>+o.value===st.snd))snd.add(new Option("The program chosen before",st.snd));snd.value=String(st.snd)}
+  const b=box.querySelector(".vkpend button");b.dataset.p="stop";b.textContent="Stop sharing";b.disabled=false};
+ bc.onmessage=e=>{const m=e.data||{};if(m.t==="state"){st=m;paint()}else if(m.t==="end")close()};
+ VK.appList().then(()=>{apps=true;paint()});
+ post({t:"hello"});
+ // opened with nothing to share (the app brought it back at its start): close
+ setTimeout(()=>{if(!st)close()},4000);
+ addEventListener("pagehide",()=>{clearInterval(timer);if(!done){done=true;post({t:"cancel"});try{bc.close()}catch(e){}}});
 };
 VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="margin:0;border-radius:0"></section></div>';
  // 0.7.7: the window takes over the session the main window had (or had last), rather than a second one
@@ -583,22 +586,16 @@ function mbMenu(s,x,y){const u=MB.users[s];if(!u)return;const redraw=()=>{mbDraw
   it.push({label:u.mute?"Let them talk again":"Mute for everyone",fn:()=>mbSend({t:"smute",session:s,on:!u.mute})},{label:u.deaf?"Undeafen for everyone":"Deafen for everyone",fn:()=>mbSend({t:"sdeaf",session:s,on:!u.deaf})})}
  if(MB.mod||mine)it.push(null,{label:u.guestBy?"Remove this guest from voice…":"Remove from voice…",cls:"crit",fn:async()=>{const r=await dialog({big:true,title:"Remove "+u.name+" from voice?",body:u.guestBy?`<p class="small muted">They came in by ${mine?"your":esc(u.guestBy)+"'s"} guest link. They can join again by it while it lasts: end the link under Invite to keep them out.</p>`:"",fields:[{key:"why",label:"Reason (everyone sees it; optional)"}],ok:"Remove",okDanger:true});if(r)mbSend({t:"kick",session:s,text:r.why||""})}});
  VK.menu(x,y,u.name,it)}
-// the Windows app: its own pop-out picker (movable outside the main window, Windows and Screens
-// with pictures); a browser asks in-page before its own picker. Answers "native", "standard" or "" (cancelled).
+// the Windows app: the Share settings window (movable outside the main window); a browser asks
+// in-page before its own picker. Answers "native", "standard" or "" (cancelled).
 async function mbShareDialog(){const app=VK.canNativeShare();
- if(app&&typeof BroadcastChannel!=="undefined"){
-  const res=await new Promise(resolve=>{
-   const bc=new BroadcastChannel("at_vkpick");
-   let settled=false;
-   const fin=v=>{if(settled)return;settled=true;try{bc.close()}catch(e){}resolve(v)};
-   bc.onmessage=e=>{const m=e.data||{};if(m.t==="pick")fin(m);else if(m.t==="cancel")fin(null)};
-   ACT.popOut("sharepick");
-  });
+ if(VK.winOK()){
+  const res=await VK.winPick();
   if(!res)return "";
   for(const k of ["codec","mode","fps","q"])if(res.vid&&res.vid[k]!==undefined)VK.vidSet(k,res.vid[k]);
   VK.cfg.oneCodec=!!res.one;VK.cfgSave();
   VK.sel=res.sel||{mon:-1,mon2:-1,win:0};VK.sndChoice=+res.snd||0;
-  return !res.own?"native":"standard";
+  return "native";
  }
  let sel={mon:-1,mon2:-1,win:0};
  const snd=app&&VK.apps&&VK.cfg.shareSound?`<label class="vkfld" style="margin-top:8px"><span>Sound</span><select name="snd">${VK.sndOptions(0).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join("")}</select></label>`:"";
@@ -620,7 +617,7 @@ ACT.mbShare=async()=>{if(mbInWatch()){toast("Screen sharing is not available in 
  // the Windows app captures the sound itself, without Action Tunnel's voice chat
  VK.sndChoice=0;if(VK.canNativeShare())await VK.appList();else VK.apps=null;
  if(!VK.isMobile()){const r=await mbShareDialog();if(!r)return;mode=r}
- try{if(mode==="native"){await VK.nativeShareStart(MB.ws,mbSend,()=>mbDraw());toast("Sharing your screen with your channel")}else{await VK.shareStart(MB.ws,mbSend,()=>mbDraw());toast("Sharing your screen with your channel")}mbDraw()}catch(e){if(e&&e.name!=="NotAllowedError")toast(e.message,6000)}};
+ try{if(mode==="native"){await VK.nativeShareStart(MB.ws,mbSend,()=>mbDraw());if(VK.winOK()){if(VK.share&&VK.apps&&!VK.cfg.shareSound&&VK.sndChoice!==-2)VK.appSound(VK.share,VK.sndChoice);VK.winState()}toast("Sharing your screen with your channel")}else{await VK.shareStart(MB.ws,mbSend,()=>mbDraw());toast("Sharing your screen with your channel")}mbDraw()}catch(e){if(e&&e.name!=="NotAllowedError")toast(e.message,6000)}};
 ACT.mbShareSnd=(a,b)=>VK.sndMenu(b&&b.getBoundingClientRect?b:document.getElementById("mbshare"));
 // 1.0.3: the camera, in place of a shared screen (with a list when there is more than one camera)
 ACT.mbCam=async(a,b)=>{if(mbInWatch()){toast("Cameras are not available in Watch Together");return}if(VK.share&&VK.share.cam){VK.shareStop();mbDraw();return}
