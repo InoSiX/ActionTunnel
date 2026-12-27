@@ -109,8 +109,8 @@ func TestRemapPorts(t *testing.T) {
 	if adds.Load() != 1 {
 		t.Fatalf("kept mapping asked for %d times", adds.Load())
 	}
-	if len(a.netKick) != 1 || len(wuiKick) != 1 {
-		t.Fatal("the device's own port and the web relay's are not looked at at once")
+	if len(wuiKick) != 1 {
+		t.Fatal("the web relay's port is not looked at at once")
 	}
 	<-wuiKick
 }

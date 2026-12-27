@@ -1330,6 +1330,7 @@ func (a *App) netLoop() {
 			}
 			logf("UPnP: the router no longer has this device's port mapping; mapping it again")
 			timer.Stop()
+			go a.remapMappings() // whatever dropped it most likely dropped the others too
 		case r := <-a.netKick:
 			reset = reset || r
 			if !timer.Stop() {

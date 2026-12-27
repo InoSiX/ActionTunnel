@@ -54,6 +54,10 @@ func (a *App) remapPorts() {
 	// the restarted router listens for UPnP on a new port: the one remembered is dead
 	resetGateway()
 	a.remapMappings()
+	select {
+	case a.netKick <- false: // the device's own port
+	default:
+	}
 }
 
 func (a *App) remapMappings() {
@@ -66,10 +70,6 @@ func (a *App) remapMappings() {
 		if err != nil {
 			logf("UPnP: could not map %s %d (%s) again: %v", k.proto, k.port, k.desc, err)
 		}
-	}
-	select {
-	case a.netKick <- false: // the device's own port
-	default:
 	}
 	select {
 	case wuiKick <- struct{}{}: // the web interface relay's
