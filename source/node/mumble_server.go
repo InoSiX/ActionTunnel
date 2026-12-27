@@ -54,10 +54,11 @@ const (
 	mVideoKey  = 202 // [session 4]: ask that sharer for a keyframe; to the sharer: empty
 	// 1.0: the sound of a shared screen (20 ms Opus, stereo): [data] in, [session 4][data] out.
 	// The sharer's browser or phone leaves the voice chat's own sound out of it (no echo).
-	mShareAudio = 203
-	mVideoStats = 208 // a sharer's figures: [json] in, [session 4][json] out to its viewers
-	mVideoCodec = 209 // to a sharer: [1] everyone watching plays H.265, [1] nobody is watching, [1] only some play it
-	mVideoSig   = 210 // direct WebRTC signaling between viewer and sharer: [target 4][json] in, [from 4][json] out
+	mShareAudio  = 203
+	mVideoStats  = 208 // a sharer's figures: [json] in, [session 4][json] out to its viewers
+	mVideoCodec  = 209 // to a sharer: [1] everyone watching plays H.265, [1] nobody is watching, [1] only some play it
+	mVideoDirect = 211 // [sharer session 4][1 byte]: the viewer has that picture directly (1) or wants it here again (0)
+	mVideoSig    = 210 // direct WebRTC signaling between viewer and sharer: [target 4][json] in, [from 4][json] out
 	// chat messages carry an id (field usTextID) so an administrator can delete one.
 	// mTextIDs: from a client, empty: "I know ids"; to a sender: {1: id, 2: ref} for their own line.
 	// mTextDelete: {1: id}, from an administrator and on to everyone who knows ids.
@@ -115,6 +116,7 @@ type mumbleSess struct {
 	toldIdle   bool                 // as a sharer: told that nobody watches
 	textIDs    bool                 // knows chat message ids (can be told one was deleted)
 	vwait      map[uint32]bool      // sharers whose frames are skipped until their next keyframe
+	direct     map[uint32]bool      // sharers whose picture this session gets over WebRTC, not from here
 	vkeyAt     map[uint32]time.Time // when a keyframe was last asked of a sharer for this viewer
 	vout       chan []byte          // screen-share frames: dropped, never queued, when full
 	aout       chan []byte          // screen-share sound (50 Hz): kept separate so it never evicts video
@@ -213,7 +215,11 @@ func (ms *mumbleServer) vqueueLocked(o, from *mumbleSess, key bool, b []byte) {
 	if len(b) > 4 && b[4]&4 != 0 && (b[4]&2 != 0) != o.hevc {
 		return
 	}
+	if o.direct[from.id] { // the sound still comes from here (shareAudioIn)
+		return
+	}
 	if o.vwait[from.id] && !key {
+		ms.askKeyLocked(o, from) // once a second at most: an ask that was too soon is made again
 		return
 	}
 	if len(b) > 4 && b[4]&2 != 0 && !o.hevc { // H.265 still on its way to someone who cannot play it
@@ -648,6 +654,7 @@ func (ms *mumbleServer) serve(c net.Conn) {
 				continue
 			}
 			s.video = len(b) > 0 && b[0] == 1
+			s.direct = nil
 			s.hevc = len(b) > 1 && b[1] == 1
 			if s.video { // what is shared in their channel starts with a keyframe
 				for _, o := range ms.sess {
@@ -668,6 +675,10 @@ func (ms *mumbleServer) serve(c net.Conn) {
 					}
 				}
 				ms.mu.Unlock()
+			}
+		case mVideoDirect:
+			if len(b) >= 5 {
+				ms.videoDirect(s, binary.BigEndian.Uint32(b), b[4] == 1)
 			}
 		case mVideoSig:
 			if len(b) >= 4 && len(b) <= 65536 {
@@ -797,6 +808,31 @@ func (ms *mumbleServer) videoIn(s *mumbleSess, b []byte) {
 		if id != s.id && o.ch == s.ch && o.video {
 			ms.vqueueLocked(o, s, key, out)
 		}
+	}
+}
+
+// videoDirect: a viewer says it has a sharer's picture over WebRTC, so the frames need not be
+// sent to it too; or that the direct picture ended, and it starts again here at a keyframe.
+func (ms *mumbleServer) videoDirect(s *mumbleSess, sharer uint32, on bool) {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if on {
+		if s.direct == nil {
+			s.direct = map[uint32]bool{}
+		}
+		s.direct[sharer] = true
+		return
+	}
+	if !s.direct[sharer] {
+		return
+	}
+	delete(s.direct, sharer)
+	if o := ms.sess[sharer]; o != nil && o.share != "" && o.ch == s.ch {
+		if s.vwait == nil {
+			s.vwait, s.vkeyAt = map[uint32]bool{}, map[uint32]time.Time{}
+		}
+		s.vwait[sharer] = true
+		ms.askKeyLocked(s, o)
 	}
 }
 
