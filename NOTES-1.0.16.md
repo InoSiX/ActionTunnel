@@ -1,5 +1,9 @@
 # Action Tunnel 1.0.16
 
+## Voice guest page
+- Dragging the volume slider no longer makes the buttons under the chat jump between rows.
+- Those buttons sit in one row where they fit, and in two full rows where they do not.
+
 ## Voice chat over WebRTC
 - In the Windows app, the web page and guest links, voices now come straight from the voice server over WebRTC, each person as a sound stream of their own. The browser evens out network delays and fills in lost bits, as it does in Play Together.
 - The voice server opens one UDP port on the router (49200-49399, UPnP) while anyone is connected this way.
