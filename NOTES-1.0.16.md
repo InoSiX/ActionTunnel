@@ -20,3 +20,4 @@
 - Media viewer: the control bar is one level row again, and the bookmarks button is no longer faint.
 - Android player: Previous and Next buttons at the left and right edges while the controls are up.
 - Android picture viewer: swipe to the next or previous picture in the folder.
+- Filtering with * finds names that end that way (*room finds Backroom), also in type-to-find and the title search.

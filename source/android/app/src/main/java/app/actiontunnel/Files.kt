@@ -168,7 +168,11 @@ class Pane {
         if (f.isEmpty()) return entries.withIndex().filter { (_, e) -> SysDirs.ok(e, nas) }
         val rx = if (f.any { it == '*' || it == '?' })
             Regex(f.split('*').joinToString(".*") { it.split('?').joinToString(".") { q -> Regex.escape(q) } }, RegexOption.IGNORE_CASE) else null
-        return entries.withIndex().filter { (_, e) -> SysDirs.ok(e, nas) }.filter { (_, e) -> e.b("dir") || (rx?.matches(e.s("name")) ?: e.s("name").contains(f, ignoreCase = true)) }
+        // with * or ?, the whole name or the name without its extension: *room finds Backroom.mp4
+        fun hit(n: String) = if (rx != null) rx.matches(n) || rx.matches(n.substringBeforeLast('.')) else n.contains(f, ignoreCase = true)
+        // folders stay, unless the pattern names some of them
+        val byName = rx != null && entries.any { it.b("dir") && hit(it.s("name")) }
+        return entries.withIndex().filter { (_, e) -> SysDirs.ok(e, nas) }.filter { (_, e) -> if (e.b("dir") && !byName) true else hit(e.s("name")) }
     }
 }
 

@@ -221,7 +221,7 @@ function xfGo(i,loc,noHist){const P=XF.panes[i];if(loc===P.loc){xfThumbRevoke(i)
 function xfUp(i){const P=XF.panes[i],p=P.loc.split("/");if(!P.loc)return;if(p[0]==="n"&&p.length===3){xfGo(i,"n/"+p[1]);return}if(p[0]==="s"&&p.length===2||p[0]==="n"&&p.length===2){xfGo(i,"");return}xfGo(i,p.slice(0,-1).join("/"))}
 function xfFocusShow(i,name){const t=[...document.querySelectorAll(`#xp${i} [data-n]`)].find(e=>e.dataset.n===name);if(t){t.scrollIntoView({block:"center"});t.classList.add("xflash");setTimeout(()=>t.classList.remove("xflash"),2400)}if(i===0)xfInfo()}
 const xfEntLoc=(P,e)=>e.vloc||joinLoc(P.loc,e.name);
-const xfVisible=P=>P.ents.filter(e=>e.dir||fileMatch(P.filter,e.name));
+const xfVisible=P=>{const dm=dirMatch(P.filter,P.ents.filter(e=>e.dir).map(e=>e.name));return P.ents.filter(e=>e.dir?dm(e.name):fileMatch(P.filter,e.name))};
 
 // ---- drawing a pane ----
 function xfCrumbs(i){const P=XF.panes[i],p=P.loc?P.loc.split("/"):[],c=[["","Home"]];
@@ -371,12 +371,13 @@ function xfPane(i){const P=XF.panes[i],el=$("#xp"+i);if(!el.isConnected)return;i
 
 // ---- type to find: letters typed over the items go to the first name that starts with them.
 // The letters light up in every name that matches; a pill at the bottom of the pane shows them.
-const xfFound=P=>{const q=(P.find||"").toLowerCase();return q?xfVisible(P).filter(e=>e.name.toLowerCase().startsWith(q)):[]};
+const xfFound=P=>{const q=(P.find||"").toLowerCase();// (type-to-find goes by the start of the name; with * or ? it is a pattern, as in the filter box)
+ return q?xfVisible(P).filter(e=>/[*?]/.test(q)?fileMatch(q,e.name):e.name.toLowerCase().startsWith(q)):[]};
 function xfSelShow(i){const P=XF.panes[i];$$(`#xp${i} .xt`).forEach(x=>x.classList.toggle("sel",P.sel.has(x.dataset.n)));
  const sb=$(`#xp${i} [data-xf=send]`);if(sb.isConnected)sb.disabled=!(P.sel.size&&xfLocRoot(P.loc)&&xfLocRoot(XF.panes[1-i].loc));if(XF.act===i){xfInfo();xfStatus()}}
 // highlights and the pill; never moves the selection, so a redraw of the pane keeps it
 function xfFindShow(i){const P=XF.panes[i],el=$("#xp"+i);if(!el.isConnected)return;const q=P.find||"",hit=xfFound(P),names=new Set(hit.map(e=>e.name));
- el.querySelectorAll(".xt").forEach(t=>{const nm=t.querySelector(".xnm,.xln"),n=t.dataset.n;if(nm)nm.innerHTML=names.has(n)?`<mark class="xhit">${esc(n.slice(0,q.length))}</mark>${esc(n.slice(q.length))}`:esc(n)});
+ el.querySelectorAll(".xt").forEach(t=>{const nm=t.querySelector(".xnm,.xln"),n=t.dataset.n;if(nm)nm.innerHTML=names.has(n)&&!/[*?]/.test(q)?`<mark class="xhit">${esc(n.slice(0,q.length))}</mark>${esc(n.slice(q.length))}`:esc(n)});
  let pill=el.querySelector(".xfind");if(!q){if(pill)pill.remove();return}
  if(!pill){pill=document.createElement("div");pill.className="xfind";pill.setAttribute("role","status");el.appendChild(pill)}
  const at=hit.findIndex(e=>P.sel.has(e.name));
