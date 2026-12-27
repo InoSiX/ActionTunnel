@@ -551,6 +551,29 @@ private fun ShareVolume(session: Long, name: String, modifier: Modifier, muteBut
 
 @Composable
 private fun ScreenSurface(session: Long, codec: String, modifier: Modifier) {
+    // Recompose when WebRTC video transitions live/off for this session.
+    val rtcRev = VoiceRtcVideo.rev
+    val useRtc = rtcRev >= 0 && VoiceRtcVideo.isLive(session)
+    if (useRtc) {
+        androidx.compose.runtime.key(session, "rtc") {
+            AndroidView(
+                modifier = modifier,
+                factory = { ctx ->
+                    org.webrtc.SurfaceViewRenderer(ctx).apply {
+                        init(RtcLib.egl.eglBaseContext, null)
+                        setScalingType(org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                        setEnableHardwareScaler(true)
+                        VoiceRtcVideo.attachRenderer(session, this)
+                    }
+                },
+                onRelease = { r ->
+                    VoiceRtcVideo.detachRenderer(session, r)
+                    try { r.release() } catch (_: Throwable) {}
+                }
+            )
+        }
+        return
+    }
     androidx.compose.runtime.key(session, codec) {
         AndroidView(modifier = modifier, factory = { ctx ->
             TextureView(ctx).apply {
