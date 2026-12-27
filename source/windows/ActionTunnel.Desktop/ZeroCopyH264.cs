@@ -88,7 +88,7 @@ namespace ActionTunnel.Desktop
         uint resetToken;
         bool providesSamples;
         int outSize;
-        int fps, bitrate;
+        int fps, bitrate, keySeconds;
         byte[] seqHeader = new byte[0], inband = new byte[0];
 
         // Async event loop & output queue
@@ -317,7 +317,7 @@ namespace ActionTunnel.Desktop
         /// adapter showing <paramref name="bounds"/>. Must be called on DeskThread.
         /// Returns null (with <paramref name="why"/>) if hardware zero-copy isn't available here.
         /// </summary>
-        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false, Rectangle crop = default(Rectangle), long window = 0)
+        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false, Rectangle crop = default(Rectangle), long window = 0, int keySeconds = 2)
         {
             why = "";
             dstW = Math.Max(2, dstW & ~1);
@@ -327,7 +327,7 @@ namespace ActionTunnel.Desktop
             var zc = new ZeroCopyH264
             {
                 W = dstW, H = dstH, Monitor = monitor, Bounds = bounds, Crop = crop.IsEmpty ? bounds : crop,
-                DrawCursor = drawCursor && window == 0, Window = window, Quality = quality, fps = fps, bitrate = bitrate, Hevc = hevc
+                DrawCursor = drawCursor && window == 0, Window = window, Quality = quality, fps = fps, bitrate = bitrate, Hevc = hevc, keySeconds = keySeconds
             };
             try
             {
@@ -625,7 +625,7 @@ namespace ActionTunnel.Desktop
                     SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 0u);
                 SetCodecU32(CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
                 SetCodecU32(CODECAPI_AVEncCommonQualityVsSpeed, 50u);          // balanced quality/speed (was 0 fastest)
-                SetCodecU32(CODECAPI_AVEncMPVGOPSize, (uint)(fps * 2));        // 2 s GOP for fast clean recovery
+                SetCodecU32(CODECAPI_AVEncMPVGOPSize, (uint)(fps * keySeconds)); // 2 s for a remote screen: fast clean recovery
                 SetCodecU32(CODECAPI_AVEncMPVDefaultBPictureCount, 0u);        // 0 B-frames for minimal latency
                 if (!Hevc) SetCodecBool(CODECAPI_AVEncH264CABACEnable, false); // Baseline disallows CABAC (HEVC always uses it)
             }

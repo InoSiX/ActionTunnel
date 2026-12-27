@@ -121,6 +121,9 @@ namespace ActionTunnel.Desktop
         }
 
         // one turn on the graphics card, H.265 or H.264; false: the software H.264 takes this turn
+        /// <summary>Full frames come when a viewer asks (join, loss); this is only a backstop.</summary>
+        const int KeySeconds = 20;
+
         bool GpuStep(DxgiCapture dx, Settings c, Rectangle bounds, int monitor, int w, int h, int intervalMs, ref DateTime lastKey)
         {
             bool hevc = wantHevc && !hevcFailed;
@@ -137,7 +140,7 @@ namespace ActionTunnel.Desktop
                 enc = null;
                 try { dx.Dispose(); } catch { }
                 int rate = hevc ? (int)(c.Bitrate * 0.65) : c.Bitrate;
-                z = ZeroCopyH264.Open(screen, monitor, win != 0 ? c.MaxWidth : w, h, c.Fps, rate, true, out _, 75, hevc, bounds, win);
+                z = ZeroCopyH264.Open(screen, monitor, win != 0 ? c.MaxWidth : w, h, c.Fps, rate, true, out _, 75, hevc, bounds, win, KeySeconds);
                 if (z == null) { if (win != 0) { noOwnPicture = win; return true; } if (hevc) hevcFailed = true; else gpuFailed = true; return false; }
                 zc = z; zcHevc = hevc;
                 openedAt = lastKey = DateTime.UtcNow;
@@ -147,11 +150,11 @@ namespace ActionTunnel.Desktop
             if (!pair && twin != null) CloseTwin();
             if (pair && twin == null)
             {
-                twin = ZeroCopyH264.Open(screen, monitor, win != 0 ? c.MaxWidth : w, h, c.Fps, (int)(c.Bitrate * 0.65), true, out _, 75, true, bounds, win);
+                twin = ZeroCopyH264.Open(screen, monitor, win != 0 ? c.MaxWidth : w, h, c.Fps, (int)(c.Bitrate * 0.65), true, out _, 75, true, bounds, win, KeySeconds);
                 if (twin == null) twinFailed = true;
             }
             var t = twin;
-            if (force || (DateTime.UtcNow - lastKey).TotalSeconds >= 4.0) { z.KeyFrame(); t?.KeyFrame(); lastKey = DateTime.UtcNow; }
+            if (force || (DateTime.UtcNow - lastKey).TotalSeconds >= KeySeconds) { z.KeyFrame(); t?.KeyFrame(); lastKey = DateTime.UtcNow; }
             if (z.Capture(force, c.Eco ? intervalMs : 2, !c.Eco) < 0)
             {
                 bool resized = win != 0 && z.Error == "the window changed size";
@@ -294,7 +297,7 @@ namespace ActionTunnel.Desktop
                     if (enc == null || enc.W != w || enc.H != h)
                     {
                         try { enc?.Dispose(); } catch { }
-                        enc = new H264Encoder(w, h, c.Fps, c.Bitrate);
+                        enc = new H264Encoder(w, h, c.Fps, c.Bitrate, KeySeconds);
                         lastKey = DateTime.UtcNow;
                         if (!announced)
                         {
@@ -329,7 +332,7 @@ namespace ActionTunnel.Desktop
                                 }
                             }
                         }
-                        else if (dx.HasFrame && (DateTime.UtcNow - lastKey).TotalSeconds >= 2.0)
+                        else if (dx.HasFrame && (DateTime.UtcNow - lastKey).TotalSeconds >= KeySeconds)
                         {
                             enc.KeyFrame();
                             bm = dx.Read(w, h);
@@ -337,7 +340,7 @@ namespace ActionTunnel.Desktop
 
                         if (bm != null)
                         {
-                            if ((DateTime.UtcNow - lastKey).TotalSeconds >= 4.0)
+                            if ((DateTime.UtcNow - lastKey).TotalSeconds >= KeySeconds)
                             {
                                 enc.KeyFrame();
                                 lastKey = DateTime.UtcNow;

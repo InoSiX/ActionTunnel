@@ -324,8 +324,9 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
    if(S2.enc.encodeQueueSize>2){S2.skEnc=(S2.skEnc||0)+1;return}
    if(f.displayWidth!==w||f.displayHeight!==h){const cv=S2.scaleCv||(S2.scaleCv=document.createElement("canvas"));if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
     cv.getContext("2d").drawImage(f,0,0,w,h);extra=new VideoFrame(cv,{timestamp:f.timestamp});src=extra}
-   const now=performance.now();if(S2.lastSent&&now-S2.lastSent>2000)S2.key=true;
-   const k=S2.key||now-S2.lastKey>5000;if(k){S2.key=false;S2.lastKey=now}S2.enc.encode(src,{keyFrame:k});
+   const now=performance.now();
+   // full frames when a viewer asks (join, loss); this is only a backstop
+   const k=S2.key||now-S2.lastKey>20000;if(k){S2.key=false;S2.lastKey=now}S2.enc.encode(src,{keyFrame:k});
    if(S2.wantTwin&&!S2.noHevc){if(!S2.enc2||S2.enc2.state!=="configured"||Math.abs(w-S2.w2)>2||Math.abs(h-S2.h2)>2)await setup2(w,h);
     if(S2.enc2&&S2.enc2.state==="configured"&&S2.enc2.encodeQueueSize<=2){const k2=k||S2.key2;S2.key2=false;S2.enc2.encode(src,{keyFrame:k2})}}}
   catch(e){console.warn(e);VK.noteErr("share-frame",(e&&e.message)||e);if(S2.enc&&S2.enc.state!=="configured"){S2.enc=null;S2.key=true}}
@@ -710,14 +711,17 @@ VK.idleWire=el=>{let t=0;const bars=()=>el.querySelectorAll(":scope>.vkvbar,:sco
  el.addEventListener("pointerleave",e=>{if(e.pointerType==="mouse"){clearTimeout(t);t=setTimeout(rest,600)}});wake()};
 // viewing: a tile for each person sharing in my channel, inside box
 // viewing: WebRTC <video> for low-latency H.264, with guarded WS VideoDecoder fallback
-VK.vrtcClose=s=>{const v=VK.views[s];if(!v)return;if(v.rtc){try{v.rtc.close()}catch(e){}v.rtc=null}v.rtcLive=false;if(v.vid){try{v.vid.srcObject=null}catch(e){}v.vid.style.display="none"}if(v.cv)v.cv.style.display="";if(VK.send)try{VK.send({t:"vsig_bye",session:+s});VK.send({t:"vvrtc_close",session:+s})}catch(e){}};
+// the server stops sending a picture that comes directly, and starts again when that ends
+VK.vrtcDirect=(s,v,on)=>{if(!!v.direct===on)return;v.direct=on;if(!on)v.wait=true;if(VK.send)try{VK.send({t:"vdirect",session:+s,on})}catch(e){}};
+VK.vrtcClose=s=>{const v=VK.views[s];if(!v)return;VK.vrtcDirect(s,v,false);if(v.rtc){try{v.rtc.close()}catch(e){}v.rtc=null}v.rtcLive=false;if(v.vid){try{v.vid.srcObject=null}catch(e){}v.vid.style.display="none"}if(v.cv)v.cv.style.display="";if(VK.send)try{VK.send({t:"vsig_bye",session:+s});VK.send({t:"vvrtc_close",session:+s})}catch(e){}};
 VK.vrtcOpen=async(s,send)=>{const v=VK.views[s];if(!v||typeof RTCPeerConnection==="undefined"||!v.vid||!/^avc/i.test(v.codec||""))return;
  VK.vrtcClose(s);const g=(v.rtcGen=(v.rtcGen||0)+1);
  try{const pc=new RTCPeerConnection({iceServers:[{urls:["stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}]});
   v.rtc=pc;pc.addTransceiver("video",{direction:"recvonly"});pc.addTransceiver("audio",{direction:"recvonly"});
   const count=()=>{if(!v.rtcLive||v.rtcGen!==g||!v.vid)return;v.nf=(v.nf||0)+1;if(v.vid.requestVideoFrameCallback)v.vid.requestVideoFrameCallback(count)};
-  pc.ontrack=ev=>{if(v.rtcGen!==g||!v.vid||ev.track.kind!=="video")return;const st=ev.streams&&ev.streams[0]||new MediaStream([ev.track]);v.vid.srcObject=st;
-   const live=()=>{if(v.rtcGen!==g||!v.vid||!v.vid.videoWidth)return;if(!v.rtcLive){v.rtcLive=true;v.got=true;v.vid.style.display="";if(v.cv)v.cv.style.display="none";v.el.classList.add("live");if(v.vid.requestVideoFrameCallback)v.vid.requestVideoFrameCallback(count)}};
+  pc.ontrack=ev=>{try{ev.receiver.jitterBufferTarget=0}catch(_){}try{ev.receiver.playoutDelayHint=0}catch(_){} // no more waiting than needed, as Play Together
+   if(v.rtcGen!==g||!v.vid||ev.track.kind!=="video")return;const st=ev.streams&&ev.streams[0]||new MediaStream([ev.track]);v.vid.srcObject=st;
+   const live=()=>{if(v.rtcGen!==g||!v.vid||!v.vid.videoWidth)return;if(!v.rtcLive){v.rtcLive=true;VK.vrtcDirect(s,v,true);v.got=true;v.vid.style.display="";if(v.cv)v.cv.style.display="none";v.el.classList.add("live");if(v.vid.requestVideoFrameCallback)v.vid.requestVideoFrameCallback(count)}};
    v.vid.onloadeddata=live;v.vid.onresize=live;v.vid.play().catch(()=>{})};
   pc.onconnectionstatechange=()=>{if(v.rtcGen!==g)return;if(pc.connectionState==="failed"||pc.connectionState==="closed")VK.vrtcClose(s)};
   const off=await pc.createOffer();await pc.setLocalDescription(off);
@@ -730,7 +734,7 @@ VK.vrtcAnswer=async m=>{if(!m||!m.session||!m.sdp)return;const v=VK.views[m.sess
 VK.vrtcRedo=s=>{if(!VK.views[s]||!VK.send)return;VK.vrtcOpen(s,VK.send);VK.viewReset(s);VK.send({t:"vkey",session:+s})};
 VK.videoIn=b=>{const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(4),key=b[8]&1,data=b.subarray(9),hevc=!!(b[8]&2),v=VK.views[s];VK.popFwd(s,key,data,hevc);if(v)v.nb=(v.nb||0)+data.length;if(!v||v.rtcLive||!v.dec||v.dec.state==="closed")return;
  if(v.dec.decodeQueueSize>60){if(!v.wait)VK.viewReset(s);return}
- if(v.wait&&!key)return;if(!VK.fmt(v,v.codec,hevc,!!key,data))return;v.wait=false;const ts=Math.max((v.ts||0)+1,Math.round(performance.now()*1000));v.ts=ts;try{v.dec.decode(new EncodedVideoChunk({type:key?"key":"delta",timestamp:ts,data}))}catch(e){VK.viewReset(s)}};
+ if(v.wait&&!key){const t=performance.now();if(VK.send&&t-(v.askAt||0)>2000){v.askAt=t;VK.send({t:"vkey",session:s})}return}if(!VK.fmt(v,v.codec,hevc,!!key,data))return;v.wait=false;const ts=Math.max((v.ts||0)+1,Math.round(performance.now()*1000));v.ts=ts;try{v.dec.decode(new EncodedVideoChunk({type:key?"key":"delta",timestamp:ts,data}))}catch(e){VK.viewReset(s)}};
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible"||!VK.send)return;for(const s of Object.keys(VK.views)){const v=VK.views[s];if(v&&(v.wait||!v.got))VK.send({t:"vkey",session:+s})}});
 VK.viewReset=s=>{const v=VK.views[s];if(!v)return;const old=v.dec;v.dec=null;v.decGen=(v.decGen||0)+1;if(old)try{old.close()}catch(e){}v.wait=true;VK.viewDec(s);if(VK.send)VK.send({t:"vkey",session:+s})};
 VK.viewDec=s=>{const v=VK.views[s];if(!v||!VK.canView())return;

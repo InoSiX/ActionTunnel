@@ -237,7 +237,7 @@ object VoiceScreenShare {
                 if (!NativeVoice.connected) { stop(); break }
                 val now = System.currentTimeMillis()
                 if (now - statAt >= 2_000L) { sendStats((now - statAt) / 1000.0); statAt = now }
-                if (System.currentTimeMillis() - lastKeyAt > 5_000L) { lastKeyAt = System.currentTimeMillis(); requestKeyFrame() }
+                if (System.currentTimeMillis() - lastKeyAt > 20_000L) { lastKeyAt = System.currentTimeMillis(); requestKeyFrame() }
             }
         }, "voice-share-keys").apply { isDaemon = true; start() }
     }

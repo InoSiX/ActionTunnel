@@ -37,6 +37,7 @@ object VoiceRtcVideo {
         @Volatile var width = 0
         @Volatile var height = 0
         @Volatile var closed = false
+        @Volatile var direct = false // the server was told to stop sending this picture
     }
 
     private val entries = ConcurrentHashMap<Long, Entry>()
@@ -107,6 +108,13 @@ object VoiceRtcVideo {
                 override fun onRenegotiationNeeded() {}
                 override fun onIceConnectionChange(s: PeerConnection.IceConnectionState?) {
                     if (entry.closed || entries[session] !== entry) return
+                    // the picture comes directly: the voice server need not send it too
+                    if (s == PeerConnection.IceConnectionState.CONNECTED || s == PeerConnection.IceConnectionState.COMPLETED) {
+                        if (!entry.direct && NativeVoice.connected) {
+                            entry.direct = true
+                            NativeVoice.send(jobj("t" to "vdirect", "session" to session, "on" to true))
+                        }
+                    }
                     if (s == PeerConnection.IceConnectionState.FAILED || s == PeerConnection.IceConnectionState.CLOSED) {
                         close(session)
                     }
@@ -232,6 +240,8 @@ object VoiceRtcVideo {
         try { entry.pc?.dispose() } catch (_: Throwable) {}
         entry.pc = null
         if (NativeVoice.connected) {
+            if (entry.direct) NativeVoice.send(jobj("t" to "vdirect", "session" to session, "on" to false))
+            if (wasLive) NativeVoice.send(jobj("t" to "vkey", "session" to session)) // the server picture starts at a full frame
             NativeVoice.send(jobj("t" to "vsig_bye", "session" to session))
         }
         if (wasLive) onUi { rev++ }
