@@ -144,6 +144,7 @@ object VoiceScreenShare {
             running = true
             announced = true
             overRtc.fill(false); behind.fill(false)
+            heldSince = 0L
             sendingHevc = false
             twinLive = false; hevcWanted = false; hevcMixed = false
             val label = ENGINES.firstOrNull { it.first == engine }?.second ?: engine
@@ -158,7 +159,7 @@ object VoiceScreenShare {
     }
 
     private fun sendFrame(payload: ByteArray, key: Boolean) {
-        if (!running || !NativeVoice.connected) return
+        if (!running || held || !NativeVoice.connected) return
         if (payload.size + 2 > MAX_PACKET_BYTES) { requestKeyFrame(); return }
         val pkt = ByteArray(payload.size + 2)
         pkt[0] = 0x10
@@ -202,7 +203,7 @@ object VoiceScreenShare {
     @Volatile private var hevcMixed = false
 
     private fun sendTwin(payload: ByteArray, key: Boolean) {
-        if (!running || !NativeVoice.connected || payload.size + 2 > MAX_PACKET_BYTES) return
+        if (!running || held || !NativeVoice.connected || payload.size + 2 > MAX_PACKET_BYTES) return
         val pkt = ByteArray(payload.size + 2)
         pkt[0] = 0x10
         pkt[1] = ((if (key) 1 else 0) or 6).toByte()
@@ -258,6 +259,7 @@ object VoiceScreenShare {
             statFrames.set(0); statBytes.set(0)
             while (running) {
                 try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
+                if (held) continue
                 if (!NativeVoice.connected) { stop(); break }
                 val now = System.currentTimeMillis()
                 if (now - statAt >= 2_000L) { sendStats((now - statAt) / 1000.0); statAt = now }
@@ -321,7 +323,7 @@ object VoiceScreenShare {
                     while (true) {
                         val o = e.dequeueOutputBuffer(info, 0)
                         if (o < 0) break
-                        if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size in 1..4000 && !soundPaused) {
+                        if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size in 1..4000 && !soundPaused && !held) {
                             val pk = ByteArray(info.size + 1); pk[0] = 0x11
                             e.getOutputBuffer(o)!!.apply { position(info.offset); get(pk, 1, info.size) }
                             NativeVoice.sendVoice(pk)
@@ -343,11 +345,46 @@ object VoiceScreenShare {
 
     fun requestKeyFrame() { if (running) dup?.keyFrame() }
 
+    // The voice connection broke (Wi-Fi to mobile data): the capture goes on and nothing is sent
+    // until this phone is back in the channel it was sharing to. A new connection starts in the
+    // root channel, whose people were never meant to see the screen.
+    @Volatile var heldSince = 0L
+        private set
+    val held get() = heldSince != 0L
+    var heldChannel = 0L
+        private set
+    var heldName = ""
+        private set
+
+    fun hold(channel: Long, name: String) {
+        synchronized(lock) {
+            if (!running || held) return
+            heldChannel = channel; heldName = name
+            heldSince = System.currentTimeMillis()
+        }
+        main.post { if (running && held) stats = "Connection lost. Sharing goes on when voice is back." }
+        VLog.i("voice screen share held: connection lost")
+    }
+
+    fun resume() {
+        synchronized(lock) {
+            if (!running || !held) return
+            overRtc.fill(false); behind.fill(false)
+            heldSince = 0L
+        }
+        NativeVoice.shareUnwatched = false
+        NativeVoice.send(jobj("t" to "share", "name" to codecName))
+        requestKeyFrame()
+        main.post { stats = "" }
+        VLog.i("voice screen share resumed")
+    }
+
     fun stop() {
         val wasAnnounced: Boolean
         synchronized(lock) {
             if (!running && projection == null && dup == null) return
             running = false
+            heldSince = 0L
             wasAnnounced = announced
             announced = false
             soundRun = false

@@ -280,7 +280,10 @@ object NativeVoice {
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (g != gen) return
             VLog.w("socket failed: $t")
-            VoiceSfu.stop(); VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceScreenShare.stop(); VoiceCamera.stop(); videoWanted = false; watchedCodecs.clear()
+            // a lost network (not a goodbye from the server) keeps the screen share for the reconnect
+            if (stay && connected) VoiceScreenShare.hold(myChannel(), chanName(myChannel()))
+            if (!stay || !VoiceScreenShare.held) VoiceScreenShare.stop()
+            VoiceSfu.stop(); VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceCamera.stop(); videoWanted = false; watchedCodecs.clear()
             ui { if (g == gen) { dropped("connection lost (${t.javaClass.simpleName}: ${t.message ?: "network"})"); if (stay) err = "Voice lost its connection: ${t.message ?: "network"}. Reconnecting…"; status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
@@ -443,6 +446,20 @@ object NativeVoice {
     /** Mumble text is HTML: shown as plain text. */
     private fun plain(h: String) = androidx.core.text.HtmlCompat.fromHtml(h, androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
 
+    /** Takes a held screen share back to the channel it was in, or ends it. */
+    private fun resumeShare(now: Long) {
+        if (now - VoiceScreenShare.heldSince > 90_000) { VoiceScreenShare.stop(); return }
+        if (!connected || users[me] == null || chans.isEmpty()) return
+        val id = VoiceScreenShare.heldChannel
+        val name = VoiceScreenShare.heldName
+        when {
+            chanName(myChannel()) == name && (myChannel() == id || name == wantChan) -> VoiceScreenShare.resume()
+            name == wantChan -> {} // the watch room's channel: joined below, by name
+            chanName(id) == name -> join(id)
+            else -> VoiceScreenShare.stop() // that channel is gone
+        }
+    }
+
     /** Keeps voice connected while wanted, and in the watch room's channel (like the PC's). */
     private suspend fun heal() {
         while (true) {
@@ -453,6 +470,7 @@ object NativeVoice {
             if (connected && now - pingAt > 5_000) { pingAt = now; send(jobj("t" to "ping", "ts" to now.toDouble(), "rtt" to rtt)) }
             talking.keys.filter { (talking[it] ?: 0L) < now }.forEach { talking.remove(it) }
             if (!stay) continue
+            if (VoiceScreenShare.held) resumeShare(now)
             if (connected) {
                 // a share someone is watching is use of the channel too, however quiet it is
                 if (Rooms.isVideoPlaying() || (VoiceScreenShare.active || VoiceCamera.active) && !shareUnwatched) {
