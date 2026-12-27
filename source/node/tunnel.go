@@ -33,7 +33,10 @@ func tunnelPort(r *http.Request) (int, error) {
 }
 
 // hijack takes over the client connection and answers 101.
-func hijack(w http.ResponseWriter) (net.Conn, *bufio.ReadWriter, error) {
+func hijack(w http.ResponseWriter) (net.Conn, *bufio.ReadWriter, error) { return hijackWith(w, "") }
+
+// hijackWith adds header lines (each ending in CRLF) to the answer.
+func hijackWith(w http.ResponseWriter, header string) (net.Conn, *bufio.ReadWriter, error) {
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		return nil, nil, errors.New("this connection cannot carry a tunnel (HTTP/2); connect with HTTP/1.1")
@@ -44,7 +47,7 @@ func hijack(w http.ResponseWriter) (net.Conn, *bufio.ReadWriter, error) {
 	}
 	conn.SetDeadline(time.Time{})
 	conn = track(conn) // 0.8.5: a Lockdown closes it
-	rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: at-tunnel\r\nConnection: Upgrade\r\n\r\n")
+	rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: at-tunnel\r\nConnection: Upgrade\r\n" + header + "\r\n")
 	rw.Flush()
 	return conn, rw, nil
 }
