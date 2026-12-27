@@ -121,6 +121,13 @@ object Store {
         reload()
     }
 
+    // the media players' volume and mute, remembered on this phone
+    fun volume(): Float = prefs.getFloat("vol", 1f).coerceIn(0f, 1f)
+    fun volumeMuted(): Boolean = prefs.getBoolean("volMuted", false)
+    fun saveVolume(v: Float, muted: Boolean) {
+        prefs.edit().apply { if (v > 0f) putFloat("vol", v); putBoolean("volMuted", muted) }.apply()
+    }
+
     fun reload(): Boolean = synchronized(lock) {
         val sealed = prefs.getString("sites", null)
         if (sealed == null) {

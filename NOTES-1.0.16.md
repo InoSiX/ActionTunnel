@@ -10,3 +10,11 @@
 - Video and sound options sit under the screen and window picker, rolled up, with the current choice in small text.
 - The screen and window previews show in full, and the window grows and shrinks with its contents. Too tall for the screen, it becomes two columns.
 - Unassigned controllers sit between "Players" and Edit.
+
+## Files and media player
+- Right-click a video: Watch Together.
+- Rename has a box for the name and one for the extension, so Ctrl+A leaves the extension alone (web, desktop and Android).
+- Create Send Link: the tick box sits beside its label.
+- Media players remember volume and mute.
+- Favorites roll up. Right-click a favorite to give it a name of its own; its tooltip shows the device and folder path.
+- Media viewer: the control bar is one level row again, and the bookmarks button is no longer faint.

@@ -203,7 +203,7 @@ ACT.paneAll=(v,t)=>{const P=F.panes[+t.dataset.pane],vis=paneVisible(P),all=vis.
  P.sel=all?new Set():new Set(vis.map(e=>e.name));drawPane(+t.dataset.pane)};
 new MutationObserver(()=>document.querySelectorAll("input[data-mixed]").forEach(x=>{x.indeterminate=true;x.removeAttribute("data-mixed")})).observe(document.documentElement,{childList:true,subtree:true});
 ACT.paneMkdir=async a=>{const r=await dialog({title:"New folder",fields:[{key:"name",label:"Folder name",required:true}],ok:"Create"});if(!r)return;await api("/api/fs/op","POST",{op:"mkdir",loc:F.panes[+a].loc,name:r.name});loadPane(+a)};
-ACT.paneRename=async a=>{const P=F.panes[+a],nm=[...P.sel][0];const r=await dialog({title:"Rename",fields:[{key:"name",label:"New name",value:nm,required:true}],ok:"Rename"});if(!r||r.name===nm)return;await api("/api/fs/op","POST",{op:"rename",loc:joinLoc(P.loc,nm),name:r.name});loadPane(+a)};
+ACT.paneRename=async a=>{const P=F.panes[+a],nm=[...P.sel][0];const e=P.ents.find(x=>x.name===nm),to=await renameDialog(nm,!!(e&&e.dir));if(!to)return;await api("/api/fs/op","POST",{op:"rename",loc:joinLoc(P.loc,nm),name:to});loadPane(+a)};
 ACT.paneDelete=async a=>{const P=F.panes[+a];if(!await confirmDo(`Delete ${P.sel.size} item(s) from ${esc(locLabel(P.loc))}? This cannot be undone.`,"Delete",true))return;
  // 0.7.9: every item is tried; what could not be deleted is listed with the reason
  const bad=[];let done=0;for(const nm of P.sel){try{await api("/api/fs/op","POST",{op:"delete",loc:joinLoc(P.loc,nm)});done++}catch(e){bad.push([nm,e.message])}}
@@ -458,6 +458,7 @@ document.addEventListener("contextmenu",e=>{const tr=e.target.closest(".filelist
   if(k==="image"&&viewable(one.name))add("image","Open",()=>ACT.fview(one.name,{dataset:{pane:i}}));
   if(isText(one.name)&&!/^(image|video|audio|archive|app|disk)$/.test(k))add("doc","Open",()=>textView(joinLoc(P.loc,one.name),one));
   if(/\.pdf$/i.test(one.name))add("doc","Open",()=>IN_DSM?dsmOpen(P,one.name):mediaPop(i,one.name));
+  if(canWatch(P.loc,one.name))add("userplus","Watch Together",()=>wtCreate(joinLoc(P.loc,one.name)));
   if(poppable(one.name)&&!IN_DSM)add("popout","Open in a window",()=>mediaPop(i,one.name));
   if(isArchive(one.name))add("archive","Extract…",()=>archiveOpen(joinLoc(P.loc,one.name),F.panes[1-i].loc||P.loc));
   if(WV&&(k==="video"||k==="audio"))add("play","Open in an app on this PC…",()=>wtOpenWith(joinLoc(P.loc,one.name),one.name));

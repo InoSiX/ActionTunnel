@@ -231,6 +231,20 @@ const TOOLS={ffmpeg:{name:"ffmpeg",adds:"Video previews (thumbnails) in Files",l
 function missingTool(k,on){const t=TOOLS[k];return `<div class="col" style="gap:4px;max-width:300px"><b class="small">${esc(t.name)} is not installed${on?" on "+esc(on):""}</b><span class="xs">${esc(t.adds)} needs it. ${esc(t.how)}.</span><span class="xs muted">Free, ${esc(t.lic)}; not bundled with Action Tunnel because of its licence.</span><a class="btn sm" href="${esc(safeUrl(t.url))}" target="_blank" rel="noopener noreferrer">${svg("link",14)}Get ${esc(t.name)}</a></div>`}
 ACT.toolInfo=(a,b)=>dialog({title:TOOLS[a].name,cancel:"Close",body:missingTool(a,b&&b.dataset.on)});
 // copyField shows a value with a Copy button (and selects it on click, so it can also be copied by hand)
+// Rename: the name and the extension have a box each, so selecting all of the name leaves the
+// extension alone. Folders and names without an extension have the one box. Answers the new name.
+async function renameDialog(name,isDir){
+ const m=isDir?null:/^(.+?)\.(tar\.(?:gz|bz2|xz|zst)|[^.\s]{1,16})$/i.exec(name),base=m?m[1]:name;let out=null;
+ await dialog({title:"Rename",ok:"Rename",body:`<div class="row nowrap start rnrow"><label class="f">New name<input name="name" value="${esc(base)}" autocomplete="off" spellcheck="false"></label>${m?`<span class="rndot">.</span><label class="f rnext">Extension<input name="ext" value="${esc(m[2])}" autocomplete="off" spellcheck="false"></label>`:""}</div>`,
+  // (a form with two boxes does not send itself on Enter)
+  init:d=>{const i=d.querySelector('[name="name"]');setTimeout(()=>{i.focus();i.select()});d.querySelectorAll(".rnrow input").forEach(x=>x.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();d.querySelector("#dok").click()}})},
+  onOk:v=>{const n=v.name,x=(v.ext||"").trim().replace(/^\.+/,"");if(!n.trim())throw new Error("Type a name");out=x?n+"."+x:n}});
+ return out===name?null:out}
+// Watch Together for a video in a shared folder, from a right-click menu
+const canWatch=(loc,name)=>loc.startsWith("n/")&&fkind(name)==="video"&&canAny("files.read")&&canAny("watch.use");
+// the media players' volume and mute, remembered on this device
+function volLoad(){try{const s=JSON.parse(localStorage.getItem("at_vol"));if(s&&s.v>=0&&s.v<=100)return{v:+s.v,m:!!s.m}}catch(e){}return{v:100,m:false}}
+function volSave(v,m){try{localStorage.setItem("at_vol",JSON.stringify({v:Math.round(v),m:!!m}))}catch(e){}}
 function copyField(label,shown,value){return `<div class="copyf"><span class="xs muted">${esc(label)}</span><span class="mono sel" tabindex="0">${esc(shown)}</span><button class="btn sm" type="button" data-act="copy" data-arg="${esc(value)}">Copy</button></div>`}
 async function copyText(t){try{await clipWrite(t);toast("Copied")}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy");toast("Copied")}catch(_){toast("Select the text and press Ctrl+C")}a.remove()}}
 ACT.copy=a=>copyText(a);

@@ -339,8 +339,22 @@ fun FilesScreen() {
         "mkdir" -> FormDialog("New folder", listOf(Field("name", "Folder name")), "Create", onDismiss = { dialog = "" }) { v ->
             AppState.api("POST", "/api/fs/op", jobj("op" to "mkdir", "loc" to st.dst.loc, "name" to v["name"])); loadPane(st.dst)
         }
-        "rename" -> FormDialog("Rename", listOf(Field("name", "New name", "text", st.sel.firstOrNull() ?: "")), "Rename", onDismiss = { dialog = "" }) { v ->
-            AppState.api("POST", "/api/fs/op", jobj("op" to "rename", "loc" to st.src.loc.trimEnd('/') + "/" + st.sel.first(), "name" to v["name"])); loadPane(st.src)
+        "rename" -> {
+            // the extension has its own box, so selecting all of the name leaves it alone
+            val old = st.sel.firstOrNull() ?: ""
+            val isDir = st.src.entries.any { it.s("name") == old && it.b("dir") }
+            val m = if (isDir) null else Regex("^(.+?)\\.(tar\\.(?:gz|bz2|xz|zst)|[^.\\s]{1,16})$", RegexOption.IGNORE_CASE).find(old)
+            val fields = listOf(Field("name", "New name", "text", m?.groupValues?.get(1) ?: old)) +
+                (if (m != null) listOf(Field("ext", "Extension", "text", m.groupValues[2])) else emptyList())
+            FormDialog("Rename", fields, "Rename", onDismiss = { dialog = "" }) { v ->
+                val base = v["name"].orEmpty()
+                val ext = v["ext"].orEmpty().trim().trimStart('.')
+                if (base.isBlank()) throw IllegalArgumentException("Type a name")
+                val name = if (ext.isEmpty()) base else "$base.$ext"
+                if (name != old) {
+                    AppState.api("POST", "/api/fs/op", jobj("op" to "rename", "loc" to st.src.loc.trimEnd('/') + "/" + old, "name" to name)); loadPane(st.src)
+                }
+            }
         }
         "delete" -> ConfirmDialog("Delete ${st.sel.size} item${if (st.sel.size == 1) "" else "s"}?", st.sel.take(5).joinToString("\n") + if (st.sel.size > 5) "\n…" else "", "Delete", true, onDismiss = { dialog = "" }) {
             if (!AppState.confirmBiometric("Delete ${st.sel.size} item(s)")) return@ConfirmDialog
