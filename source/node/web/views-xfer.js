@@ -199,9 +199,11 @@ async function xfLoad(i,quiet){const P=XF.panes[i],loc=P.loc,gen=++P.gen;P.err="
  const p=loc.split("/");
  if(!loc){P.cached=false;P.stamp="";P.ents=XF.roots.nodes.map(n=>({name:n.name,dir:true,vloc:"n/"+n.id,dev:nodeById(n.id)||n,off:!n.online,none:!n.folders.length})).concat(XF.roots.storage.map(s=>({name:s.name,dir:true,vloc:"s/"+s.id,store:s,size:0})));xfPane(i);return}
  if(p[0]==="n"&&p.length===2){const n=XF.roots.nodes.find(x=>x.id===p[1]);P.cached=false;P.stamp="";P.ents=(n?n.folders:[]).map(f=>({name:f,dir:true,vloc:`n/${p[1]}/${f}`,share:1,sys:isSysRoot(n,f)}));if(!P.ents.length)P.err=(n?n.name:"This device")+" has no shared folders yet."+(xfCanPublish()?"":" An admin can publish one.");xfPane(i);return}
- if(!quiet){P.ents=[];P.loading=true;P.vidErr="";xfPane(i)}
+ if(!quiet){P.ents=[];P.loading=true;P.vidBad=null;xfPane(i)}
  try{const r=await api("/api/fs/list?files=1&loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;P.loading=false;
+  const was=new Map(P.ents.map(e=>[e.name,e.size+":"+e.mod]));
   P.ents=r.entries.filter(sysFilter(locNas(loc))).sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;P.vthumbs=!!r.vthumbs;P.ffmpegState=r.ffmpegState||"";P.ffmpegError=r.ffmpegError||"";
+  if(quiet)xfVidRecheck(i,was);
   if(P.ffmpegState==="installing")xfWatchFfmpeg(i,loc,gen);
   if(quiet)P.sel=new Set([...P.sel].filter(n=>P.ents.some(e=>e.name===n)));if(!P.cached)xfMark(loc,false)
   if(P.focus){const f=P.focus;P.focus="";if(P.ents.some(e=>e.name===f)){P.sel=new Set([f]);P.anchor=f;xfPane(i);xfFocusShow(i,f);return}}}
@@ -290,16 +292,41 @@ XF.tstreams=[null,null];
 function xfThumbRevoke(i){const s=XF.tstreams&&XF.tstreams[i];if(s){s.stop();XF.tstreams[i]=null}}
 function xfThumbClearAll(){xfThumbRevoke(0);xfThumbRevoke(1)}
 if(!XF.unloadWired){XF.unloadWired=1;addEventListener("pagehide",xfThumbClearAll);addEventListener("beforeunload",xfThumbClearAll)}
+// Videos that got no thumbnail: say which they are, what is wrong, and show them in the pane.
+const xfVidDamaged=err=>/moov atom not found|invalid data found|partial file|end of file/i.test(err);
+function xfVidMark(P,name,err){const M=P.vidBad||(P.vidBad=new Map());
+ if(!err||/look again/.test(err))return M.delete(name);
+ const why=xfVidDamaged(err)?"":err;if(M.get(name)===why)return false;M.set(name,why);return true}
+// after a quiet reload: a file that was replaced (or finished downloading) is tried again
+function xfVidRecheck(i,was){const P=XF.panes[i],S=XF.tstreams[i],M=P.vidBad;if(!M)return;
+ const now=new Map(P.ents.map(e=>[e.name,e.size+":"+e.mod]));
+ [...M.keys()].forEach(n=>{if(now.get(n)!==was.get(n)){M.delete(n);if(S)S.errs.delete(n)}})}
+// one line per problem; "" is the problem of a file that is itself incomplete or damaged
+function xfVidGroups(P){const g=new Map();if(!P.vidBad)return g;
+ P.ents.forEach(e=>{if(!P.vidBad.has(e.name))return;const why=P.vidBad.get(e.name);if(!g.has(why))g.set(why,[]);g.get(why).push(e.name)});return g}
+function xfVidNote(i){const P=XF.panes[i];if(P.cached||!P.vthumbs)return"";
+ return[...xfVidGroups(P)].map(([why,names],k)=>{const one=names.length===1,list=names.slice(0,3).map(n=>`<b>${esc(n)}</b>`).join(", ")+(names.length>3?` and ${names.length-3} more`:"");
+  const text=why?`No thumbnail for ${list}: ${esc(why)}`:`${one?"1 video looks":names.length+" videos look"} incomplete or damaged: ${list}. ${one?"Its":"Their"} download, copy or recording probably stopped early. Get ${one?"the file":"the files"} again.`;
+  return `<div class="xnote">${text} <button class="xlink xvshow" data-xf="vidshow" data-i="${i}" data-k="${k}">${one?"Show file":"Show files"}</button></div>`}).join("")}
+// select the files and scroll to them: all in view together when they fit, else the first
+function xfVidShow(i,k){const P=XF.panes[i],names=[...xfVidGroups(P).values()][k];if(!names)return;
+ if(names.some(n=>!fileMatch(P.filter,n))){P.filter="";if(i===XF.act){const q=$("#xq");if(q.isConnected)q.value=""}}
+ XF.act=i;P.sel=new Set(names);P.anchor=names[0];xfPane(i);xfPane(1-i);
+ const body=$(`#xp${i} .xbody`),set=new Set(names),els=[...body.querySelectorAll("[data-n]")].filter(e=>set.has(e.dataset.n));if(!els.length)return;
+ const rs=els.map(e=>e.getBoundingClientRect()),first=rs[0],top=Math.min(...rs.map(r=>r.top)),bottom=Math.max(...rs.map(r=>r.bottom));
+ const [a,b]=bottom-top<=body.clientHeight?[top,bottom]:[first.top,first.bottom];
+ body.scrollTop+=(a+b)/2-(body.getBoundingClientRect().top+body.clientHeight/2);
+ els.forEach(e=>{e.classList.add("xflash");setTimeout(()=>e.classList.remove("xflash"),2400)})}
 function xfThumbApply(i,name,url,err){
  const pane=document.getElementById("xp"+i);if(!pane)return;
  pane.querySelectorAll("img[data-thumb-name]").forEach(im=>{
   if(im.dataset.thumbName!==name)return;
-  if(url){im.src=url;return}
+  if(url){im.src=url;if(xfVidThumb(XF.panes[i],name)&&xfVidMark(XF.panes[i],name,"")){const w=pane.querySelector(".xvwrap");if(w)w.innerHTML=xfVidNote(i)}return}
   const c=im.closest(".xic"),t=im.closest("[data-n]");
   if(t&&err&&!/No preview/.test(t.title))t.title+=" · No preview: "+err;
   // after 1.0.1: "look again" (ffmpeg being fetched, NAS access being given): try once more by itself
   const S=XF.tstreams&&XF.tstreams[i];if(err&&/look again/.test(err)&&S){const R=S.retried||(S.retried=new Map()),n=R.get(name)||0;if(n<10){R.set(name,n+1);(S.again||(S.again=new Set())).add(name);if(!S.againT)S.againT=setTimeout(()=>{S.againT=0;if(XF.tstreams[i]!==S)return;S.again.forEach(k=>S.errs.delete(k));S.again.clear();xfPane(i)},30000)}}
-  const P=XF.panes[i];if(err&&P&&xfVidThumb(P,name)&&!P.vidErr){P.vidErr=err;const b=pane.querySelector(".xdz");if(b&&!pane.querySelector(".xvnote"))b.insertAdjacentHTML("beforebegin",`<div class="xnote xvnote">Some video thumbnails could not be made: ${esc(err)}</div>`)}
+  const P=XF.panes[i];if(P&&xfVidThumb(P,name)&&xfVidMark(P,name,url?"":err)){const w=pane.querySelector(".xvwrap");if(w)w.innerHTML=xfVidNote(i)}
   if(c)c.innerHTML=c.dataset.f||""})}
 function xfThumbQueue(el){
  const pane=el.closest?el.closest(".xpane"):el;if(!pane||pane.dataset.i==null)return;
@@ -358,7 +385,7 @@ function xfPane(i){const P=XF.panes[i],el=$("#xp"+i);if(!el.isConnected)return;i
   ${xfLocRoot(P.loc)?`<button class="xb sm" data-xf="fav" data-i="${i}" aria-pressed="${fav}" title="${fav?"Remove from Favorites":"Add to Favorites"}" aria-label="Favorite">${svg("star",14)}</button>`:""}
   <button class="xb sm" data-xf="send" data-i="${i}" title="${i?"Copy the selected items to the source pane":"Copy the selected items to the destination pane"}" aria-label="Copy to the other pane" ${P.sel.size&&xfLocRoot(P.loc)&&xfLocRoot(XF.panes[1-i].loc)?"":"disabled"}>${svg(i?"back":"fwd",14)}</button></div>
   ${P.cached?`<div class="xnote">This device is asleep. Showing its saved index from ${ago(P.indexAt)}. Transfers wake it first.</div>`:""}
-  ${!P.cached&&P.loc.startsWith("n/")&&P.ffmpegState==="installing"?`<div class="xnote">Getting ffmpeg on ${esc(nodeName(P.loc.split("/")[1]))} for video thumbnails (<span class="xffm">${esc(P.ffmpegMsg||"starting")}</span>). They appear by themselves when it is done. <button class="xlink" data-xf="deps" data-i="${i}">Programs</button></div>`:!P.cached&&P.loc.startsWith("n/")&&P.ffmpegState==="missing"?`<div class="xnote">Video thumbnails need ffmpeg on ${esc(nodeName(P.loc.split("/")[1]))}${P.ffmpegError?`, and getting it failed: ${esc(P.ffmpegError)}`:""}. <button class="xlink" data-xf="instffmpeg" data-i="${i}">${P.ffmpegError?"Try again":"Install ffmpeg"}</button></div>`:""}${!P.cached&&P.vthumbs&&P.ffmpegError?`<div class="xnote">Getting a full ffmpeg on ${esc(nodeName(P.loc.split("/")[1]))} failed: ${esc(P.ffmpegError)}. <button class="xlink" data-xf="instffmpeg" data-i="${i}">Try again</button></div>`:""}${!P.cached&&P.vthumbs&&P.vidErr?`<div class="xnote xvnote">Some video thumbnails could not be made: ${esc(P.vidErr)}</div>`:""}
+  ${!P.cached&&P.loc.startsWith("n/")&&P.ffmpegState==="installing"?`<div class="xnote">Getting ffmpeg on ${esc(nodeName(P.loc.split("/")[1]))} for video thumbnails (<span class="xffm">${esc(P.ffmpegMsg||"starting")}</span>). They appear by themselves when it is done. <button class="xlink" data-xf="deps" data-i="${i}">Programs</button></div>`:!P.cached&&P.loc.startsWith("n/")&&P.ffmpegState==="missing"?`<div class="xnote">Video thumbnails need ffmpeg on ${esc(nodeName(P.loc.split("/")[1]))}${P.ffmpegError?`, and getting it failed: ${esc(P.ffmpegError)}`:""}. <button class="xlink" data-xf="instffmpeg" data-i="${i}">${P.ffmpegError?"Try again":"Install ffmpeg"}</button></div>`:""}${!P.cached&&P.vthumbs&&P.ffmpegError?`<div class="xnote">Getting a full ffmpeg on ${esc(nodeName(P.loc.split("/")[1]))} failed: ${esc(P.ffmpegError)}. <button class="xlink" data-xf="instffmpeg" data-i="${i}">Try again</button></div>`:""}<div class="xvwrap">${xfVidNote(i)}</div>
   ${bad?xfBadBanner(P.loc,i):""}<div class="xdz">Drop on empty space: add to ${esc(xfLabel(P.loc))} · on a folder: add into it</div><div class="xbody${list?" list":""}" tabindex="0">${bad?"":P.loading?'<p class="empty">Loading…</p>':P.err?`<p class="empty">${esc(P.err)}${xfCanShare(P.loc)?`<br><button class="btn pri sm xshare" data-act="paneShareOn" data-arg="${esc(P.loc.split("/")[1])}">Share a folder</button>`:""}</p>`:!vis.length?`<p class="empty">${P.ents.length?"Nothing matches the filter":"This folder is empty. Drop files here to upload them."}</p>`:
   (list?`<div class="xrow xhead"><span></span><span>Name</span><span>Type</span><span class="r">Size</span><span class="r">Modified</span></div>`:"")+vis.map(e=>{const sel=P.sel.has(e.name),dl=e.dir&&(e.vloc?xfLocRoot(e.vloc):!P.cached)?xfEntLoc(P,e):"",
    sz=e.dir?(e.tree?bytes(e.tree):""):bytes(e.size),fb=e.dir||e.dev||e.store?"":esc(xfPage(z,e));
@@ -495,6 +522,7 @@ function xfWire(V){const W=$("#xw");
    else if(k==="copyCmd"){const cmd=b.dataset.cmd||"";if(cmd&&navigator.clipboard){navigator.clipboard.writeText(cmd).then(()=>toast("Command copied")).catch(()=>toast("Select and copy the command",4000))}}
    else if(k==="classic"){xfThumbClearAll();ACT.filesView("classic")}else if(k==="popout")ACT.popOut("xfer");else if(k==="upcancel"){if(XF.up)XF.up.stop=true}else if(k==="jobs")ACT.popOut("transfers");
    else if(k==="deps"){const n=P.loc.split("/")[1];if(n)ACT.depsOpen(n)}
+   else if(k==="vidshow")xfVidShow(i,+b.dataset.k);
    else if(k==="instffmpeg"){const n=P.loc.split("/")[1];if(n){api("/api/deps/install","POST",{id:"ffmpeg"},n).then(()=>{P.ffmpegState="installing";P.ffmpegError="";xfPane(i);xfWatchFfmpeg(i,P.loc,P.gen)}).catch(err=>toast(err.message,6000))}}return}
   const tg=e.target.closest("[data-xtog]");if(tg){e.stopPropagation();xfTreeToggle(tg.dataset.xtog);return}
   const g=e.target.closest("[data-xgo]");if(g){const i=g.dataset.i!=null?+g.dataset.i:XF.act;xfActivate(i);xfGo(i,g.dataset.xgo);return}
