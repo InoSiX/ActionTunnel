@@ -962,7 +962,9 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 								Window:  cfg.Win,
 								Width:   cfg.Width,
 								FPS:     cfg.FPS,
-								Audio:   cfg.Sound != -2,
+								// as Play Together asks for it. The sound keeps going through the voice
+								// server: viewers never play a sound track of this connection
+								Quality: 70, H264Mode: "smooth",
 							}, "Voice", "voice")
 							if code != 0 {
 								logf("voice webrtc: offer from %d failed (%d): %s", from, code, msg)
@@ -1203,6 +1205,12 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				binary.BigEndian.PutUint32(pkt[:4], in.Session)
 				copy(pkt[4:], js)
 				mc.send(mVideoSig, pkt)
+			case "vdirect": // this viewer has the direct picture (on), or needs the server's again
+				if mc == nil || in.Session == 0 {
+					continue
+				}
+				pkt := binary.BigEndian.AppendUint32(nil, in.Session)
+				mc.send(mVideoDirect, append(pkt, map[bool]byte{true: 1}[in.On]))
 			case "vsig_bye":
 				if mc == nil || in.Session == 0 {
 					continue

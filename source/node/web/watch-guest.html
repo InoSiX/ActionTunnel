@@ -303,7 +303,7 @@ function leaveVoice(){W.voice=false;const f=document.querySelector("#voice ifram
 function openWtVoiceSettings(data,srcWin){
  const old=document.querySelector(".dlg");if(old)old.remove();
  let key=data.ptt||"Space";const d=document.createElement("div");d.className="dlg";
- const devs=Array.isArray(data.devs)?data.devs:[];
+ const devs=Array.isArray(data.devs)?data.devs:[],outs=Array.isArray(data.outs)?data.outs:[];
  const outVol=Math.round((data.outVol==null?1:data.outVol)*100);
  const pttTip="Space works when no text box has the focus; F1–F12 also while typing.";
  const echoTip="While others are heard, the open microphone needs a louder voice, so their voice coming back from your speakers is not sent back to them.";
@@ -326,6 +326,7 @@ function openWtVoiceSettings(data,srcWin){
    </div>
    <div class="vkvscard">
     <div class="vkvshead"><b>Speakers &amp; Output</b><span class="xs muted">Output</span></div>
+    ${outs.length?`<label class="fld"><span>Voice speakers or headset</span><select id="sout"><option value="">The system's choice</option>${outs.map((x,i)=>`<option value="${esc(x.deviceId)}"${x.deviceId===data.out?" selected":""}>${esc(x.label||"Speaker "+(i+1))}</option>`).join("")}</select></label>`:""}
     <label class="vkvsvol"><span>Volume</span><input type="range" id="sovo" min="0" max="200" step="5" value="${outVol}"><b id="sovol">${outVol}%</b></label>
    </div>
    ${VK.diagRowHTML()}
@@ -376,7 +377,7 @@ function openWtVoiceSettings(data,srcWin){
  d.querySelector("#sno").onclick=()=>d.remove();
  d.onclick=e=>{if(e.target===d)d.remove()};
  d.querySelector("#sok").onclick=()=>{
-  const msg={t:"at-wt-voice-cfg",ptt:key,vad:+d.querySelector("#svad").value,mic:d.querySelector("#smic").value,open:d.querySelector("#smode").value==="open",ns:d.querySelector("#vkns").value,echo:d.querySelector("#vkecho").checked,outVol:+d.querySelector("#sovo").value/100};
+  const msg={t:"at-wt-voice-cfg",ptt:key,vad:+d.querySelector("#svad").value,mic:d.querySelector("#smic").value,open:d.querySelector("#smode").value==="open",ns:d.querySelector("#vkns").value,echo:d.querySelector("#vkecho").checked,outVol:+d.querySelector("#sovo").value/100,out:d.querySelector("#sout")?.value};
   d.remove();if(srcWin)srcWin.postMessage(msg,location.origin)}}
 addEventListener("message",e=>{if(e.origin!==location.origin)return;const m=e.data||{};
  if(m.t==="at-wt-voice-settings")openWtVoiceSettings(m,e.source);

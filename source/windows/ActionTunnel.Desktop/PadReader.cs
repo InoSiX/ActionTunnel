@@ -46,11 +46,12 @@ namespace ActionTunnel.Desktop
                 var at = DateTime.MinValue;
                 var there = new bool[4];
                 var probe = DateTime.MinValue;
+                using (var sony = new SonyPads())
                 while (!stop)
                 {
                     var sb = new StringBuilder("xpad:[");
                     var look = DateTime.UtcNow - probe > TimeSpan.FromSeconds(1); // asking an empty slot is slow
-                    if (look) probe = DateTime.UtcNow;
+                    if (look) { probe = DateTime.UtcNow; sony.Scan(); }
                     for (uint i = 0; i < 4; i++)
                     {
                         if (!there[i] && !look) continue;
@@ -61,6 +62,7 @@ namespace ActionTunnel.Desktop
                         sb.Append('[').Append(i).Append(',').Append(p.Buttons).Append(',').Append(p.LT).Append(',').Append(p.RT).Append(',')
                           .Append(p.LX).Append(',').Append(p.LY).Append(',').Append(p.RX).Append(',').Append(p.RY).Append(']');
                     }
+                    sony.Append(sb);
                     var m = sb.Append(']').ToString();
                     if (m != last || DateTime.UtcNow - at > TimeSpan.FromMilliseconds(100)) { last = m; at = DateTime.UtcNow; send(m); }
                     Thread.Sleep(4);

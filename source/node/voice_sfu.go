@@ -15,7 +15,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,11 +24,10 @@ import (
 )
 
 const (
-	sfuSlots      = 12 // people one listener gets as tracks; more than that come the old way
-	sfuPulse      = 200 * time.Millisecond
-	sfuSlotIdle   = 2 * time.Second // a slot silent this long may be given to someone else
-	sfuNewSpurt   = 100 * time.Millisecond
-	sfuRemapEvery = 20 * time.Minute // the router's mapping is asked for again (its lease is an hour)
+	sfuSlots    = 12 // people one listener gets as tracks; more than that come the old way
+	sfuPulse    = 200 * time.Millisecond
+	sfuSlotIdle = 2 * time.Second // a slot silent this long may be given to someone else
+	sfuNewSpurt = 100 * time.Millisecond
 )
 
 type sfuSlot struct {
@@ -56,6 +54,7 @@ type sfuFrame struct {
 
 type sfuPeer struct {
 	pc    *webrtc.PeerConnection
+	upnp  *rtcUPNPMapping
 	slots []*sfuSlot
 	open  atomic.Bool
 	out   chan sfuFrame
@@ -72,93 +71,17 @@ func (p *sfuPeer) close() {
 		close(p.done)
 		go func() {
 			p.pc.Close()
-			sfuNet.release()
+			p.upnp.close()
 		}()
 	})
 }
 
-// sfuNet: the one UDP port all these connections share, forwarded on the router (UPnP) while
-// anyone uses it.
-var sfuNet sfuNetT
-
-type sfuNetT struct {
-	mu   sync.Mutex
-	n    int
-	se   webrtc.SettingEngine
-	upnp *rtcUPNPMapping
-	ext  string // the router's outside address, when the port is forwarded
-	stop chan struct{}
-}
-
+// sfuMapName: these connections share one router port (rtc_upnp.go), opened while anyone
+// uses it; it is also its name in the router's list.
 const sfuMapName = "Action Tunnel voice"
-
-func (s *sfuNetT) acquire() (se webrtc.SettingEngine, port int, ext string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.n == 0 {
-		s.se = webrtc.SettingEngine{}
-		s.se.SetICETimeouts(6*time.Second, 20*time.Second, 2*time.Second)
-		s.ext, s.stop = "", make(chan struct{})
-		s.upnp = nil
-		if !sfuNoUPnP.Load() {
-			s.upnp = rtcUPNPOpen(&s.se, sfuMapName)
-		}
-		if s.upnp != nil && s.upnp.mapped {
-			if ip, err := upnpExternalIP(); err == nil {
-				s.ext = ip
-			}
-			go func(port int, stop chan struct{}) {
-				t := time.NewTicker(sfuRemapEvery)
-				defer t.Stop()
-				for {
-					select {
-					case <-stop:
-						return
-					case <-t.C:
-						if err := upnpMapExact(port, port, "UDP", sfuMapName); err != nil {
-							logf("voice: the router did not renew UDP %d: %v", port, err)
-						}
-					}
-				}
-			}(s.upnp.port, s.stop)
-		}
-	}
-	s.n++
-	if s.upnp != nil {
-		port = s.upnp.port
-	}
-	return s.se, port, s.ext
-}
-
-func (s *sfuNetT) release() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.n == 0 {
-		return
-	}
-	if s.n--; s.n == 0 {
-		close(s.stop)
-		s.upnp.close()
-		s.upnp = nil
-	}
-}
 
 // sfuNoUPnP: tests leave the router alone.
 var sfuNoUPnP atomic.Bool
-
-// sfuOutsideCandidate adds the router's forwarded address to an answer: STUN alone would name
-// the port the router picks for outgoing packets, not the one that was opened.
-func sfuOutsideCandidate(sdp, ext string, port int) string {
-	if ext == "" || port == 0 {
-		return sdp
-	}
-	line := fmt.Sprintf("a=candidate:9001 1 udp 1694498815 %s %d typ srflx raddr 0.0.0.0 rport 0\r\n", ext, port)
-	i := strings.Index(sdp, "a=candidate:")
-	if i < 0 {
-		return sdp
-	}
-	return sdp[:i] + line + sdp[i:]
-}
 
 // sfuSig: a client's offer. Answered on its voice connection.
 func (ms *mumbleServer) sfuSig(s *mumbleSess, b []byte) {
@@ -206,14 +129,19 @@ func (ms *mumbleServer) sfuOpen(s *mumbleSess, offer string) (*sfuPeer, string, 
 	if err := m.RegisterDefaultCodecs(); err != nil {
 		return nil, "", err
 	}
-	se, port, ext := sfuNet.acquire()
+	se := webrtc.SettingEngine{}
+	se.SetICETimeouts(6*time.Second, 20*time.Second, 2*time.Second)
+	var upnp *rtcUPNPMapping
+	if !sfuNoUPnP.Load() {
+		upnp = rtcUPNPOpen(&se, sfuMapName)
+	}
 	api := webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithSettingEngine(se))
 	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: iceForPion(ms.a.rtcICE())})
 	if err != nil {
-		sfuNet.release()
+		upnp.close()
 		return nil, "", err
 	}
-	p := &sfuPeer{pc: pc, out: make(chan sfuFrame, 128), done: make(chan struct{})}
+	p := &sfuPeer{pc: pc, upnp: upnp, out: make(chan sfuFrame, 128), done: make(chan struct{})}
 	fail := func(err error) (*sfuPeer, string, error) {
 		p.close()
 		return nil, "", err
@@ -283,7 +211,7 @@ func (ms *mumbleServer) sfuOpen(s *mumbleSess, offer string) (*sfuPeer, string, 
 	}
 	gathered()
 	go p.write()
-	return p, sfuOutsideCandidate(pc.LocalDescription().SDP, ext, port), nil
+	return p, upnp.advertise(pc.LocalDescription().SDP), nil
 }
 
 // sfuUp turns the client's frames into Mumble voice packets, keeping count of its numbers

@@ -1763,7 +1763,7 @@ namespace ActionTunnel.Desktop
             if (msg.StartsWith("win:padrumble:"))
             {
                 var p = msg.Substring(14).Split(':');
-                if (p.Length == 3 && uint.TryParse(p[0], out var i) && byte.TryParse(p[1], out var large) && byte.TryParse(p[2], out var small) && i < 4) PadReader.Rumble(i, large, small);
+                if (p.Length == 3 && uint.TryParse(p[0], out var i) && byte.TryParse(p[1], out var large) && byte.TryParse(p[2], out var small) && i < 8) { if (i < 4) PadReader.Rumble(i, large, small); else SonyPads.Rumble(i - 4, large, small); }
                 return true;
             }
             if (msg.StartsWith("win:glass:")) { SetGlass(msg.EndsWith("1")); return true; }
@@ -2060,7 +2060,7 @@ namespace ActionTunnel.Desktop
                 a.OnlyProcess = PlaySources.SoundProcess(hwnd);
                 if (a.OnlyProcess == 0) { PostPage("vsound:err:that program has closed"); return; }
             }
-            else a.LeaveOutApp = Process.GetCurrentProcess().Id;
+            else a.LeaveOutApp = (int)web.CoreWebView2.BrowserProcessId; // where this app's pages, and the voice chat, play
             voiceSound = a;
             a.Start();
         }

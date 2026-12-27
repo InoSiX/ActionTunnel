@@ -32,7 +32,7 @@ namespace ActionTunnel.Desktop
         static bool started;
         static readonly object startLock = new object();
 
-        public H264Encoder(int width, int height, int fps, int bitrate)
+        public H264Encoder(int width, int height, int fps, int bitrate, int keySeconds = 4)
         {
             Width = width & ~1; Height = height & ~1; this.fps = Math.Max(1, fps);
             lock (startLock) { if (!started) { Check(MF.MFStartup(0x00020070, 0)); started = true; } } // MF_VERSION, MFSTARTUP_FULL
@@ -74,7 +74,7 @@ namespace ActionTunnel.Desktop
                     Set(MF.CODECAPI_AVLowLatencyMode, true);
                     Set(MF.CODECAPI_AVEncCommonRateControlMode, 0u); // CBR: steady over slow links
                     Set(MF.CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
-                    Set(MF.CODECAPI_AVEncMPVGOPSize, (uint)(this.fps * 4)); // a key frame every 4 s at least
+                    Set(MF.CODECAPI_AVEncMPVGOPSize, (uint)(this.fps * keySeconds)); // a key frame at least this often
                 }
                 Check(mft.GetOutputStreamInfo(0, out var info));
                 providesSamples = (info.dwFlags & 0x100) != 0; // MFT_OUTPUT_STREAM_PROVIDES_SAMPLES
