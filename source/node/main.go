@@ -146,6 +146,8 @@ type NodeConf struct {
 	DDNSProv    string `json:"ddnsProvider"` // duckdns, url
 	DDNSDomain  string `json:"ddnsDomain"`
 	PublicPort  int    `json:"publicPort,omitempty"` // router's outside port, when it differs from Port
+	LeasePort   int    `json:"leasePort,omitempty"`  // the outside ports leased to this device (portlease.go)
+	LeaseWeb    int    `json:"leaseWeb,omitempty"`   // for its own port and its web interface relay
 	DDNSToken   string `json:"ddnsToken"`
 	DDNSURL     string `json:"ddnsUrl"`
 	DDNSUser    string `json:"ddnsUser,omitempty"`
@@ -786,6 +788,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/push/send", a.unlessLocked(a.hPushSend))
 	// node to node
 	m.HandleFunc("POST /api/peer/sync", a.peer(a.hPeerSync))
+	m.HandleFunc("POST /api/peer/remap", a.peer(a.hPeerRemap))
 	m.HandleFunc("POST /api/peer/sync2", a.peer(a.hPeerSync2))
 	m.HandleFunc("POST /api/peer/sitekey", a.hPeerSiteKey)
 	m.HandleFunc("POST /api/peer/sitekey/fetch", a.hPeerSiteKeyFetch)

@@ -1330,6 +1330,7 @@ func (a *App) netLoop() {
 			}
 			logf("UPnP: the router no longer has this device's port mapping; mapping it again")
 			timer.Stop()
+			go a.remapMappings() // whatever dropped it most likely dropped the others too
 		case r := <-a.netKick:
 			reset = reset || r
 			if !timer.Stop() {
@@ -1386,6 +1387,9 @@ func (a *App) netOnce(reset bool) {
 		netState.Unlock()
 		a.mu.Lock()
 		prefer := a.node.PublicPort
+		if prefer == 0 {
+			prefer = a.node.LeasePort
+		}
 		if prefer == 0 && !had {
 			if self := decode[NodeRec](a.recGet("node", a.node.NodeID)); self != nil && self.PubPort > 0 {
 				prefer = self.PubPort
@@ -1402,6 +1406,9 @@ func (a *App) netOnce(reset bool) {
 		ext, err := upnpMapFree(port, "TCP", "Action Tunnel", prefer, avoid, check, mine)
 		if err == nil && had && oldPort != ext {
 			upnpUnmap(oldPort, "TCP")
+		}
+		if err == nil {
+			a.keepLease(&a.node.LeasePort, ext)
 		}
 		netState.Lock()
 		changed := false

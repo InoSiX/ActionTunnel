@@ -213,6 +213,7 @@ func (a *App) publishSelfLocked() {
 		CertFP: a.certFP, NextFP: a.node.NextFP, PubKey: a.myPubKey(), NextPub: a.node.NextPub, PublicIP: a.pubIP, DDNS: a.node.DDNSDomain, Folders: folders, Caps: caps(a.node.Kind), Mode: a.node.Mode, Wake: "unknown",
 		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: a.netWarning(), VPNPub: a.node.VPN.Pub, VPNTCP: true, NoWake: a.node.NoWake}
 	n.PubPort, n.UPnP = a.outsidePortLocked(), upnpStatus()
+	n.Leases = a.leasesLocked()
 	n.Type, n.TypeSet = a.selfTypeLocked()
 	// 0.8.7: Portable follows the device type, so devices still on 0.8.6 stop ranking a NAS
 	// with a notebook board as a laptop once the NAS is updated
@@ -1010,6 +1011,9 @@ func (a *App) reservedServicePortsLocked() map[int]bool {
 // traffic or take it away from the Cluster Master. Holds a.mu.
 func (a *App) clusterOutsidePortsLocked() map[int]bool {
 	out := map[int]bool{}
+	for p := range a.leasedByOthersLocked() {
+		out[p] = true
+	}
 	self := a.node.NodeID
 	holder := a.relayHolder()
 	for _, rr := range a.recList("node") {

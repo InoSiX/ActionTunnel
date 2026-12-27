@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -68,5 +70,74 @@ func TestMappingLost(t *testing.T) {
 	there.Store(false)
 	if !mappingLost() {
 		t.Fatal("dropped mapping not reported")
+	}
+}
+
+// After the router's rules are saved, the kept mappings are asked for again and both the
+// device's own port and the web relay's are looked at at once.
+func TestRemapPorts(t *testing.T) {
+	var adds atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(b), "AddPortMapping") {
+			adds.Add(1)
+		}
+		io.WriteString(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:R/></s:Body></s:Envelope>`)
+	}))
+	defer srv.Close()
+	fake := &igd{control: srv.URL + "/ctl", svc: "urn:schemas-upnp-org:service:WANIPConnection:1", local: "127.0.0.1"}
+	upnpKeep.Lock()
+	old := upnpKeep.m
+	upnpKeep.m = map[string]upnpKept{"UDP/47112": {47112, "UDP", "Action Tunnel VPN"}}
+	upnpKeep.Unlock()
+	defer func() {
+		upnpKeep.Lock()
+		upnpKeep.m = old
+		upnpKeep.Unlock()
+		resetGateway()
+	}()
+	select {
+	case <-wuiKick:
+	default:
+	}
+
+	igdCache.Lock()
+	igdCache.g, igdCache.at = fake, time.Now()
+	igdCache.Unlock()
+
+	a := &App{netKick: make(chan bool, 1)}
+	a.remapMappings()
+	if adds.Load() != 1 {
+		t.Fatalf("kept mapping asked for %d times", adds.Load())
+	}
+	if len(wuiKick) != 1 {
+		t.Fatal("the web relay's port is not looked at at once")
+	}
+	<-wuiKick
+}
+
+// A port leased to another device stays its own while that device is off; two devices
+// that hold the same one settle on the lower id.
+func TestPortLeases(t *testing.T) {
+	a := newTestApp(t)
+	a.node.LeasePort = 47120
+	put := func(id string, ports ...int) {
+		b, _ := json.Marshal(NodeRec{Leases: ports})
+		a.db.Recs[rkey("node", id)] = &Record{Kind: "node", ID: id, Data: b}
+	}
+	put("a0", 47115)
+	put("z9", 47117, 47120)
+	a.mu.Lock()
+	avoid := a.clusterOutsidePortsLocked()
+	a.mu.Unlock()
+	if !avoid[47115] || !avoid[47117] {
+		t.Fatal("another device's leased port is free to take")
+	}
+	if a.leasedByOthersLocked()[47120] {
+		t.Fatal("the lower id gives up its own lease")
+	}
+	put("a0", 47120)
+	if !a.leasedByOthersLocked()[47120] {
+		t.Fatal("the higher id keeps a lease the lower one holds")
 	}
 }
