@@ -437,7 +437,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		if codec == "h265" && (!takes265 || !lk.Mixed && !playAll265(lk.ID, in.SID)) {
 			codec = "h264"
 		}
-		res, code, msg := a.rtcOpen(rtcOfferIn{SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
+		res, code, msg := a.rtcOpen(rtcOfferIn{Room: lk.ID, SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
 			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true}, name, in.SID)
 		if code != 0 {
 			fail(w, code, msg)

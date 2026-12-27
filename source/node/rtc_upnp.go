@@ -1,16 +1,19 @@
 package main
 
-// Dynamic UPnP UDP port forwarding for Play Together (and direct WebRTC) sessions.
+// Router ports (UPnP) for Play Together rooms and controller connections.
 //
-// Each session binds one UDP port from 49200-49399, attaches it to Pion via
-// SetICEUDPMux so all ICE/RTP traffic shares that single port, and asks the
-// router (UPnP IGD) to forward that exact external UDP port to this PC. When
-// multiple Play Together sessions run at once (on this PC or other PCs on the
-// LAN), each picks the next free port automatically so they never collide.
+// A room takes one UDP port of its own, from a short range nothing else here uses, when it
+// opens; every connection of that room shares it (Pion's UDP mux), and it is closed and
+// removed from the router when the room ends. A port that is taken, on this PC or on the
+// router (another PC's room), is passed over for the next one.
+//
+// The number reaches a guest only inside the connection details (SDP) of their own call:
+// their browser needs it to connect. It is never part of a page or a link.
 
 import (
-	"fmt"
+	"io"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -18,96 +21,146 @@ import (
 )
 
 const (
-	rtcUPNPPortMin = 49200
-	rtcUPNPPortMax = 49399
+	rtcUPNPPortMin = 47300
+	rtcUPNPPortMax = 47309
 )
 
+// replaced by the tests, which leave the router alone
 var (
-	rtcUPNPMu   sync.Mutex
-	rtcUPNPUsed = map[int]bool{}
+	rtcUPNPMap   = upnpMapKept
+	rtcUPNPUnmap = upnpUnmap
+	rtcUPNPExtIP = upnpExternalIP
 )
 
-type rtcUPNPMapping struct {
+type rtcRoomPort struct {
 	conn   *net.UDPConn
+	mux    io.Closer
 	port   int
+	extIP  string // the router's public address; "" when not mapped or not public
 	mapped bool
-	once   sync.Once
+	refs   int
 }
 
-// rtcUPNPOpen allocates a free UDP port for a WebRTC session, attaches it to se
-// via ICEUDPMux, and attempts to open the same external UDP port via UPnP.
-// Returns nil safely if no port could be bound (Pion falls back to normal ICE).
-func rtcUPNPOpen(se *webrtc.SettingEngine, desc string) *rtcUPNPMapping {
-	for tries := 0; tries < 8; tries++ {
-		port, conn := rtcUPNPBindNext()
-		if conn == nil {
+var (
+	rtcUPNPMu    sync.Mutex
+	rtcRoomPorts = map[string]*rtcRoomPort{}
+	rtcRoomMux   = map[string]func(*webrtc.SettingEngine){}
+)
+
+// rtcUPNPMapping is one holder's share of a room's port.
+type rtcUPNPMapping struct {
+	key   string
+	port  int
+	extIP string
+	once  sync.Once
+}
+
+// rtcUPNPOpen takes a share of the room's port, opening it for the first holder. se (nil for
+// the room itself, which only keeps the port open) is set to use it. Nil when no port of the
+// range could be had: Pion then finds its own way (STUN, relay).
+func rtcUPNPOpen(se *webrtc.SettingEngine, room, desc string) *rtcUPNPMapping {
+	rtcUPNPMu.Lock()
+	defer rtcUPNPMu.Unlock()
+	p := rtcRoomPorts[room]
+	if p == nil {
+		if p = rtcUPNPNewPort(room, desc); p == nil {
+			logf("router port: none of UDP %d-%d is free; connecting without one", rtcUPNPPortMin, rtcUPNPPortMax)
 			return nil
 		}
-		err := upnpMapExact(port, port, "UDP", desc)
+		rtcRoomPorts[room] = p
+	}
+	p.refs++
+	if se != nil {
+		rtcRoomMux[room](se)
+	}
+	return &rtcUPNPMapping{key: room, port: p.port, extIP: p.extIP}
+}
+
+// rtcUPNPNewPort is called with rtcUPNPMu held.
+func rtcUPNPNewPort(room, desc string) *rtcRoomPort {
+	for port := rtcUPNPPortMin; port <= rtcUPNPPortMax; port++ {
+		conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
+		if err != nil {
+			continue // in use on this PC
+		}
+		err = rtcUPNPMap(port, port, "UDP", desc)
 		if err != nil && strings.Contains(err.Error(), "718") {
-			// External port is already mapped on the router (e.g. another PC hosting Play Together).
-			conn.Close()
-			rtcUPNPReleasePort(port)
+			conn.Close() // the router has it for another device
 			continue
 		}
-		se.SetICEUDPMux(webrtc.NewICEUDPMux(nil, conn))
+		mux := webrtc.NewICEUDPMux(nil, conn)
+		rtcRoomMux[room] = func(se *webrtc.SettingEngine) { se.SetICEUDPMux(mux) }
+		p := &rtcRoomPort{conn: conn, mux: mux, port: port}
 		if err != nil {
-			logf("play together: UPnP UDP %d skipped (%v); using direct/STUN/relay ICE", port, err)
-			return &rtcUPNPMapping{conn: conn, port: port, mapped: false}
+			logf("router port: UDP %d not mapped (%v); using direct/STUN/relay", port, err)
+			return p
 		}
-		logf("play together: UPnP opened UDP %d -> this PC for low-latency direct P2P", port)
-		return &rtcUPNPMapping{conn: conn, port: port, mapped: true}
+		p.mapped = true
+		if ip, err := rtcUPNPExtIP(); err == nil && publicIPv4(ip) {
+			p.extIP = ip
+		}
+		logf("router port: opened UDP %d for %s", port, desc)
+		return p
 	}
-	logf("play together: no free UPnP UDP port in %d-%d; using normal ICE", rtcUPNPPortMin, rtcUPNPPortMax)
 	return nil
 }
 
-func rtcUPNPBindNext() (int, *net.UDPConn) {
-	rtcUPNPMu.Lock()
-	defer rtcUPNPMu.Unlock()
-	for p := rtcUPNPPortMin; p <= rtcUPNPPortMax; p++ {
-		if rtcUPNPUsed[p] {
-			continue
-		}
-		conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: p})
-		if err != nil {
-			continue
-		}
-		rtcUPNPUsed[p] = true
-		return p, conn
+func publicIPv4(s string) bool {
+	ip := net.ParseIP(s).To4()
+	if ip == nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+		return false
 	}
-	return 0, nil
+	return !(ip[0] == 100 && ip[1]&0xC0 == 64) // carrier NAT
 }
 
-func rtcUPNPReleasePort(port int) {
-	rtcUPNPMu.Lock()
-	delete(rtcUPNPUsed, port)
-	rtcUPNPMu.Unlock()
-}
-
+// close gives the share back; the last one out removes the port from the router.
 func (m *rtcUPNPMapping) close() {
 	if m == nil {
 		return
 	}
 	m.once.Do(func() {
-		if m.mapped {
-			port := m.port
-			go func() {
-				if err := upnpUnmap(port, "UDP"); err != nil {
-					logf("play together: UPnP unmap UDP %d: %v", port, err)
-				}
-			}()
+		rtcUPNPMu.Lock()
+		defer rtcUPNPMu.Unlock()
+		p := rtcRoomPorts[m.key]
+		if p == nil {
+			return
 		}
-		if m.conn != nil {
-			_ = m.conn.Close()
+		if p.refs--; p.refs > 0 {
+			return
 		}
-		rtcUPNPReleasePort(m.port)
+		delete(rtcRoomPorts, m.key)
+		delete(rtcRoomMux, m.key)
+		_ = p.mux.Close()
+		_ = p.conn.Close()
+		if p.mapped {
+			// under the lock: a new room must not map this port and then lose it to this removal
+			if err := rtcUPNPUnmap(p.port, "UDP"); err != nil {
+				logf("router port: UDP %d not removed: %v", p.port, err)
+			}
+		}
 	})
 }
 
-func (m *rtcUPNPMapping) String() string {
-	if m == nil {
-		return ""
+// upnpMapKept maps the port and keeps renewing it, so a long room does not lose it.
+func upnpMapKept(ext, internal int, proto, desc string) error {
+	err := upnpMapExact(ext, internal, proto, desc)
+	if err == nil {
+		upnpKeepAdd(ext, proto, desc)
 	}
-	return fmt.Sprintf("udp/%d (upnp=%v)", m.port, m.mapped)
+	return err
+}
+
+// advertise adds the router's address and port to an answer, so the other side tries the
+// opened port first. Pion itself only lists this PC's own addresses for a shared port.
+func (m *rtcUPNPMapping) advertise(sdp string) string {
+	if m == nil || m.extIP == "" {
+		return sdp
+	}
+	i := strings.Index(sdp, "a=candidate:")
+	if i < 0 {
+		return sdp
+	}
+	line := "a=candidate:842163049 1 udp 1694498815 " + m.extIP + " " + strconv.Itoa(m.port) +
+		" typ srflx raddr 0.0.0.0 rport 0\r\n"
+	return sdp[:i] + line + sdp[i:]
 }

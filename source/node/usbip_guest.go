@@ -705,9 +705,12 @@ func (a *App) hPeerUsbRTC(w http.ResponseWriter, r *http.Request) {
 func (a *App) usbRTCAnswer(sid, guest, offer string) (string, error) {
 	se := webrtc.SettingEngine{}
 	se.SetICETimeouts(5*time.Second, 20*time.Second, time.Second)
+	// controller connections share one router port, open while any of them is
+	port := rtcUPNPOpen(&se, "pads", "Action Tunnel controller")
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(se))
 	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: iceForPion(a.rtcICE())})
 	if err != nil {
+		port.close()
 		return "", err
 	}
 	var once sync.Once
@@ -715,6 +718,7 @@ func (a *App) usbRTCAnswer(sid, guest, offer string) (string, error) {
 	end := func() {
 		once.Do(func() {
 			pc.Close()
+			port.close()
 			if ps != nil {
 				ps.Close()
 			}
@@ -763,5 +767,5 @@ func (a *App) usbRTCAnswer(sid, guest, offer string) (string, error) {
 			end()
 		}
 	}()
-	return pc.LocalDescription().SDP, nil
+	return port.advertise(pc.LocalDescription().SDP), nil
 }

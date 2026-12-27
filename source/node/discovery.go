@@ -815,15 +815,20 @@ func resetGateway() {
 func upnpMap(port int, proto, desc string) error {
 	err := upnpAdd(port, proto, desc)
 	if err == nil {
-		upnpKeep.Lock()
-		if upnpKeep.m == nil {
-			upnpKeep.m = map[string]upnpKept{}
-			go upnpKeepLoop()
-		}
-		upnpKeep.m[upnpKeepKey(port, proto)] = upnpKept{port, proto, desc}
-		upnpKeep.Unlock()
+		upnpKeepAdd(port, proto, desc)
 	}
 	return err
+}
+
+// upnpKeepAdd has a mapping renewed until upnpUnmap.
+func upnpKeepAdd(port int, proto, desc string) {
+	upnpKeep.Lock()
+	defer upnpKeep.Unlock()
+	if upnpKeep.m == nil {
+		upnpKeep.m = map[string]upnpKept{}
+		go upnpKeepLoop()
+	}
+	upnpKeep.m[upnpKeepKey(port, proto)] = upnpKept{port, proto, desc}
 }
 
 type upnpKept struct {

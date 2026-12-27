@@ -299,6 +299,7 @@ type rtcOfferIn struct {
 	Direct   bool   `json:"direct"`   // 0.7.1: never through the Cluster Master's relay (TURN)
 	Codec    string `json:"codec"`    // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
 	H264Mode string `json:"h264Mode"` // "smooth" (constant fps) or "eco" (<=30 fps, change-driven)
+	Room     string `json:"-"`        // the Play Together link whose router port this uses
 	Cursor   *bool  `json:"cursor"`   // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
 	Audio    bool   `json:"audio"`    // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
 	DC265    bool   `json:"dc265"`    // after 1.0.4: the viewer decodes H.265 from a data channel (the Windows app)
@@ -361,7 +362,11 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	se.SetICETimeouts(8*time.Second, 25*time.Second, 2*time.Second)
 	var upnp *rtcUPNPMapping
 	if play != "" {
-		upnp = rtcUPNPOpen(&se, "Action Tunnel Play Together")
+		room := in.Room
+		if room == "" {
+			room = play // voice screen share
+		}
+		upnp = rtcUPNPOpen(&se, room, "Action Tunnel Play Together")
 	}
 	resendPlain := &atomic.Bool{} // set below for a track that can change codec
 	api, err := rtcSwitchAPI(se, resendPlain)
@@ -568,7 +573,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	// waited for last: the capture helper above starts while the addresses are still being found
 	gathered()
-	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil && vcodec == "h265", "codec": vcodec, "soundOnly": in.SoundOnly}, 0, ""
+	return map[string]any{"sdp": s.upnp.advertise(pc.LocalDescription().SDP), "id": s.id, "dc265": s.vdc != nil && vcodec == "h265", "codec": vcodec, "soundOnly": in.SoundOnly}, 0, ""
 }
 
 // rtcStartCapture starts the helper that captures (or, for a Play Together room, only takes
