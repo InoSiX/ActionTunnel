@@ -87,7 +87,7 @@ object VoiceCfg {
             "voiceEcho" -> { echo = v; Mic.reconfigure() }
             "voiceNoise" -> { noise = v; Mic.reconfigure() }
             "voiceAgc" -> { agc = v; Mic.reconfigure() }
-            "voiceCall" -> { callStream = v; VoiceAudio.apply(AppState.ctx, v) } // the player reopens itself
+            "voiceCall" -> { callStream = v; VoiceAudio.apply(AppState.ctx, v); VoiceSfu.restart() } // the player reopens itself
             "voiceDuck" -> duck = v
             "voiceNotify" -> notifyText = v
             "voiceTts" -> readAloud = v
