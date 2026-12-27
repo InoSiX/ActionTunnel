@@ -202,6 +202,7 @@ object NativeVoice {
     /** Connects to the cluster's voice server (when not already), and with chan set, into that channel. */
     fun start(who: String, chan: String = "") {
         owner = who; wantChan = chan; stay = true; err = ""; Mic.broken = false
+        if (chan.isNotEmpty()) backTo = null
         val ctx = AppState.ctx
         AppState.scope.launch {
             val mic = Act.mic?.invoke() ?: false
@@ -215,7 +216,7 @@ object NativeVoice {
     /** Leaves voice. With who set, only if that screen or room is the one that asked for it. */
     fun stop(who: String = "") {
         if (who.isNotEmpty() && who != owner) return
-        stay = false; wantChan = ""; owner = ""
+        stay = false; wantChan = ""; owner = ""; backTo = null
         send(jobj("t" to "bye"))
         val w = ws; ws = null; gen++
         try { w?.close(1000, "bye") } catch (_: Exception) {}
@@ -279,9 +280,19 @@ object NativeVoice {
         }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (g != gen) return
-            VLog.w("socket failed: $t")
+            VLog.w("socket failed at ${webSocket.request().url.host}:${webSocket.request().url.port}: ${response?.code ?: ""} $t")
+            // the device reached after a network change may not know this sign-in: renew it, as
+            // other requests do, instead of trying the same one again (at most twice a minute)
+            if (response?.code == 401 && stay && System.currentTimeMillis() - renewedAt > 30_000) {
+                renewedAt = System.currentTimeMillis()
+                AppState.scope.launch { if (AppState.conn?.signInAgain() == true) lastTry = 0 }
+            }
             // a lost network (not a goodbye from the server) keeps the screen share for the reconnect
-            if (stay && connected) VoiceScreenShare.hold(myChannel(), chanName(myChannel()))
+            if (stay && connected && backTo == null) {
+                backTo = myChannel() to chanName(myChannel())
+                backUntil = System.currentTimeMillis() + 90_000; backTries = 0; backAt = 0L
+            }
+            if (stay && backTo != null) VoiceScreenShare.hold()
             if (!stay || !VoiceScreenShare.held) VoiceScreenShare.stop()
             VoiceSfu.stop(); VoiceRtcVideo.closeAll(); ScreenViewer.stopAll(); VoiceCamera.stop(); videoWanted = false; watchedCodecs.clear()
             ui { if (g == gen) { dropped("connection lost (${t.javaClass.simpleName}: ${t.message ?: "network"})"); if (stay) err = "Voice lost its connection: ${t.message ?: "network"}. Reconnecting…"; status = "off"; me = 0; speaking = false } }
@@ -446,18 +457,29 @@ object NativeVoice {
     /** Mumble text is HTML: shown as plain text. */
     private fun plain(h: String) = androidx.core.text.HtmlCompat.fromHtml(h, androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
 
-    /** Takes a held screen share back to the channel it was in, or ends it. */
-    private fun resumeShare(now: Long) {
-        if (now - VoiceScreenShare.heldSince > 90_000) { VoiceScreenShare.stop(); return }
+    // the channel to go back to after the connection broke: a new one starts in the root channel
+    @Volatile private var backTo: Pair<Long, String>? = null
+    private var backUntil = 0L
+    private var backTries = 0
+    private var backAt = 0L
+    private var renewedAt = 0L
+
+    /** After a dropped connection: back to that channel, and a held screen share goes on there. */
+    private fun goBack(now: Long) {
+        val (id, name) = backTo ?: return
+        if (now > backUntil) { giveUpBack(); return }
         if (!connected || users[me] == null || chans.isEmpty()) return
-        val id = VoiceScreenShare.heldChannel
-        val name = VoiceScreenShare.heldName
         when {
-            chanName(myChannel()) == name && (myChannel() == id || name == wantChan) -> VoiceScreenShare.resume()
+            chanName(myChannel()) == name && (myChannel() == id || name == wantChan) -> { backTo = null; VoiceScreenShare.resume() }
             name == wantChan -> {} // the watch room's channel: joined below, by name
-            chanName(id) == name -> join(id)
-            else -> VoiceScreenShare.stop() // that channel is gone
+            chanName(id) != name || backTries >= 3 -> giveUpBack() // gone, or not let in
+            now - backAt > 2_000 -> { backAt = now; backTries++; send(jobj("t" to "join", "channel" to id)) }
         }
+    }
+
+    private fun giveUpBack() {
+        backTo = null
+        if (VoiceScreenShare.held) VoiceScreenShare.stop()
     }
 
     /** Keeps voice connected while wanted, and in the watch room's channel (like the PC's). */
@@ -470,7 +492,7 @@ object NativeVoice {
             if (connected && now - pingAt > 5_000) { pingAt = now; send(jobj("t" to "ping", "ts" to now.toDouble(), "rtt" to rtt)) }
             talking.keys.filter { (talking[it] ?: 0L) < now }.forEach { talking.remove(it) }
             if (!stay) continue
-            if (VoiceScreenShare.held) resumeShare(now)
+            goBack(now)
             if (connected) {
                 // a share someone is watching is use of the channel too, however quiet it is
                 if (Rooms.isVideoPlaying() || (VoiceScreenShare.active || VoiceCamera.active) && !shareUnwatched) {
@@ -497,7 +519,10 @@ object NativeVoice {
     }
 
     // ---- what the person does ----
-    fun join(chan: Long) = send(jobj("t" to "join", "channel" to chan))
+    fun join(chan: Long) {
+        if (backTo != null) giveUpBack() // a channel picked by hand: not dragged back, nor shared there
+        send(jobj("t" to "join", "channel" to chan))
+    }
     /** The master or an account that manages users may delete anyone's message. */
     val moderator get() = rootPerms and VP_MOVE != 0L
     fun deleteText(id: Long) = send(jobj("t" to "textdel", "id" to id))

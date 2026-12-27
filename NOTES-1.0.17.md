@@ -5,6 +5,7 @@
 - The phone's webcam shows again in voice.
 - The picture of a phone screen share no longer drops out when the network loses data or falls behind.
 - Screen sharing goes on after the phone switches between Wi-Fi and mobile data: it pauses while voice reconnects, then continues in the same channel.
+- After a dropped connection the phone goes back to the voice channel it was in, signs in again at once if refused, and has a Stop sharing button while it waits.
 
 ## Fixed: watching a shared screen
 - A picture that arrives over WebRTC fills its tile and full screen, centred, instead of sitting at the left and being cut off.

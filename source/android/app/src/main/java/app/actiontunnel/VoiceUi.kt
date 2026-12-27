@@ -258,6 +258,10 @@ fun VoiceScreen() {
                     Button({ v.start("screen") }) { Icon(Icons.Outlined.Mic, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Join cluster voice") }
                     OutlinedButton({ AppState.go("more", "voice/settings") }) { Text("Settings") }
                 } else Text("Connecting…", fontSize = 13.sp, color = muted())
+                if (VoiceScreenShare.active) {
+                    Text("Your screen share is paused until voice is back.", fontSize = 13.sp, color = muted())
+                    OutlinedButton({ VoiceScreenShare.stop() }) { Text("Stop sharing", color = crit()) }
+                }
                 if (v.err.isNotEmpty()) Text(v.err, fontSize = 13.sp, color = crit())
                 if (v.lastDrop.isNotEmpty()) Text("Last dropped at ${v.lastDrop}", fontSize = 11.sp, color = muted())
             }

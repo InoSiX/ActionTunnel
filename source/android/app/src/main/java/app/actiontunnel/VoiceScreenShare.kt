@@ -192,7 +192,7 @@ object VoiceScreenShare {
             return false
         }
         if (VoiceSfu.sendVideo(pkt)) return true
-        if (VoiceSfu.videoOpen) behind[stream] = true
+        if (VoiceSfu.videoOpen) { behind[stream] = true; VLog.i("screen picture skipped, line behind: ${VoiceSfu.videoQueued()} bytes waiting") }
         else { overRtc[stream] = false; requestKeyFrame() } // gone: the next key frame takes the voice socket
         return false
     }
@@ -351,15 +351,10 @@ object VoiceScreenShare {
     @Volatile var heldSince = 0L
         private set
     val held get() = heldSince != 0L
-    var heldChannel = 0L
-        private set
-    var heldName = ""
-        private set
 
-    fun hold(channel: Long, name: String) {
+    fun hold() {
         synchronized(lock) {
             if (!running || held) return
-            heldChannel = channel; heldName = name
             heldSince = System.currentTimeMillis()
         }
         main.post { if (running && held) stats = "Connection lost. Sharing goes on when voice is back." }
