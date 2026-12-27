@@ -1299,7 +1299,10 @@ func mappingLost() bool {
 	if err != nil {
 		return false
 	}
-	_, err = g.soap("GetSpecificPortMappingEntry", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", "TCP"}})
+	m, err := g.soap("GetSpecificPortMappingEntry", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", "TCP"}})
+	if err != nil && len(m) == 0 {
+		resetGateway() // no answer: a restarted router may listen elsewhere; look again next time
+	}
 	netState.Lock()
 	defer netState.Unlock()
 	if err == nil {
