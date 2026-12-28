@@ -300,6 +300,7 @@ fun VoiceScreen() {
                         Text("Sharing your screen with this channel", fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (VoiceScreenShare.inUse.isNotEmpty()) Text(VoiceScreenShare.inUse, fontSize = 11.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (VoiceScreenShare.stats.isNotEmpty()) Text(VoiceScreenShare.stats, fontSize = 11.sp, color = muted())
+                        if (VoiceScreenShare.slowUpload) Text("Your connection can't keep up, so the picture quality is lowered.", fontSize = 11.sp, color = crit())
                         Text(VoiceScreenShare.soundNote.ifEmpty { if (VoiceScreenShare.soundPausedUi) "Screen sound paused" else "With your apps' sound (not the voice chat)" },
                             fontSize = 11.sp, color = muted(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }

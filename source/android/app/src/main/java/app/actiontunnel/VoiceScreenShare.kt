@@ -33,6 +33,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Surface
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -245,6 +246,26 @@ object VoiceScreenShare {
     private var paceAt = 0L
     private var clearFor = 0
 
+    /** The upload cannot carry the chosen quality: said on the share panel and, once, over whatever app is open. */
+    var slowUpload by mutableStateOf(false)
+        private set
+    private var behindFor = 0
+    private var behindAt = 0L
+    private var warnedAt = 0L
+
+    private fun warnSlow(now: Long) {
+        if (now - behindAt > 20_000L) behindFor = 0 // a single hiccup now and then is not worth a warning
+        behindAt = now
+        if (++behindFor < 3 || slowUpload) return
+        val say = warnedAt == 0L || now - warnedAt > 120_000L
+        if (say) warnedAt = now
+        main.post {
+            if (!running) return@post
+            slowUpload = true
+            if (say) Toast.makeText(AppState.ctx, "Screen share: your connection can't keep up. Picture quality lowered.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun fullRate(): Int = optsFor(VoiceCfg.shareEngine).bitrate.let { if (sendingHevc) it * 13 / 20 else it }
 
     private fun pace() {
@@ -259,12 +280,14 @@ object VoiceScreenShare {
         val cur = d.bitrate
         if (waiting > 300_000) {
             clearFor = 0
+            warnSlow(now)
             val took = (sent.coerceAtLeast(0) * 8 / secs * 0.85).toInt() // what really left, with room to drain
             val next = minOf(cur * 3 / 4, maxOf(took, cur / 2)).coerceAtLeast(800_000)
             if (next < cur) { d.setBitrate(next); VLog.i("voice screen share: upload is behind ($waiting bytes waiting), ${next / 1000} kbit/s") }
         } else if (waiting < 100_000 && cur < fullRate()) {
             if (++clearFor >= 4) { clearFor = 0; d.setBitrate(minOf(cur * 23 / 20, fullRate())) }
         } else clearFor = 0
+        if (slowUpload && waiting < 100_000 && d.bitrate >= fullRate() * 9 / 10) main.post { slowUpload = false }
     }
 
     // every 2 s: shown here and told to the viewers
@@ -288,6 +311,7 @@ object VoiceScreenShare {
             var statAt = System.currentTimeMillis()
             statFrames.set(0); statBytes.set(0)
             pacedBytes.set(0); waitingBefore = 0L; clearFor = 0; paceAt = System.currentTimeMillis()
+            behindFor = 0; behindAt = 0L; warnedAt = 0L; main.post { slowUpload = false }
             while (running) {
                 try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
                 if (held) continue
