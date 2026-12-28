@@ -22,6 +22,10 @@ import (
 	"github.com/pion/webrtc/v4/pkg/media"
 )
 
+// A sender may tell the browser how long to sit on a picture. Without this the browser sets its
+// own wait to even out uneven arrival, whatever jitterBufferTarget the page asks for.
+const playoutDelayURI = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay"
+
 // swapTrack is one video track that can change codec: one stream (SSRC, sequence numbers and
 // clock carry on) whose packet type follows the codec in use.
 type swapTrack struct {
@@ -36,6 +40,8 @@ type swapTrack struct {
 	ts     uint32
 	bound  bool
 	stream string
+	atOnce bool  // the viewer is to show each picture as soon as it has it
+	delay  uint8 // the viewer's id for the playout delay header, 0 when it takes none
 }
 
 func newSwapTrack(codec, stream string) *swapTrack {
@@ -78,6 +84,12 @@ func (t *swapTrack) Bind(c webrtc.TrackLocalContext) (webrtc.RTPCodecParameters,
 		return webrtc.RTPCodecParameters{}, webrtc.ErrUnsupportedCodec
 	}
 	t.ssrc, t.out, t.bound = c.SSRC(), c.WriteStream(), true
+	t.delay = 0
+	for _, h := range c.HeaderExtensions() {
+		if h.URI == playoutDelayURI {
+			t.delay = uint8(h.ID)
+		}
+	}
 	t.pay = map[string]rtp.Payloader{"h264": &codecs.H264Payloader{}, "h265": &codecs.H265Payloader{}}
 	return p, nil
 }
@@ -127,6 +139,12 @@ func (t *swapTrack) WriteSample(s media.Sample) error {
 	for i, b := range parts {
 		h := &rtp.Header{Version: 2, PayloadType: t.pt[t.cur], SequenceNumber: t.seq, Timestamp: ts, SSRC: uint32(t.ssrc), Marker: i == len(parts)-1}
 		t.seq++
+		if t.atOnce && t.delay != 0 {
+			// minimum 0, maximum 0: shown as soon as it is whole
+			if err := h.SetExtension(t.delay, []byte{0, 0, 0}); err != nil && first == nil {
+				first = err
+			}
+		}
 		if _, err := t.out.WriteRTP(h, b); err != nil && first == nil {
 			first = err
 		}
@@ -159,6 +177,9 @@ func (p *plainResend) BindLocalStream(info *interceptor.StreamInfo, w intercepto
 func rtcSwitchAPI(se webrtc.SettingEngine, on *atomic.Bool) (*webrtc.API, error) {
 	m := &webrtc.MediaEngine{}
 	if err := m.RegisterDefaultCodecs(); err != nil {
+		return nil, err
+	}
+	if err := m.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: playoutDelayURI}, webrtc.RTPCodecTypeVideo); err != nil {
 		return nil, err
 	}
 	reg := &interceptor.Registry{}
