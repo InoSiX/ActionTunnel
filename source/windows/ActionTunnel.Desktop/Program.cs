@@ -1057,24 +1057,41 @@ namespace ActionTunnel.Desktop
         // 0.9.3: the page moves the window from any empty space: "win:grab" while the left button is
         // held. The window follows the pointer (the page keeps its grabbing-hand cursor meanwhile).
         System.Windows.Forms.Timer grabTimer;
-        Point grabOff;
+        Point grabOff, grabFrom;
         void StartGrab()
         {
             if (WindowState != FormWindowState.Normal || fullScreen || (Control.MouseButtons & MouseButtons.Left) == 0) return;
             var c = Cursor.Position;
             grabOff = new Point(c.X - Left, c.Y - Top);
+            grabFrom = Location;
             if (grabTimer == null)
             {
                 grabTimer = new System.Windows.Forms.Timer { Interval = 10 };
                 grabTimer.Tick += (s, e) =>
                 {
-                    if (IsDisposed || (Control.MouseButtons & MouseButtons.Left) == 0 || WindowState != FormWindowState.Normal) { grabTimer.Stop(); return; }
+                    if (IsDisposed || (Control.MouseButtons & MouseButtons.Left) == 0 || WindowState != FormWindowState.Normal) { EndGrab(); return; }
                     var p = Cursor.Position;
                     var to = new Point(p.X - grabOff.X, p.Y - grabOff.Y);
                     if (to != Location) Location = to;
                 };
             }
             grabTimer.Start();
+        }
+
+        /// <summary>The drag is over. Let go at the top of a monitor, the window is maximised, as Windows does
+        /// for a drag by the title bar.</summary>
+        void EndGrab()
+        {
+            if (grabTimer == null || !grabTimer.Enabled) return;
+            grabTimer.Stop();
+            if (IsDisposed || mini || fullScreen || !MaximizeBox || WindowState != FormWindowState.Normal || Location == grabFrom) return;
+            var c = Cursor.Position;
+            if (c.Y > Screen.FromPoint(c).Bounds.Top + 1) return;
+            var screen = Screen.FromPoint(c).WorkingArea;
+            // restoring brings it back to where the drag began, on the monitor it was dropped on
+            var back = Screen.FromPoint(grabFrom).WorkingArea;
+            Location = new Point(screen.Left + Math.Max(0, grabFrom.X - back.Left), screen.Top + Math.Max(0, grabFrom.Y - back.Top));
+            WindowState = FormWindowState.Maximized;
         }
 
         // Resizing a borderless window from the page works like moving it (above): the window follows
@@ -1755,7 +1772,7 @@ namespace ActionTunnel.Desktop
                     Native.SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
                     return true;
                 case "win:grab": StartGrab(); return true;
-                case "win:grabend": grabTimer?.Stop(); return true;
+                case "win:grabend": EndGrab(); return true;
                 case "win:min": WindowState = FormWindowState.Minimized; return true;
                 case "win:max":
                     // a double-click can arrive twice (Windows from the title, the page from its bar):
