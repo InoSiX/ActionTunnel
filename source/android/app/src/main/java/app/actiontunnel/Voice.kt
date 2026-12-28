@@ -282,8 +282,8 @@ object NativeVoice {
             if (g != gen) return
             VLog.w("socket failed at ${webSocket.request().url.host}:${webSocket.request().url.port}: ${response?.code ?: ""} $t")
             // the device reached after a network change may not know this sign-in: renew it, as
-            // other requests do, instead of trying the same one again (at most twice a minute)
-            if (response?.code == 401 && stay && System.currentTimeMillis() - renewedAt > 30_000) {
+            // other requests do, instead of trying the same one again (at most every 10 s)
+            if (response?.code == 401 && stay && System.currentTimeMillis() - renewedAt > 10_000) {
                 renewedAt = System.currentTimeMillis()
                 AppState.scope.launch { if (AppState.conn?.signInAgain() == true) lastTry = 0 }
             }
