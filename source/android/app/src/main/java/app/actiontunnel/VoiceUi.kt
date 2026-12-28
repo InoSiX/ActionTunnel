@@ -298,6 +298,7 @@ fun VoiceScreen() {
                     Icon(Icons.Outlined.ScreenShare, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f)) {
                         Text("Sharing your screen with this channel", fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (VoiceScreenShare.weak) Text(VoiceScreenShare.WEAK_TEXT, fontSize = 11.sp, color = crit(), maxLines = 2)
                         if (VoiceScreenShare.inUse.isNotEmpty()) Text(VoiceScreenShare.inUse, fontSize = 11.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (VoiceScreenShare.stats.isNotEmpty()) Text(VoiceScreenShare.stats, fontSize = 11.sp, color = muted())
                         Text(VoiceScreenShare.soundNote.ifEmpty { if (VoiceScreenShare.soundPausedUi) "Screen sound paused" else "With your apps' sound (not the voice chat)" },
