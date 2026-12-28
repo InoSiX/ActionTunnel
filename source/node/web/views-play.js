@@ -147,12 +147,12 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
   el.querySelectorAll("[data-v]").forEach(i=>i.onchange=()=>{const g=k=>el.querySelector(`[data-v="${k}"]`).value;i.blur();post({op:"video",width:+g("q"),fps:+g("fps"),eco:g("mode")==="eco",h264:g("codec")==="h264"})})}
 // what is chosen, shown while the video options are rolled up
  function drawSum(){const st=R.st,w=st.width||3840,s=st.sound||0,app=((st.sources||{}).windows||[]).find(x=>x.h===s);
-  q("#plvidsum").textContent=[st.h264?"H.264":"H.265",st.eco?"Eco":"Smooth",(st.fps||60)+" fps",w>=3840?"Full size":w+" wide",s===0?"sound automatic":s===-1?"all PC sound":s===-2?"no sound":"sound: "+(app?app.app:"closed program"),st.mixed?"codec per guest":""].filter(Boolean).join(" · ")}
+  q("#plvidsum").textContent=[st.h264?"H.264":"H.265",st.eco?"Eco":"Smooth",(st.fps||60)+" fps",w>=3840?"Full size":w+" wide",s===0?"sound automatic":s===-1?"all PC sound":s===-2?"no sound":"sound: "+(app?app.name||app.app:"closed program"),st.mixed?"codec per guest":""].filter(Boolean).join(" · ")}
 // what the guests hear. Action Tunnel's own sound (the voice chat) is never part of it
  function drawSound(){const el=q("#plsnd"),s=R.st.sources;if(!el||!s)return;const cur=R.st.sound||0;
   const apps=new Map();for(const x of s.windows){if(!x.app||/^(ApplicationFrameHost|ActionTunnel\.Desktop)$/i.test(x.app))continue;if(!apps.has(x.app)||x.h===cur)apps.set(x.app,x)}
   const opts=[[0,"Automatic: "+(R.st.window?"only the shared window's program":"everything on this PC")],[-1,"Everything on this PC"],
-   ...[...apps.values()].sort((a,b)=>a.app.localeCompare(b.app)).map(x=>[x.h,"Only "+x.app+" · "+x.title]),[-2,"No sound"]];
+   ...[...apps.values()].sort((a,b)=>(a.name||a.app).localeCompare(b.name||b.app)).map(x=>[x.h,(x.name||x.app)+' - "'+x.title+' only"']),[-2,"No sound"]];
   if(!opts.some(o=>o[0]===cur))opts.splice(-1,0,[cur,"A program that has closed"]);
   el.innerHTML=opts.map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("");
   el.onchange=()=>post({op:"sound",sound:+el.value})}
