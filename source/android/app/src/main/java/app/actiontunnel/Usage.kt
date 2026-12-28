@@ -1,5 +1,6 @@
 package app.actiontunnel
 
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -106,6 +107,12 @@ fun UsageDialog(root: String, title: String, onDismiss: () -> Unit) {
         busy = true; err = ""
         try { data = AppState.api("GET", "/api/fs/usage?loc=" + enc(loc) + if (fresh) "&fresh=1" else "") } catch (e: Exception) { err = e.message ?: "" }
         busy = false; fresh = false
+        // the saved sizes are on screen; while the device checks them, ask again
+        var n = 0
+        while (n++ < 40 && data?.optBoolean("updating") == true) {
+            delay(1500)
+            data = try { AppState.api("GET", "/api/fs/usage?loc=" + enc(loc)) } catch (e: Exception) { break }
+        }
     }
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

@@ -204,6 +204,7 @@ async function xfLoad(i,quiet){const P=XF.panes[i],loc=P.loc,gen=++P.gen;P.err="
   const was=new Map(P.ents.map(e=>[e.name,e.size+":"+e.mod]));
   P.ents=r.entries.filter(sysFilter(locNas(loc))).sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;P.vthumbs=!!r.vthumbs;P.ffmpegState=r.ffmpegState||"";P.ffmpegError=r.ffmpegError||"";
   if(quiet)xfVidRecheck(i,was);
+  if(r.updating)laterSizes(loc,()=>P.gen===gen&&P.loc===loc&&$("#xw").isConnected,sizes=>{if(newSizes(P.ents,sizes))xfPane(i)});
   if(P.ffmpegState==="installing")xfWatchFfmpeg(i,loc,gen);
   if(quiet)P.sel=new Set([...P.sel].filter(n=>P.ents.some(e=>e.name===n)));if(!P.cached)xfMark(loc,false)
   if(P.focus){const f=P.focus;P.focus="";if(P.ents.some(e=>e.name===f)){P.sel=new Set([f]);P.anchor=f;xfPane(i);xfFocusShow(i,f);return}}}

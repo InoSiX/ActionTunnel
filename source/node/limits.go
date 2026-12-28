@@ -28,13 +28,11 @@ type limitState struct {
 	rmem  int
 	help  bool // DSM root helper answers
 	had   bool // ... or did once
-	watch bool // a folder watch ran out of inotify watches
 	files bool // close to the open-file limit
 }
 
 var (
 	curLimits   atomic.Value // []LimitWarn
-	inotifyFull atomic.Int32 // folder watches that hit the system's limit
 	fdNearLimit atomic.Bool
 )
 
@@ -67,17 +65,6 @@ func limitsFor(s limitState, taskCmd string) []LimitWarn {
 			Text: "It was running before. Without it, folder permissions, new shared folders and some network settings cannot be changed.",
 			Fix:  "In DSM's Task Scheduler select the Action Tunnel task and click Run. If it is gone: " + dsmTaskSteps, Command: taskCmd})
 	}
-	if s.watch {
-		w := LimitWarn{ID: "inotify", Title: "File changes show up late",
-			Text:    "The system's limit on watched folders is used up, so some folders are only re-read now and then.",
-			Fix:     "Run this command as root on the device, then restart Action Tunnel. To keep it after a restart, put the setting in /etc/sysctl.d/.",
-			Command: "sudo sysctl -w fs.inotify.max_user_watches=524288"}
-		if s.dsm {
-			w.Fix = dsmTaskSteps + " Then stop and start Action Tunnel in Package Center."
-			w.Command = "sysctl -w fs.inotify.max_user_watches=524288"
-		}
-		out = append(out, w)
-	}
 	if s.files {
 		w := LimitWarn{ID: "open_files", Title: "Action Tunnel is close to the open file limit",
 			Text: "At the limit it can no longer save its data or reach other devices.",
@@ -91,7 +78,7 @@ func limitsFor(s limitState, taskCmd string) []LimitWarn {
 }
 
 func (a *App) limitsNow() []LimitWarn {
-	s := limitState{dsm: isDSM(), watch: inotifyFull.Load() > 0, files: fdNearLimit.Load()}
+	s := limitState{dsm: isDSM(), files: fdNearLimit.Load()}
 	dir := a.dir
 	if udpBufCapped() {
 		s.udp = !a.vpnRaiseUDPBuffers() // lifts it itself where it may (root, or the DSM helper)

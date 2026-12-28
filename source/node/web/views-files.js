@@ -114,8 +114,18 @@ async function loadPane(i,quiet){const P=F.panes[i],el=$("#pane"+i);if(el===NOWH
  try{const r=await api("/api/fs/list?files=1&loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;
   P.ents=r.entries.filter(sysFilter(locNas(loc)));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));
   // 0.7.6: the warning is for a NAS's system disk only; a Windows PC's C:\ is browsed like any folder
-  if(P.sysRoot&&pp[0]==="n"){const nn=nodeById(pp[1]);if(!nn||!isNas(nn))P.sysRoot=false}drawPane(i)}
+  if(P.sysRoot&&pp[0]==="n"){const nn=nodeById(pp[1]);if(!nn||!isNas(nn))P.sysRoot=false}drawPane(i)
+  if(r.updating)laterSizes(loc,()=>P.gen===gen&&el.isConnected,sizes=>{if(!newSizes(P.ents,sizes))return;
+   el.querySelectorAll('tr[data-dir]').forEach(tr=>{const e=P.ents.find(x=>x.name===tr.dataset.ent);if(e&&e.tree)tr.cells[3].textContent=bytes(e.tree)});paneActions(i)})}
  catch(e){if(quiet||P.gen!==gen||P.loc!==loc)return;const fl=el.querySelector(".filelist");if(fl)fl.innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
+// folder sizes are shown as saved at once; while the device checks them (r.updating), the
+// list is asked again and the new totals are put in
+async function laterSizes(loc,alive,apply){for(let n=0;n<40;n++){await new Promise(f=>setTimeout(f,1500));if(!alive())return;
+ let r;try{r=await api("/api/fs/list?files=1&loc="+encodeURIComponent(loc))}catch(e){return}
+ if(!alive())return;apply(r.entries);if(!r.updating)return}}
+function newSizes(ents,fresh){const t=new Map(fresh.filter(e=>e.dir).map(e=>[e.name,e.tree||0]));let changed=false;
+ for(const e of ents)if(e.dir&&t.has(e.name)&&(e.tree||0)!==t.get(e.name)){e.tree=t.get(e.name);changed=true}
+ return changed}
 // ---- devices above each pane (0.6.9): icon and name; the list below holds only that device's folders ----
 function paneDevs(){const d=[],self=F.roots.self;F.roots.nodes.slice().sort((a,b)=>(b.id===self)-(a.id===self)).forEach(n=>{const nd=nodeById(n.id)||n;d.push({key:"n/"+n.id,name:n.name,self:n.id===self,icon:devIcon(nd),off:!n.online,none:!n.folders.length})});
  F.roots.storage.forEach(x=>d.push({key:"s/"+x.id,name:x.name,icon:x.type==="cloud"?"cloud":"nas"}));(F.roots.phones||[]).forEach(x=>d.push({key:"p/"+x.id,name:x.name.split(" (")[0],icon:"android",phone:1}));return d}

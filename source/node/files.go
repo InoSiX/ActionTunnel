@@ -244,8 +244,10 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	// 0.9.1: each folder's total size, from the live index (blank until it is read)
+	updating := false
 	if l.Kind == "n" && l.ID == a.node.NodeID {
-		if sizes := live.dirSizes(l.Folder, l.Path); sizes != nil {
+		var sizes map[string]int64
+		if sizes, updating = live.dirSizes(l.Folder, l.Path); sizes != nil {
 			for i := range ents {
 				if ents[i].Dir {
 					ents[i].Tree = sizes[ents[i].Name]
@@ -254,6 +256,9 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	out := map[string]any{"entries": ents, "path": "/" + l.Path, "stamp": stamp}
+	if updating {
+		out["updating"] = true // the folder sizes are being checked: ask again
+	}
 	// after 0.9.9: the folder's real path on this device, for "Copy folder path" (Duplicate
 	// files). Only for accounts that may configure the device, as they see the paths anyway.
 	if ls, ok := st.(*localStore); ok && l.Kind == "n" {

@@ -6,10 +6,10 @@ package main
 // (ixstore.go: small sealed pieces under <data>/ix/<device>/), with the total size, file and
 // folder count on each folder. Nothing of the tree stays in memory. The read pauses while
 // the device is busy and goes on where it was. After that the system's change notices keep
-// the saved index current (Windows: one recursive ReadDirectoryChangesW; Linux: inotify on
-// each folder): changed paths are collected and applied once a minute, and only the changed
-// items are read again. If notices were lost or cannot be had, the folder is read again in
-// full, when the processor is quiet (daily with notices, half-hourly without).
+// the saved index current (Windows: one recursive ReadDirectoryChangesW): changed paths are collected and applied once a minute, and only the changed
+// items are read again. Linux has no notices: what changed is found when the index is looked
+// at (ixcheck.go). Every folder is also read again in full once a day, when the processor
+// is quiet (half-hourly where Windows notices failed).
 //
 // So "how big is this folder" reads a few pieces from disk: Disk usage of a published folder
 // and the folder sizes in the file list answer from here. Sizes are the space used on disk
@@ -45,7 +45,6 @@ type fileID struct{ dev, ino uint64 }
 
 // treeWatcher is a system change-notice source for one tree.
 type treeWatcher interface {
-	addDir(rel, abs string) bool // false: no more folders can be watched
 	close()
 }
 
@@ -59,8 +58,15 @@ type liveTree struct {
 	pending  map[string]struct{}
 	overflow bool
 
-	wmu      sync.Mutex  // one read or apply at a time
-	watching atomic.Bool // change notices are coming in
+	wmu      sync.Mutex    // one read, check or apply at a time
+	cmu      sync.Mutex    // one check at a time (ixcheck.go)
+	smu      sync.Mutex    // guards the next four
+	runDone  chan struct{} // the newest check asked for; closed when it ends
+	runPath  string        // what it covers
+	chkPath  string        // what the last check covered
+	chkAt    time.Time     // when it ran
+	chkFrom  atomic.Int64  // changes from this second on are looked at again
+	watching atomic.Bool   // change notices are coming in
 	w        treeWatcher
 	stop     chan struct{}
 	rescan   chan bool // "Update index"
@@ -177,7 +183,6 @@ type treeScanner struct {
 	gate    func() bool
 	emit    func(IndexEntry) error // items in index order; folders before what is in them
 	links   map[fileID]bool
-	noWatch bool
 	err     error
 }
 
@@ -238,9 +243,6 @@ func (s *treeScanner) item(abs, rel string, fi fs.FileInfo, hidden bool, tots *[
 // dir reads what is in a folder, in index order.
 func (s *treeScanner) dir(abs, rel string, hidden bool, tots *[]dirTot) (tot dirTot) {
 	t := s.t
-	if t.w != nil && !s.noWatch && !t.w.addDir(rel, abs) {
-		s.noWatch = true
-	}
 	ents, err := os.ReadDir(abs) // sorted by name: the index's order
 	if err != nil {
 		return
@@ -296,6 +298,7 @@ func (t *liveTree) full() bool {
 	defer t.reading.Store(false)
 	defer t.hurry.Store(false)
 	started := time.Now()
+	t.chkFrom.Store(started.Unix())
 	logf("index: reading %s", t.f.Name)
 	var err error
 	runLowPriority(func() { err = t.read() })
@@ -338,9 +341,6 @@ func (t *liveTree) read() error {
 	}
 	if s.err != nil {
 		return s.err
-	}
-	if s.noWatch && t.watching.Swap(false) {
-		logf("index: %s has more folders than the system lets one program watch; its index is updated by reading it again when the processor is quiet (expected on very large drives)", t.f.Name)
 	}
 	if s.partial {
 		logf("index: %s has more than %d items; Disk usage of it reads the disk", t.f.Name, liveMaxNodes)
@@ -610,7 +610,7 @@ func (t *liveTree) run() {
 			// the safety net: changes notices cannot see (a file that grew without being
 			// closed; changes while Action Tunnel was not running are caught by the first read)
 			due := 24 * time.Hour
-			if !t.watching.Load() {
+			if t.w != nil && !t.watching.Load() {
 				due = 30 * time.Minute
 			}
 			again := last == 0 || (ov && age > time.Hour) || (age > due && (t.idle == nil || t.idle()))
@@ -746,7 +746,17 @@ func (l *liveIndexes) usage(folder, rel string, fresh bool) *usageResult {
 	if !ok {
 		return nil
 	}
+	// the saved sizes are answered at once; only "Measure again" and a delete (fresh) wait
+	// a moment for the check
+	done := t.refresh(rel, fresh)
 	if fresh {
+		if done != nil {
+			select {
+			case <-done:
+				done = nil
+			case <-time.After(2 * time.Second):
+			}
+		}
 		t.flush()
 	}
 	p := folder
@@ -758,29 +768,32 @@ func (l *liveIndexes) usage(folder, rel string, fresh bool) *usageResult {
 		return nil
 	}
 	res.At = time.Now().Unix()
+	res.Updating = unfinished(done)
 	if m := t.a.ix.meta(t.a.selfID()); m != nil {
 		res.IndexAt = m.At
 	}
 	return res
 }
 
-// dirSizes gives the total size of each folder directly in rel (for the file list).
-func (l *liveIndexes) dirSizes(folder, rel string) map[string]int64 {
+// dirSizes gives the total size of each folder directly in rel (for the file list), as
+// saved; updating: a check is under way and may change them.
+func (l *liveIndexes) dirSizes(folder, rel string) (sizes map[string]int64, updating bool) {
 	t, _, ok := l.saved(folder)
 	if !ok {
-		return nil
+		return nil, false
 	}
 	p := folder
 	if rel = cleanRel(rel); rel != "" {
 		p += "/" + rel
 	}
+	done := t.refresh(rel, false)
 	out := map[string]int64{}
 	t.a.ix.children(t.a.selfID(), p, func(name string, e IndexEntry) {
 		if e.D {
 			out[name] = e.T
 		}
 	})
-	return out
+	return out, unfinished(done)
 }
 
 // housekeepingDir: folders a NAS or Windows keeps for itself in shared folders (Synology's
