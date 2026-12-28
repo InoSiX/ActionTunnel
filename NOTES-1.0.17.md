@@ -26,3 +26,6 @@
 
 ## Changed: Windows app video decoding
 - The graphics card now decodes video by default, in the main window too, so H.265 can play in voice chat. If you turned it off, it stays off. If the app shows a black or frozen picture, turn off "Graphics card decodes video" and restart it.
+
+## Changed: scanning the wrong QR code
+- Sign-in, pairing, join and recovery card scans now say what was scanned, which code is needed and where to find it. On computers the scanner stays open so the right code can be scanned straight away.
