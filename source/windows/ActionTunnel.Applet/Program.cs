@@ -263,6 +263,7 @@ namespace ActionTunnel.Applet
 
     internal sealed class AppletForm : Form
     {
+        NativeSound sound;
         readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
         readonly string startUrl;
         readonly string appVer;
@@ -400,6 +401,7 @@ namespace ActionTunnel.Applet
             Controls.Add(view);
             view.KeyDown += OnViewKeyDown;
             Load += async (s, e) => await InitAsync();
+            FormClosed += (s, e) => { sound?.Dispose(); sound = null; };
             FormClosing += (s, e) =>
             {
                 closing = true;
@@ -424,7 +426,7 @@ namespace ActionTunnel.Applet
 
                 var flags = $"window.ATApplet=true;window.ATAppletVersion=\"{appVer}\";";
                 if (playMode)
-                    flags += $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";";
+                    flags += $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";window.ATNativeSound=true;";
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(flags);
                 core.ContainsFullScreenElementChanged += (s, e) =>
                 {
@@ -442,6 +444,15 @@ namespace ActionTunnel.Applet
                     {
                         var msg = e.TryGetWebMessageAsString();
                         if (string.IsNullOrEmpty(msg)) return;
+                        // the game's sound, decoded by the page: "snd:" + 48 kHz stereo 16-bit
+                        if (playMode && msg.StartsWith("snd:", StringComparison.Ordinal))
+                        {
+                            if (msg == "snd:stop") { sound?.Dispose(); sound = null; return; }
+                            if (msg.Length > 40000) return;
+                            if (sound == null) { sound = new NativeSound(); sound.Start(); }
+                            sound.Add(Convert.FromBase64String(msg.Substring(4)));
+                            return;
+                        }
                         if (playMode && msg.StartsWith("xpad:rumble:", StringComparison.Ordinal))
                         {
                             var parts = msg.Split(':');

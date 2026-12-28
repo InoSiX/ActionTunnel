@@ -18,7 +18,9 @@ namespace ActionTunnel.Desktop
     /// </summary>
     internal sealed class LoopbackAudio : IDisposable
     {
-        const int Rate = 48000, Frame = 960; // 20 ms a channel
+        const int Rate = 48000;
+        /// <summary>Length of one piece in milliseconds: 20, or 10 where delay matters (Play Together).</summary>
+        public int FrameMs = 20;
         readonly Action<byte[]> onFrame;
         readonly Thread th;
         volatile bool stopping;
@@ -99,6 +101,7 @@ namespace ActionTunnel.Desktop
             }
             catch (Exception e) { Error = "Opus: " + e.Message; return; }
             var ring = new float[Rate * 2]; int have = 0; // interleaved stereo, at most 1 s
+            int Frame = Rate / 1000 * FrameMs; // samples a channel
             var pcm = new float[Frame * 2]; var outb = new byte[4000];
             var clock = Stopwatch.StartNew(); long made = 0; double lastData = -1;
             void Emit(bool silent)
@@ -124,8 +127,8 @@ namespace ActionTunnel.Desktop
                     {
                         while (!stopping)
                         {
-                            long due = (long)(clock.Elapsed.TotalMilliseconds / 20);
-                            if (due - made > 50) made = due - 1;
+                            long due = (long)(clock.Elapsed.TotalMilliseconds / FrameMs);
+                            if (due - made > 1000 / FrameMs) made = due - 1;
                             while (made < due && !stopping) Emit(true);
                             Thread.Sleep(10);
                         }
@@ -149,15 +152,15 @@ namespace ActionTunnel.Desktop
                         if (have >= Frame * 2) lastData = now;
                         while (have >= Frame * 2 && !stopping) Emit(false);
                         // nothing playing: silence at the track's own pace (20 ms a piece)
-                        long due = (long)(now / 20);
+                        long due = (long)(now / FrameMs);
                         if (have == 0 && (lastData < 0 || now - lastData > 100))
                         {
-                            if (due - made > 50) made = due - 1; // after a long stop, do not burst
+                            if (due - made > 1000 / FrameMs) made = due - 1; // after a long stop, do not burst
                             while (made < due && !stopping) Emit(true);
                         }
-                        else if (made > due + 25) made = due; // the PC's sound clock runs a little fast: let it
+                        else if (made > due + 500 / FrameMs) made = due; // the PC's sound clock runs a little fast: let it
                         if (cap.DefaultChanged()) break; // other speakers or headphones were chosen: follow them
-                        Thread.Sleep(10);
+                        cap.Wait(10); // until Windows has more, not for a fixed time
                     }
                 }
                 catch (Exception e)
@@ -167,8 +170,8 @@ namespace ActionTunnel.Desktop
                     // keeping the silence going meanwhile
                     for (int i = 0; i < 50 && !stopping; i++)
                     {
-                        long due = (long)(clock.Elapsed.TotalMilliseconds / 20);
-                        if (due - made > 50) made = due - 1;
+                        long due = (long)(clock.Elapsed.TotalMilliseconds / FrameMs);
+                        if (due - made > 1000 / FrameMs) made = due - 1;
                         while (made < due) Emit(true);
                         Thread.Sleep(20);
                     }
@@ -287,6 +290,12 @@ namespace ActionTunnel.Desktop
                     return nid != id;
                 }
                 catch { return false; }
+            }
+
+            /// <summary>Waits for the next packet: woken by Windows where it can be, else a short sleep.</summary>
+            public void Wait(int ms)
+            {
+                if (ready != null) ready.WaitOne(ms); else Thread.Sleep(ms);
             }
 
             public void Read(Action<float[], int> sink)

@@ -393,6 +393,7 @@ namespace ActionTunnel.Desktop
                 finally { sendLock.Release(); }
                 if (!told && audio != null && audio.Error != "") { told = true; _ = Note(new Dictionary<string, object> { { "sound", "off" }, { "why", audio.Error } }); }
             });
+            if (play) audio.FrameMs = 10; // a game: smaller pieces leave sooner
             // the voice chat plays in this app and must not go to the viewer or the guests again
             audio.LeaveOutApp = LoopbackAudio.AppSoundProcess(LoopbackAudio.AppProcess(Agent));
             // a shared window brings only its own program's sound: no call or chat on this PC comes back to the room

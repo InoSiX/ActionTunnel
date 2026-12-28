@@ -186,14 +186,20 @@ const LOW_OK=!!(window.AudioDecoder&&window.AudioContext&&window.RTCRtpReceiver&
 let LOW=false;try{LOW=LOW_OK&&localStorage.getItem("at_playlowsound")==="1"}catch(_){}
 const LEAD=0.02,MOST=0.08; // seconds: the wait, and how much more may pile up before pieces are skipped
 let lsnd=null;
+// the Play Together applet plays the sound itself, with a shorter way to the speakers than a page has
+const NATIVE_SOUND=!!(window.ATNativeSound&&window.chrome&&window.chrome.webview);
 function stopSound(){const x=lsnd;lsnd=null;if(!x)return;x.a.removeEventListener("volumechange",x.vol);removeEventListener("pointerdown",x.wake);
- try{x.dec.close()}catch(_){}x.ctx.close().catch(()=>{})}
+ try{x.dec.close()}catch(_){}x.ctx.close().catch(()=>{});if(NATIVE_SOUND)postNative("snd:stop")}
+function toApplet(x,d){const n=d.numberOfFrames,a=x.a,g=a.muted?0:a.volume,pcm=new Int16Array(n*2),f=new Float32Array(n);
+ for(let c=0;c<2;c++){d.copyTo(f,{planeIndex:Math.min(c,d.numberOfChannels-1),format:"f32-planar"});for(let i=0;i<n;i++)pcm[i*2+c]=Math.max(-1,Math.min(1,f[i]*g))*32767}
+ postNative("snd:"+btoa(String.fromCharCode.apply(null,new Uint8Array(pcm.buffer))))}
 function lowSound(receiver){stopSound();const {readable}=receiver.createEncodedStreams();
  const ctx=new AudioContext({sampleRate:48000,latencyHint:"interactive"}),gain=ctx.createGain(),a=$("#aud");gain.connect(ctx.destination);
  const x=lsnd={ctx,gain,a,late:0,skipped:0,next:0,ts:null,low:9,seen:0};
  x.vol=()=>{gain.gain.value=a.muted?0:a.volume};x.vol();a.addEventListener("volumechange",x.vol);
  x.wake=()=>{if(ctx.state==="suspended")ctx.resume().catch(()=>{})};addEventListener("pointerdown",x.wake);x.wake();
- const play=d=>{try{if(ctx.state!=="running"){x.next=0;return} // nothing piles up while it cannot play
+ const play=d=>{try{if(NATIVE_SOUND){toApplet(x,d);return}
+   if(ctx.state!=="running"){x.next=0;return} // nothing piles up while it cannot play
    const n=d.numberOfFrames,buf=ctx.createBuffer(2,n,d.sampleRate);
    for(let c=0;c<2;c++)d.copyTo(buf.getChannelData(c),{planeIndex:Math.min(c,d.numberOfChannels-1),format:"f32-planar"});
    const now=ctx.currentTime;

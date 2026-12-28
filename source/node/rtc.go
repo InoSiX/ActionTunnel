@@ -1060,9 +1060,9 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				s.onNote(msg)
 				continue
 			}
-			// 1.0.2: the PC's sound, one 20 ms Opus packet after an "A"
+			// 1.0.2: the PC's sound, one Opus packet after an "A" (20 ms, 10 for Play Together)
 			if len(msg) > 1 && msg[0] == 'A' {
-				if s.audio != nil && s.audio.WriteSample(media.Sample{Data: msg[1:], Duration: 20 * time.Millisecond}) == nil {
+				if s.audio != nil && s.audio.WriteSample(media.Sample{Data: msg[1:], Duration: opusDuration(msg[1:])}) == nil {
 					s.bytes.Add(int64(len(msg)))
 				}
 				continue
@@ -1306,4 +1306,31 @@ func (a *App) startTURN(port int, relayIP string) error {
 	turnSrv.Unlock()
 	logf("remote screen: TURN relay on UDP %d (relaying from %s)", port, relayIP)
 	return nil
+}
+
+// opusDuration reads how much sound an Opus packet holds from its first bytes (RFC 6716, 3.1).
+func opusDuration(p []byte) time.Duration {
+	if len(p) == 0 {
+		return 0
+	}
+	config := p[0] >> 3
+	var one time.Duration
+	switch {
+	case config >= 16: // CELT: 2.5, 5, 10, 20 ms
+		one = (2500 * time.Microsecond) << (config & 3)
+	case config >= 12: // hybrid: 10, 20 ms
+		one = (10 * time.Millisecond) << (config & 1)
+	default: // SILK: 10, 20, 40, 60 ms
+		one = [4]time.Duration{10, 20, 40, 60}[config&3] * time.Millisecond
+	}
+	switch p[0] & 3 {
+	case 0:
+		return one
+	case 1, 2:
+		return 2 * one
+	}
+	if len(p) < 2 {
+		return one
+	}
+	return time.Duration(p[1]&63) * one
 }
