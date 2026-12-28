@@ -270,19 +270,135 @@ namespace ActionTunnel.Applet
         PadReader pads;
         volatile bool closing;
 
+        // Full screen: no title bar, and the whole monitor, over the taskbar. Asked for by the
+        // user (F11 or the title bar's menu) or by the page (its own full screen buttons).
+        bool userFull, pageFull, isFull, wasMax;
+        Rectangle fullFrom;
+        const int FullMenuId = 0x1F10, WM_SYSCOMMAND = 0x112;
+        const string FullTitle = " (F11 - Fullscreen)";
+
+        [DllImport("user32.dll")]
+        static extern IntPtr GetSystemMenu(IntPtr h, bool revert);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern bool AppendMenu(IntPtr menu, int flags, IntPtr id, string text);
+
+        [ComImport, Guid("602D4995-B13A-429b-A66E-1935E44F4317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ITaskbarList2 { void HrInit(); void AddTab(IntPtr h); void DeleteTab(IntPtr h); void ActivateTab(IntPtr h); void SetActiveAlt(IntPtr h); void MarkFullscreenWindow(IntPtr h, [MarshalAs(UnmanagedType.Bool)] bool on); }
+        [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090")]
+        class TaskbarList { }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            var menu = GetSystemMenu(Handle, false);
+            AppendMenu(menu, 0x800, IntPtr.Zero, null); // separator
+            AppendMenu(menu, 0, (IntPtr)FullMenuId, "Full screen\tF11");
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_SYSCOMMAND && (m.WParam.ToInt64() & 0xFFF0) == FullMenuId)
+            {
+                ToggleFull();
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        void ToggleFull()
+        {
+            var leave = isFull;
+            userFull = !leave;
+            if (leave && pageFull)
+            {
+                pageFull = false;
+                try { view.CoreWebView2?.ExecuteScriptAsync("document.exitFullscreen&&document.exitFullscreen()"); } catch { }
+            }
+            ApplyFull();
+        }
+
+        void OnViewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.F11 && e.Modifiers == Keys.None)
+            {
+                e.Handled = true;
+                BeginInvoke((Action)ToggleFull);
+            }
+            else if (e.KeyCode == Keys.Escape && userFull && !pageFull)
+            {
+                // not marked handled: the page still gets Esc, to close whatever it has open
+                BeginInvoke((Action)ToggleFull);
+            }
+        }
+
+        void ApplyFull()
+        {
+            var on = userFull || pageFull;
+            if (on == isFull || IsDisposed) return;
+            isFull = on;
+            if (on)
+            {
+                wasMax = WindowState == FormWindowState.Maximized;
+                // a maximised window keeps to the work area, so restore it first
+                if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+                fullFrom = Bounds;
+                var screen = Screen.FromHandle(Handle).Bounds;
+                FormBorderStyle = FormBorderStyle.None;
+                Bounds = screen;
+                MarkFullScreen(true);
+                Activate();
+                Hint("Press F11 or Esc to leave full screen");
+            }
+            else
+            {
+                MarkFullScreen(false);
+                FormBorderStyle = FormBorderStyle.Sizable;
+                Bounds = fullFrom;
+                if (wasMax) WindowState = FormWindowState.Maximized;
+                Hint("Press F11 for full screen");
+            }
+        }
+
+        // A short note over the page that says how F11 works. It goes inside the element that
+        // is full screen, when there is one, or it would not be seen.
+        void Hint(string text)
+        {
+            var js = "(function(){var d=document,o=d.getElementById('atf11');if(o)o.remove();" +
+                "var n=d.createElement('div');n.id='atf11';n.textContent='" + text + "';" +
+                "n.style.cssText='position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2147483647;" +
+                "padding:9px 18px;border-radius:999px;background:rgba(23,26,33,.94);border:1px solid #5b8cff;" +
+                "color:#fff;font:600 14px Segoe UI,sans-serif;white-space:nowrap;pointer-events:none';" +
+                "(d.fullscreenElement||d.body).appendChild(n);setTimeout(function(){n.remove()},5000)})()";
+            try { view.CoreWebView2?.ExecuteScriptAsync(js); } catch { }
+        }
+
+        // tells the taskbar to stay behind this window
+        void MarkFullScreen(bool on)
+        {
+            try
+            {
+                var t = (ITaskbarList2)new TaskbarList();
+                t.HrInit();
+                t.MarkFullscreenWindow(Handle, on);
+                Marshal.ReleaseComObject(t);
+            }
+            catch { }
+        }
+
         public AppletForm(string url, string ver)
         {
             startUrl = url;
             appVer = ver;
             playMode = Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
                        uri.AbsolutePath.StartsWith("/guest/play", StringComparison.OrdinalIgnoreCase);
-            Text = playMode ? "Play Together" : "Action Tunnel";
+            Text = (playMode ? "Play Together" : "Action Tunnel") + FullTitle;
             Size = new Size(playMode ? 1280 : 1024, playMode ? 760 : 700);
             MinimumSize = new Size(480, 380);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(15, 17, 21);
             try { Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch { }
             Controls.Add(view);
+            view.KeyDown += OnViewKeyDown;
             Load += async (s, e) => await InitAsync();
             FormClosing += (s, e) =>
             {
@@ -310,6 +426,15 @@ namespace ActionTunnel.Applet
                 if (playMode)
                     flags += $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";";
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(flags);
+                core.ContainsFullScreenElementChanged += (s, e) =>
+                {
+                    try
+                    {
+                        pageFull = core.ContainsFullScreenElement;
+                        ApplyFull();
+                    }
+                    catch { }
+                };
 
                 core.WebMessageReceived += (s, e) =>
                 {
@@ -334,7 +459,7 @@ namespace ActionTunnel.Applet
                 core.DocumentTitleChanged += (s, e) =>
                 {
                     if (!string.IsNullOrWhiteSpace(core.DocumentTitle))
-                        Text = core.DocumentTitle;
+                        Text = core.DocumentTitle + FullTitle;
                 };
 
                 // Only poll XInput (250 Hz, unfocused-safe) for Play Together rooms.
@@ -354,6 +479,14 @@ namespace ActionTunnel.Applet
                         catch { }
                     });
                 }
+
+                var hinted = false;
+                core.NavigationCompleted += (s, e) =>
+                {
+                    if (hinted || !e.IsSuccess) return;
+                    hinted = true;
+                    Hint("Press F11 for full screen");
+                };
 
                 core.Navigate(startUrl);
             }
