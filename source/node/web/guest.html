@@ -368,7 +368,7 @@ async function micOn(){if(G.enc)return true;if(!can){G.err="This browser cannot 
  try{if(window.AT_OPUS_READY)await window.AT_OPUS_READY;const c=G.ctx||(G.ctx=new AudioContext({sampleRate:48000}));
   // phones hold the sound back until a tap: resume() then waits for that tap, so do not wait on it
   await Promise.race([c.resume().catch(()=>{}),new Promise(ok=>setTimeout(ok,1500))]);
-  G.stream=await VK.micGet(GC.mic,VK.keeps()&&!ROOMV);const btW=VK.btMicWarn(G.stream);if(btW){G.err=btW;draw()}
+  G.stream=await VK.micGet(GC.mic,VK.keeps()&&!ROOMV);const btW=VK.btMicWarn(G.stream);if(btW||VK.micFell){G.err=VK.micFell||btW;draw()}
   await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");G.mic=await VK.micChain(c,G.stream,node);G.mic.node=node;
   G.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=G.last?1:0;if(!VK.udpSend(d)&&G.ws&&G.ws.readyState===1)G.ws.send(d);if(G.last){G.last=false;if(!G.open)G.sending=false}},error:e=>{G.err="Microphone: "+e.message;draw()}});
   G.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000,application:"voip"}});
@@ -376,7 +376,7 @@ async function micOn(){if(G.enc)return true;if(!can){G.err="This browser cannot 
    if(G.open&&!G.held){let q=0;const x=e.data;for(let i=0;i<x.length;i++)q+=x[i]*x[i];const db=20*Math.log10(Math.sqrt(q/x.length)+1e-9);
     if(db>=(+GC.vad||-50)+(G.vadOn?0:VK.guard()))G.hang=20;else if(G.hang>0)G.hang--;const on=G.hang>0;if(on!==G.vadOn){G.vadOn=on;ctl();draw();if(!on){enc(true);return}}if(!on)return}
    enc(false);if(G.stopAfter&&--G.stopAfter===0){G.last=true}};return true}
- catch(e){G.err="The microphone could not be used: "+e.message;micOff();draw();return false}}
+ catch(e){G.err="The microphone could not be used: "+VK.micWhy(e);micOff();draw();return false}}
 function micOff(){G.sending=false;G.tx=false;try{G.mic&&G.mic.disconnect()}catch(_){}try{G.enc&&G.enc.close()}catch(_){}try{VK.micStop(G.stream)}catch(_){}G.mic=G.enc=G.stream=null}
 async function talk(on,src){if(on){if(G.muted)return;if(!await micOn())return;G.stopAfter=0;G.last=false;G.sending=true;G.tx=true;G.held=src!=="open"}
  else{const was=G.held;G.held=false;if(!G.open){G.stopAfter=2;G.tx=false}else if(was)G.vadOn=true}ctl();draw()}

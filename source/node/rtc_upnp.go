@@ -2,8 +2,9 @@ package main
 
 // Router ports (UPnP) for Play Together rooms and controller connections.
 //
-// A room takes one UDP port of its own, from a short range nothing else here uses, when it
-// opens; every connection of that room shares it (Pion's UDP mux), and it is closed and
+// Each activity takes a UDP port of its own from a short range nothing else here uses: every
+// Play Together room, voice chat, voice screen share and the controller connections. A room
+// takes its port when it opens; every connection of that activity shares it (Pion's UDP mux), and it is closed and
 // removed from the router when the room ends. A port that is taken, on this PC or on the
 // router (another PC's room), is passed over for the next one.
 //
@@ -22,7 +23,7 @@ import (
 
 const (
 	rtcUPNPPortMin = 47300
-	rtcUPNPPortMax = 47309
+	rtcUPNPPortMax = 47320 // 21 ports: one for each activity at a time
 )
 
 // replaced by the tests, which leave the router alone
@@ -69,7 +70,7 @@ func rtcUPNPOpen(se *webrtc.SettingEngine, desc string, roomID ...string) *rtcUP
 	p := rtcRoomPorts[room]
 	if p == nil {
 		if p = rtcUPNPNewPort(room, desc); p == nil {
-			logf("router port: none of UDP %d-%d is free; connecting without one", rtcUPNPPortMin, rtcUPNPPortMax)
+			logf("router port: none of UDP %d-%d is free for %s (in use here: %s); connecting without one", rtcUPNPPortMin, rtcUPNPPortMax, desc, rtcPortsHeld())
 			return nil
 		}
 		rtcRoomPorts[room] = p

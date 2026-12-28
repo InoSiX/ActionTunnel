@@ -156,7 +156,7 @@ func (ms *mumbleServer) sfuVideoSigLocked(viewer, sharer *mumbleSess, typ, sdp s
 func (ms *mumbleServer) sfuVideoOpen(viewer, sharer *mumbleSess, sdp string) {
 	var upnp string
 	if !sfuNoUPnP.Load() {
-		upnp = sfuMapName
+		upnp = sfuShareMapName
 	}
 	v, ans, err := ms.a.voiceVideoRTCOpen(sdp, func() { ms.sfuAskKey(sharer) }, nil, upnp)
 	if err != nil {

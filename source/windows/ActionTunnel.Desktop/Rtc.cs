@@ -316,6 +316,7 @@ namespace ActionTunnel.Desktop
                 recv = Task.Run(ReceiveLoop);
                 if (sound) StartSound();
                 if (!play && !soundOnly && !held) desk.Post(WakeDisplay);
+                if (!soundOnly) _ = Task.Run(KeepDisplayOn);
                 if (soundOnly) while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open) await Task.Delay(500, stop.Token);
                 else await CaptureLoop();
             }
@@ -348,6 +349,33 @@ namespace ActionTunnel.Desktop
                 try { stop.Dispose(); } catch { }
                 ended.TrySetResult(true);
             }
+        }
+
+        /// <summary>
+        /// While this screen is watched its display stays on, and the viewer is told when it is
+        /// off all the same (the picture stands still then).
+        /// </summary>
+        async Task KeepDisplayOn()
+        {
+            IDisposable awake = null; bool told = false;
+            try
+            {
+                while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open)
+                {
+                    if (held) { awake?.Dispose(); awake = null; }
+                    else if (awake == null)
+                    {
+                        // a guest who arrives at a dark screen wakes it; never while a game is on show
+                        if (play && DisplayAwake.Off) desk.Post(WakeDisplay);
+                        awake = DisplayAwake.Hold();
+                    }
+                    bool off = !held && DisplayAwake.Off;
+                    if (off != told) { told = off; await Note(new Dictionary<string, object> { { "display", off ? "off" : "on" } }); }
+                    await Task.Delay(1000, stop.Token);
+                }
+            }
+            catch { } // the session ended
+            finally { awake?.Dispose(); }
         }
 
         /// <summary>1.0.2: the PC's sound to the viewer: [A][one 20 ms Opus packet] per message.</summary>

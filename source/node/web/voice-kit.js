@@ -91,12 +91,20 @@ VK.keeps=()=>VK.cfg.stay!==false&&VK.isMobile();
 VK.held=null;
 VK.session=t=>{try{if(navigator.audioSession)navigator.audioSession.type=t}catch(e){}};
 VK.micLive=s=>!!s&&s.getAudioTracks().some(t=>t.readyState==="live"&&!t.muted);
+// the chosen microphone, or the default one when that is not connected (micFell says so once)
+VK.micOpen=async(c,dev)=>{VK.micFell="";
+ try{return await navigator.mediaDevices.getUserMedia({audio:c})}
+ catch(e){if(!dev||(e.name!=="OverconstrainedError"&&e.name!=="NotFoundError"))throw e;
+  const s=await navigator.mediaDevices.getUserMedia({audio:VK.audioIn("")});
+  VK.micFell="Your saved microphone isn't connected. Using the default microphone.";return s}};
+// why a microphone failed, in words (some of the browser's errors carry no message)
+VK.micWhy=e=>e.name==="NotAllowedError"?"the browser was not allowed to use it":e.name==="NotFoundError"||e.name==="OverconstrainedError"?"no microphone is connected":e.name==="NotReadableError"?"another program may be using it":e.message||e.name||"unknown error";
 // the microphone for dev; keep: hold it open after use (one stream: iPhones mute an earlier one)
 VK.micGet=async(dev,keep)=>{const c=VK.audioIn(dev),key=JSON.stringify(c);
  if(VK.heldP)await VK.heldP.catch(()=>{});
  if(VK.held&&VK.heldKey===key&&VK.micLive(VK.held))return VK.held;
  VK.micRelease();
- const p=navigator.mediaDevices.getUserMedia({audio:c});
+ const p=VK.micOpen(c,dev);
  if(!keep)return p;
  VK.heldP=p;try{const s=await p;VK.held=s;VK.heldKey=key;return s}finally{VK.heldP=null}};
 VK.micStop=s=>{if(!s||(s===VK.held&&VK.keeps()))return;s.getTracks().forEach(t=>t.stop());if(s===VK.held)VK.held=null};
@@ -428,10 +436,17 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
  await S2.feed();
  if(!cam&&VK.share===S2)VK.setOpen();
  return S2};
+// a browser holds the display on while its screen is shared and this page is in view (the Windows
+// app does it itself, whether or not its window shows)
+VK.keepOn=async on=>{VK.keepWant=on;
+ if(!on){if(VK.lock){VK.lock.release().catch(()=>{});VK.lock=null}return}
+ try{if(navigator.wakeLock&&!document.hidden&&(!VK.lock||VK.lock.released)){const l=await navigator.wakeLock.request("screen");if(VK.keepWant)VK.lock=l;else l.release().catch(()=>{})}}catch(e){}};
+document.addEventListener("visibilitychange",()=>{if(VK.keepWant)VK.keepOn(true)});
 // whatever page is open, a bar says that something of yours is going out, with Stop; the Windows
 // app is told too, for its tray icon and the tab at the screen's edge
 VK.shareMark=()=>{const S2=VK.share,kind=S2?(S2.cam?"camera":"screen"):"";
  const w=window.chrome&&window.chrome.webview;if(w&&w.postMessage)try{w.postMessage("win:share:"+kind)}catch(e){}
+ VK.keepOn(kind==="screen");
  let el=document.getElementById("vklive");if(!S2){if(el)el.remove();return}
  if(!el){el=document.createElement("div");el.id="vklive";el.className="vklive";el.setAttribute("role","status");el.innerHTML='<i></i><span></span><button type="button" data-l="set">Settings</button><button type="button" data-l="stop">Stop sharing</button>';el.querySelector('[data-l="stop"]').onclick=()=>VK.shareStop();el.querySelector('[data-l="set"]').onclick=()=>VK.setToggle();document.body.appendChild(el)}
  el.querySelector('[data-l="set"]').hidden=!!S2.cam;

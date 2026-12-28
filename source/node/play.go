@@ -47,7 +47,7 @@ type playLink struct {
 	Uses                int
 	Tunnel              bool
 	TunnelProvider      string
-	playRoom            // the host window's state (playhost.go)
+	playRoom                   // the host window's state (playhost.go)
 	Voice               string // the voice channel of this game: the guests and the host talk there
 	// Mixed: each guest gets the best codec their browser plays, so H.264 and H.265 may run at
 	// once. Off (the usual): everyone gets one, H.265 only while all of them play it.
@@ -57,9 +57,10 @@ type playLink struct {
 type playGuest struct {
 	sid, link, name, ip string
 	joined, seen        int64
-	rtc                 string // the screen session while connected
-	playSeat                   // the slot and controller (playhost.go)
-	voiceEnd            func() // set once the guest was let into voice: takes them out again
+	rtc                 string    // the screen session while connected
+	playSeat                      // the slot and controller (playhost.go)
+	reported            time.Time // the last "report" from this guest's page
+	voiceEnd            func()    // set once the guest was let into voice: takes them out again
 }
 
 func (g *playGuest) endVoice() {
@@ -341,6 +342,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 	}
 	var in struct {
 		Token, Name, SID, SDP string
+		Why, Stats            string // "report": what a guest's page saw go wrong
 		Direct                bool
 		NoHEVC                bool // this guest's browser could not show the H.265 it offered
 	}
@@ -487,6 +489,15 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		exp := min(l.Exp, time.Now().Add(12*time.Hour).Unix())
 		playHub.Unlock()
 		writeJSON(w, 200, map[string]any{"ticket": watchVoiceTicket(key, sid, ch, exp), "name": name, "chan": ch})
+	case "report": // what the guest's page saw go wrong, for the log
+		playHub.Lock()
+		g := playHub.guests[in.SID]
+		if g != nil && time.Since(g.reported) >= 2*time.Second {
+			g.reported = time.Now()
+			logf("play together: %s's page reports %s (%s)", g.name, logText(in.Why, 100), logText(in.Stats, 250))
+		}
+		playHub.Unlock()
+		okJSON(w)
 	case "leave":
 		playHub.Lock()
 		if g := playHub.guests[in.SID]; g != nil {

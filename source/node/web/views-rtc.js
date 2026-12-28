@@ -518,6 +518,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   if(j.asking){R.asking=true;say(`<span class="spin"></span> Waiting for someone on ${esc(j.phone||n.name)} to allow it. The phone shows a request; Android then asks to start sharing the screen. The Action Tunnel app must be open on the phone.`);stEl.textContent="Asking the phone…";return}
   if(j.screen&&j.screen.phone){if(R.asking){R.asking=false;R.upAt=Date.now()}R.viewOnly=!j.screen.control;stEl.textContent=j.screen.control?"Sharing · control on":"Sharing · view only (turn on the Action Tunnel accessibility service on the phone to control it)";if(!j.screen.control)toast("View only: the phone's Action Tunnel accessibility service is off",7000)}
   if(j.perf){R.perf=j.perf;return}
+  if(j.display){if(j.display==="off"){R.dark=true;say(`<b>The picture has stopped.</b> ${esc(n.name)}'s display turned off. It returns when the PC is used.`,true)}else if(R.dark){R.dark=false;msg.style.display="none"}return}
   if(j.screen&&!phone)drawScreens(j.screen.monitors||1);
   if(j.screen){const m=j.screen.monitors||1;if(fixed==null&&mon.options.length!==m+(m>1?1:0)){mon.innerHTML=Array.from({length:m},(_,i)=>`<option value="${i}">Screen ${i+1}</option>`).join("")+(m>1?'<option value="-1">All screens</option>':"");mon.value=String(j.screen.monitor||0)}if(fixed==null)mon.style.display=m>1?"":"none"}};
  // input: positions are 0…1 across the picture (the canvas for pictures, the video for H.264)

@@ -119,6 +119,11 @@ func (a *App) guestTicketOK(t string) (string, bool) {
 
 // guestName: what a guest typed, made safe and marked as a guest.
 func guestName(n string) string {
+	// a name that comes round again (a Play Together guest joining its voice) has the mark already
+	n = strings.TrimSpace(n)
+	for strings.HasSuffix(strings.ToLower(n), "(guest)") {
+		n = strings.TrimSpace(n[:len(n)-len("(guest)")])
+	}
 	n = strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || r == '-' || r == '_' || r == '.' {
 			return r
