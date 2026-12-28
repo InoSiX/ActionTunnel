@@ -39,7 +39,7 @@ internal object VoiceSfu {
     private var screen: DataChannel? = null
     private var frameNo = 0
     private const val PIECE = 16_000
-    private const val SCREEN_BACKLOG = 3_000_000L
+    private const val SCREEN_BACKLOG = 1_500_000L
     @Volatile private var open = false
     private var gen = 0
     private var seq = 0

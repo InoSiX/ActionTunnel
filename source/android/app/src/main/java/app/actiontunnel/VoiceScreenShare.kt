@@ -168,6 +168,7 @@ object VoiceScreenShare {
         pkt[1] = ((if (key) 1 else 0) or (if (sendingHevc) 2 else 0) or (if (twinLive && !sendingHevc) 4 else 0)).toByte()
         System.arraycopy(payload, 0, pkt, 2, payload.size)
         if (!sendPicture(pkt, key, 0)) return
+        pacedBytes.addAndGet(pkt.size.toLong())
         statFrames.incrementAndGet(); statBytes.addAndGet(pkt.size.toLong())
         if (key) lastKeyAt = System.currentTimeMillis()
     }
@@ -237,13 +238,42 @@ object VoiceScreenShare {
     private val statFrames = AtomicInteger()
     private val statBytes = AtomicLong()
 
+    // the bitrate follows what the upload takes: down as soon as pictures pile up waiting to leave,
+    // back up little by little once the line has stayed clear
+    private val pacedBytes = AtomicLong()
+    private var waitingBefore = 0L
+    private var paceAt = 0L
+    private var clearFor = 0
+
+    private fun fullRate(): Int = optsFor(VoiceCfg.shareEngine).bitrate.let { if (sendingHevc) it * 13 / 20 else it }
+
+    private fun pace() {
+        val d = dup ?: return
+        val now = System.currentTimeMillis()
+        val secs = (now - paceAt) / 1000.0
+        paceAt = now
+        val waiting = maxOf(NativeVoice.queued(), VoiceSfu.videoQueued())
+        val sent = pacedBytes.getAndSet(0) - (waiting - waitingBefore)
+        waitingBefore = waiting
+        if (secs <= 0 || secs > 5) return
+        val cur = d.bitrate
+        if (waiting > 300_000) {
+            clearFor = 0
+            val took = (sent.coerceAtLeast(0) * 8 / secs * 0.85).toInt() // what really left, with room to drain
+            val next = minOf(cur * 3 / 4, maxOf(took, cur / 2)).coerceAtLeast(800_000)
+            if (next < cur) { d.setBitrate(next); VLog.i("voice screen share: upload is behind ($waiting bytes waiting), ${next / 1000} kbit/s") }
+        } else if (waiting < 100_000 && cur < fullRate()) {
+            if (++clearFor >= 4) { clearFor = 0; d.setBitrate(minOf(cur * 23 / 20, fullRate())) }
+        } else clearFor = 0
+    }
+
     // every 2 s: shown here and told to the viewers
     private fun sendStats(secs: Double) {
         val d = dup ?: return
         val fps = statFrames.getAndSet(0) / secs
         val bytes = statBytes.getAndSet(0) / secs
         val want = optsFor(VoiceCfg.shareEngine).fps
-        val lim = if (maxOf(NativeVoice.queued(), VoiceSfu.videoQueued()) > 1_500_000) "net" else if (fps < want * 0.8) "still" else ""
+        val lim = if (maxOf(NativeVoice.queued(), VoiceSfu.videoQueued()) > 300_000 || d.bitrate < fullRate() * 9 / 10) "net" else if (fps < want * 0.8) "still" else ""
         val w = d.w; val h = d.h
         NativeVoice.send(jobj("t" to "vstats", "s" to jobj("codec" to if (sendingHevc) "hvc1" else codecName, "w" to w, "h" to h,
             "fps" to (fps * 10).roundToInt() / 10.0, "want" to want, "bytes" to bytes.roundToInt(), "lim" to lim)))
@@ -257,10 +287,12 @@ object VoiceScreenShare {
         Thread({
             var statAt = System.currentTimeMillis()
             statFrames.set(0); statBytes.set(0)
+            pacedBytes.set(0); waitingBefore = 0L; clearFor = 0; paceAt = System.currentTimeMillis()
             while (running) {
                 try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
                 if (held) continue
                 if (!NativeVoice.connected) { stop(); break }
+                pace()
                 val now = System.currentTimeMillis()
                 if (now - statAt >= 2_000L) { sendStats((now - statAt) / 1000.0); statAt = now }
                 if (System.currentTimeMillis() - lastKeyAt > 20_000L) { lastKeyAt = System.currentTimeMillis(); requestKeyFrame() }
