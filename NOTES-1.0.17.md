@@ -13,3 +13,6 @@
 - Full screen stays open while a shared screen drops and comes back.
 - Voice no longer disconnects you for inactivity while you watch or hear a shared screen.
 - A picture that arrives over WebRTC fills its tile and full screen, centred, instead of sitting at the left and being cut off.
+
+## Changed: Windows app video decoding
+- The graphics card now decodes video by default, in the main window too, so H.265 can play in voice chat. If you turned it off, it stays off. If the app shows a black or frozen picture, turn off "Graphics card decodes video" and restart it.

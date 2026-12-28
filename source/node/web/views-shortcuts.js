@@ -34,7 +34,7 @@ function scCodecOptions(cfg,cur){const pc=cfg&&cfg.codecs;
 function scCodecNote(codec){if(RTC_VC[codec]!=="h265")return"";
  if(!WV)return rtcCanH265()?"":"This browser can't play H.265, so here the shortcut opens with H.264.";
  if(window.AT_DESKTOP==="linux")return"The Linux app can't play H.265, so here the shortcut opens with H.264.";
- return localStorage.getItem("at_hwdec")==="1"?"":"On this PC, H.265 needs “Graphics card decodes video” (under the gear in a screen window). Until it is on, the shortcut opens with H.264."}
+ return localStorage.getItem("at_hwdec")!=="0"?"":"On this PC, H.265 needs “Graphics card decodes video” (under the gear in a screen window). Until it is on, the shortcut opens with H.264."}
 const scScreen=m=>m===-1?"All screens":"Screen "+(m+1);
 const scSummary=s=>[scScreen(s.mon),SC_CODEC[s.codec]||s.codec,SC_Q[s.q],s.fps?s.fps+" fps":"",s.full?"full screen":"",s.game?"game mode":"",s.noClip?"no shared clipboard":"",s.sound?"":"no sound"].filter(Boolean).join(" · ");
 const scName=n=>n?n.name:"a removed device";
