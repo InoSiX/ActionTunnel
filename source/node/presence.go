@@ -276,10 +276,13 @@ func (a *App) notAnsweringHint(id string) string {
 		return ""
 	}
 	hint := fmt.Sprintf(". %s is sending signs of life but does not accept connections on port %d", n.Name, n.Port)
-	if strings.Contains(strings.ToLower(n.OS), "windows") {
-		hint += ". On that PC, check that Windows treats the network as Private (Settings > Network & internet > your network > Private), and that no other firewall blocks Action Tunnel"
+	if !a.atHomeLocked(n) {
+		return fmt.Sprintf(". %s is away from home and has not opened its link to the Cluster Master yet. It does that by itself, unless it runs an older version or Settings > Connection on it is not Direct or Through the Cluster Master", n.Name)
 	}
-	return hint
+	if w := n.NetWarn; w != "" {
+		return hint + ". " + w
+	}
+	return hint + ". Check that no other firewall or antivirus on it blocks Action Tunnel"
 }
 
 // firstLANIP is used in messages. Caller holds a.mu.

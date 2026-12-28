@@ -217,7 +217,9 @@ func (a *App) diskIndexLoop() {
 			a.mu.Unlock()
 			if keeper {
 				for _, p := range a.onlinePeers() {
-					a.fetchDiskIndex(p)
+					if !a.linked(p) {
+						a.fetchDiskIndex(p)
+					}
 				}
 			} else {
 				a.dropDiskCopies()
