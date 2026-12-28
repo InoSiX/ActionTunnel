@@ -409,6 +409,24 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			}
 		}
 		fail(w, 410, "This Play Together link has ended, or it is not a link of this PC.")
+	case "room": // who sits where, for the seats under the picture
+		playHub.Lock()
+		defer playHub.Unlock()
+		playPruneLocked()
+		g := playHub.guests[in.SID]
+		var l *playLink
+		if g != nil {
+			l = playHub.links[g.link]
+		}
+		if g == nil || !playLinkLive(l) {
+			fail(w, 410, "You are no longer in this game: the link ended or the host removed you.")
+			return
+		}
+		ps := []map[string]any{}
+		for _, x := range playPlayersLocked(l.ID) {
+			ps = append(ps, map[string]any{"name": strings.TrimSuffix(x.name, " (guest)"), "slot": x.slot, "ping": x.ping, "you": x == g})
+		}
+		writeJSON(w, 200, map[string]any{"by": l.By, "max": l.Players, "players": ps})
 	case "offer":
 		playHub.Lock()
 		playPruneLocked()
