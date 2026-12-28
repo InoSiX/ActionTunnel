@@ -6,4 +6,5 @@
 
 ## Windows guest applet: real full screen
 - F11, or "Full screen" in the title bar's right-click menu, hides the title bar and the taskbar. F11 or Esc leaves it.
+- A short note on screen says so when the applet opens and when full screen is turned on or off.
 - The full screen buttons in Play Together, Watch Together and Voice now fill the monitor, not just the applet window.

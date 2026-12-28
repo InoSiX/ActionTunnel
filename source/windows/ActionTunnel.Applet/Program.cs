@@ -346,6 +346,7 @@ namespace ActionTunnel.Applet
                 Bounds = screen;
                 MarkFullScreen(true);
                 Activate();
+                Hint("Press F11 or Esc to leave full screen");
             }
             else
             {
@@ -353,7 +354,21 @@ namespace ActionTunnel.Applet
                 FormBorderStyle = FormBorderStyle.Sizable;
                 Bounds = fullFrom;
                 if (wasMax) WindowState = FormWindowState.Maximized;
+                Hint("Press F11 for full screen");
             }
+        }
+
+        // A short note over the page that says how F11 works. It goes inside the element that
+        // is full screen, when there is one, or it would not be seen.
+        void Hint(string text)
+        {
+            var js = "(function(){var d=document,o=d.getElementById('atf11');if(o)o.remove();" +
+                "var n=d.createElement('div');n.id='atf11';n.textContent='" + text + "';" +
+                "n.style.cssText='position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2147483647;" +
+                "padding:9px 18px;border-radius:999px;background:rgba(23,26,33,.94);border:1px solid #5b8cff;" +
+                "color:#fff;font:600 14px Segoe UI,sans-serif;white-space:nowrap;pointer-events:none';" +
+                "(d.fullscreenElement||d.body).appendChild(n);setTimeout(function(){n.remove()},5000)})()";
+            try { view.CoreWebView2?.ExecuteScriptAsync(js); } catch { }
         }
 
         // tells the taskbar to stay behind this window
@@ -463,6 +478,14 @@ namespace ActionTunnel.Applet
                         catch { }
                     });
                 }
+
+                var hinted = false;
+                core.NavigationCompleted += (s, e) =>
+                {
+                    if (hinted || !e.IsSuccess) return;
+                    hinted = true;
+                    Hint("Press F11 for full screen");
+                };
 
                 core.Navigate(startUrl);
             }
