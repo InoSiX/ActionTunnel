@@ -249,6 +249,7 @@ object VoiceScreenShare {
     private var waitingBefore = 0L
     private var paceAt = 0L
     private var clearFor = 0
+    private var behindTicks = 0
     private var lowFor = 0
     private var goodFor = 0
     private var warnedAt = 0L
@@ -287,13 +288,17 @@ object VoiceScreenShare {
         waitingBefore = waiting
         if (secs <= 0 || secs > 5) return
         val cur = d.bitrate
-        if (waiting > 300_000) {
-            clearFor = 0
+        // half a second's worth at this rate; a key frame alone can pass that once, so it has to last
+        val limit = maxOf(400_000, cur / 16)
+        behindTicks = if (waiting > limit) behindTicks + 1 else 0
+        if (waiting > limit) clearFor = 0
+        if (behindTicks >= 2 || waiting > limit * 3) {
+            behindTicks = 0
             val took = (sent.coerceAtLeast(0) * 8 / secs * 0.85).toInt() // what really left, with room to drain
-            val next = minOf(cur * 3 / 4, maxOf(took, cur / 2)).coerceAtLeast(800_000)
+            val next = minOf(cur * 3 / 4, maxOf(took, cur * 2 / 3)).coerceAtLeast(800_000)
             if (next < cur) { d.setBitrate(next); VLog.i("voice screen share: upload is behind ($waiting bytes waiting), ${next / 1000} kbit/s") }
         } else if (waiting < 100_000 && cur < fullRate()) {
-            if (++clearFor >= 4) { clearFor = 0; d.setBitrate(minOf(cur * 23 / 20, fullRate())) }
+            if (++clearFor >= 2) { clearFor = 0; d.setBitrate(minOf(cur * 5 / 4, fullRate())) }
         } else clearFor = 0
         watchWeak(d.bitrate)
     }
@@ -318,7 +323,7 @@ object VoiceScreenShare {
         Thread({
             var statAt = System.currentTimeMillis()
             statFrames.set(0); statBytes.set(0)
-            pacedBytes.set(0); waitingBefore = 0L; clearFor = 0; paceAt = System.currentTimeMillis()
+            pacedBytes.set(0); waitingBefore = 0L; clearFor = 0; behindTicks = 0; paceAt = System.currentTimeMillis()
             lowFor = 0; goodFor = 0; warnedAt = 0L; weak = false
             while (running) {
                 try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
