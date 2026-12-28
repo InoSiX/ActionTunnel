@@ -69,7 +69,6 @@ func startTreeWatch(t *liveTree) treeWatcher {
 	return w
 }
 
-func (w *rdcWatch) addDir(rel, abs string) bool { return true }
 
 func (w *rdcWatch) close() {
 	windows.SetEvent(w.quit)

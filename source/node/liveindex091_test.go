@@ -149,13 +149,15 @@ func TestLiveTreeBigAndNeighbours(t *testing.T) {
 	}
 }
 
-func TestLiveTreeWatches(t *testing.T) {
+// Changes show in the folder sizes: by change notices on Windows, on Linux by the check
+// made when the index is looked at.
+func TestLiveTreeFollowsChanges(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		t.Skip("no change notices here")
 	}
-	old := liveApplyEvery
-	liveApplyEvery = 200 * time.Millisecond
-	defer func() { liveApplyEvery = old }()
+	old, oldAgain := liveApplyEvery, checkAgainAfter
+	liveApplyEvery, checkAgainAfter = 200*time.Millisecond, 0
+	defer func() { liveApplyEvery, checkAgainAfter = old, oldAgain }()
 	d := t.TempDir()
 	writeN(t, filepath.Join(d, "a", "one"), 100)
 	tr := testTree(t, Folder{Name: "W", Path: d})
@@ -165,11 +167,24 @@ func TestLiveTreeWatches(t *testing.T) {
 	waitFor(t, func() bool { return tr.lastRead.Load() > 0 })
 	writeN(t, filepath.Join(d, "a", "two"), 50)
 	writeN(t, filepath.Join(d, "b", "c", "three"), 25)
-	waitFor(t, func() bool {
-		ws, wf := blocks(t, d)
-		s, f := treeTotals(tr, "")
-		return s == ws && f == wf && wf == 3
-	})
+	same := func(files int64) {
+		t.Helper()
+		waitFor(t, func() bool {
+			if done := tr.refresh("", false); done != nil {
+				<-done
+			}
+			ws, wf := blocks(t, d)
+			s, f := treeTotals(tr, "")
+			return s == ws && f == wf && wf == files
+		})
+	}
+	same(3)
+	// deleted, renamed and rewritten
+	os.Remove(filepath.Join(d, "a", "one"))
+	os.Rename(filepath.Join(d, "b", "c"), filepath.Join(d, "b", "moved"))
+	writeN(t, filepath.Join(d, "a", "new"), 9000)
+	os.Rename(filepath.Join(d, "a", "new"), filepath.Join(d, "a", "two"))
+	same(2)
 }
 
 func TestIdleGateStops(t *testing.T) {

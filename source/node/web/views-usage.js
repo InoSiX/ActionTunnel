@@ -78,7 +78,12 @@ async function usageLoad(U,fresh){const b=U.d.querySelector("#usb"),seq=U.seq=(U
  // 0.7.8: only the last folder asked for is drawn: a slower earlier answer (the folder you
  // came from) used to arrive later and replace the one you had clicked into
  if(seq!==U.seq||!U.d.isConnected)return;
- usageDraw(U)}
+ usageDraw(U);
+ // the saved sizes are on screen; while the device checks them, ask again and redraw changes
+ const sig=d=>JSON.stringify([d.total,d.files,d.dirs,d.items]);
+ for(let n=0;n<40&&U.src.kind==="fs"&&U.data.updating;n++){await new Promise(f=>setTimeout(f,1500));if(seq!==U.seq||!U.d.isConnected)return;
+  let d;try{d=await api("/api/fs/usage?loc="+encodeURIComponent(usagePath(U)))}catch(e){return}
+  if(seq!==U.seq||!U.d.isConnected)return;const changed=sig(d)!==sig(U.data);if(changed)usageMenuClose(U);U.data=d;if(changed)usageDraw(U)}}
 function usageTitle(U){return U.src.kind==="fs"?locLabel(U.src.loc.split("/").slice(0,3).join("/"))+(U.stack.length?" / "+U.stack.join(" / "):""):nodeName(U.src.node)+" "+usagePath(U)}
 function usageInto(U,name){U.stack.push(name);usageLoad(U,false)}
 function usageGo(U,n){U.stack=U.stack.slice(0,n);usageLoad(U,false)}

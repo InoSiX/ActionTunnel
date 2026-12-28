@@ -50,7 +50,8 @@ type usageResult struct {
 	Stored   bool        `json:"stored,omitempty"` // a saved copy: the device is asleep or offline; information only
 	Took     int64       `json:"tookMs"`
 	At       int64       `json:"at"`
-	Why      string      `json:"why,omitempty"` // why the disk was read and not the index
+	Why      string      `json:"why,omitempty"`      // why the disk was read and not the index
+	Updating bool        `json:"updating,omitempty"` // saved sizes; a check is under way: ask again
 }
 
 var usageCache = struct {

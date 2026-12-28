@@ -4,11 +4,8 @@ package main
 
 import (
 	"io/fs"
-	"os"
 	"runtime"
-	"sync"
 	"syscall"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -39,101 +36,10 @@ func runLowPriority(fn func()) {
 	<-done
 }
 
-// inotify watches one folder at a time (it is not recursive): every folder of the tree is
-// added as it is read. When the system's limit is reached (fs.inotify.max_user_watches) the
-// tree is read again in full now and then instead.
-type inotifyWatch struct {
-	t    *liveTree
-	fd   int
-	f    *os.File
-	mu   sync.Mutex
-	rels map[int32]string
-	full bool
-}
-
-const inotifyMask = unix.IN_CREATE | unix.IN_DELETE | unix.IN_MOVED_FROM | unix.IN_MOVED_TO | unix.IN_CLOSE_WRITE | unix.IN_DONT_FOLLOW | unix.IN_EXCL_UNLINK | unix.IN_ONLYDIR
-
-func startTreeWatch(t *liveTree) treeWatcher {
-	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
-	if err != nil {
-		return nil
-	}
-	w := &inotifyWatch{t: t, fd: fd, f: os.NewFile(uintptr(fd), "inotify"), rels: map[int32]string{}}
-	go w.read()
-	return w
-}
-
-func (w *inotifyWatch) addDir(rel, abs string) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.full {
-		return false
-	}
-	wd, err := unix.InotifyAddWatch(w.fd, abs, inotifyMask)
-	if err != nil {
-		if err == unix.ENOSPC {
-			w.full = true
-			inotifyFull.Add(1)
-			return false
-		}
-		return true // unreadable folder: nothing to watch there
-	}
-	w.rels[int32(wd)] = rel
-	return true
-}
-
-func (w *inotifyWatch) close() {
-	w.mu.Lock()
-	if w.full {
-		w.full = false
-		inotifyFull.Add(-1)
-	}
-	w.mu.Unlock()
-	w.f.Close()
-}
-
-func (w *inotifyWatch) read() {
-	buf := make([]byte, 256*1024)
-	for {
-		n, err := w.f.Read(buf)
-		if err != nil {
-			return // closed
-		}
-		for off := 0; off+unix.SizeofInotifyEvent <= n; {
-			ev := (*unix.InotifyEvent)(unsafe.Pointer(&buf[off]))
-			name := ""
-			if ev.Len > 0 {
-				b := buf[off+unix.SizeofInotifyEvent : off+unix.SizeofInotifyEvent+int(ev.Len)]
-				for i, c := range b {
-					if c == 0 {
-						b = b[:i]
-						break
-					}
-				}
-				name = string(b)
-			}
-			off += unix.SizeofInotifyEvent + int(ev.Len)
-			switch {
-			case ev.Mask&unix.IN_Q_OVERFLOW != 0:
-				w.t.lost()
-			case ev.Mask&unix.IN_IGNORED != 0:
-				w.mu.Lock()
-				delete(w.rels, ev.Wd)
-				w.mu.Unlock()
-			case name != "":
-				w.mu.Lock()
-				rel, ok := w.rels[ev.Wd]
-				w.mu.Unlock()
-				if ok {
-					if rel != "" {
-						name = rel + "/" + name
-					}
-					w.t.queue(name)
-				}
-			}
-		}
-	}
-}
+// startTreeWatch: none on Linux. inotify needs a watch, and kernel memory, for every folder
+// whether anyone looks or not, and the system caps how many there may be (8192 on Synology
+// DSM). The saved index is checked when it is looked at instead (ixcheck.go).
+func startTreeWatch(t *liveTree) treeWatcher { return nil }
 
 // devOf: the device (disk) a file is on, to stay on one volume.
 func devOf(fi fs.FileInfo) uint64 {

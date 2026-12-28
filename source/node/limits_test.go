@@ -21,7 +21,7 @@ func TestLimitsFor(t *testing.T) {
 		{limitState{udp: true, dsm: true, had: true, rmem: 212992}, "udp_buffers "},
 		{limitState{dsm: true, had: true}, "dsm_helper "},
 		{limitState{dsm: true}, ""},
-		{limitState{watch: true, files: true}, "inotify open_files "},
+		{limitState{files: true}, "open_files "},
 	} {
 		if got := ids(c.s); got != c.want {
 			t.Errorf("%+v: got %q want %q", c.s, got, c.want)

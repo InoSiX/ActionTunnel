@@ -255,7 +255,22 @@ fun loadPane(p: Pane) = AppState.scope.launchSafe {
         if (isInbox(p.loc)) { p.entries.clear(); p.cached = 0; return@launchSafe }
         val r = AppState.api("GET", "/api/fs/list?files=1&loc=" + enc(p.loc))
         p.entries.clear(); p.entries.addAll(r.a("entries").objs()); p.cached = if (r.b("cached")) r.l("indexAt") else 0
+        if (r.b("updating")) laterSizes(p, p.loc)
     } catch (e: Exception) { p.entries.clear(); p.err = e.message ?: "" } finally { p.loading = false }
+}
+
+/** Folder sizes are shown as saved at once; while the device checks them, ask again. */
+private fun laterSizes(p: Pane, loc: String) = AppState.scope.launchSafe {
+    repeat(40) {
+        delay(1500)
+        if (p.loc != loc || p.loading) return@launchSafe
+        val r = try { AppState.api("GET", "/api/fs/list?files=1&loc=" + enc(loc)) } catch (e: Exception) { return@launchSafe }
+        if (p.loc != loc || p.loading) return@launchSafe
+        val fresh = r.a("entries").objs()
+        val sizes = { l: List<JSONObject> -> l.map { it.s("name") to it.d("tree") } }
+        if (sizes(fresh) != sizes(p.entries)) { p.entries.clear(); p.entries.addAll(fresh) }
+        if (!r.b("updating")) return@launchSafe
+    }
 }
 
 fun openDev(p: Pane, d: Dev) {
