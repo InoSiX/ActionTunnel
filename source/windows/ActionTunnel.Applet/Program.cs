@@ -270,6 +270,105 @@ namespace ActionTunnel.Applet
         PadReader pads;
         volatile bool closing;
 
+        // Full screen: no title bar, and the whole monitor, over the taskbar. Asked for by the
+        // user (F11 or the title bar's menu) or by the page (its own full screen buttons).
+        bool userFull, pageFull, isFull, wasMax;
+        Rectangle fullFrom;
+        const int FullMenuId = 0x1F10, WM_SYSCOMMAND = 0x112;
+
+        [DllImport("user32.dll")]
+        static extern IntPtr GetSystemMenu(IntPtr h, bool revert);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern bool AppendMenu(IntPtr menu, int flags, IntPtr id, string text);
+
+        [ComImport, Guid("602D4995-B13A-429b-A66E-1935E44F4317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ITaskbarList2 { void HrInit(); void AddTab(IntPtr h); void DeleteTab(IntPtr h); void ActivateTab(IntPtr h); void SetActiveAlt(IntPtr h); void MarkFullscreenWindow(IntPtr h, [MarshalAs(UnmanagedType.Bool)] bool on); }
+        [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090")]
+        class TaskbarList { }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            var menu = GetSystemMenu(Handle, false);
+            AppendMenu(menu, 0x800, IntPtr.Zero, null); // separator
+            AppendMenu(menu, 0, (IntPtr)FullMenuId, "Full screen\tF11");
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_SYSCOMMAND && (m.WParam.ToInt64() & 0xFFF0) == FullMenuId)
+            {
+                ToggleFull();
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        void ToggleFull()
+        {
+            var leave = isFull;
+            userFull = !leave;
+            if (leave && pageFull)
+            {
+                pageFull = false;
+                try { view.CoreWebView2?.ExecuteScriptAsync("document.exitFullscreen&&document.exitFullscreen()"); } catch { }
+            }
+            ApplyFull();
+        }
+
+        void OnViewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.F11 && e.Modifiers == Keys.None)
+            {
+                e.Handled = true;
+                BeginInvoke((Action)ToggleFull);
+            }
+            else if (e.KeyCode == Keys.Escape && userFull && !pageFull)
+            {
+                // not marked handled: the page still gets Esc, to close whatever it has open
+                BeginInvoke((Action)ToggleFull);
+            }
+        }
+
+        void ApplyFull()
+        {
+            var on = userFull || pageFull;
+            if (on == isFull || IsDisposed) return;
+            isFull = on;
+            if (on)
+            {
+                wasMax = WindowState == FormWindowState.Maximized;
+                // a maximised window keeps to the work area, so restore it first
+                if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+                fullFrom = Bounds;
+                var screen = Screen.FromHandle(Handle).Bounds;
+                FormBorderStyle = FormBorderStyle.None;
+                Bounds = screen;
+                MarkFullScreen(true);
+                Activate();
+            }
+            else
+            {
+                MarkFullScreen(false);
+                FormBorderStyle = FormBorderStyle.Sizable;
+                Bounds = fullFrom;
+                if (wasMax) WindowState = FormWindowState.Maximized;
+            }
+        }
+
+        // tells the taskbar to stay behind this window
+        void MarkFullScreen(bool on)
+        {
+            try
+            {
+                var t = (ITaskbarList2)new TaskbarList();
+                t.HrInit();
+                t.MarkFullscreenWindow(Handle, on);
+                Marshal.ReleaseComObject(t);
+            }
+            catch { }
+        }
+
         public AppletForm(string url, string ver)
         {
             startUrl = url;
@@ -283,6 +382,7 @@ namespace ActionTunnel.Applet
             BackColor = Color.FromArgb(15, 17, 21);
             try { Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch { }
             Controls.Add(view);
+            view.KeyDown += OnViewKeyDown;
             Load += async (s, e) => await InitAsync();
             FormClosing += (s, e) =>
             {
@@ -310,6 +410,15 @@ namespace ActionTunnel.Applet
                 if (playMode)
                     flags += $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";";
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(flags);
+                core.ContainsFullScreenElementChanged += (s, e) =>
+                {
+                    try
+                    {
+                        pageFull = core.ContainsFullScreenElement;
+                        ApplyFull();
+                    }
+                    catch { }
+                };
 
                 core.WebMessageReceived += (s, e) =>
                 {
