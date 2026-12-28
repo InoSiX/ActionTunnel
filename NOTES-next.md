@@ -1,5 +1,9 @@
 # Next release
 
+## PCs away from home
+- A PC on a hotspot or another network can now be reached from home with nothing to set up: while it is away it keeps one quiet connection to the Cluster Master. It works with Settings › Connection on "Direct" or "Through the Cluster Master". Both the PC and the Cluster Master need this version.
+- Advice about setting a Windows network to Private is gone: Action Tunnel already accepts connections on Public networks.
+
 ## Synology, Raspberry Pi and Linux
 - Folders are no longer watched one by one. Action Tunnel checks what changed when you look at folder sizes or Disk usage, and reads everything again once a day. This uses no memory while nobody is looking, needs no system limit, and ends the "File changes show up late" warning.
 - A file that only grows in place shows its new size after the daily read, or at once with "Update index".

@@ -211,6 +211,7 @@ type App struct {
 	webFails  map[string]*webFail // 0.9.2: failed web sign-ins from the internet (ipban.go)
 	pairs     map[string]pairCode
 	syncNow   chan struct{}
+	links     awayLinks // awaylink.go
 	online    map[string]time.Time // node ID -> last contact
 	addrs     map[string]string    // node ID -> last working host:port
 	beacons   map[string]beacon    // unpaired nodes seen on the LAN
@@ -585,6 +586,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.met.run()
 	go a.discovery()
 	go a.syncLoop()
+	go a.linkLoop() // while away from home (awaylink.go)
 	go usbStartup(a.dir) // usbip_windows.go: unbinds devices an earlier run left shared
 	go a.housekeeping()
 	go a.jobs.run()
@@ -764,6 +766,8 @@ func (a *App) routes() http.Handler {
 	watchGuestGone = a.wgVoiceEnd
 	m.HandleFunc("GET /api/status", a.hStatus)
 	m.HandleFunc("GET /api/peer/hop", a.hPeerHop) // checks the peer, its epoch and Lockdown itself
+	m.HandleFunc("GET /api/peer/link", a.hPeerLink) // awaylink.go, checked the same way
+	m.HandleFunc("GET /api/peer/linkdata", a.hPeerLinkData)
 	m.HandleFunc("POST /api/setup", a.hSetup)
 	m.HandleFunc("GET /api/setup/sites", a.hSetupSites)
 	m.HandleFunc("POST /api/setup/join", a.hSetupJoin)

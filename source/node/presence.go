@@ -277,7 +277,7 @@ func (a *App) notAnsweringHint(id string) string {
 	}
 	hint := fmt.Sprintf(". %s is sending signs of life but does not accept connections on port %d", n.Name, n.Port)
 	if !a.atHomeLocked(n) {
-		return fmt.Sprintf(". %s is away from home: it can reach home, but nothing here can connect in to it. Connect it to the cluster's VPN, or give it its own internet name and Direct mode (Settings > Connection)", n.Name)
+		return fmt.Sprintf(". %s is away from home and has not opened its link to the Cluster Master yet. It does that by itself, unless it runs an older version or Settings > Connection on it is not Direct or Through the Cluster Master", n.Name)
 	}
 	if w := n.NetWarn; w != "" {
 		return hint + ". " + w

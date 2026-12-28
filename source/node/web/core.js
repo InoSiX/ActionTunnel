@@ -989,11 +989,12 @@ const notAnswering=n=>!n.online&&n.seen&&n.answering===false;
 // 0.7.4: why a device is offline, as it said before leaving; "Status unknown" when it went quiet
 const OFFL={shutdown:"Shut down",sleep:"Asleep",restart:"Restarting",stopped:"Service stopped",unknown:"Status unknown (???)"};
 const offLabel=n=>n.refused?"Refuses this device":(n.off&&n.off!=="unknown"&&OFFL[n.off])||(n.wake==="ready"||n.wake==="sleep-only"?"Asleep":OFFL.unknown); // 0.7.6: a quiet PC that can be woken is called asleep
-function nodeState(n){return n.refused?"Refuses this device":n.online?"Online":notAnswering(n)?(n.atHome===false?"Away from home, can't be reached":"Seen, but not answering"):offLabel(n)+(n.lastSeen?", last seen "+ago(n.lastSeen):"")}
+function nodeState(n){return n.refused?"Refuses this device":n.online?(n.link?"Online, away from home":"Online"):notAnswering(n)?(n.atHome===false?"Away from home, can't be reached":"Seen, but not answering"):offLabel(n)+(n.lastSeen?", last seen "+ago(n.lastSeen):"")}
 // explains "not answering", with what to check on the device
 ACT.notAnsweringInfo=a=>{const n=nodeById(a)||{};
  if(n.atHome===false)return dialog({title:(n.name||"Device")+" is away from home",cancel:"Close",body:`<p class="small">${esc(n.name)} sends signs of life (last ${ago(n.lastSeen)}). It is on another network, such as a hotspot, so it can reach home but nothing at home can connect in to it.</p>
- <p class="small"><b>To reach it from here</b></p><ul class="small"><li>Connect it to the cluster's VPN (the <b>VPN</b> page).</li><li>Or give it its own internet name and Direct mode (Settings › Connection on ${esc(n.name)}). Its router has to forward the port, which a phone hotspot cannot.</li></ul>`});
+ <p class="small">It normally opens its own link to the Cluster Master within a minute, and is then reached from home with nothing to set up.</p>
+ <p class="small"><b>If it stays like this</b></p><ul class="small"><li>Update Action Tunnel on it.</li><li>On ${esc(n.name)}, set Settings › Connection to <b>Through the Cluster Master</b> or <b>Direct</b>.</li></ul>`});
  dialog({title:(n.name||"Device")+" is not answering",cancel:"Close",body:`<p class="small">${esc(n.name)} sends signs of life (last ${ago(n.lastSeen)}), but connections to it fail. Until it answers, it is shown as offline and nothing is sent to it.</p>
  <p class="small"><b>Usual causes</b></p><ul class="small">${n.netWarn?`<li><b>${esc(n.netWarn)}</b></li>`:""}<li>It has just woken up and the service is still starting. Wait a minute.</li><li>Another firewall or antivirus blocks TCP port ${esc(n.port||47110)}.</li><li>Its address changed (DHCP) and the old one is still cached. Admin › Devices › its entry › reconnect, or restart the service there.</li></ul>
  <p class="xs muted">The service's log is at C:\\ProgramData\\ActionTunnel\\actiontunnel.log on Windows, or <span class="mono">journalctl -u actiontunnel</span> on Linux.</p>`})};

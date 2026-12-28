@@ -225,6 +225,9 @@ func (a *App) indexLoop() {
 			if keeper {
 				peers := a.onlinePeers()
 				for _, p := range peers {
+					if a.linked(p) {
+						continue // not over an away PC's link: the copy here stays until it is back
+					}
 					a.fetchIndex(p, "")
 				}
 				// a sleeping device's index this keeper never received, or an older copy: from

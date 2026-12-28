@@ -42,6 +42,19 @@ func peerDial(id string) func(ctx context.Context, network, addr string) (net.Co
 	d := &net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		a := hopApp.Load()
+		if a != nil { // an away device: over the link it keeps to the Cluster Master (awaylink.go)
+			if c, linked, err := a.linkDial(ctx, id); linked && err == nil {
+				return c, nil
+			}
+			a.mu.Lock()
+			away := a.linkedLocked(id)
+			a.mu.Unlock()
+			if away {
+				if c, err := a.hopDial(ctx, id); err == nil {
+					return c, nil
+				}
+			}
+		}
 		if t, ok := hopNeed.Load(id); ok && time.Since(t.(time.Time)) < 2*time.Minute && a != nil {
 			if c, err := a.hopDial(ctx, id); err == nil {
 				return c, nil
@@ -78,22 +91,37 @@ func (c *hopConn) Read(b []byte) (int, error) { return c.r.Read(b) }
 func (a *App) hopDial(ctx context.Context, target string) (net.Conn, error) {
 	a.mu.Lock()
 	master, self := a.relayHolder(), a.node.NodeID
+	a.mu.Unlock()
+	if master == self || master == target {
+		return nil, errors.New("no Cluster Master to pass through")
+	}
+	c, _, err := a.upgradeToMaster(ctx, master, "/api/peer/hop?to="+url.QueryEscape(target))
+	if err == nil {
+		hopUsed.Store(target, time.Now())
+	}
+	return c, err
+}
+
+// upgradeToMaster opens a connection to the Cluster Master and turns the signed request for
+// path into a plain byte stream. status is the Master's answer, 0 when there was none.
+func (a *App) upgradeToMaster(ctx context.Context, master, path string) (net.Conn, int, error) {
+	a.mu.Lock()
 	m := decode[NodeRec](a.recGet("node", master))
 	maddr := a.addrs[master]
 	a.mu.Unlock()
-	if m == nil || master == self || master == target {
-		return nil, errors.New("no Cluster Master to pass through")
+	if m == nil {
+		return nil, 0, errors.New("no Cluster Master to pass through")
 	}
 	if maddr == "" {
 		_, ad, err := a.peerClient(master, 10*time.Second)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		maddr = ad
 	}
 	raw, err := (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp", maddr)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	fp, next := m.CertFP, m.NextFP
 	tc := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, ServerName: peerSNI, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"},
@@ -110,30 +138,29 @@ func (a *App) hopDial(ctx context.Context, target string) (net.Conn, error) {
 	tc.SetDeadline(time.Now().Add(10 * time.Second))
 	if err := tc.HandshakeContext(ctx); err != nil {
 		raw.Close()
-		return nil, err
+		return nil, 0, err
 	}
-	req, _ := http.NewRequest("GET", "https://"+maddr+"/api/peer/hop?to="+url.QueryEscape(target), nil)
+	req, _ := http.NewRequest("GET", "https://"+maddr+path, nil)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "at-hop")
 	a.signPeer(req)
 	if err := req.Write(tc); err != nil {
 		tc.Close()
-		return nil, err
+		return nil, 0, err
 	}
 	br := bufio.NewReader(tc)
 	resp, err := http.ReadResponse(br, req)
 	if err != nil {
 		tc.Close()
-		return nil, err
+		return nil, 0, err
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		resp.Body.Close()
 		tc.Close()
-		return nil, fmt.Errorf("the Cluster Master could not pass the connection on (%s)", resp.Status)
+		return nil, resp.StatusCode, fmt.Errorf("the Cluster Master could not pass the connection on (%s)", resp.Status)
 	}
 	tc.SetDeadline(time.Time{})
-	hopUsed.Store(target, time.Now())
-	return &hopConn{Conn: tc, r: br}, nil
+	return &hopConn{Conn: tc, r: br}, resp.StatusCode, nil
 }
 
 // GET /api/peer/hop?to=ID on the Cluster Master: passes a device's connection on to another.
@@ -162,12 +189,15 @@ func (a *App) hPeerHop(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "no such device to pass on to")
 		return
 	}
-	_, addr, err := a.peerClient(target, 10*time.Second)
-	if err != nil {
-		fail(w, 502, err.Error())
-		return
+	up, linked, err := a.linkDial(r.Context(), target)
+	if !linked {
+		var addr string
+		if _, addr, err = a.peerClient(target, 10*time.Second); err != nil {
+			fail(w, 502, err.Error())
+			return
+		}
+		up, err = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).Dial("tcp", addr)
 	}
-	up, err := (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).Dial("tcp", addr)
 	if err != nil {
 		a.markReach(target, false)
 		fail(w, 502, "the Cluster Master cannot reach that device either: "+err.Error())
