@@ -590,6 +590,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.jobs.run()
 	go a.scheduler()
 	go a.alertLoop()
+	go a.limitsLoop()
 	go a.connectorLoop()
 	go a.ircLoop()
 	go a.mumbleLoop()

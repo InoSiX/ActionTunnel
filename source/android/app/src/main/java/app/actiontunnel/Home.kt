@@ -281,6 +281,9 @@ fun HomeScreen() {
                 .filter { k -> tileKinds(n).any { it.kind == k } || AppState.nodes().isEmpty() }
                 .filter { k -> n.b("online") || k == "wake" }
             item(key = "h$id", span = { GridItemSpan(maxLineSpan) }) { DeviceHeader(n, onLayout = if (idx == 0) ({ layout = true }) else null) { info = n } }
+            if (n.b("online")) Metrics.cache[id]?.a("warnings")?.objs()?.forEach { x ->
+                item(key = "lim$id:${x.s("id")}", span = { GridItemSpan(maxLineSpan) }) { LimitBanner(n.s("name"), x) }
+            }
             if (!n.b("online")) Metrics.lastDisks(id)?.let { ld ->
                 item(key = "sd$id", span = { GridItemSpan(maxLineSpan) }) { OfflineDisks(ld) }
             }
@@ -400,6 +403,28 @@ fun DeviceHeader(n: JSONObject, onLayout: (() -> Unit)? = null, onInfo: () -> Un
 
 fun openUrl(u: String) {
     try { AppState.ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { AppState.toast("No browser to open $u") }
+}
+
+/** A system limit holding Action Tunnel back on a device (limits.go), with how to lift it. */
+@Composable
+private fun LimitBanner(name: String, x: JSONObject) {
+    var open by remember { mutableStateOf(false) }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    val cmd = x.s("command")
+    Banner("$name: ${x.s("title")}", warnC()) { TextButton({ open = true }) { Text("How to fix") } }
+    if (open) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(x.s("title")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(x.s("text"), fontSize = 14.sp)
+                Text(x.s("fix"), fontSize = 14.sp)
+                if (cmd.isNotEmpty()) androidx.compose.foundation.text.selection.SelectionContainer { Text(cmd, fontSize = 13.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) }
+            }
+        },
+        confirmButton = { if (cmd.isNotEmpty()) TextButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(cmd)) }) { Text("Copy command") } },
+        dismissButton = { TextButton({ open = false }) { Text("Close") } },
+    )
 }
 
 @Composable

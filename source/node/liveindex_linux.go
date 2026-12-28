@@ -73,6 +73,7 @@ func (w *inotifyWatch) addDir(rel, abs string) bool {
 	if err != nil {
 		if err == unix.ENOSPC {
 			w.full = true
+			inotifyFull.Add(1)
 			return false
 		}
 		return true // unreadable folder: nothing to watch there
@@ -81,7 +82,15 @@ func (w *inotifyWatch) addDir(rel, abs string) bool {
 	return true
 }
 
-func (w *inotifyWatch) close() { w.f.Close() }
+func (w *inotifyWatch) close() {
+	w.mu.Lock()
+	if w.full {
+		w.full = false
+		inotifyFull.Add(-1)
+	}
+	w.mu.Unlock()
+	w.f.Close()
+}
 
 func (w *inotifyWatch) read() {
 	buf := make([]byte, 256*1024)

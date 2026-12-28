@@ -484,7 +484,7 @@ func (m *Metrics) snapshot() map[string]any {
 		"memTotal": total, "memUsed": used, "mem": memExtra(), "rx": m.rx, "tx": m.tx, "adapters": m.adapters, "disks": m.disks,
 		"physDisks": m.phys, "sensors": m.sensors, "sys": m.sys, "nets": localNets(), "wake": wk, "wakeWhy": wy,
 		"sensorDriver": runtime.GOOS != "windows" || len(m.sensors) > 0 || pawn == "ok", "pawnio": pawn, "sensorStale": stale,
-		"caps": caps(kind), "time": time.Now().Unix(),
+		"caps": caps(kind), "time": time.Now().Unix(), "warnings": currentLimits(),
 	}
 }
 
