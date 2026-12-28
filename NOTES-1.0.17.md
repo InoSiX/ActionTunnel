@@ -9,4 +9,6 @@
 - After a dropped connection the phone goes back to the voice channel it was in, signs in again at once if refused, and has a Stop sharing button while it waits.
 
 ## Fixed: watching a shared screen
+- Full screen stays open while a shared screen drops and comes back.
+- Voice no longer disconnects you for inactivity while you watch or hear a shared screen.
 - A picture that arrives over WebRTC fills its tile and full screen, centred, instead of sitting at the left and being cut off.
