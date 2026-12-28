@@ -599,7 +599,7 @@ func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
 // shouldCachePeerIP avoids caching the router's NAT-loopback gateway IP as a peer's
 // direct address when a LAN peer connects through the router's public IP.
 func shouldCachePeerIP(cip string, n *NodeRec) bool {
-	if cip == "" {
+	if cip == "" || cip == "0.0.0.0" { // 0.0.0.0: a stream of the away link (awaylink.go)
 		return false
 	}
 	if gw := cachedGatewayIP(); gw != "" && cip == gw {
@@ -1807,8 +1807,8 @@ func (a *App) peerClient(id string, timeout time.Duration) (*http.Client, string
 	return cl, addr, nil
 }
 
-// findAddr tries every known address of a node: LAN, then public.
-func (a *App) findAddr(id string, n *NodeRec, cl *http.Client) string {
+// addrCandidates: every address a node may answer at: LAN first, then public.
+func (a *App) addrCandidates(id string, n *NodeRec) []string {
 	cands := []string{}
 	// 0.9.10: the address on a network this device is on first, then one a static route leads to
 	a.mu.Lock()
@@ -1827,6 +1827,12 @@ func (a *App) findAddr(id string, n *NodeRec, cl *http.Client) string {
 	} else if n.PublicIP != "" { // the public IP only for a device without a name (0.6.2)
 		cands = append(cands, net.JoinHostPort(n.PublicIP, strconv.Itoa(n.outsidePort())))
 	}
+	return cands
+}
+
+// findAddr tries every known address of a node: LAN, then public.
+func (a *App) findAddr(id string, n *NodeRec, cl *http.Client) string {
+	cands := a.addrCandidates(id, n)
 	short := &http.Client{Timeout: 3 * time.Second, Transport: cl.Transport}
 	for _, c := range cands {
 		resp, err := short.Get("https://" + c + "/api/status")

@@ -36,7 +36,7 @@ window.ATD=(()=>{
   for(const m of ms){const n=m.target.nodeType===1?m.target:m.target.parentElement;if(!n)continue;
    const el=n.closest(SHOWN);if(el)seen.add(el);
    for(const a of m.addedNodes)if(a.nodeType===1){if(a.matches(SHOWN))seen.add(a);else if(a.firstElementChild)a.querySelectorAll(SHOWN).forEach(x=>seen.add(x))}}
-  for(const el of seen){const t=(el.textContent||"").trim().replace(/\s+/g," ");if(t.length>3&&el.atdText!==t){el.atdText=t;add("shown",t)}}
+  for(const el of seen){const t=(el.textContent||"").trim().replace(/\s+/g," ");if(t.length>3&&el.atdText!==t&&!/^\d+\s*ms$/.test(t)){el.atdText=t;add("shown",t)}}
  }).observe(document.body,{childList:true,subtree:true,characterData:true});
  if(document.body)watch();else addEventListener("DOMContentLoaded",watch);
 

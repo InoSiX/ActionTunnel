@@ -148,6 +148,7 @@ type NodeRec struct {
 	VPNIP  string      `json:"vpnIp,omitempty"`
 	// the last read of the ASUS router's static route list, from the device hosting the addon
 	RouterRoutes *RouteCheck `json:"routerRoutes,omitempty"`
+	Linked       []string    `json:"linked,omitempty"` // away PCs that keep a link to this device (awaylink.go)
 }
 
 // siteNameForLocked: the dynamic DNS name to reach a device from outside. A device

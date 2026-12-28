@@ -192,7 +192,7 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		switch {
 		case deaf:
-			m.Issues = append(m.Issues, "On, but does not accept connections on port "+strconv.Itoa(n.Port)+" at "+orNone(lanIPs(n))+" (a firewall, Windows calls the network Public, or a VPN on it blocks the home network).")
+			m.Issues = append(m.Issues, "On, but does not accept connections on port "+strconv.Itoa(n.Port)+" at "+orNone(lanIPs(n))+" (a firewall or antivirus, or a VPN on it blocks the home network).")
 		case m.Asleep:
 			m.Issues = append(m.Issues, "Asleep. Commands wait while "+hname+" wakes it (Wake-on-LAN).")
 		case !on:
@@ -238,7 +238,7 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			rl.Fix = "Give " + n.Name + " its own internet name and Direct mode (Settings › Connection), or use the VPN from it."
 		case deaf:
 			rl.Issue = n.Name + " is on but refuses connections from " + hname + "."
-			rl.Fix = "Admin › Devices › Check connection. On Windows set the network to Private, and let a VPN on it reach the local network."
+			rl.Fix = "Admin › Devices › Check connection. Check its firewall or antivirus, and let a VPN on it reach the local network."
 		case !on:
 			rl.Issue = n.Name + " is asleep: " + hname + " wakes it first, then passes the command on."
 			rl.Fix = "Nothing to do if Wake-on-LAN works (Settings › Power and wake on " + n.Name + ")."
@@ -249,6 +249,11 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			rl.State, rl.Issue, rl.Fix = "bad", n.Name+" does not listen on the home network.", "Tick its home-network adapter under Listen on (Settings › Connection on "+n.Name+")."
 		}
 		switch {
+		case !home && a.linkedLocked(id):
+			m.Reach = "relay"
+			links = append(links, mapLink{From: id, To: "entry", Kind: "app", State: devState, Label: "away link",
+				Text: n.Name + " is away from home and keeps one connection to " + hname + ", which passes commands on to it."})
+			m.Paths = append(m.Paths, mapPath{From: "away", Hops: []string{"entry", holder, id}, Text: "App → " + hname + " → " + n.Name + " over the connection it keeps open while away.", State: devState})
 		case !home && n.Mode == "direct" && (n.DDNS != "" || n.PublicIP != "") && n.UPnP == "ok":
 			m.Reach = "own"
 			addr := orDefault(n.DDNS, n.PublicIP) + ":" + strconv.Itoa(n.outsidePort())
@@ -258,9 +263,9 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			m.Reach = "none"
 			m.Issues = append(m.Issues, "Away from home without an open address of its own: commands cannot reach it until it is home. It still connects out to the cluster to sync.")
 			links = append(links, mapLink{From: id, To: "entry", Kind: "app", State: map[bool]string{true: "warn", false: "off"}[on], Label: "syncs out only",
-				Text: n.Name + " is away from home. It connects out to the cluster to keep in sync, but nothing can connect in to it.", Issue: n.Name + " cannot take commands while away.", Fix: "Settings › Connection on " + n.Name + ": Direct, with its own internet name."})
+				Text: n.Name + " is away from home. It connects out to the cluster to keep in sync, but nothing can connect in to it.", Issue: n.Name + " cannot take commands while away.", Fix: "It connects by itself when it runs this version and Settings › Connection is not Home network only."})
 			m.Paths = append(m.Paths, mapPath{From: "away", Hops: []string{"entry", holder}, Text: "Commands stop at " + hname + ": " + n.Name + " is away and has no open address of its own.", State: "bad",
-				Fix: "Settings › Connection on " + n.Name + ": Direct, with its own internet name."})
+				Fix: "It connects by itself when it runs this version and Settings › Connection on " + n.Name + " is Direct or Through the Cluster Master."})
 		case direct:
 			m.Reach = "direct"
 			addr := orDefault(site, pub) + ":" + strconv.Itoa(n.outsidePort())

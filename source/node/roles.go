@@ -46,8 +46,8 @@ func (a *App) secondaryLocked() string {
 		if seen[id] || a.recGet("node", id) == nil {
 			continue
 		}
-		if n > 0 && !a.masterEligible(id) {
-			return "" // 0.8.6: no laptop (or device behind on recoveries) as the secondary
+		if n > 0 && (!a.masterEligible(id) || a.linkedLocked(id)) {
+			return "" // 0.8.6: no laptop (or device behind on recoveries, or away PC) as the secondary
 		}
 		seen[id] = true
 		if n++; n == 2 {

@@ -226,6 +226,7 @@ func (a *App) publishSelfLocked() {
 	n.Monitors = monitorCount(prev)
 	n.RTC, _ = a.rtcPiReady()
 	n.ListenIPs = a.node.ListenIPs
+	n.Linked = a.linkedIDs()
 	n.Holder = a.lastHolder // the settled view only, never the guess of the first seconds
 	n.Updating, _ = updatingNow()
 	n.UpdWait, _ = updWaitingNow()
@@ -295,7 +296,9 @@ func (a *App) syncLoop() {
 		a.publishSelfLocked()
 		peers := []string{}
 		for _, r := range a.recList("node") {
-			if r.ID != a.node.NodeID {
+			// an away PC brings and fetches changes itself; sending them too would double
+			// what it pays for on a metered network
+			if r.ID != a.node.NodeID && !(a.linkedLocked(r.ID) && time.Since(a.online[r.ID]) < 45*time.Second) {
 				peers = append(peers, r.ID)
 			}
 		}
@@ -357,7 +360,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		nodes = append(nodes, map[string]any{"woke": woke, "lastWake": lastWake, "staleOf": twins[rr.ID], "noWake": n.NoWake, "vpnPub": n.VPNPub != "", "id": rr.ID, "name": n.Name, "kind": n.Kind, "os": n.OS, "version": n.Version, "nets": n.Nets, "port": n.Port,
 			"folders": n.Folders, "caps": n.Caps, "desc": n.Desc, "webUi": n.WebUI, "pawnio": n.PawnIO, "vnc": n.VNC, "monitors": n.Monitors, "rtc": n.RTC, "wake": n.Wake, "wakeWhy": n.WakeWhy, "online": a.isOnline(rr.ID) && !a.strand.refusedBy(rr.ID), "refused": a.strand.refusedBy(rr.ID), "self": rr.ID == a.node.NodeID,
-			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "ext": a.announcesOutsideLocked(rr.ID, n), "front": a.frontDoorAddrLocked(rr.ID), "upnp": n.UPnP, "updating": n.Updating, "updWait": n.UpdWait, "doubleNat": n.DoubleNAT, "laptop": n.Laptop, "portable": n.Portable, "type": n.Type, "typeSet": n.TypeSet, "epoch": n.Epoch, "atHome": a.atHomeLocked(n), "waking": wakeState(rr.ID), "wakeAvg": a.wakeAvgLocked(rr.ID), "wakeTimes": a.wakeTimesLocked(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending, "off": a.offStateIf(rr.ID)})
+			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "ext": a.announcesOutsideLocked(rr.ID, n), "front": a.frontDoorAddrLocked(rr.ID), "upnp": n.UPnP, "updating": n.Updating, "updWait": n.UpdWait, "doubleNat": n.DoubleNAT, "laptop": n.Laptop, "portable": n.Portable, "type": n.Type, "typeSet": n.TypeSet, "epoch": n.Epoch, "atHome": a.atHomeLocked(n), "link": a.linkedLocked(rr.ID), "waking": wakeState(rr.ID), "wakeAvg": a.wakeAvgLocked(rr.ID), "wakeTimes": a.wakeTimesLocked(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending, "off": a.offStateIf(rr.ID)})
 	}
 	wake := []map[string]any{}
 	for _, rr := range a.recList("wakedev") {

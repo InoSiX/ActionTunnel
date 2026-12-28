@@ -1360,6 +1360,13 @@ func (a *App) netOnce(reset bool) {
 	a.mu.Lock()
 	mode, upnp, port, inSite := a.node.Mode, a.node.UPnP, a.node.Port, a.inSite()
 	holder := a.routerDutyLocked() // updstagger.go: a Secondary on short duty leaves the router alone
+	// away from home the router is somebody else's: no UPnP there, the link reaches this PC
+	// (awaylink.go)
+	away := false
+	if inSite {
+		a.publishSelfLocked() // the adapters as they are now, not as at the last sync
+		away = a.awayLocked()
+	}
 	masterPorts := a.clusterOutsidePortsLocked()
 	lookup := a.node.PublicIPURL
 	if reset {
@@ -1385,7 +1392,7 @@ func (a *App) netOnce(reset bool) {
 		a.unmapIfMapped()
 		return
 	}
-	want := upnp && (mode == "direct" || (mode == "relay" && holder))
+	want := !away && upnp && (mode == "direct" || (mode == "relay" && holder))
 	if want {
 		netState.Lock()
 		oldPort, had := netState.port, netState.mapped
@@ -1439,12 +1446,20 @@ func (a *App) netOnce(reset bool) {
 			a.publishSelfLocked()
 			a.mu.Unlock()
 		}
+	} else if away {
+		netState.Lock() // forgotten, without asking the router here anything
+		netState.mapped, netState.mapErr = false, ""
+		netState.Unlock()
 	} else {
 		a.unmapIfMapped()
 	}
 	ip := ""
 	if mode == "direct" || mode == "relay" {
-		ip, _ = upnpExternalIP()
+		if !away {
+			ip, _ = upnpExternalIP()
+		} else if lookup == "" && a.node.DDNSDomain != "" {
+			lookup = "https://api.ipify.org" // its own internet name still needs the address
+		}
 		dn := false
 		if x := net.ParseIP(ip); x != nil && x.IsPrivate() {
 			dn, ip = true, "" // not the public address: look it up below
