@@ -29,3 +29,8 @@
 
 ## Changed: scanning the wrong QR code
 - Sign-in, pairing, join and recovery card scans now say what was scanned, which code is needed and where to find it. On computers the scanner stays open so the right code can be scanned straight away.
+
+## Changed: Play Together guest page
+- The people in the game sit in seats under the picture. Your own seat has your controller, its delay and your voice delay, the talk buttons and a settings wheel. Without a seat it waits beside the picture.
+- In full screen a dock at the bottom holds the controls. It is faint until you point at it, and can be docked away as a small tab.
+- The picture now fills the space there is, so it is no longer resized by dragging.
