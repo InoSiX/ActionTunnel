@@ -736,7 +736,7 @@ function mbPlay(s,a){VK.play(MB.ctx,s,(MB.users[s]||{}).name||"",a,MB.next)}
 // voice out
 async function mbMicOn(){if(MB.enc)return true;if(typeof AudioEncoder==="undefined"){toast("This browser cannot send voice (no WebCodecs)");return false}
  try{if(window.AT_OPUS_READY)await window.AT_OPUS_READY;const c=MB.ctx||(MB.ctx=new AudioContext({sampleRate:48000}));await Promise.race([c.resume().catch(()=>{}),new Promise(ok=>setTimeout(ok,1500))]);
-  MB.stream=await VK.micGet(MBDEV.in,mbKeep());const btW=VK.btMicWarn(MB.stream);if(btW)toast(btW,7000);
+  MB.stream=await VK.micGet(MBDEV.in,mbKeep());const btW=VK.btMicWarn(MB.stream);if(btW||VK.micFell)toast(VK.micFell||btW,7000);
   await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");MB.mic=await VK.micChain(c,MB.stream,node);MB.mic.node=node;
   MB.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=MB.last?1:0;if(VK.udpSend(d)||(MB.ws&&MB.ws.readyState===1&&(MB.ws.send(d),true)))mbSoundNow();if(MB.last){MB.last=false;if(!MB.open)MB.sending=false}},error:e=>toast("Microphone: "+e.message)});
   MB.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000,application:"voip"}});
@@ -747,7 +747,7 @@ async function mbMicOn(){if(MB.enc)return true;if(typeof AudioEncoder==="undefin
     if(db>=(+MBDEV.vad||-50)+(MB.vadOn?0:VK.guard()))MB.hang=20;else if(MB.hang>0)MB.hang--;
     const on=MB.hang>0;if(on!==MB.vadOn){MB.vadOn=on;mbPtt();if(!on){MB.last=true;const a=new AudioData({format:"f32-planar",sampleRate:48000,numberOfFrames:960,numberOfChannels:1,timestamp:(t+=20000),data:e.data});MB.enc.encode(a);a.close();return}}
     if(!on)return}const a=new AudioData({format:"f32-planar",sampleRate:48000,numberOfFrames:960,numberOfChannels:1,timestamp:(t+=20000),data:e.data});MB.enc.encode(a);a.close();if(MB.stopAfter&&--MB.stopAfter===0){MB.last=true}};return true}
- catch(e){toast("The microphone could not be used: "+e.message,6000);mbMicOff();return false}}
+ catch(e){toast("The microphone could not be used: "+VK.micWhy(e),6000);mbMicOff();return false}}
 function mbMicOff(){MB.sending=false;MB.tx=false;try{MB.mic&&MB.mic.disconnect()}catch(e){}try{MB.enc&&MB.enc.close()}catch(e){}try{VK.micStop(MB.stream)}catch(e){}MB.mic=MB.enc=MB.stream=null}
 // src "open": the open microphone switched on (sends by voice level); otherwise a key or button is held
 async function mbTalk(on,src){if(on){if(MB.muted){toast("You are muted");return}if(!await mbMicOn())return;MB.stopAfter=0;MB.last=false;MB.sending=true;MB.tx=true;MB.held=src!=="open"}
@@ -833,7 +833,7 @@ ACT.mbAudio=async(a,b,withVideo,opts)=>{
   const lvl=d.querySelector("#mdlvl"),bin=d.querySelector("#mdtin"),ms=d.querySelector("#mdmstat");
   stopTest=()=>{if(bin._s){bin._s.getTracks().forEach(t=>t.stop());bin._c.close().catch(()=>{});bin._s=null;cancelAnimationFrame(bin._r);lvl.style.width="0%";bin.innerHTML=svg("audio",14)+"Test mic";if(ms)ms.textContent="Input"}};
   bin.onclick=async e=>{e.preventDefault();if(bin._s){stopTest();return}
-   try{const s=await navigator.mediaDevices.getUserMedia({audio:mbAudioIn(d.querySelector("#mdin").value)}),c=new AudioContext();if(c.setSinkId)await c.setSinkId(d.querySelector("#mdout").value||"").catch(()=>{});
+   try{const want=d.querySelector("#mdin").value,s=await VK.micOpen(mbAudioIn(want),want);if(VK.micFell)toast(VK.micFell,6000);const c=new AudioContext();if(c.setSinkId)await c.setSinkId(d.querySelector("#mdout").value||"").catch(()=>{});
     const src=c.createMediaStreamSource(s),an=c.createAnalyser();an.fftSize=1024;src.connect(an);const dl=c.createDelay(1);dl.delayTime.value=0.25;src.connect(dl);dl.connect(c.destination);
     bin._s=s;bin._c=c;bin.innerHTML=svg("x",14)+"Stop test";if(ms)ms.innerHTML='<span style="color:#6ee7b7">● Monitoring</span>';const buf=new Float32Array(an.fftSize);
     const tick=()=>{an.getFloatTimeDomainData(buf);let q=0;for(const v of buf)q+=v*v;const db=20*Math.log10(Math.sqrt(q/buf.length)+1e-9);lvl.style.width=Math.max(0,Math.min(100,(db+70)/60*100))+"%";lvl.style.background=db>=+d.querySelector("#mdvad").value?"var(--good)":"var(--muted)";bin._r=requestAnimationFrame(tick)};tick();

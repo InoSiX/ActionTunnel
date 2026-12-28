@@ -27,6 +27,18 @@
 ## Changed: Windows app video decoding
 - The graphics card now decodes video by default, in the main window too, so H.265 can play in voice chat. If you turned it off, it stays off. If the app shows a black or frozen picture, turn off "Graphics card decodes video" and restart it.
 
+## Play Together
+- Guests on H.264 see the picture sooner: the sound has its own stream, so the browser no longer holds the picture back to match it (about 125 ms in testing). Sound may trail the picture a little.
+- More router ports: 21 (UDP 47300-47320, was 10). Voice chat, voice screen share, controllers and each room take one of their own.
+- When a connection drops or fails, the sharing PC's log says which activity, which router port, the path, the round trip and the loss the viewer reported. A guest's page reports what it saw (no path, lost packets, a picture that stopped) to the same log.
+
+## Sharing a screen
+- The sharing PC's display stays on while its screen is shared. If it goes off anyway, Play Together guests and Remote Desktop viewers in a browser are told.
+
+## Voice
+- A saved microphone that is not connected is replaced by the default one, and you are told. Other microphone errors give a reason.
+- A guest's name no longer says "guest" twice, leaving Play Together no longer says you were removed from voice, and the room window no longer shows two "Open mic" buttons.
+
 ## Changed: scanning the wrong QR code
 - Sign-in, pairing, join and recovery card scans now say what was scanned, which code is needed and where to find it. On computers the scanner stays open so the right code can be scanned straight away.
 

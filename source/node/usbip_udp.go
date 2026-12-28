@@ -228,6 +228,7 @@ func usbUDPAgree(p *usbPeer, raw datachannel.ReadWriteCloser, r io.Reader, tun i
 		}
 	})
 	p.pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		rtcTrouble("controller connection", p.pc, p.port, st)
 		if st == webrtc.PeerConnectionStateFailed || st == webrtc.PeerConnectionStateClosed {
 			go s.Close()
 		}

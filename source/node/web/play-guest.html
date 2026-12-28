@@ -443,21 +443,21 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
   ST.video=true;showTrack(e.track)};
  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(pc!==ST.pc)return;
   if(s==="connected"){ST.up=true;ST.retry=0;clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
-  if(s==="failed"){clearTimeout(ST.discT);const n=(ST.retry||0)+1;ST.retry=n;
+  if(s==="failed"){report("the connection failed");clearTimeout(ST.discT);const n=(ST.retry||0)+1;ST.retry=n;
    if(n<=5){const wait=Math.min(5000,1000*Math.pow(2,n-1));cover(`<span class="spin"></span><span>Connection lost. Reconnecting in ${Math.round(wait/1000)} s…</span><button class="btn pri" data-retry type="button">Try now</button>`,true);ST.retryT=setTimeout(()=>{if(pc===ST.pc&&ST.sid)connect()},wait)}
    else cover(`<b>No path to ${esc(ST.j.host)} was found.</b><span class="small">The PC's network may block it. Ask the host to check that the Cluster Master's router forwards the relay's UDP port (UPnP does it when it is on).</span><button class="btn pri" data-retry type="button">Try again</button>`,true)}
-  if(s==="disconnected"){clearTimeout(ST.discT);cover(`<span class="spin"></span><span>Reconnecting…</span>`);ST.discT=setTimeout(()=>{if(pc===ST.pc&&ST.sid&&pc.connectionState==="disconnected")connect()},3000)}};
+  if(s==="disconnected"){report("the connection dropped");clearTimeout(ST.discT);cover(`<span class="spin"></span><span>Reconnecting…</span>`);ST.discT=setTimeout(()=>{if(pc===ST.pc&&ST.sid&&pc.connectionState==="disconnected")connect()},3000)}};
  const o=await pc.createOffer();o.sdp=stereo(o.sdp);await pc.setLocalDescription(o);
  await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
  try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp,nohevc:noHevc});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
  catch(e){if(e.status===410){sessionStorage.removeItem("at_play_sid");voiceDraw(e.message);cover(`<b>${esc(e.message)}</b>`);return}
   cover(`<b>${esc(e.message)}</b><button class="btn pri" data-retry type="button">Try again</button>`,true);return}
- clearTimeout(ST.giveUp);ST.giveUp=setTimeout(()=>{if(!ST.up&&pc===ST.pc)cover(`<b>${esc(ST.j.host)} did not connect within 25 seconds.</b><button class="btn pri" data-retry type="button">Try again</button>`,true)},25000)}
+ clearTimeout(ST.giveUp);ST.giveUp=setTimeout(()=>{if(!ST.up&&pc===ST.pc)report("not connected within 25 seconds"),cover(`<b>${esc(ST.j.host)} did not connect within 25 seconds.</b><button class="btn pri" data-retry type="button">Try again</button>`,true)},25000)}
 
 // Each guest gets H.265 when their browser offers it. Should it then show no picture (or the PC's
 // H.265 encoder fail, see onScreen), connect again asking for H.264.
 let noHevc=false;
-function useH264(){if(noHevc)return;noHevc=true;connect()}
+function useH264(){if(noHevc)return;noHevc=true;report("H.265 gave no picture, asking for H.264");connect()}
 function watchHevc(pc){let waited=0,base=null;const count=async()=>{let n=0;(await pc.getStats()).forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video")n=r.framesDecoded||0});return n};
  count().then(n=>base=n).catch(()=>base=0);const t=setInterval(async()=>{if(pc!==ST.pc||ST.codec!=="h265")return clearInterval(t);if(pc.connectionState!=="connected"||base===null)return;
  let n=0;try{n=await count()}catch(_){return}
@@ -468,12 +468,20 @@ let parts=[];
 function onScreen(e){if(typeof e.data==="string"){let m;try{m=JSON.parse(e.data)}catch(_){return}
   if(m.error)cover(`<b>${esc(m.error)}</b><button class="btn pri" data-retry type="button">Reconnect</button>`,true);
   if(m.padError){ST.padErr=m.padError;showLat()}
+  // the PC's display went off (there is nothing to capture until it is on again), or came back
+  if(m.display==="off"){ST.dark=true;cover(`<b>The picture has stopped</b><span class="small">${esc(ST.j.host)}'s display turned off. It returns when the PC is used.</span>`);report("the PC's display is off")}
+  else if(m.display==="on"&&ST.dark){ST.dark=false;cover("")}
   // the room changed codec: the same connection carries on
   if(m.switch&&m.switch!==ST.codec){ST.codec=m.switch;if(m.switch==="h265")watchHevc(ST.pc)}
-  if(m.perf)ST.perf=m.perf;if(m.video==="jpeg"&&ST.codec==="h265")useH264();return}
+  if(m.perf)ST.perf=m.perf;if(m.video==="jpeg"){report("the PC can only send still pictures");if(ST.codec==="h265")useH264()}return}
  const d=new Uint8Array(e.data);parts.push(d.subarray(1));if(d[0]===1)return;
  const blob=new Blob(parts,{type:"image/jpeg"});parts=[];ST.jpegs=(ST.jpegs||0)+1;ST.jpegBytes=(ST.jpegBytes||0)+blob.size;
  createImageBitmap(blob).then(bm=>{if(!ST.video||!ST.drawn)paint(bm,bm.width,bm.height);bm.close()}).catch(()=>{})}
+
+// what this page sees when something goes wrong goes to the sharing PC's log
+function report(why){const now=Date.now(),q=ST.q||{},told=ST.told||(ST.told={});if(!ST.sid||now-(told[why]||0)<60000)return;told[why]=now;
+ const stats=[ST.pc&&ST.pc.connectionState,q.codec,q.res,q.fps!=null&&q.fps+" fps",q.mbps!=null&&q.mbps.toFixed(1)+" Mbit/s",q.loss!=null&&q.loss.toFixed(1)+" % lost",ST.jb&&"picture held "+Math.round(ST.jb)+" ms",ST.rtt!=null&&"ping "+Math.round(ST.rtt)+" ms",ST.via].filter(Boolean).join(", ");
+ API("report",{sid:ST.sid,why,stats}).catch(()=>{})}
 
 // a ping on the controller's own channel every second: the delay a button press takes to the PC and back
 setInterval(()=>{const b=new ArrayBuffer(9),d=new DataView(b);d.setUint8(0,84);d.setFloat64(1,performance.now(),true);send(b)},1000);
@@ -484,7 +492,9 @@ setInterval(async()=>{const pc=ST.pc;if(!pc||!ST.up)return;let fps=0,via="",jb=0
  const now=performance.now(),all=bytes+(ST.jpegBytes||0),was=ST.last;ST.last={now,all,lost,got,jpegs:ST.jpegs||0};if(!was)return;
  const sec=(now-was.now)/1000,n=ST.last.jpegs-was.jpegs,dl=Math.max(0,lost-was.lost),dg=got-was.got;
  if(!codec&&n){codec="JPEG";fps=n/sec}
- ST.fps=Math.round(fps);ST.jb=jb;ST.via=via;ST.q={codec:codec||"—",res:ST.res||"—",fps:ST.fps,mbps:Math.max(0,(all-was.all)*8/sec/1e6),loss:dl+dg>0?100*dl/(dl+dg):0};showLat()},2000);
+ ST.fps=Math.round(fps);ST.jb=jb;ST.via=via;ST.q={codec:codec||"—",res:ST.res||"—",fps:ST.fps,mbps:Math.max(0,(all-was.all)*8/sec/1e6),loss:dl+dg>0?100*dl/(dl+dg):0};showLat();
+ if(ST.q.loss>5)report("packets are being lost");
+ ST.still=ST.video&&!ST.dark&&!document.hidden&&all===was.all?(ST.still||0)+1:0;if(ST.still===5)report("no new picture for 10 seconds")},2000);
 function showQual(){const q=ST.q,el=$("#qual");if(!q||!el)return;const bw=(q.mbps<10?q.mbps.toFixed(1):Math.round(q.mbps))+" Mbit/s";
  el.innerHTML=`<span>Codec</span><span>${esc(q.codec)}</span><span>Picture</span><span>${esc(q.res)}</span><span>Frame rate</span><span>${q.fps} fps</span><span>Bandwidth</span><span>${bw}</span><span>Lost</span><span>${q.loss.toFixed(1)} %</span>`;
  const h=$("#hud");if(h)h.innerHTML=`${esc(q.codec)} · ${esc(q.res)}<br>${q.fps} fps · ${bw}${ST.rtt==null?"":`<br>${Math.round(ST.rtt/2)} ms to the PC`}`;placeHud()}
@@ -493,7 +503,8 @@ function showLat(){showQual();drawMine();const el=$("#lat");if(!el)return;const 
  ${ST.jb?`<br>Picture held ${Math.round(ST.jb)} ms before showing`:""}${ST.via?`<br><span class="xs muted">Connected ${esc(ST.via)}</span>`:""}
  ${ST.padErr?`<br><span class="crit small">${esc(ST.padErr)}</span>`:""}`}
 
-async function leave(){const df=document.getElementById("atdbtn")?.parentElement;if(df)document.body.appendChild(df);document.body.classList.remove("in-room");clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);try{if(ST.pad&&ST.pad.readyState==="open")for(const s of slots.values())send(packet(s.slot,++s.seq,null,true))}catch(_){}
+async function leave(){$("#vframe")?.remove(); // first, or voice says you were removed when you only left
+ const df=document.getElementById("atdbtn")?.parentElement;if(df)document.body.appendChild(df);document.body.classList.remove("in-room");clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);try{if(ST.pad&&ST.pad.readyState==="open")for(const s of slots.values())send(packet(s.slot,++s.seq,null,true))}catch(_){}
  try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";stopView();if(lock)lock.release().catch(()=>{});sessionStorage.removeItem("at_play_sid");
  $("#app").innerHTML=lone(`<h1>Play Together</h1><p>You left the game.</p><button class="btn" type="button" id="again">Join again</button>`);$("#again").onclick=()=>location.reload()}
 addEventListener("pagehide",()=>{if(ST.sid&&ST.pc)navigator.sendBeacon&&navigator.sendBeacon("/api/guest/play/leave?n="+encodeURIComponent(NODE),new Blob([JSON.stringify({sid:ST.sid})],{type:"application/json"}))});

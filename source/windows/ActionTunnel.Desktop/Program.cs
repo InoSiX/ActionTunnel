@@ -783,10 +783,17 @@ namespace ActionTunnel.Desktop
         /// <summary>What this window's page sends in voice: "screen", "camera" or "".</summary>
         public string Sharing { get; private set; } = "";
 
+        IDisposable shareAwake;
+        bool awakeWired;
+
         void SetSharing(string kind)
         {
             if (Sharing == kind) return;
             Sharing = kind;
+            // a shared screen's display stays on (a camera needs none)
+            shareAwake?.Dispose();
+            shareAwake = kind == "screen" ? DisplayAwake.Hold() : null;
+            if (shareAwake != null && !awakeWired) { awakeWired = true; FormClosed += (s, e) => shareAwake?.Dispose(); }
             TrayContext.Current?.ShareChanged();
         }
 

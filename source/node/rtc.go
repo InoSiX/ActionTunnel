@@ -76,6 +76,9 @@ type rtcSession struct {
 	// ("pad"), passed to the helper ahead of anything else; play: a guest (screen and
 	// controllers only, no mouse, keys or clipboard)
 	play string // the Play Together guest's session id ("" for a signed-in viewer)
+
+	activity                                        string       // what this connection is for, in the log
+	lossNow, lossWorst, lossTotal, keyAsks, skipped atomic.Int64 // from the viewer's own reports (rtc_stats.go)
 	// the Play Together room's controller helper (playhost.go): no viewer, only pads and notes
 	onNote, onRumble func([]byte)
 	pad              chan []byte
@@ -94,8 +97,8 @@ type rtcSession struct {
 	soundOnly bool
 	// a Raspberry Pi or Linux PC serves its own screen (rtc_pi_linux.go)
 	// dynamic UPnP UDP port mapping for direct low-latency P2P (Play Together / Voice WebRTC)
-	upnp      *rtcUPNPMapping
-	stopLocal func()
+	upnp        *rtcUPNPMapping
+	stopLocal   func()
 	lastPerfLog time.Time
 	helperErr   string // why the helper said it stopped, in its own words
 }
@@ -151,6 +154,9 @@ func (s *rtcSession) close(why string) {
 		local()
 	}
 	if s.pc != nil {
+		if s.activity != "" {
+			logf("%s session %s: %s; %s", s.activity, s.id, rtcPath(s.pc, s.upnp), s.viewerReports())
+		}
 		s.pc.Close()
 	}
 	if s.upnp != nil {
@@ -361,12 +367,14 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	se := webrtc.SettingEngine{}
 	se.SetICETimeouts(8*time.Second, 25*time.Second, 2*time.Second)
 	var upnp *rtcUPNPMapping
+	activity := "remote screen"
 	if play != "" {
-		room := in.Room
-		if room == "" {
-			room = play // voice screen share
+		room, desc := in.Room, "Action Tunnel Play Together"
+		activity = "Play Together"
+		if room == "" { // voice screen share
+			room, desc, activity = sfuShareMapName, sfuShareMapName, "voice screen share"
 		}
-		upnp = rtcUPNPOpen(&se, "Action Tunnel Play Together", room)
+		upnp = rtcUPNPOpen(&se, desc, room)
 	}
 	resendPlain := &atomic.Bool{} // set below for a track that can change codec
 	api, err := rtcSwitchAPI(se, resendPlain)
@@ -384,7 +392,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		return nil, 500, err.Error()
 	}
 	s := &rtcSession{id: randHex(8), user: who, pc: pc, upnp: upnp, input: make(chan string, 256), ready: make(chan struct{}), started: time.Now(),
-		play: play, pad: make(chan []byte, 64), monitor: in.Monitor, window: in.Window, soundOnly: in.SoundOnly}
+		play: play, activity: activity, pad: make(chan []byte, 64), monitor: in.Monitor, window: in.Window, soundOnly: in.SoundOnly}
 	s.held.Store(in.Held && play == "")
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		switch dc.Label() {
@@ -438,6 +446,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		}
 	})
 	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		rtcTrouble(s.activity+" session "+s.id+" ("+who+")", pc, upnp, st, s.viewerReports)
 		switch st {
 		case webrtc.PeerConnectionStateConnected:
 			logf("remote screen: session %s: the viewer connected after %s", s.id, s.age())
@@ -490,8 +499,13 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 							return
 						}
 						for _, p := range pkts {
-							switch p.(type) {
+							switch rr := p.(type) {
+							case *rtcp.ReceiverReport:
+								for _, r := range rr.Reports {
+									s.noteLoss(r.FractionLost, r.TotalLost)
+								}
 							case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+								s.keyAsks.Add(1)
 								select {
 								case s.input <- `{"t":"kf"}`:
 								default:
@@ -505,7 +519,13 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	// 1.0.2: the PC's sound on an audio track (the helper captures what the speakers play)
 	if in.Audio && rtcOfferHasAudio(in.SDP) {
-		if tr, err := rtcAddAudio(pc); err == nil {
+		// Play Together guests get the sound under a stream name of its own: under the picture's
+		// name the browser holds the picture back to match the sound (about 125 ms on H.264).
+		stream := "screen"
+		if play != "" {
+			stream = "screen-sound"
+		}
+		if tr, err := rtcAddAudio(pc, stream); err == nil {
 			s.audio = tr
 		}
 	}
@@ -811,9 +831,13 @@ func (s *rtcSession) onPad(dc *webrtc.DataChannel, m webrtc.DataChannelMessage) 
 }
 
 // rtcAddAudio adds the PC's sound track (Opus, stereo) to the answer.
-func rtcAddAudio(pc *webrtc.PeerConnection) (*webrtc.TrackLocalStaticSample, error) {
+func rtcAddAudio(pc *webrtc.PeerConnection, stream ...string) (*webrtc.TrackLocalStaticSample, error) {
+	name := "screen" // the picture's stream: the viewer keeps the two in step
+	if len(stream) > 0 {
+		name = stream[0]
+	}
 	tr, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
-		SDPFmtpLine: "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1"}, "audio", "screen")
+		SDPFmtpLine: "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1"}, "audio", name)
 	if err != nil {
 		return nil, err
 	}
@@ -1049,7 +1073,7 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			}
 			if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
 				// kept: a viewer that misses one would watch the wrong picture
-				if (bytes.HasPrefix(msg, []byte(`{"switch":`)) || bytes.HasPrefix(msg, []byte(`{"video":`))) && len(early) < 8 {
+				if (bytes.HasPrefix(msg, []byte(`{"switch":`)) || bytes.HasPrefix(msg, []byte(`{"video":`)) || bytes.HasPrefix(msg, []byte(`{"display":`))) && len(early) < 8 {
 					early = append(early, msg)
 				}
 				continue
@@ -1078,6 +1102,7 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			}
 			if dc.BufferedAmount() > 4<<20 {
 				s.drops++
+				s.skipped.Add(1)
 				continue // the viewer's path is slower than the screen changes: skip a frame
 			}
 			if sendChunked(dc, msg) == nil {

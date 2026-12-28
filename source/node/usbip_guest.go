@@ -738,6 +738,7 @@ func (a *App) usbRTCAnswer(sid, guest, offer string) (string, error) {
 		dc.OnClose(func() { go end() })
 	})
 	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		rtcTrouble("controller of guest "+guest, pc, port, st)
 		switch st {
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			go end()

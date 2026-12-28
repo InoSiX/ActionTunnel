@@ -221,6 +221,7 @@ func (a *App) voiceVideoRTCOpen(offerSDP string, reqKey func(), onClose func(), 
 	}()
 
 	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		rtcTrouble("voice shared picture", pc, port, st)
 		switch st {
 		case webrtc.PeerConnectionStateConnected:
 			v.mu.Lock()

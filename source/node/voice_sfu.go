@@ -80,6 +80,9 @@ func (p *sfuPeer) close() {
 // uses it; it is also its name in the router's list.
 const sfuMapName = "Action Tunnel voice"
 
+// sfuShareMapName: a shared screen's picture has a port of its own, apart from the voices.
+const sfuShareMapName = "Action Tunnel screen share"
+
 // sfuNoUPnP: tests leave the router alone.
 var sfuNoUPnP atomic.Bool
 
@@ -208,6 +211,7 @@ func (ms *mumbleServer) sfuOpen(s *mumbleSess, offer string) (*sfuPeer, string, 
 		})
 	})
 	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		rtcTrouble("voice of "+s.name, pc, upnp, st)
 		switch st {
 		case webrtc.PeerConnectionStateConnected:
 			p.open.Store(true)
