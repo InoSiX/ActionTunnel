@@ -550,9 +550,9 @@ fun PairScreen() {
         Logo()
         Text("Pair with a cluster", style = MaterialTheme.typography.headlineSmall)
         Text("On a PC, open Admin › Devices › Pair a phone. Then scan the code it shows.", color = muted(), fontSize = 14.sp)
-        Button({ scope.launch { val t = Act.scan?.invoke(); val p = t?.let { Pairing.parse(it) }; if (p != null) doPair(p) else if (t != null) err = "That isn't an Action Tunnel code." } },
+        Button({ scope.launch { val t = Act.scan?.invoke(); val p = t?.let { if (QrKinds.kind(it) == QrKinds.Kind.PAIR) Pairing.parse(it) else null }; if (p != null) doPair(p) else if (t != null) err = QrKinds.needPairing(t) } },
             Modifier.fillMaxWidth().height(52.dp), enabled = !busy) { Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(8.dp)); Text("Scan the code") }
-        OutlinedButton({ scope.launch { val t = Act.photo?.invoke(); val p = t?.let { Pairing.parse(it) }; if (p != null) doPair(p) else if (t != null) err = "Couldn't find an Action Tunnel code in that picture." } },
+        OutlinedButton({ scope.launch { val t = Act.photo?.invoke(); val p = t?.let { if (QrKinds.kind(it) == QrKinds.Kind.PAIR) Pairing.parse(it) else null }; if (p != null) doPair(p) else if (t != null) err = if (t.isEmpty()) "Couldn't find an Action Tunnel code in that picture." else QrKinds.needPairing(t) } },
             Modifier.fillMaxWidth(), enabled = !busy) { Text("From a photo or screenshot") }
         Text("Or type it", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(addr, { addr = it }, label = { Text("PC address, e.g. 192.168.1.20") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -617,7 +617,7 @@ fun LoginScreen() {
         // 0.8.3: the sign-in QR codes made in Profile › QR codes or Admin › Users, as on the PC
         fun withCode(t: String?, none: String) {
             if (t == null) return
-            if (!AppState.isSigninCode(t)) { err = if (Pairing.parse(t) != null) "That is a pairing code. This phone is already paired; scan a sign-in code instead (Profile › QR codes › Sign in on another device)." else none; return }
+            if (!AppState.isSigninCode(t)) { err = if (t.isEmpty()) none else QrKinds.needSignin(t); return }
             busy = true; err = ""
             scope.launch { try { AppState.loginQr(t) } catch (e: Exception) { failed(e) } finally { busy = false } }
         }
