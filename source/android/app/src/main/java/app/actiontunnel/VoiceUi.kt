@@ -290,25 +290,19 @@ fun VoiceScreen() {
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             if (VoiceScreenShare.active) {
-                Row(
-                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                // only the figures and the two buttons, each on the full width
+                Column(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 4.dp),
                 ) {
-                    Icon(Icons.Outlined.ScreenShare, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f)) {
-                        Text("Sharing your screen with this channel", fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (VoiceScreenShare.weak) Text(VoiceScreenShare.WEAK_TEXT, fontSize = 11.sp, color = crit(), maxLines = 2)
-                        if (VoiceScreenShare.inUse.isNotEmpty()) Text(VoiceScreenShare.inUse, fontSize = 11.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (VoiceScreenShare.stats.isNotEmpty()) Text(VoiceScreenShare.stats, fontSize = 11.sp, color = muted())
-                        Text(VoiceScreenShare.soundNote.ifEmpty { if (VoiceScreenShare.soundPausedUi) "Screen sound paused" else "With your apps' sound (not the voice chat)" },
-                            fontSize = 11.sp, color = muted(), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (VoiceScreenShare.soundNote.isEmpty()) TextButton({ VoiceScreenShare.pauseSound(!VoiceScreenShare.soundPausedUi) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text(if (VoiceScreenShare.soundPausedUi) "Sound on" else "Mute sound", fontSize = 12.sp)
-                    }
-                    TextButton({ VoiceScreenShare.stop() }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text("Stop", fontSize = 12.sp, color = crit())
+                    if (VoiceScreenShare.stats.isNotEmpty()) Text(VoiceScreenShare.stats, fontSize = 11.sp, color = muted())
+                    if (VoiceScreenShare.weak) Text(VoiceScreenShare.WEAK_TEXT, fontSize = 11.sp, color = crit())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        if (VoiceScreenShare.soundNote.isEmpty()) TextButton({ VoiceScreenShare.pauseSound(!VoiceScreenShare.soundPausedUi) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Text(if (VoiceScreenShare.soundPausedUi) "Sound on" else "Mute sound", fontSize = 12.sp)
+                        }
+                        TextButton({ VoiceScreenShare.stop() }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Text("Stop", fontSize = 12.sp, color = crit())
+                        }
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
