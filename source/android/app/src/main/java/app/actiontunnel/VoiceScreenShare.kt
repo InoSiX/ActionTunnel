@@ -4,6 +4,7 @@ import kotlin.math.roundToInt
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 import android.app.Activity
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -52,6 +53,9 @@ object VoiceScreenShare {
 
     var active by mutableStateOf(false)
     var err by mutableStateOf("")
+    /** The upload cannot keep up: the picture is being sent well below full quality. */
+    var weak by mutableStateOf(false)
+    const val WEAK_TEXT = "Slow connection: your screen is sent at lower quality"
     /** after 1.0.3: the engine/frame-rate picker shows before Android's capture prompt. */
     var picking by mutableStateOf(false)
     /** What is in use while sharing ("Fast capture · 60 fps · c2.qti.avc.encoder"). */
@@ -245,24 +249,29 @@ object VoiceScreenShare {
     private var waitingBefore = 0L
     private var paceAt = 0L
     private var clearFor = 0
-
-    /** The upload cannot carry the chosen quality: said on the share panel and, once, over whatever app is open. */
-    var slowUpload by mutableStateOf(false)
-        private set
-    private var behindFor = 0
-    private var behindAt = 0L
+    private var lowFor = 0
+    private var goodFor = 0
     private var warnedAt = 0L
 
-    private fun warnSlow(now: Long) {
-        if (now - behindAt > 20_000L) behindFor = 0 // a single hiccup now and then is not worth a warning
-        behindAt = now
-        if (++behindFor < 3 || slowUpload) return
-        val say = warnedAt == 0L || now - warnedAt > 120_000L
-        if (say) warnedAt = now
+    // said once it has lasted, taken back only once the line has been good for a while
+    private fun watchWeak(rate: Int) {
+        val full = fullRate()
+        lowFor = if (rate < full / 2) lowFor + 1 else 0
+        goodFor = if (rate >= full * 3 / 4) goodFor + 1 else 0
+        if (!weak && lowFor >= 5) flagWeak(true) else if (weak && goodFor >= 10) flagWeak(false)
+    }
+
+    private fun flagWeak(on: Boolean) {
+        weak = on
+        VLog.i("voice screen share: " + if (on) "the upload cannot keep up, warning" else "the upload keeps up again")
+        val now = System.currentTimeMillis()
+        val toast = on && now - warnedAt > 120_000L
+        if (toast) warnedAt = now
         main.post {
             if (!running) return@post
-            slowUpload = true
-            if (say) Toast.makeText(AppState.ctx, "Screen share: your connection can't keep up. Picture quality lowered.", Toast.LENGTH_LONG).show()
+            VoiceShareService.say(on)
+            // the sharer is usually in another app, where the voice page's line is not seen
+            if (toast) Toast.makeText(AppState.ctx, WEAK_TEXT, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -280,14 +289,13 @@ object VoiceScreenShare {
         val cur = d.bitrate
         if (waiting > 300_000) {
             clearFor = 0
-            warnSlow(now)
             val took = (sent.coerceAtLeast(0) * 8 / secs * 0.85).toInt() // what really left, with room to drain
             val next = minOf(cur * 3 / 4, maxOf(took, cur / 2)).coerceAtLeast(800_000)
             if (next < cur) { d.setBitrate(next); VLog.i("voice screen share: upload is behind ($waiting bytes waiting), ${next / 1000} kbit/s") }
         } else if (waiting < 100_000 && cur < fullRate()) {
             if (++clearFor >= 4) { clearFor = 0; d.setBitrate(minOf(cur * 23 / 20, fullRate())) }
         } else clearFor = 0
-        if (slowUpload && waiting < 100_000 && d.bitrate >= fullRate() * 9 / 10) main.post { slowUpload = false }
+        watchWeak(d.bitrate)
     }
 
     // every 2 s: shown here and told to the viewers
@@ -311,7 +319,7 @@ object VoiceScreenShare {
             var statAt = System.currentTimeMillis()
             statFrames.set(0); statBytes.set(0)
             pacedBytes.set(0); waitingBefore = 0L; clearFor = 0; paceAt = System.currentTimeMillis()
-            behindFor = 0; behindAt = 0L; warnedAt = 0L; main.post { slowUpload = false }
+            lowFor = 0; goodFor = 0; warnedAt = 0L; weak = false
             while (running) {
                 try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
                 if (held) continue
@@ -447,7 +455,7 @@ object VoiceScreenShare {
         if (wasAnnounced && NativeVoice.connected) {
             NativeVoice.send(jobj("t" to "share", "name" to ""))
         }
-        main.post { active = false; inUse = ""; stats = "" }
+        main.post { active = false; inUse = ""; stats = ""; weak = false }
         VoiceShareService.stop(AppState.ctx)
         VLog.i("voice screen share stopped")
     }
@@ -464,26 +472,7 @@ class VoiceShareService : Service() {
         }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("voice", "Voice channel", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(
-            this, 58,
-            Intent(this, MainActivity::class.java).putExtra("open", "voice").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val stopPi = PendingIntent.getService(
-            this, 59,
-            Intent(this, VoiceShareService::class.java).setAction("stop"),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val n = NotificationCompat.Builder(this, "voice")
-            .setSmallIcon(R.drawable.ic_stat)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setContentTitle("Sharing your screen in voice")
-            .setContentText("People in your voice channel can see your screen")
-            .setContentIntent(open)
-            .addAction(0, "Stop sharing", stopPi)
-            .build()
+        val n = notification(this, VoiceScreenShare.weak)
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(57, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
@@ -511,6 +500,35 @@ class VoiceShareService : Service() {
     }
 
     companion object {
+        private fun notification(ctx: Context, weak: Boolean): Notification {
+            val open = PendingIntent.getActivity(
+                ctx, 58,
+                Intent(ctx, MainActivity::class.java).putExtra("open", "voice").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val stopPi = PendingIntent.getService(
+                ctx, 59,
+                Intent(ctx, VoiceShareService::class.java).setAction("stop"),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            return NotificationCompat.Builder(ctx, "voice")
+                .setSmallIcon(R.drawable.ic_stat)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setContentTitle("Sharing your screen in voice")
+                .setContentText(if (weak) VoiceScreenShare.WEAK_TEXT else "People in your voice channel can see your screen")
+                .setContentIntent(open)
+                .addAction(0, "Stop sharing", stopPi)
+                .build()
+        }
+
+        /** The ongoing notification says when the upload cannot keep up. */
+        fun say(weak: Boolean) {
+            val ctx = AppState.ctx
+            try { ctx.getSystemService(NotificationManager::class.java).notify(57, notification(ctx, weak)) } catch (_: Exception) {}
+        }
+
         fun stop(ctx: Context) {
             try { ctx.stopService(Intent(ctx, VoiceShareService::class.java)) } catch (_: Exception) {}
         }

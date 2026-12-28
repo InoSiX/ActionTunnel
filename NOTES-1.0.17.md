@@ -7,7 +7,7 @@
 - On a slow upload (mobile data) the share now lowers its quality to fit instead of freezing every few seconds.
 - Screen sharing goes on after the phone switches between Wi-Fi and mobile data: it pauses while voice reconnects, then continues in the same channel.
 - After a dropped connection the phone goes back to the voice channel it was in, signs in again at once if refused, and has a Stop sharing button while it waits.
-- If your upload cannot keep up with the chosen quality, the phone lowers it and now tells you (a pop-up and a red line on the share panel).
+- If your upload stays far below what the share needs, the phone now tells you (a pop-up, the share panel and the share notification).
 
 ## Fixed: watching a shared screen
 - Full screen stays open while a shared screen drops and comes back.
