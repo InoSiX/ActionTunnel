@@ -21,10 +21,12 @@ func fdWatchLoop() {
 	var last time.Time
 	for {
 		time.Sleep(time.Minute)
+		n, top := openFiles(15)
+		fdNearLimit.Store(uint64(n) > lim.Cur/5*4) // limits.go
 		if time.Since(last) < time.Hour {
 			continue
 		}
-		if n, top := openFiles(15); uint64(n) > lim.Cur/2 {
+		if uint64(n) > lim.Cur/2 {
 			last = time.Now()
 			logf("open files: %d of %d allowed; most of them: %s", n, lim.Cur, top)
 		}

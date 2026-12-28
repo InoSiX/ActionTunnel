@@ -372,6 +372,7 @@ var alertTypes = []map[string]string{
 	{"id": "login_failed", "name": "Failed sign-ins"}, {"id": "attack", "name": "Cluster under attack"}, {"id": "ip_changed", "name": "Public IP changed"},
 	{"id": "relay_changed", "name": "Cluster Master changed"}, {"id": "relay_held", "name": "Cluster Master not handed back"}, {"id": "rejoin_request", "name": "Removed device asks to rejoin"}, {"id": "removed_knocking", "name": "Removed device still trying to connect"}, {"id": "update_available", "name": "Update available"}, {"id": "backup_failed", "name": "Backup failed"},
 	{"id": "connector", "name": "Connector event"},
+	{"id": "system_limit", "name": "A system limit holds Action Tunnel back"},
 }
 
 func (a *App) hAlerts(w http.ResponseWriter, r *http.Request, c *Ctx) {
