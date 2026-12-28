@@ -1,4 +1,4 @@
-# Next release
+# Action Tunnel 1.0.18
 
 ## Play Together
 - Guests see each picture as soon as it arrives, about 30 ms sooner in testing. On an uneven link motion is less smooth; tick "Smoother picture, a little more delay" for the old behaviour.
