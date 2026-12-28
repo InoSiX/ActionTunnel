@@ -288,7 +288,7 @@ VK.appList=()=>new Promise(res=>{const w=window.chrome&&window.chrome.webview;if
  const done=v=>{clearTimeout(t);w.removeEventListener("message",on);VK.apps=v;res(v)};
  const on=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(m.startsWith("vsound:list:"))try{done(JSON.parse(m.slice(12)))}catch(e){done(null)}};
  const t=setTimeout(()=>done(null),1500);w.addEventListener("message",on);w.postMessage("vsound:list")});
-VK.sndOptions=cur=>{const o=[[0,"Everything except Action Tunnel (recommended)"],...(VK.apps||[]).map(x=>[x.h,"Only "+x.app+" · "+x.title]),[-2,"No sound"]];
+VK.sndOptions=cur=>{const o=[[0,"Everything except Action Tunnel (recommended)"],...(VK.apps||[]).map(x=>[x.h,x.app+' - "'+x.title+' only"']),[-2,"No sound"]];
  if(!o.some(x=>x[0]===cur))o.splice(-1,0,[cur,"The program chosen before"]);return o};
 VK.appSoundEnd=S2=>{if(!S2||!S2.onSound)return;const w=window.chrome.webview;w.removeEventListener("message",S2.onSound);S2.onSound=null;w.postMessage("vsound:stop")};
 VK.appSound=(S2,pick)=>{VK.appSoundEnd(S2);S2.app=true;S2.snd=pick;
