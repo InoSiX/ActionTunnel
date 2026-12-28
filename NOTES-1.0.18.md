@@ -1,8 +1,5 @@
 # Action Tunnel 1.0.18
 
-## Remote screen
-- A Refresh button connects to the screen again. It is in the title bar (on a phone held upright, in the menu) and beside the message when sharing ends or does not come up.
-
 ## Play Together
 - Guests see each picture as soon as it arrives, about 30 ms sooner in testing. On an uneven link motion is less smooth; tick "Smoother picture, a little more delay" for the old behaviour.
 - "Picture held" now shows the last two seconds, not the average since you joined.
