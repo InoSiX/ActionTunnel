@@ -38,3 +38,6 @@
 ## Voice
 - A saved microphone that is not connected is replaced by the default one, and you are told. Other microphone errors give a reason.
 - A guest's name no longer says "guest" twice, leaving Play Together no longer says you were removed from voice, and the room window no longer shows two "Open mic" buttons.
+
+## Changed: scanning the wrong QR code
+- Sign-in, pairing, join and recovery card scans now say what was scanned, which code is needed and where to find it. On computers the scanner stays open so the right code can be scanned straight away.
