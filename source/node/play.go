@@ -345,6 +345,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		Why, Stats            string // "report": what a guest's page saw go wrong
 		Direct                bool
 		NoHEVC                bool // this guest's browser could not show the H.265 it offered
+		Smoother              bool // this guest wants even motion more than the least delay
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -458,7 +459,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			codec = "h264"
 		}
 		res, code, msg := a.rtcOpen(rtcOfferIn{Room: lk.ID, SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
-			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true}, name, in.SID)
+			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true, AtOnce: !in.Smoother}, name, in.SID)
 		if code != 0 {
 			fail(w, code, msg)
 			return

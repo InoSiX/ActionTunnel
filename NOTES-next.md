@@ -1,5 +1,9 @@
 # Next release
 
+## Play Together
+- Guests see each picture as soon as it arrives, about 30 ms sooner in testing. On an uneven link motion is less smooth; tick "Smoother picture, a little more delay" for the old behaviour.
+- "Picture held" now shows the last two seconds, not the average since you joined.
+
 ## PCs away from home
 - A PC on a hotspot or another network can now be reached from home with nothing to set up: while it is away it keeps one quiet connection to the Cluster Master. It works with Settings › Connection on "Direct" or "Through the Cluster Master". Both the PC and the Cluster Master need this version.
 - Advice about setting a Windows network to Private is gone: Action Tunnel already accepts connections on Public networks.

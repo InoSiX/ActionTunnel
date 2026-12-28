@@ -306,6 +306,7 @@ type rtcOfferIn struct {
 	Codec    string `json:"codec"`    // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
 	H264Mode string `json:"h264Mode"` // "smooth" (constant fps) or "eco" (<=30 fps, change-driven)
 	Room     string `json:"-"`        // the Play Together link whose router port this uses
+	AtOnce   bool   `json:"-"`        // Play Together: each picture shown as it arrives, unbuffered
 	Cursor   *bool  `json:"cursor"`   // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
 	Audio    bool   `json:"audio"`    // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
 	DC265    bool   `json:"dc265"`    // after 1.0.4: the viewer decodes H.265 from a data channel (the Windows app)
@@ -484,7 +485,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		var tr videoOut
 		var err error
 		if s.switchable {
-			tr = newSwapTrack(track, "screen")
+			st := newSwapTrack(track, "screen")
+			st.atOnce = in.AtOnce
+			tr = st
 			resendPlain.Store(true)
 		} else {
 			tr, err = webrtc.NewTrackLocalStaticSample(capab, "video", "screen")
