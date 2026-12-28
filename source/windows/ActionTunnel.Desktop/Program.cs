@@ -250,7 +250,9 @@ namespace ActionTunnel.Desktop
 
         static readonly object envLock = new object();
         static Task<CoreWebView2Environment> env, envHw;
-        /// <summary>Browser profile: default (software video decode) or isolated WebView2-hw for hardware-decoded video pop-outs.</summary>
+        /// <summary>The graphics card decodes video unless that was turned off.</summary>
+        public static bool HwDecodeOn => WinStore.Get("app", "hwdecode") != "0";
+        /// <summary>Browser profile: default (the main window) or isolated WebView2-hw for video pop-outs.</summary>
         public static Task<CoreWebView2Environment> EnvAsync(bool hw = false)
         {
             lock (envLock)
@@ -262,7 +264,7 @@ namespace ActionTunnel.Desktop
                     var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", folder);
                     // Leave WebRtcAllowH265Receive off: WebView2 159's page process crashes (access violation) on an
                     // H.265 video track. The remote screen takes H.265 on a data channel instead (rtcDc265 in the web app)
-                    var args = hw ? "" : "--disable-accelerated-video-decode";
+                    var args = hw || HwDecodeOn ? "" : "--disable-accelerated-video-decode";
                     var opts = new CoreWebView2EnvironmentOptions(args);
                     WebViewDiag.Log($"creating environment {folder} (hardware video decoding {(hw ? "on" : "off")})");
                     var task = CoreWebView2Environment.CreateAsync(null, data, opts);
@@ -2454,7 +2456,7 @@ namespace ActionTunnel.Desktop
                 Refresh(); // paint before the browser work starts
                 try
                 {
-                    var useHw = IsVideoRoute(route) && WinStore.Get("app", "hwdecode") == "1";
+                    var useHw = IsVideoRoute(route) && Program.HwDecodeOn;
                     if (!await InitWebAsync(useHw)) { if (!IsDisposed) Close(); return; }
                     if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
                     web.CoreWebView2.DocumentTitleChanged += (s, a) => { if (!IsDisposed) Text = web.CoreWebView2.DocumentTitle; };

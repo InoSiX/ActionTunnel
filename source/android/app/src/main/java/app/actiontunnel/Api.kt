@@ -353,6 +353,9 @@ class SiteConn(val site: SiteEntry) {
      * another one answers, sign in there with the account key kept from the last password
      * sign-in (the phone must still be paired). Returns true when a new session was made.
      */
+    /** A new sign-in from this phone's key, for a connection that was refused (voice). */
+    suspend fun signInAgain(): Boolean = withContext(Dispatchers.IO) { deviceLogin() }
+
     private fun deviceLogin(): Boolean {
         if (site.keySeed.isEmpty() || site.user.isEmpty()) return false
         // 0.8.5: a QR sign-in whose login length has ended does not sign in again
