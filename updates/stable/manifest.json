@@ -1,66 +1,66 @@
 {
   "channel": "stable",
-  "expires": 1861517874,
+  "expires": 1861567038,
   "files": {
     "linux-amd64": {
-      "sha256": "4967a9cfdd6473c377271eb0e4f0af4f1e0dea5c119f0031317af7fd23344fcd",
-      "size": "35864736",
+      "sha256": "e564ba17fe3dd5bea66fa28e931212cd956db5368d3465ab8df657fb1c05d899",
+      "size": "35917984",
       "url": "linux-x64/actiontunnel"
     },
     "linux-amd64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "120ae9475a05e7149c30fcfa2e9c552127cd27a92df7f27b94716280713f620f",
+      "sha256": "b3b03568a9265ad18a9dc3e8d32281b21e3c9468dc6e776bbf6e30c2b3460fcf",
       "size": "1040384",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "linux-arm64": {
-      "sha256": "895863411ac3e673a0c3778b530a8e5373dbb5cbb99e092007b98fd00e0b6460",
-      "size": "33685664",
+      "sha256": "c2a8a45850c1f420d62033be41bb82ac0d33809a032ecd78d1c37e82c6bc0821",
+      "size": "33816736",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "linux-arm64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "120ae9475a05e7149c30fcfa2e9c552127cd27a92df7f27b94716280713f620f",
+      "sha256": "b3b03568a9265ad18a9dc3e8d32281b21e3c9468dc6e776bbf6e30c2b3460fcf",
       "size": "1040384",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "0fe2e24bd8d03d3c90991d6c5f72ba39b03ad96c16114c3122d2ec3acd89522e",
+      "sha256": "2d1cb8e6323773a5e82209ba74097c77be4e52f1e75733c9cd8ada7668154e83",
       "size": "34888469",
-      "url": "android/ActionTunnel-1.0.17.apk"
+      "url": "android/ActionTunnel-1.0.18.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "2c4343d64126453e708583fdd4a143f43566e6a8791f32e665f268986990594a",
-      "size": "12435758",
-      "url": "linux-x64/actiontunnel_1.0.17_amd64.deb"
+      "sha256": "5adb7872dc983040b572b0acef58883e5fa4eb4f22ec0b18316321f91dec002b",
+      "size": "12453706",
+      "url": "linux-x64/actiontunnel_1.0.18_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "aa0a09451a1fe0897f82a2ba236c4de5be39fe06514fad684d9b9caf356feee3",
-      "size": "11354030",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.17_arm64.deb"
+      "sha256": "08e7223e5ae6e95f3a0230589782aaa72659b2b607a365926629cffc9459c40e",
+      "size": "11368834",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.18_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "216f84c75d28e648db5890006f02892de185f7e118ca80192bcb780265cba0b3",
-      "size": "15042560",
-      "url": "synology/ActionTunnel-1.0.17-x86_64.spk"
+      "sha256": "8e8a57247fa593d852697f35ae613c2b91bb382cea3bee9f45e6670af3bb7614",
+      "size": "15063040",
+      "url": "synology/ActionTunnel-1.0.18-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "44efa60092df381c05aa3bbc3b5695c4f5d3eca88de94b1dd072f621bd9c3bc5",
-      "size": "18377033",
-      "url": "windows/ActionTunnel-1.0.17-Setup.exe"
+      "sha256": "b74c979da5325130eec38910be17dc1d7cb69b61e364333d30c3632f0779407e",
+      "size": "18397887",
+      "url": "windows/ActionTunnel-1.0.18-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "44efa60092df381c05aa3bbc3b5695c4f5d3eca88de94b1dd072f621bd9c3bc5",
-      "size": "18377033",
-      "url": "windows/ActionTunnel-1.0.17-Setup.exe"
+      "sha256": "b74c979da5325130eec38910be17dc1d7cb69b61e364333d30c3632f0779407e",
+      "size": "18397887",
+      "url": "windows/ActionTunnel-1.0.18-Setup.exe"
     }
   },
-  "notes": "Full screen in the guest applet, Android voice sharing fixes, a new Play Together guest page, and warnings about system limits",
-  "sig": "ssiMG1u5EZpjmpbZaEi0tERHR/DH+ffBOjzBSEoDXBRgg2FOW2CqCXQ3NfghyIZBn7Uuo3sUT2SgUzfM2DdWBQ==",
-  "version": "1.0.17"
+  "notes": "Away PCs stay reachable from home, faster Play Together pictures, no more folder watching on NAS and Linux.",
+  "sig": "VkVcX5GyceO809+OOcuKS8caD54cjj2wnLoxBhJkVAOCICFJ+Xevc90+snK8i7HowKQUfuoR3fc0vs/zx4VDDg==",
+  "version": "1.0.18"
 }
