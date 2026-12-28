@@ -778,6 +778,16 @@ VK.idleWire=el=>{let t=0;const bars=()=>el.querySelectorAll(":scope>.vkvbar,:sco
  const rest=()=>{if(!el.isConnected)return;if([...bars()].some(b=>b.matches(":hover")&&matchMedia("(hover:hover)").matches||b.querySelector(":focus-visible")))return wake();el.classList.add("vkidle")};
  ["pointermove","pointerdown","wheel","keyup","focusin"].forEach(x=>el.addEventListener(x,wake,{passive:true}));
  el.addEventListener("pointerleave",e=>{if(e.pointerType==="mouse"){clearTimeout(t);t=setTimeout(rest,600)}});wake()};
+// A full-screen share whose sharer dropped keeps its tile (and so full screen) for a while: they
+// come back as a new session, and only a click could put the page in full screen again.
+VK.kept=[];
+VK.isFull=el=>el.classList.contains("vkmax")||el===(document.fullscreenElement||document.webkitFullscreenElement);
+VK.keep=(v,chan)=>{const el=v.el,k={el,name:v.name,cam:v.cam,chan};VK.kept.push(k);
+ el.classList.remove("live","vkidle");el.innerHTML=`<div class="vkvwait">${VK.esc(String(v.name).split("@")[0])}'s ${v.cam?"webcam":"screen"} dropped. Waiting for it to come back (Esc to leave full screen).</div>`;
+ const until=Date.now()+45000;k.t=setInterval(()=>{if(Date.now()>until||!VK.isFull(el)){VK.unkeep(k);VK.maxDrop(el);VK.resync()}},500)};
+VK.unkeep=k=>{clearInterval(k.t);VK.kept=VK.kept.filter(x=>x!==k)};
+// watching a shared screen, here or in its own window, is use of the channel however quiet
+VK.watching=()=>Object.values(VK.views).some(v=>v.got&&v.el.isConnected)||Object.values(VK.popLive).some(Boolean);
 // viewing: a tile for each person sharing in my channel, inside box
 // viewing: WebRTC <video> for low-latency H.264, with guarded WS VideoDecoder fallback
 // the server stops sending a picture that comes directly, and starts again when that ends
@@ -815,26 +825,33 @@ VK.viewDec=s=>{const v=VK.views[s];if(!v||!VK.canView())return;
 VK.sync=(box,users,me,chan,send)=>{VK.send=send;VK.last=box?{box,users,me,chan,send}:null;if(!box)return;VK.bcOpen();const want=Object.values(users).filter(u=>u.session!==me&&(u.channel||0)===chan&&u.share&&!VK.hidden[u.session]);
  const on=want.length>0;if(on!==VK.want){VK.want=on;send({t:"video",on,audio:true,hevc:VK.hevcOk})}
  VK.sndKeep(want);
+ for(const k of [...VK.kept])if(k.chan!==chan){VK.unkeep(k);VK.maxDrop(k.el)}
  VK.popNote(want);const tiles=want.filter(u=>!VK.pops[u.name]);
- for(const s of Object.keys(VK.views)){const u=users[s];if(!tiles.includes(u)||VK.views[s].codec!==u.share||VK.views[s].cam!==!!u.cam){const v=VK.views[s];VK.vrtcClose(s);try{v.dec&&v.dec.close()}catch(e){}VK.maxDrop(v.el);delete VK.views[s]}}
+ for(const s of Object.keys(VK.views)){const u=users[s];if(!tiles.includes(u)||VK.views[s].codec!==u.share||VK.views[s].cam!==!!u.cam){const v=VK.views[s];VK.vrtcClose(s);try{v.dec&&v.dec.close()}catch(e){}
+   // full screen stays unless they stopped sharing or left the channel
+   if(VK.isFull(v.el)&&(!u||tiles.includes(u)))VK.keep(v,chan);else VK.maxDrop(v.el);delete VK.views[s]}}
  box.querySelectorAll(".vkvout").forEach(el=>{if(!want.some(u=>VK.pops[u.name]&&u.name===el.dataset.name))el.remove()});
  for(const u of want){if(!VK.pops[u.name]||box.querySelector(`.vkvout[data-name="${CSS.escape(u.name)}"]`))continue;const el=document.createElement("div");el.className="vkvout";el.dataset.name=u.name;
   el.innerHTML=`<span class="vkvn">${VK.esc(String(u.name).split("@")[0])}'s ${VK.what(u)} is in its own window</span><button type="button" class="btn sm ghost">Show it here</button>`;
   el.querySelector("button").onclick=()=>{VK.bcPost({t:"close",name:u.name});delete VK.pops[u.name];VK.resync()};box.appendChild(el)}
- for(const u of tiles){if(VK.views[u.session])continue;const el=document.createElement("div");el.className="vkv";
-  el.innerHTML=`<canvas></canvas><video autoplay muted playsinline disablepictureinpicture style="display:none;max-width:100%;max-height:100%"></video><div class="vkvbar"><span class="vkvn">${VK.esc(String(u.name).split("@")[0])}'s ${VK.what(u)}</span>${VK.popFn?`<button type="button" data-vk="pop" title="Pop out: their ${VK.what(u)} in a window of its own" aria-label="Pop out">${atIcon("popout",14)}</button>`:""}${u.cam?"":`<button type="button" data-vk="snd" title="Their screen's sound: click to turn it off or on here" aria-label="Screen sound">${VK.sndOff[u.session]?"🔇":"🔊"}</button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="${Math.round(VK.svol(u.name)*100)}" aria-label="Screen sound volume" title="Screen sound volume">`}<button type="button" data-vk="full" title="Full screen" aria-label="Full screen">${atIcon("full",14)}</button><button type="button" data-vk="hide" title="Hide (right-click their name to show it again)" aria-label="Hide">✕</button></div><div class="vkvwait">${VK.canView()?"Waiting for the picture…":"This browser cannot show shared screens."}</div>`;
+ for(const u of tiles){if(VK.views[u.session])continue;
+  const k=VK.kept.find(x=>x.name===u.name&&x.cam===!!u.cam);if(k)VK.unkeep(k);
+  const el=k?k.el:document.createElement("div");if(!k)el.className="vkv";
+  el.innerHTML=`<canvas></canvas><video autoplay muted playsinline disablepictureinpicture style="display:none"></video><div class="vkvbar"><span class="vkvn">${VK.esc(String(u.name).split("@")[0])}'s ${VK.what(u)}</span>${VK.popFn?`<button type="button" data-vk="pop" title="Pop out: their ${VK.what(u)} in a window of its own" aria-label="Pop out">${atIcon("popout",14)}</button>`:""}${u.cam?"":`<button type="button" data-vk="snd" title="Their screen's sound: click to turn it off or on here" aria-label="Screen sound">${VK.sndOff[u.session]?"🔇":"🔊"}</button><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="${Math.round(VK.svol(u.name)*100)}" aria-label="Screen sound volume" title="Screen sound volume">`}<button type="button" data-vk="full" title="Full screen" aria-label="Full screen">${atIcon("full",14)}</button><button type="button" data-vk="hide" title="Hide (right-click their name to show it again)" aria-label="Hide">✕</button></div><div class="vkvwait">${VK.canView()?"Waiting for the picture…":"This browser cannot show shared screens."}</div>`;
   const bar=el.querySelector(".vkvbar");bar.ondblclick=e=>e.stopPropagation();
   {const p=bar.querySelector('[data-vk="pop"]');if(p)bar.querySelector('[data-vk="full"]').before(p)} // sound, pop out, full screen: as on the other players
   if(VK.popFn)el.querySelector('[data-vk="pop"]').onclick=()=>{VK.maxExit(el);VK.pops[u.name]=Date.now();VK.popFn(u.name);VK.resync()};
-  const v=VK.views[u.session]={el,cv:el.querySelector("canvas"),vid:el.querySelector("video"),codec:u.share,cam:!!u.cam,wait:true,ts:0,rtc:null,rtcLive:false};
+  const v=VK.views[u.session]={el,name:u.name,cv:el.querySelector("canvas"),vid:el.querySelector("video"),codec:u.share,cam:!!u.cam,wait:true,ts:0,rtc:null,rtcLive:false};
   el.querySelector('[data-vk="full"]').onclick=e=>{e.stopPropagation();VK.fullToggle(el)};
   el.querySelector('[data-vk="hide"]').onclick=()=>{VK.maxExit(el);VK.hidden[u.session]=true;VK.sync(box,users,me,chan,send)};
   if(!u.cam)el.querySelector('[data-vk="snd"]').onclick=e=>{const s=u.session;VK.sndOff[s]=!VK.sndOff[s];if(VK.sndOff[s])VK.sndDrop(String(s));else VK.unlock();e.currentTarget.textContent=VK.sndOff[s]?"🔇":"🔊";VK.apply()};
   const sv=el.querySelector('[data-vk="svol"]');if(sv){sv.oninput=e=>{e.stopPropagation();VK.screenVol(u.name,+sv.value/100)};sv.onclick=e=>e.stopPropagation();sv.ondblclick=e=>e.stopPropagation()}
   el.ondblclick=()=>VK.fullToggle(el);
-  VK.idleWire(el);box.appendChild(el);VK.viewDec(u.session);VK.vrtcOpen(u.session,send);send({t:"vkey",session:u.session})}
- box.classList.toggle("on",want.length>0)};
-VK.reset=()=>{VK.last=null;VK.udpStop();VK.popNote([]);for(const s of Object.keys(VK.views)){VK.vrtcClose(s);try{VK.views[s].dec&&VK.views[s].dec.close()}catch(e){}VK.maxDrop(VK.views[s].el)}VK.views={};VK.want=false;VK.pingStop();VK.sndReset();if(VK.share)VK.shareStop(true);else VK.shareMark()};
+  if(!el._vkWired){el._vkWired=true;VK.idleWire(el)}
+  if(!k||!VK.isFull(el))box.appendChild(el); // moving a full-screen tile would end full screen
+  VK.viewDec(u.session);VK.vrtcOpen(u.session,send);send({t:"vkey",session:u.session})}
+ box.classList.toggle("on",want.length>0||VK.kept.length>0)};
+VK.reset=()=>{VK.last=null;VK.udpStop();VK.popNote([]);for(const s of Object.keys(VK.views)){VK.vrtcClose(s);try{VK.views[s].dec&&VK.views[s].dec.close()}catch(e){}VK.maxDrop(VK.views[s].el)}VK.views={};for(const k of [...VK.kept]){VK.unkeep(k);VK.maxDrop(k.el)}VK.want=false;VK.pingStop();VK.sndReset();if(VK.share)VK.shareStop(true);else VK.shareMark()};
 
 // ---- a shared screen in a window of its own (0.9.9) ----
 // The window ("#/pop/share/<name in hex>") has no voice connection of its own: the page that is
@@ -1072,9 +1089,9 @@ VK.diagWire=(root,getExtra)=>{
 .vkvol{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:13px}.vkvol input{flex:1;min-width:0}.vkvol b{width:40px;text-align:right;font-variant-numeric:tabular-nums}
 .vkshares{display:none;gap:8px;padding:8px;border-bottom:1px solid var(--line);flex:0 1 auto;flex-wrap:wrap;align-content:stretch;height:clamp(160px,44%,42vh);min-height:min(150px,25vh);max-height:70vh;overflow:hidden;resize:vertical}.vkshares.on{display:flex}
 .vkv{position:relative;flex:1 1 220px;min-width:160px;min-height:0;background:#000;border-radius:10px;overflow:hidden}
-.vkv.vkmax{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;z-index:9999;border-radius:0;min-width:0;margin:0;padding:0}.vkv.vkmax canvas{width:100%;height:100%;object-fit:contain}
-.vkv canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}.vkv:fullscreen,.vkv:-webkit-full-screen{border-radius:0;width:100%;height:100%}
-.vkvbar,.vkv>.vkstat{transition:opacity .25s}.vkv.live.vkidle>.vkvbar,.vkv.live.vkidle>.vkstat{opacity:0;pointer-events:none}.vkv.live.vkidle,.vkv.live.vkidle canvas{cursor:none}
+.vkv.vkmax{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;z-index:9999;border-radius:0;min-width:0;margin:0;padding:0}.vkv.vkmax canvas,.vkv.vkmax>video{width:100%;height:100%;object-fit:contain}
+.vkv canvas,.vkv>video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}.vkv:fullscreen,.vkv:-webkit-full-screen{border-radius:0;width:100%;height:100%}
+.vkvbar,.vkv>.vkstat{transition:opacity .25s}.vkv.live.vkidle>.vkvbar,.vkv.live.vkidle>.vkstat{opacity:0;pointer-events:none}.vkv.live.vkidle,.vkv.live.vkidle canvas,.vkv.live.vkidle>video{cursor:none}
 .vkv.intitle:not(:fullscreen):not(.vkmax)>.vkstat,.vkv.intitle:not(:fullscreen):not(.vkmax)>.vkvbar :is([data-vk="snd"],[data-vk="svol"]){display:none}
 .vktb{display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0}.vktb .vksvol{width:80px;flex:none}.vktb .vkfig{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-variant-numeric:tabular-nums}
 .vkvout{flex:none;align-self:flex-start;width:100%;display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px dashed var(--line);border-radius:10px;font-size:13px;color:var(--muted)}.vkvout .vkvn{flex:1;min-width:0}

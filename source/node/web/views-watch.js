@@ -368,9 +368,9 @@ function wtOverlay(g,k,hide){let s={};try{s=JSON.parse(localStorage.getItem("at_
  ["people","chat","voice"].forEach(x=>g.classList.toggle("ovh-"+x,!!s[x]))}
 
 // 0.8.2b: the Windows app's "graphics card decodes video" setting, in the players too (it was only in a
-// remote screen's settings). Off by default since 0.8.0 (some drivers hung the remote screen), but HEVC
+// remote screen's settings). On unless turned off (some drivers hung the remote screen with it, then turn it off); HEVC
 // (H.265) video has no other decoder in the app's browser: off, such a file plays its sound and no picture.
-const wtHw=()=>{try{return localStorage.getItem("at_hwdec")==="1"}catch(e){return false}};
+const wtHw=()=>{try{const v=localStorage.getItem("at_hwdec");return window.AT_DESKTOP==="linux"?v==="1":v!=="0"}catch(e){return false}};
 function wtHwSet(on){try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(e){}if(WV)WV.postMessage("win:hwdecode:"+(on?1:0));if(POP&&WV){WV.postMessage("win:reopen");return}if(WV&&window.AT_DESKTOP!=="linux"){toast("Open in a pop-out window to apply without restarting.");return}wvRestartAsk()}
 // 0.8.2: video decoding changes (and newly installed Windows video extensions) apply only to a new
 // browser: the app closes completely and opens again (a page reload or the service restart is not enough)

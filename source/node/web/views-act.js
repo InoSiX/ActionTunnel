@@ -430,8 +430,10 @@ function mbSoundNow(){MB.lastSoundAt=Date.now()}
 function mbIdleStart(){clearInterval(MB.idleT);MB.lastSoundAt=Date.now();
  MB.idleT=setInterval(()=>{
   if(!MB.me||!MB.ws||MB.ws.readyState>1){mbIdleStop();mbDock();return}
-  // a share someone is watching is use of the channel too, however quiet it is
-  if(mbWatchPlaying()||(VK.share&&!VK.share.idle)){MB.lastSoundAt=Date.now()}
+  // a share being watched (theirs or mine) is use of the channel too, however quiet it is;
+  // VK.heardAt covers the sound that does not come through mbVoice (WebRTC tracks, share sound)
+  if(VK.heardAt)MB.lastSoundAt=Math.max(MB.lastSoundAt,Math.min(Date.now(),VK.heardAt));
+  if(mbWatchPlaying()||(VK.share&&!VK.share.idle)||VK.watching()){MB.lastSoundAt=Date.now()}
   else if(Date.now()-MB.lastSoundAt>=MB_IDLE_MS){
    mbIdleStop();
    if(typeof WT!=="undefined"&&WT.w)WT.w.voiceOn=false;

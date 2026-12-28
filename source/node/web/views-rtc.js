@@ -67,7 +67,7 @@ function rtcDc265(show,kf,fail){let dec=null,size="",gen=null,wr=null,n=0,need=t
  return R}
 // the (?) beside a greyed H.265 choice in the Windows app: what it gains and how to turn it on
 async function rtcHevcHelp(turnOnDecode){let has=null;try{has=await wvAsk("hevc")==="1"}catch(e){}
- const hw=localStorage.getItem("at_hwdec")==="1";
+ const hw=localStorage.getItem("at_hwdec")!=="0";
  const r=await dialog({title:"H.265 in the Windows app",cancel:"Close",ok:has===false?"Open Microsoft Store":!hw?"Turn on graphics card decoding":"",
   body:`<p class="small">H.265 (HEVC) gives the same picture with less data than H.264, often with less delay, and the PC or phone being viewed encodes it on its graphics chip.</p>
    <p class="small">To watch it here, this PC needs:</p>
@@ -121,7 +121,7 @@ function rtcCodecOptions(cfg,cur){
     const short=hasFF&&reason?"encoder unavailable":"needs ffmpeg on PC";
     const t=hasFF&&reason?`${name}: ffmpeg is installed on this PC, but ${l} failed its check (${reason}).`:`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`;
     return opt(k,`${name} — ${short}`,t,true)}
-   return opt(k,`${name} — unsupported here`,c==="h265"&&RTC_FF?`${name}: ${RTC_FF_H265}`:c==="h265"&&inApp?(localStorage.getItem("at_hwdec")==="1"?`${name}: this PC can't play H.265. It needs HEVC Video Extensions and a graphics card that decodes H.265.`:`${name}: ${RTC_DC265_WHY} (the gear menu turns decoding on).`):`${name}: this app or browser can't show it.`,true)}).join("")
+   return opt(k,`${name} — unsupported here`,c==="h265"&&RTC_FF?`${name}: ${RTC_FF_H265}`:c==="h265"&&inApp?(localStorage.getItem("at_hwdec")!=="0"?`${name}: this PC can't play H.265. It needs HEVC Video Extensions and a graphics card that decodes H.265.`:`${name}: ${RTC_DC265_WHY} (the gear menu turns decoding on).`):`${name}: this app or browser can't show it.`,true)}).join("")
   +opt("p","Pictures (JPEG)","Pictures (JPEG): work everywhere, need more bits.")}
 // Firefox has no H.265 in WebRTC (or WebCodecs), whatever codec add-on the computer has
 const RTC_FF=/Firefox\//.test(navigator.userAgent);
@@ -357,7 +357,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const pcap=w.querySelector(".rtcpcap");if(pcap){const l=document.createElement("label");l.className="f";l.innerHTML='<span>Phone capture <span class="xs muted">(reconnects)</span></span>';pcap.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(pcap);drop.appendChild(l);
   pcap.onchange=()=>{try{localStorage.setItem("at_rtcphone",pcap.value)}catch(e){}reopen()}}
  if(WV){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="Off: the processor decodes the PC's video (steady with every graphics driver). On: the graphics card does, which some drivers hang on. Applies in pop-out windows without restarting the app.";
-  l.innerHTML=`<input type="checkbox" data-hwdec ${localStorage.getItem("at_hwdec")==="1"?"checked":""}> Graphics card decodes video <span class="xs muted">(${POP?"reopens window":"opens pop-out"})</span>`;
+  l.innerHTML=`<input type="checkbox" data-hwdec ${localStorage.getItem("at_hwdec")!=="0"?"checked":""}> Graphics card decodes video <span class="xs muted">(${POP?"reopens window":"opens pop-out"})</span>`;
   l.querySelector("input").onchange=e=>{const on=e.target.checked;try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(_){}WV.postMessage("win:hwdecode:"+(on?1:0));
    if(POP){WV.postMessage("win:reopen");return}
    const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut(phone?"phone/"+phone:"screen/"+n.id+"/"+m)};drop.appendChild(l)}
