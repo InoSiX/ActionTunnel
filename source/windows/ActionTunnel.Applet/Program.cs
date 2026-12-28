@@ -275,6 +275,7 @@ namespace ActionTunnel.Applet
         bool userFull, pageFull, isFull, wasMax;
         Rectangle fullFrom;
         const int FullMenuId = 0x1F10, WM_SYSCOMMAND = 0x112;
+        const string FullTitle = " (F11 - Fullscreen)";
 
         [DllImport("user32.dll")]
         static extern IntPtr GetSystemMenu(IntPtr h, bool revert);
@@ -390,7 +391,7 @@ namespace ActionTunnel.Applet
             appVer = ver;
             playMode = Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
                        uri.AbsolutePath.StartsWith("/guest/play", StringComparison.OrdinalIgnoreCase);
-            Text = playMode ? "Play Together" : "Action Tunnel";
+            Text = (playMode ? "Play Together" : "Action Tunnel") + FullTitle;
             Size = new Size(playMode ? 1280 : 1024, playMode ? 760 : 700);
             MinimumSize = new Size(480, 380);
             StartPosition = FormStartPosition.CenterScreen;
@@ -458,7 +459,7 @@ namespace ActionTunnel.Applet
                 core.DocumentTitleChanged += (s, e) =>
                 {
                     if (!string.IsNullOrWhiteSpace(core.DocumentTitle))
-                        Text = core.DocumentTitle;
+                        Text = core.DocumentTitle + FullTitle;
                 };
 
                 // Only poll XInput (250 Hz, unfocused-safe) for Play Together rooms.
