@@ -360,7 +360,7 @@ function loginScreen(a,st,msg){
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);
   try{await api("/api/login","POST",d);boot()}catch(err){if(err.data&&err.data.totp){$("#totpf").classList.remove("hide");$("#totpf input").focus()}$("#aerr").textContent=err.message}}}
 // 0.7.4: a sign-in QR code made by an administrator: camera, picture or pasted screenshot
-ACT.qrLogin=async()=>{const t=await scanQR("Sign in (QR code)","Show the sign-in code you were given to the camera, or open a picture of it.");if(!t)return;
+ACT.qrLogin=async()=>{const t=await scanQR("Sign in (QR code)","Show the sign-in code you were given to the camera, or open a picture of it.",t=>qrKind(t)==="signin"?"":qrWrong(t,"signin"));if(!t)return;
  const st=document.getElementById("stayin");
  try{const r=await api("/api/login/qr","POST",{code:t,stay:st?st.checked:true});toast("Signed in as "+r.user+(r.until?". You will be signed out at "+new Date(r.until*1000).toLocaleString()+".":""),r.until?9000:undefined);boot()}catch(e){const x=$("#aerr");if(x!==NOWHERE)x.textContent=e.message;else toast(e.message,7000)}};
 // 0.7.1: Action Tunnel for this device, without signing in (home network only)
@@ -441,7 +441,7 @@ function recoverScreen(a){const st=S.status||{};let phrase="",info=null,req=null
    try{info=await rapi("/api/recovery/check",{phrase:t});phrase=t;step2()}catch(e){$("#aerr").textContent=e.message}finally{if(b.isConnected){b.disabled=false;b.textContent="Continue"}}};
   const rw=recWordsWire(a.querySelector(".recwords"));rw.focus();
   a.querySelector("form").onsubmit=e=>{e.preventDefault();go(rw.value())};
-  $("#recscan").onclick=async()=>{const t=await scanQR("Scan the recovery card","Hold the QR code of your recovery card in front of the camera, or open a photo of it.");if(t)go(t)};
+  $("#recscan").onclick=async()=>{const t=await scanQR("Scan the recovery card","Hold the QR code of your recovery card in front of the camera, or open a photo of it.",t=>qrKind(t)==="recovery"||String(t).trim().split(/\s+/).length===12?"":qrWrong(t,"recovery"));if(t)go(t)};
   $("#reclost").onclick=e=>{e.preventDefault();lostCard(a,st)};
   a.querySelectorAll("[data-cancel]").forEach(l=>l.onclick=async e=>{e.preventDefault();const t=rw.value();
    if(!t){$("#aerr").textContent="Type the current card's 12 words first (or cancel with a local recovery code: Lost the recovery card too?).";return}
@@ -629,34 +629,58 @@ function qrFromImageData(d){const r=window.jsQR(d.data,d.width,d.height,{inversi
 async function qrFromBlob(blob){await loadJsQR();const url=URL.createObjectURL(blob);try{const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error("That file is not an image"));i.src=url});
   for(const max of[1600,800,2400]){const k=Math.min(1,max/Math.max(img.width,img.height)),c=document.createElement("canvas");c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);const x=c.getContext("2d",{willReadFrequently:true});x.drawImage(img,0,0,c.width,c.height);const t=qrFromImageData(x.getImageData(0,0,c.width,c.height));if(t)return t}
   return null}finally{URL.revokeObjectURL(url)}}
-// scanQR opens the reader and resolves with the text of the first code found, or null.
-function scanQR(title,hint){let stream=null,timer=0,done=false;const stop=()=>{done=true;clearInterval(timer);if(stream)stream.getTracks().forEach(t=>t.stop())};
+// ---------- a wrong code says what it is, and where to find the right one ----------
+// qrKind names what was scanned from its shape. Only the kind is ever shown: many of these codes
+// hold keys or passwords. The Android app has the same list (QrKinds.kt).
+function qrKind(t){t=String(t||"").trim();
+ if(/^AT1\|/.test(t)||/^actiontunnel:/i.test(t))return"pair";
+ if(/^atsignin:/.test(t))return"signin";
+ if(/^ATRK1\|/i.test(t))return"recovery";
+ if(t[0]==="{")try{const p=JSON.parse(t);if(p&&p.at==="join")return"join";if(p&&(p.c||p.code)&&(p.a||p.addr||p.addrs))return"pair"}catch(e){}
+ if(/^otpauth(-migration)?:/i.test(t))return"totp";
+ if(/^WIFI:/i.test(t))return"wifi";
+ if(/^\s*\[Interface\]/.test(t))return"vpn";
+ if(/^https?:\/\//i.test(t)){if(t.includes("#/qrlogin/"))return"signin";if(t.includes("#/invite/"))return"invite";if(t.includes("/api/deploy/dl?"))return"download";
+  if(/^https?:\/\/[^\/?#]+\/(guest(\/(watch|chat|play|usb))?|voice)([?#]|$)/i.test(t))return"guest";return"web"}
+ return"other"}
+const QR_GOT={pair:"a phone pairing code",signin:"a sign-in code",join:"a join code for a PC or agent",recovery:"the code on the recovery card (keep it private)",invite:"a sign-in link from Deployment",download:"a download link for the Action Tunnel installer",guest:"a guest link (to watch, chat or play as a guest)",totp:"a two-factor code for an authenticator app",wifi:"a Wi-Fi network code",vpn:"a VPN (WireGuard) setup code",web:"a web address",other:"not an Action Tunnel code"};
+const QR_NEED={signin:"You need a <b>sign-in code</b>. The master or an administrator makes one under <b>Deployment › QR codes › Sign in as a user</b>, or with the QR button beside your account in <b>Admin › Users</b>.",
+ join:"You need the <b>join code</b>. On a device already in the cluster, open <b>Admin › Devices › Add a PC or agent</b>.",
+ recovery:"You need the QR code on your <b>recovery card</b>, the printed or saved card with the 12 words. You can also type the words instead."};
+// qrWrong: the message (HTML) for a code of the wrong kind
+function qrWrong(t,want){const k=qrKind(t);let got=QR_GOT[k];
+ if(k==="web")try{got+=" ("+esc(new URL(String(t).trim()).host)+")"}catch(e){}
+ return(k==="other"?"That is "+got+". ":"You scanned "+got+". ")+QR_NEED[want]}
+// scanQR opens the reader and resolves with the text of the first code found, or null. With
+// check, a code it returns a message for is not accepted: the message shows and the reader stays open.
+function scanQR(title,hint,check){let stream=null,timer=0,done=false;const stop=()=>{done=true;clearInterval(timer);if(stream)stream.getTracks().forEach(t=>t.stop())};
  return new Promise(resolve=>{
-  const finish=t=>{if(done)return;stop();$("#dlg").close();resolve(t)};
+  let said="";
+  const finish=t=>{if(done)return;const bad=check&&check(t);
+   if(bad){const m=$("#qrmsg");if(bad!==said||m.innerHTML===""){said=bad;m.innerHTML=bad}m.classList.add("crit");return}
+   stop();$("#dlg").close();resolve(t)};
   dialog({title,cancel:"Cancel",body:`<p class="small">${hint}</p>
    <div class="qrcam hide" id="qrcam"><video id="qrv" playsinline muted></video></div>
    <div class="row"><button class="btn" type="button" id="qrcamb">${svg("camera",16)}Use the camera</button><label class="btn" style="cursor:pointer">${svg("image",16)}Open an image…<input type="file" accept="image/*" id="qrfile" class="hide"></label></div>
    <p class="xs muted">Or press Ctrl+V to paste a screenshot of the code.</p><p class="small" id="qrmsg"></p>`,
-   init:d=>{const msg=d.querySelector("#qrmsg");
-    const tryBlob=async b=>{msg.textContent="Reading…";try{const t=await qrFromBlob(b);if(t)finish(t);else msg.textContent="No QR code found in that image. Try a sharper or closer picture."}catch(e){msg.textContent=e.message}};
+   init:d=>{const msg=d.querySelector("#qrmsg");const plain=t=>{msg.classList.remove("crit");said="";msg.textContent=t};
+    const tryBlob=async b=>{plain("Reading…");try{const t=await qrFromBlob(b);if(t){plain("");finish(t)}else plain("No QR code found in that image. Try a sharper or closer picture.")}catch(e){plain(e.message)}};
     d.querySelector("#qrfile").onchange=e=>{const f=e.target.files[0];if(f)tryBlob(f)};
     d.onpaste=e=>{const it=[...(e.clipboardData||{}).items||[]].find(i=>i.type.startsWith("image/"));if(it){e.preventDefault();tryBlob(it.getAsFile())}};
     d.querySelector("#qrcamb").onclick=async()=>{
-     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){msg.textContent="This window cannot use a camera. Open an image of the code instead.";return}
-     try{await loadJsQR();stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment",width:{ideal:1280}}})}catch(e){msg.textContent=e.name==="NotAllowedError"?"Camera access was refused.":e.name==="NotFoundError"?"No camera was found on this computer.":"The camera cannot be used: "+e.message;return}
-     const v=d.querySelector("#qrv");v.srcObject=stream;await v.play();d.querySelector("#qrcam").classList.remove("hide");msg.textContent="Hold the code in front of the camera.";
+     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){plain("This window cannot use a camera. Open an image of the code instead.");return}
+     try{await loadJsQR();stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment",width:{ideal:1280}}})}catch(e){plain(e.name==="NotAllowedError"?"Camera access was refused.":e.name==="NotFoundError"?"No camera was found on this computer.":"The camera cannot be used: "+e.message);return}
+     const v=d.querySelector("#qrv");v.srcObject=stream;await v.play();d.querySelector("#qrcam").classList.remove("hide");plain("Hold the code in front of the camera.");
      const c=document.createElement("canvas"),x=c.getContext("2d",{willReadFrequently:true});
      timer=setInterval(()=>{if(!v.videoWidth)return;const k=Math.min(1,800/v.videoWidth);c.width=v.videoWidth*k|0;c.height=v.videoHeight*k|0;x.drawImage(v,0,0,c.width,c.height);const t=qrFromImageData(x.getImageData(0,0,c.width,c.height));if(t)finish(t)},300)}}
   }).then(()=>{stop();resolve(null)})})}
 // parseJoinCode accepts the join QR code, or a plain address
-function parseJoinCode(t){t=(t||"").trim();
- try{const p=JSON.parse(t);if(p&&p.at==="join"&&Array.isArray(p.a)&&p.a.length)return{addrs:p.a.slice(0,8).map(String),fp:String(p.fp||""),site:String(p.site||"")};
-  if(p&&(p.c||p.code)&&(p.a||p.addr))throw new Error("That is a phone pairing code. On this device, use the join code from Admin › Devices › Add a PC or agent.")}catch(e){if(e.message.startsWith("That"))throw e}
- if(/^actiontunnel:/i.test(t))throw new Error("That is a phone pairing code. On this device, use the join code from Admin › Devices › Add a PC or agent.");
- if(/^[\w.\-\[\]:]+$/.test(t))return{addrs:[t]};
- throw new Error("That QR code is not an Action Tunnel join code.")}
-ACT.setupqr=async()=>{const t=await scanQR("Scan the join code","On a device already in the cluster, open Admin › Devices › <b>Add a PC or agent</b>. It shows the join QR code.");if(!t)return;
- try{const tgt=parseJoinCode(t);joinScreen($("#auth"),S.status,tgt)}catch(e){toast(e.message,6000)}};
+function parseJoinCode(t){t=(t||"").trim();const k=qrKind(t);
+ if(k==="join")try{const p=JSON.parse(t);if(Array.isArray(p.a)&&p.a.length)return{addrs:p.a.slice(0,8).map(String),fp:String(p.fp||""),site:String(p.site||"")}}catch(e){}
+ if(k==="other"&&/^[\w.\-\[\]:]+$/.test(t))return{addrs:[t]};
+ throw new Error(qrWrong(t,"join"))}
+ACT.setupqr=async()=>{let tgt;const t=await scanQR("Scan the join code","On a device already in the cluster, open Admin › Devices › <b>Add a PC or agent</b>. It shows the join QR code.",t=>{try{tgt=parseJoinCode(t);return""}catch(e){return e.message}});
+ if(t)joinScreen($("#auth"),S.status,tgt)};
 
 // ---------- restoring a site from a backup ----------
 function restoreScreen(a,st){
