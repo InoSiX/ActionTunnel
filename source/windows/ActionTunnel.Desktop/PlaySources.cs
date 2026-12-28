@@ -120,6 +120,14 @@ namespace ActionTunnel.Desktop
             catch { return ""; }
         }
 
+        /// <summary>The name in the program's file description ("Google Chrome"), else its process name.</summary>
+        static string FriendlyName(Process p)
+        {
+            try { var d = p.MainModule.FileVersionInfo.FileDescription; if (!string.IsNullOrWhiteSpace(d)) return d.Trim(); }
+            catch { } // an elevated program does not let us read its file
+            return p.ProcessName;
+        }
+
         /// <summary>The screens and windows; with <paramref name="thumbs"/>, a small picture of each.</summary>
         public static object List(bool thumbs = false)
         {
@@ -138,8 +146,9 @@ namespace ActionTunnel.Desktop
                 var r = Frame(h);
                 if (!min && (r.Width < 200 || r.Height < 150)) return true;
                 var app = "";
-                try { GetWindowThreadProcessId(h, out uint pid); using (var p = Process.GetProcessById((int)pid)) app = p.ProcessName; } catch { }
-                windows.Add(new Dictionary<string, object> { { "h", h.ToInt64() }, { "title", t.ToString() }, { "app", app }, { "min", min }, { "img", thumbs ? WindowThumb(h) : "" } });
+                var name = "";
+                try { GetWindowThreadProcessId(h, out uint pid); using (var p = Process.GetProcessById((int)pid)) { app = p.ProcessName; name = FriendlyName(p); } } catch { }
+                windows.Add(new Dictionary<string, object> { { "h", h.ToInt64() }, { "title", t.ToString() }, { "app", app }, { "name", name }, { "min", min }, { "img", thumbs ? WindowThumb(h) : "" } });
                 return true;
             }, IntPtr.Zero);
             return new Dictionary<string, object> { { "screens", screens }, { "windows", windows } };

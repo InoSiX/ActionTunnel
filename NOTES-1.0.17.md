@@ -31,4 +31,4 @@
 - Sign-in, pairing, join and recovery card scans now say what was scanned, which code is needed and where to find it. On computers the scanner stays open so the right code can be scanned straight away.
 
 ## Share sound list
-- In a Voice screen share and in the Play Together room, each program in the sound list now reads: program - "title only".
+- In a Voice screen share and in the Play Together room, each program in the sound list now reads: program name - "title only", with names such as Google Chrome instead of chrome.
