@@ -311,6 +311,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
    :`<button class="btn sm ghost" data-rw="game" aria-label="Game mode" title="Game mode: locks the pointer so mouse movement goes to the game (for games that turn the camera with the mouse). Keys and game controllers always pass through while this window is in front.">${svg("play",14)}Game</button><button class="btn sm ghost" data-rw="keys" aria-label="Send keys" title="Send Windows key, Alt+Tab or Ctrl+Shift+Esc">Keys</button><button class="btn sm ghost icon" data-rw="clip" title="Clipboard: send text to this PC or get its clipboard" aria-label="Clipboard">${svg("clip",16)}</button><button class="btn sm ghost icon" data-rw="pad" style="display:none" title="The controller connected to this PC over USB" aria-label="Controller">${svg("pad",16)}</button><button class="btn sm ghost icon" data-rw="usb" title="USB devices: plug a controller, key, drive or other USB device from this computer (or any device of the cluster) in to this PC" aria-label="USB devices" aria-expanded="false">${svg("usb",16)}</button>`}
   ${pop||phone?"":`<button class="btn sm ghost icon" data-rw="pop" title="Pop out this screen into a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}
   ${phone?"":[["sleep","Sleep","power.sleep"],["shutdown","Shut down","power.restart"]].filter(a=>can(a[2],n.id)).map(a=>`<button type="button" class="btn sm ghost rtcpw" data-pwh="${a[0]}" title="Hold for 1 second: ${a[1].toLowerCase()} ${esc(n.name)}">${a[1]}</button>`).join("")}
+  <button class="btn sm ghost icon" data-rw="re" title="Refresh: connect to the screen again" aria-label="Refresh">${svg("refresh",16)}</button>
   <button class="btn sm ghost icon" data-rw="full" title="Full screen" aria-label="Full screen">${svg("full",16)}</button>
   <button class="btn sm ghost icon" data-rw="set" title="Connection settings" aria-label="Connection settings" aria-expanded="false">${svg("settings",16)}</button>
   ${pop?"":`<button class="btn icon ghost sm" data-rw="close" aria-label="Close">${svg("x",16)}</button>`}</span></header>
@@ -431,6 +432,11 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const reopen=()=>{const nid=n.id,fx=fixed;R.reopening=true;
   // a shortcut's window reloads itself: what was changed here goes with it
   if(sc&&R.now)try{sessionStorage.setItem("at_scnow:"+sc.id,JSON.stringify(R.now()))}catch(e){}usbWinKeep(R.usb);close();if(POP){setTimeout(()=>location.reload(),300);return}if(phone){setTimeout(()=>ACT.phoneScreen(phone),400);return}setTimeout(()=>ACT.rtcOpen(nid+(fx!=null?"/"+fx:"")),400)};
+ // the Refresh button: this screen's connection anew (a tab: only that tab)
+ const refresh=()=>{if(closed)return;if(!tabs){reopen();return}const k=Object.keys(tabs.map).find(x=>tabs.map[x]===R);R.unplace&&R.unplace();delete tabs.map[k];R.shut();tabs.to(k)};
+ w.querySelector("[data-rw=re]").onclick=refresh;
+ // the sharing ended or never came up: the words, with a Refresh button of their own
+ const sayEnd=(t,alt)=>{say(t+` <button class="btn sm" type="button" data-rtcre="1">Refresh</button>`+(alt||""),true);msg.querySelector("[data-rtcre]").onclick=refresh};
  const save=()=>{if(sc)return;try{localStorage.setItem("at_rtc",JSON.stringify({q:qs.value,mon:+mon.value,fps:fp.value?+fp.value:0,direct:!!st.direct,codec:st.codec||""}))}catch(e){}};
  // moving and front-most, like the other windows
  w.querySelector(".awh").addEventListener("pointerdown",e=>{if(e.target.closest("button,select"))return;e.preventDefault();const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;
@@ -468,16 +474,16 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  // full screen and the window's own buttons at the right (the order of the video bars). The controller button appears late, so it
  // is last of the tools.
  {const hd=w.querySelector(".awh"),ctl=hd.querySelector(":scope > .rtcbtns"),stx=hd.querySelector(".rtcst"),q1=s=>ctl.querySelector(s);
-  const snd=q1(".rtcsnd"),popB=q1("[data-rw=pop]"),full=q1("[data-rw=full]"),set=q1("[data-rw=set]"),shut=q1("[data-rw=close]"),pad=q1("[data-rw=pad]");
+  const snd=q1(".rtcsnd"),popB=q1("[data-rw=pop]"),full=q1("[data-rw=full]"),set=q1("[data-rw=set]"),re=q1("[data-rw=re]"),shut=q1("[data-rw=close]"),pad=q1("[data-rw=pad]");
   if(pad)ctl.append(pad);scr.classList.add("pbmid");
   if(!pop){const l=document.createElement("span"),rt=document.createElement("span");l.className="rtchl";rt.className="row nowrap rtchr";
-   l.append(hd.querySelector(".awt"),ctl);rt.append(...[stx,snd,popB,set,full,shut].filter(Boolean));hd.append(l,scr,rt)}
+   l.append(hd.querySelector(".awt"),ctl);rt.append(...[stx,snd,popB,re,set,full,shut].filter(Boolean));hd.append(l,scr,rt)}
   else{ctl.classList.add("rtcctl");stx.classList.add("rtcctl");scr.classList.add("rtcctl");snd.classList.add("rtcctl");
-   const mine=[ctl,stx,scr,snd,set,full];
+   const mine=[ctl,stx,scr,snd,re,set,full];
    const place=()=>{const pb=$("#popbar");if(pb===NOWHERE||R.held)return;const g=pb.querySelector("[data-pw=gear]");if(g&&g.style.display!=="none")g.style.display="none";
     if(mine.every(x=>pb.contains(x)))return;popUnroll(pb);
     const here=s=>pb.querySelector(":scope>"+s),fill=here(".pbfill"),end=here("[data-pw=gear]")||here("[data-pw=close]"),right=here(".pslide")||here("[data-pw=top]")||end;
-    pb.insertBefore(ctl,fill);pb.insertBefore(stx,fill);pb.insertBefore(scr,right);pb.insertBefore(snd,right);pb.insertBefore(set,end);pb.insertBefore(full,end)};
+    pb.insertBefore(ctl,fill);pb.insertBefore(stx,fill);pb.insertBefore(scr,right);pb.insertBefore(snd,right);pb.insertBefore(re,end);pb.insertBefore(set,end);pb.insertBefore(full,end)};
    hd.remove();w.classList.add("nohead");place();R.place=place;R.unplace=()=>{const pb=$("#popbar");if(pb!==NOWHERE)popUnroll(pb); // rolled-up items go home first
     mine.forEach(x=>x.remove())}}}
  if(tabs){
@@ -496,7 +502,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const note=t=>{let j;try{j=JSON.parse(t)}catch(e){return}
   if(j.clip!==undefined&&R.wantClip){R.wantClip=false;const c=j.clip;clipWrite(c).then(()=>toast(c?"Copied "+n.name+"'s clipboard here":n.name+"'s clipboard holds no text")).catch(()=>dialog({title:n.name+"'s clipboard",cancel:"Close",body:copyField("Text",c,c)}));return}
   if(j.clipShare!==undefined){if(share&&!R.held)share.got(j.clipShare);return}
-  if(j.error){R.dead=true;say(esc(j.error),true);stEl.textContent="Stopped";return}
+  if(j.error){R.dead=true;sayEnd(esc(j.error));stEl.textContent="Stopped";return}
   if(j.sources){tabs&&tabs.pick(j.sources);return}
   if(j.dragout){dd&&dd.offered(j.dragout);return}
   if(j.sound){R.sndWhy=j.sound==="off"?(j.why||`the ${DW} could not capture its sound`):"";sndShow();if(R.sndWhy)toast("No sound from "+n.name+": "+R.sndWhy,8000);return}
@@ -627,7 +633,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   // are given back to the app (it looked frozen while WebRTC kept trying)
   const giveUp=why=>{if(R.up||closed)return;R.dead=true;R.active=false;try{if(locked())document.exitPointerLock()}catch(_){}try{navigator.keyboard&&navigator.keyboard.unlock&&navigator.keyboard.unlock()}catch(_){}
    if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
-   try{pc.close()}catch(_){}stEl.textContent="Failed";say(why+(phone?"":` <button class="btn sm" type="button" data-rtcalt="${esc(n.id)}">Use Remote Desktop or VNC instead</button>`),true);
+   try{pc.close()}catch(_){}stEl.textContent="Failed";sayEnd(why,phone?"":` <button class="btn sm" type="button" data-rtcalt="${esc(n.id)}">Use Remote Desktop or VNC instead</button>`);
    const b=w.querySelector("[data-rtcalt]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}};
   R.giveUp=setTimeout(()=>giveUp(`The screen of ${esc(n.name)} did not connect within 25 seconds.`),25000);
   pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"||s==="closed")R.dead=true;if(s==="connected"){R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);R.shareSync&&R.shareSync();if(tabs&&!R.held)tabs.up()}
@@ -649,7 +655,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   R.t=setInterval(async()=>{if(closed){clearInterval(R.t);return}if(R.place)R.place();
    if(R.held){R.lastPic=Date.now();bytesIn=0;frames=0;return}
    // 0.7.9: connected but no picture: say so and offer pictures instead of video
-   if(R.up&&!R.stallTold&&!R.asking&&Date.now()-(R.lastPic||R.upAt||Date.now())>12000){R.stallTold=true;if(!phone)send({t:"viewer",saw:"none"});
+   if(R.up&&!R.dead&&!R.stallTold&&!R.asking&&Date.now()-(R.lastPic||R.upAt||Date.now())>12000){R.stallTold=true;if(!phone)send({t:"viewer",saw:"none"});
     say(`No picture from ${esc(n.name)} for 12 seconds. ${R.video?`<button class="btn sm" type="button" data-rtcjpeg="1">Retry with pictures (JPEG)</button>`:""} <button class="btn sm" type="button" data-rtcalt3="1">Use Remote Desktop or VNC</button>`,true);
     const bj=w.querySelector("[data-rtcjpeg]");if(bj)bj.onclick=()=>{if(phone){try{localStorage.setItem("at_rtcphone","p")}catch(e){}reopen();return}try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec="p";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}reopen()};
     const ba=w.querySelector("[data-rtcalt3]");if(ba)ba.onclick=()=>{close();ACT.rdp(n.id)}}
@@ -670,7 +676,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
     tip=`In use: ${inUse}${R.video&&R.venc?" ("+R.venc+")":""}${off?" (asked for "+RTC_CN[R.asked]+")":""}`+(tip?"\n"+tip:"");
     stEl.textContent=`${via?via+" · ":""}${inUse}${off?" (asked for "+RTC_CN[R.asked]+")":""} · ${shown} fps${P&&P.sent!=null?" (sent "+Math.round(P.sent)+"/"+P.want+")":""} · ${bytes(bytesIn/dt)}/s${lim?" · "+lim:""}`;stEl.title=tip;perfEl.textContent=tip.replace(/\n/g," · ")}
    frames=0;bytesIn=0},2000);
- }catch(e){clearTimeout(R.giveUp);R.active=false;try{R.pc&&R.pc.close()}catch(_){}if(closed)return;say(esc(e.message)+(phone?"":` <button class="btn sm" type="button" data-rtcalt2="1">Use Remote Desktop or VNC instead</button>`),true);stEl.textContent="Failed";
+ }catch(e){clearTimeout(R.giveUp);R.active=false;try{R.pc&&R.pc.close()}catch(_){}if(closed)return;sayEnd(esc(e.message),phone?"":` <button class="btn sm" type="button" data-rtcalt2="1">Use Remote Desktop or VNC instead</button>`);stEl.textContent="Failed";
   const b=w.querySelector("[data-rtcalt2]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}}})();return R}
 
 // after 1.0.2: a controller's state for the PC's fast controller channel, in XInput's layout:

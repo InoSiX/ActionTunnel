@@ -53,6 +53,7 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material3.AlertDialog
@@ -855,7 +856,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                     s.error.isNotEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp).background(Color(0xF215181D), RoundedCornerShape(12.dp)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(s.error, color = Color(0xFFFF8A80), textAlign = TextAlign.Center, fontSize = 14.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton({ gen++ }) { Text("Try again") }
+                            OutlinedButton({ gen++ }) { Text("Refresh") }
                             AppState.nodeObj(node)?.let { n -> OutlinedButton({ onClose(); remote(n, 3389) }) { Text("Remote Desktop instead") } }
                         }
                     }
@@ -897,6 +898,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                                 IconButton({ paste() }) { Icon(Icons.Outlined.ContentPaste, "Clipboard", tint = Color.White) }
                                 IconButton({ usb = true }) { Icon(Icons.Outlined.Usb, "USB devices", tint = Color.White) }
                             }
+                            if (landscape) IconButton({ gen++ }) { Icon(Icons.Outlined.Refresh, "Refresh", tint = Color.White) }
                             IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, "Connection settings", tint = Color.White) }
                             // held upright there is no room: only sound and settings stay, the rest is in one menu
                             if (!landscape) Box {
@@ -909,6 +911,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                                     item("Send keys", Icons.Outlined.KeyboardCommandKey) { keysMenu = true }
                                     item("Clipboard", Icons.Outlined.ContentPaste) { paste() }
                                     item("USB devices", Icons.Outlined.Usb) { usb = true }
+                                    item("Refresh", Icons.Outlined.Refresh) { gen++ }
                                 }
                                 keys()
                             }
