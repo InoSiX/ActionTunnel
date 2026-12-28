@@ -32,3 +32,8 @@
 
 ## Share sound list
 - In a Voice screen share and in the Play Together room, each program in the sound list now reads: program name - "title only", with names such as Google Chrome instead of chrome.
+
+## Changed: Play Together guest page
+- The people in the game sit in seats under the picture. Your own seat has your controller, its delay and your voice delay, the talk buttons and a settings wheel. Without a seat it waits beside the picture.
+- In full screen a dock at the bottom holds the controls. It is faint until you point at it, and can be docked away as a small tab.
+- The picture now fills the space there is, so it is no longer resized by dragging.

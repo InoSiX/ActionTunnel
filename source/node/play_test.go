@@ -299,3 +299,36 @@ func TestPlayPadSlotBuf(t *testing.T) {
 		t.Fatal("expected empty mailbox after drain")
 	}
 }
+
+// The guest page draws the seats from this.
+func TestPlayGuestRoom(t *testing.T) {
+	a := newTestApp(t)
+	sum := sha256.Sum256([]byte("tok-room"))
+	playHub.Lock()
+	playHub.links["r1"] = &playLink{ID: "r1", By: "six", Hash: hex.EncodeToString(sum[:]), Players: 2, Exp: time.Now().Unix() + 600, Created: time.Now().Unix()}
+	playHub.guests["g1"] = &playGuest{sid: "g1", link: "r1", name: "Sam (guest)", joined: 1, seen: time.Now().Unix(), playSeat: playSeat{slot: 2, ping: 8}}
+	playHub.guests["g2"] = &playGuest{sid: "g2", link: "r1", name: "Kim (guest)", joined: 2, seen: time.Now().Unix()}
+	playHub.Unlock()
+	defer func() {
+		playHub.Lock()
+		delete(playHub.links, "r1")
+		delete(playHub.guests, "g1")
+		delete(playHub.guests, "g2")
+		playHub.Unlock()
+	}()
+	c, m := playCall(t, a, "room", map[string]string{"sid": "g2"})
+	ps, _ := m["players"].([]any)
+	if c != 200 || m["by"] != "six" || len(ps) != 2 {
+		t.Fatalf("room: %d %v", c, m)
+	}
+	first, second := ps[0].(map[string]any), ps[1].(map[string]any)
+	if first["name"] != "Sam" || first["slot"] != 2.0 || first["you"] != false || second["you"] != true || second["slot"] != 0.0 {
+		t.Fatalf("players: %v", ps)
+	}
+	if first["sid"] != nil {
+		t.Fatal("a guest must not learn another guest's session")
+	}
+	if c, _ := playCall(t, a, "room", map[string]string{"sid": "nobody"}); c != 410 {
+		t.Fatalf("stranger: %d", c)
+	}
+}

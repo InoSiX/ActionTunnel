@@ -174,7 +174,7 @@ function draw(){const el=$("#app");
      if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
      G.name=j.username||u;G.ticketOverride=j.ticket;LINK_META=null;G.stay=null;LOGIN_CRED={username:u,password:p};connect()}
     catch(x){G.err=x.message;draw()}};return}
-  if(ROOMV){el.innerHTML=`<div class="rvcard"><div class="rvlist"><p class="small muted">${esc(G.err||"Connecting to room voice…")}</p></div></div>`;return}
+  if(ROOMV){tell({t:"at-voice-roster",users:[],joined:false,err:G.err||""});el.innerHTML=`<div class="rvcard"><div class="rvlist"><p class="small muted">${esc(G.err||"Connecting to room voice…")}</p></div></div>`;return}
   el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Join voice chat</h1>
   <p class="muted small">You were invited to a voice chat. Nothing to install: type your name and join. Your browser will ask to use the microphone.</p>
   ${can?"":`<p class="crit small">This browser cannot send or play voice. Use a recent Chrome, Edge or Safari.</p>`}
@@ -229,7 +229,9 @@ function draw(){const el=$("#app");
   if(u.session===G.me){VK.menu(e.clientX,e.clientY,u.name+" (you)",[{sub:(VK.myLat()?`Latency ${VK.myLat()} ms · `:"")+(G.open?"Open microphone":"Push to talk: "+keyName(GC.ptt))},{label:"Settings…",fn:settings}]);return}
   VK.menu(e.clientX,e.clientY,u.name,VK.personItems(u,draw))};
  ctl();extras(cur)}
-function extras(cur){if(!ROOMV)VK.sync($("#shares"),G.users,G.me,cur,send);const ms=VK.myLat();if(ROOMV&&IN_FRAME){try{parent.postMessage({t:"at-wt-voice-lat",ms},location.origin)}catch(_){}}const l=$("#lat");if(l){l.innerHTML=ms?`Latency <b class="vklat ${VK.latCls(ms)}">${ms} ms</b>`:""}}
+// Play Together draws the people itself, on its seats
+function roster(cur){if(!OWN)return;const users=Object.values(G.users).filter(u=>(u.channel||0)===cur).map(u=>({name:String(u.name),talk:!!talking(u),me:u.session===G.me,muted:u.session===G.me?G.muted:false}));tell({t:"at-voice-roster",users,joined:!!G.me,err:G.err||""})}
+function extras(cur){roster(cur);if(!ROOMV)VK.sync($("#shares"),G.users,G.me,cur,send);const ms=VK.myLat();if(ROOMV&&IN_FRAME){try{parent.postMessage({t:"at-wt-voice-lat",ms},location.origin)}catch(_){}}const l=$("#lat");if(l){l.innerHTML=ms?`Latency <b class="vklat ${VK.latCls(ms)}">${ms} ms</b>`:""}}
 function ctl(){const c=$("#ctl");if(!c)return;const tk=G.open?G.vadOn||G.held:G.tx;
  tell({t:"at-voice-state",muted:G.muted,open:G.open});
  const lbl=(!ROOMV&&c.clientWidth<360?"":"🎙 ")+(G.muted?"Muted":G.open?(tk?"Speaking…":"Open mic"):tk?"Talking…":"Hold to talk");
@@ -314,6 +316,7 @@ if(IN_FRAME)addEventListener("message",e=>{if(e.origin!==location.origin)return;
  if(m.t==="at-wt-open-settings")settings();
  else if(m.t==="at-voice-mute"){if(G.muted!==!!m.on){const b=$("#mu");if(b)b.click()}}
  else if(m.t==="at-voice-open"){if(G.open!==!!m.on)setOpen(!!m.on)}
+ else if(m.t==="at-voice-talk"){if(G.me&&!G.open)talk(!!m.down)}
  else if(m.t==="at-voice-key"){if(G.me&&!G.open&&m.code===GC.ptt)talk(!!m.down)}
  else if(m.t==="at-wt-get-diag"){parent.postMessage({t:"at-wt-diag",diag:guestDiagExtra().voice},location.origin)}
  else if(m.t==="at-wt-voice-cfg"){const restart=m.mic!==GC.mic||m.ns!==VK.cfg.ns;GC.ptt=m.ptt||GC.ptt;GC.vad=+m.vad||-50;GC.mic=m.mic||"";if(typeof m.out==="string")GC.out=m.out;VK.cfg.ns=m.ns||"normal";VK.cfg.echo=!!m.echo;VK.cfgSave();gcSave();G.outVol=Math.max(0,Math.min(2,isNaN(+m.outVol)?1:+m.outVol));VK.setOutVol(G.outVol);applyOut();if(!!m.open!==G.open)setOpen(!!m.open);if(restart&&G.enc){const was=G.tx;micOff();if(was||G.open)talk(true,G.open?"open":undefined)}ctl()}});
@@ -347,6 +350,8 @@ function dropped(){const me=G.users[G.me]||{};if(G.me)G.stay={channel:me.channel
 // 1.0.1: phone browsers (Safari, Firefox) keep the sound off until the page is tapped, and the
 // voice of others was decoded but not heard: say so, with a button that turns it on
 function sndGate(){let b=document.getElementById("sndgate");const off=G.me&&G.ctx&&G.ctx.state!=="running"&&!G.deaf;
+ // Play Together keeps this frame off screen: it shows the same button for us and presses this one
+ if(OWN)tell({t:"at-voice-blocked",on:!!off});
  if(!off){if(b)b.remove();return}if(b)return;b=document.createElement("button");b.id="sndgate";b.type="button";b.className="btn pri sm";b.textContent="🔈 Tap to hear voice";
  b.style.cssText="position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:50;box-shadow:0 4px 16px rgba(0,0,0,.35)";
  b.onclick=()=>{try{G.ctx.resume().then(sndGate,sndGate)}catch(_){}if(VK.unlock)VK.unlock();if(G.open&&!G.enc&&!G.muted)talk(true,"open")};document.body.appendChild(b)}
