@@ -49,7 +49,11 @@ type inotifyWatch struct {
 	mu   sync.Mutex
 	rels map[int32]string
 	full bool
+	at   int // the limit when it was reached
 }
+
+// inotifyAddWatch is a variable so that tests can stand in for the system.
+var inotifyAddWatch = unix.InotifyAddWatch
 
 const inotifyMask = unix.IN_CREATE | unix.IN_DELETE | unix.IN_MOVED_FROM | unix.IN_MOVED_TO | unix.IN_CLOSE_WRITE | unix.IN_DONT_FOLLOW | unix.IN_EXCL_UNLINK | unix.IN_ONLYDIR
 
@@ -69,16 +73,34 @@ func (w *inotifyWatch) addDir(rel, abs string) bool {
 	if w.full {
 		return false
 	}
-	wd, err := unix.InotifyAddWatch(w.fd, abs, inotifyMask)
+	wd, err := inotifyAddWatch(w.fd, abs, inotifyMask)
+	if err == unix.ENOSPC {
+		// raise the limit and try once more; another folder's tree may have raised it already
+		w.t.a.raiseInotifyWatches()
+		wd, err = inotifyAddWatch(w.fd, abs, inotifyMask)
+	}
 	if err != nil {
 		if err == unix.ENOSPC {
-			w.full = true
+			w.full, w.at = true, inotifyWatchLimit()
 			inotifyFull.Add(1)
 			return false
 		}
 		return true // unreadable folder: nothing to watch there
 	}
 	w.rels[int32(wd)] = rel
+	return true
+}
+
+// retry: the limit was raised since this watch ran into it (by the DSM helper starting late,
+// or by hand), so folders can be added again. The caller reads the tree again to add them.
+func (w *inotifyWatch) retry() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.full || inotifyWatchLimit() <= w.at {
+		return false
+	}
+	w.full = false
+	inotifyFull.Add(-1)
 	return true
 }
 

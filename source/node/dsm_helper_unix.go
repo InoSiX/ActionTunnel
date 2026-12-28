@@ -101,6 +101,10 @@ func runDSMHelper(dataDir string) error {
 	if err := raiseUDPBufLimits(); err != nil {
 		fmt.Println("Action Tunnel DSM helper: cannot raise UDP buffer limits:", err)
 	}
+	// large drives have more folders than DSM lets one program watch (inotify_limit.go)
+	if err := raiseInotifyWatchLimit(); err != nil {
+		fmt.Println("Action Tunnel DSM helper: cannot raise the watched folder limit:", err)
+	}
 	fmt.Println("Action Tunnel DSM helper listening on", sock)
 	for {
 		conn, err := ln.Accept()
@@ -146,6 +150,12 @@ func execDSMHelperReq(req dsmHelperReq) dsmHelperResp {
 	case "udp_buffers":
 		// fixed values, no input: lift the kernel's UDP buffer limits for the VPN
 		if err := raiseUDPBufLimits(); err != nil {
+			return dsmHelperResp{OK: false, Error: err.Error()}
+		}
+		return dsmHelperResp{OK: true}
+	case "inotify_watches":
+		// a fixed value, no input
+		if err := raiseInotifyWatchLimit(); err != nil {
 			return dsmHelperResp{OK: false, Error: err.Error()}
 		}
 		return dsmHelperResp{OK: true}

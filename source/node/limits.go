@@ -73,8 +73,11 @@ func limitsFor(s limitState, taskCmd string) []LimitWarn {
 			Fix:     "Run this command as root on the device, then restart Action Tunnel. To keep it after a restart, put the setting in /etc/sysctl.d/.",
 			Command: "sudo sysctl -w fs.inotify.max_user_watches=524288"}
 		if s.dsm {
-			w.Fix = dsmTaskSteps + " Then stop and start Action Tunnel in Package Center."
-			w.Command = "sysctl -w fs.inotify.max_user_watches=524288"
+			// the root helper raises the limit, and the folders are then watched again
+			w.Fix, w.Command = dsmTaskSteps, taskCmd
+			if s.help {
+				w.Fix, w.Command = "The Action Tunnel helper task is an old one. In DSM's Task Scheduler select it, click Stop (or restart the NAS), then Run.", ""
+			}
 		}
 		out = append(out, w)
 	}
@@ -93,6 +96,9 @@ func limitsFor(s limitState, taskCmd string) []LimitWarn {
 func (a *App) limitsNow() []LimitWarn {
 	s := limitState{dsm: isDSM(), watch: inotifyFull.Load() > 0, files: fdNearLimit.Load()}
 	dir := a.dir
+	if s.watch && a.raiseInotifyWatches() {
+		s.watch = false // the trees read their folders again and watch them
+	}
 	if udpBufCapped() {
 		s.udp = !a.vpnRaiseUDPBuffers() // lifts it itself where it may (root, or the DSM helper)
 		s.rmem, _ = udpBufMax()

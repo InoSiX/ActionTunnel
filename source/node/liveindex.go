@@ -46,6 +46,7 @@ type fileID struct{ dev, ino uint64 }
 // treeWatcher is a system change-notice source for one tree.
 type treeWatcher interface {
 	addDir(rel, abs string) bool // false: no more folders can be watched
+	retry() bool                 // true: it ran out of watches and there is room again
 	close()
 }
 
@@ -342,6 +343,9 @@ func (t *liveTree) read() error {
 	if s.noWatch && t.watching.Swap(false) {
 		logf("index: %s has more folders than the system lets one program watch; its index is updated by reading it again when the processor is quiet (expected on very large drives)", t.f.Name)
 	}
+	if !s.noWatch && t.w != nil && !t.watching.Swap(true) {
+		logf("index: watching all folders of %s for changes", t.f.Name)
+	}
 	if s.partial {
 		logf("index: %s has more than %d items; Disk usage of it reads the disk", t.f.Name, liveMaxNodes)
 	}
@@ -602,6 +606,11 @@ func (t *liveTree) run() {
 			tried = time.Now()
 			t.full()
 		case <-tick.C:
+			if t.w != nil && !t.watching.Load() && t.w.retry() {
+				tried = time.Now()
+				t.full()
+				continue
+			}
 			last := t.lastRead.Load()
 			age := time.Since(time.Unix(0, last))
 			t.pmu.Lock()
