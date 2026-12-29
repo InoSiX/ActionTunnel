@@ -199,8 +199,20 @@ function onAppletSound(m){try{const d=JSON.parse(m);if(d.error){postNative("snd:
 function voiceDirect(on){toVoice({t:"at-voice-direct",on})}
 // how much later than the quickest recent one each packet came (its own clock runs at 48 kHz)
 function arrival(x,ts){if(x.t0===undefined)x.t0=ts;const t=performance.now()-((ts-x.t0)|0)/48;x.quick=Math.min(x.quick===undefined?t:x.quick+0.005,t);x.spread.push(t-x.quick);if(x.spread.length>500)x.spread.shift()}
-function stopSound(){const x=lsnd;lsnd=null;if(!x)return;try{x.receiver.transform=null}catch(_){}x.tap.terminate();x.a.removeEventListener("volumechange",x.vol);removeEventListener("pointerdown",x.wake);
+function stopSound(){const x=lsnd;lsnd=null;if(!x)return;handBack(x);x.a.removeEventListener("volumechange",x.vol);removeEventListener("pointerdown",x.wake);
  try{x.dec.close()}catch(_){}x.ctx.close().catch(()=>{});if(NATIVE_SOUND){postNative("snd:stop");givenBack()}}
+// The packets go to the browser's player again only when it is running: while it stands still it keeps
+// them all, and would then play seconds behind and too fast until it has caught up.
+async function handBack(x){const taken=async()=>{let n=0;try{(await x.receiver.getStats()).forEach(s=>{if(s.type==="inbound-rtp")n=s.totalSamplesReceived||0})}catch(_){}return n};
+ let was=await taken();for(let i=0;i<60&&!lsnd;i++){await new Promise(r=>setTimeout(r,60));const n=await taken();if(n>was)break;was=n}
+ if(!lsnd)try{x.receiver.transform=null}catch(_){}x.tap.terminate()}
+// "Speakers or headset" in the voice settings is for the game's sound too. The browser knows a
+// device by a number of its own, the applet by its name.
+async function soundOut(){let c={};try{c=JSON.parse(localStorage.getItem("at_guest_cfg")||"{}")||{}}catch(_){}const id=String(c.out||""),a=$("#aud"),x=lsnd;let name=id?String(c.outName||""):"";
+ for(const p of [a,x&&x.ctx])if(p&&p.setSinkId&&(p.sinkId||"")!==id)p.setSinkId(id).catch(e=>console.warn("sound device",e));
+ if(!NATIVE_SOUND||!x)return;
+ if(id&&!name)try{name=((await navigator.mediaDevices.enumerateDevices()).find(d=>d.kind==="audiooutput"&&d.deviceId===id)||{}).label||""}catch(_){}
+ if(lsnd===x)postNative("snd:to:"+name)}
 // Once the applet has had the speakers for itself, the browser's player stands still for good, also
 // when they are free again: it needs its stream set anew. The applet takes a moment to let go.
 function givenBack(){let n=0;const go=()=>{if(lsnd&&ALONE)return;if(!n)voiceDirect(false);if(lsnd)return;
@@ -227,7 +239,7 @@ function lowSound(receiver){stopSound();const tap=new Worker("/assets/sound-tap.
  tap.onmessage=e=>{const f=e.data;if(lsnd!==x||x.dec.state!=="configured")return;
   const step=x.ts===null?0:(f.t-x.ts)|0;if(x.ts!==null&&step<=0)return;x.ts=f.t;if(step>480&&step<48000)x.lost+=Math.round(step/480)-1;if(NATIVE_SOUND)arrival(x,f.t); // late and out of order: left out
   x.dec.decode(new EncodedAudioChunk({type:"key",timestamp:0,data:f.d}))};
- if(NATIVE_SOUND)postNative(ALONE?"snd:alone":"snd:shared");
+ if(NATIVE_SOUND)postNative(ALONE?"snd:alone":"snd:shared");soundOut();
  receiver.transform=new RTCRtpScriptTransform(tap)}
 // only once connected, and without connecting again: the picture and the link are not touched
 function setLow(){const r=ST.pc&&ST.up&&ST.pc.getReceivers().find(r=>r.track&&r.track.kind==="audio");if(!r)return;
@@ -474,6 +486,7 @@ function wireVoiceControls(){
  $("#verr").onclick=()=>{if(!VS.blocked)return room();try{$("#vframe").contentDocument.getElementById("sndgate").click()}catch(_){room()}}}
 addEventListener("message",e=>{if(e.origin!==location.origin)return;const m=e.data||{};
  if(m.t==="at-voice-pcm"){if(m.b instanceof ArrayBuffer&&m.b.byteLength===1920)postNative("voc:"+btoa(String.fromCharCode.apply(null,new Uint8Array(m.b))));return}
+ if(m.t==="at-voice-out"){soundOut();return}
  if(m.t==="at-voice-state"){if(VS.muted===!!m.muted&&VS.open===!!m.open)return;VS.muted=!!m.muted;VS.open=!!m.open;drawMine()}
  else if(m.t==="at-voice-roster"){VS.users=Array.isArray(m.users)?m.users:[];VS.err=String(m.err||"");drawSeats()}
  else if(m.t==="at-voice-blocked"){if(VS.blocked!==!!m.on){VS.blocked=!!m.on;drawMine()}}
@@ -505,7 +518,7 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
  try{pc.addTransceiver("audio",{direction:"recvonly"})}catch(_){}
  pc.ontrack=e=>{// as little waiting as the browser allows before showing a picture (a game, not a film)
   try{e.receiver.jitterBufferTarget=0}catch(_){}try{e.receiver.playoutDelayHint=0}catch(_){}
-  if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);a.play().catch(e=>{if(e.name!=="NotAllowedError")return;a.muted=true;$("#bmute").textContent="Unmute"});return}
+  if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);soundOut();a.play().catch(e=>{if(e.name!=="NotAllowedError")return;a.muted=true;$("#bmute").textContent="Unmute"});return}
   ST.video=true;showTrack(e.track)};
  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(pc!==ST.pc)return;
   if(s==="connected"){ST.up=true;setLow();ST.retry=0;clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}

@@ -265,6 +265,7 @@ namespace ActionTunnel.Applet
     {
         NativeSound sound;
         bool soundAlone;
+        string soundTo = "";
         readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
         readonly string startUrl;
         readonly string appVer;
@@ -456,6 +457,13 @@ namespace ActionTunnel.Applet
                                 soundAlone = want;
                                 return;
                             }
+                            if (msg.StartsWith("snd:to:", StringComparison.Ordinal)) // the speakers chosen, by name; empty: the default ones
+                            {
+                                var to = msg.Substring(7);
+                                if (to != soundTo) { sound?.Dispose(); sound = null; }
+                                soundTo = to;
+                                return;
+                            }
                             if (msg.Length > 40000) return;
                             if (sound == null)
                             {
@@ -463,7 +471,7 @@ namespace ActionTunnel.Applet
                                 {
                                     if (!closing && IsHandleCreated)
                                         BeginInvoke((Action)(() => { try { view.CoreWebView2?.PostWebMessageAsString("snd:" + m); } catch { } }));
-                                }, soundAlone);
+                                }, soundAlone, soundTo);
                                 sound.Start();
                             }
                             int at = msg.IndexOf(':', 4);

@@ -213,6 +213,38 @@ namespace ActionTunnel.Applet
             finally { Marshal.ReleaseComObject(en); }
         }
 
+        /// <summary>The speakers the browser calls <paramref name="name"/> (it can add the USB numbers behind it), or null.</summary>
+        public static string FindId(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            string best = null; int len = 0;
+            var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
+            IMMDeviceCollection all = null;
+            try
+            {
+                if (en.EnumAudioEndpoints(0, 1 /* active */, out all) != 0 || all.GetCount(out int n) != 0) return null;
+                for (int i = 0; i < n; i++)
+                {
+                    if (all.Item(i, out var d) != 0) continue;
+                    IPropertyStore ps = null;
+                    try
+                    {
+                        if (d.OpenPropertyStore(0, out ps) != 0) continue;
+                        var key = new PropertyKey { id = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 14 }; // the friendly name
+                        if (ps.GetValue(ref key, out var v) != 0) continue;
+                        var s = v.type == 31 /* VT_LPWSTR */ ? Marshal.PtrToStringUni(v.p) ?? "" : "";
+                        PropVariantClear(ref v);
+                        if (s.Length > len && (name == s || name.StartsWith(s + " (", StringComparison.Ordinal))) { d.GetId(out best); len = s.Length; }
+                    }
+                    finally { if (ps != null) Marshal.ReleaseComObject(ps); Marshal.ReleaseComObject(d); }
+                }
+                return best;
+            }
+            finally { if (all != null) Marshal.ReleaseComObject(all); Marshal.ReleaseComObject(en); }
+        }
+
+        [DllImport("ole32.dll")] static extern int PropVariantClear(ref PropValue v);
+
         public void Dispose()
         {
             try { ac?.Stop(); } catch { }
@@ -234,7 +266,7 @@ namespace ActionTunnel.Applet
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface IMMDeviceEnumerator
     {
-        [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
+        [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
         [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
         [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
     }
@@ -243,9 +275,27 @@ namespace ActionTunnel.Applet
     internal interface IMMDevice
     {
         [PreserveSig] int Activate(ref Guid iid, int clsctx, IntPtr prm, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
-        [PreserveSig] int OpenPropertyStore(int access, out IntPtr store);
+        [PreserveSig] int OpenPropertyStore(int access, out IPropertyStore store);
         [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
     }
+
+    [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IMMDeviceCollection
+    {
+        [PreserveSig] int GetCount(out int n);
+        [PreserveSig] int Item(int i, out IMMDevice device);
+    }
+
+    [ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IPropertyStore
+    {
+        [PreserveSig] int GetCount(out int n);
+        [PreserveSig] int GetAt(int i, IntPtr key);
+        [PreserveSig] int GetValue(ref PropertyKey key, out PropValue value);
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)] internal struct PropertyKey { public Guid id; public int pid; }
+    [StructLayout(LayoutKind.Sequential)] internal struct PropValue { public ushort type, r1, r2, r3; public IntPtr p, p2; }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct AudioClientProperties { public int size, offload, category, options; }

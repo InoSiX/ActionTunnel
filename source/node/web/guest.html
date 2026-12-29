@@ -265,7 +265,7 @@ function setOpen(on){G.open=on;GC.open=on;gcSave();send({t:"ptt",on:!on});G.held
 // In Watch Together (ROOMV), screen-share options are omitted and the dialog pops out to the parent viewport.
 // the speakers others are heard through: the voice's sound and a shared screen's (Firefox and Safari keep the system's choice)
 const canSink=typeof AudioContext!=="undefined"&&"setSinkId" in AudioContext.prototype;
-function applyOut(){if(!canSink)return;VK.setSink(GC.out);if(G.ctx&&!VK.direct)G.ctx.setSinkId(GC.out||"").catch(()=>{})}
+function applyOut(){if(OWN)tell({t:"at-voice-out"});if(!canSink)return;VK.setSink(GC.out);if(G.ctx&&!VK.direct)G.ctx.setSinkId(GC.out||"").catch(()=>{})}
 async function settings(){let devs=[],outs=[];try{if(!VK.held){const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}const all=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.deviceId!=="default"&&d.deviceId!=="communications"),of=k=>all.filter(d=>d.kind===k&&d.deviceId).map(d=>({deviceId:d.deviceId,label:d.label}));devs=of("audioinput");if(canSink)outs=of("audiooutput")}catch(e){}
  if(IN_FRAME&&!OWN){parent.postMessage({t:"at-wt-voice-settings",ptt:GC.ptt,vad:GC.vad,mic:GC.mic,open:G.open,ns:VK.cfg.ns,echo:VK.cfg.echo,outVol:G.outVol,devs,outs,out:GC.out,diag:guestDiagExtra().voice},location.origin);return}
  let key=GC.ptt;const d=document.createElement("div");d.className="dlg";
@@ -289,7 +289,7 @@ async function settings(){let devs=[],outs=[];try{if(!VK.held){const s=await nav
   const h=ev=>{ev.preventDefault();ev.stopPropagation();if(ev.code!=="Escape")key=ev.code;fin()},m=ev=>{const c=mouseCode(ev.button);if(!c)return;ev.preventDefault();ev.stopPropagation();key=c;fin()};
   setTimeout(()=>{addEventListener("keydown",h,true);addEventListener("mousedown",m,true)},50)};
  d.querySelector("#sno").onclick=()=>d.remove();
- d.querySelector("#sok").onclick=()=>{GC.ptt=key;GC.vad=+d.querySelector("#svad").value;const mic=d.querySelector("#smic").value,ns=VK.cfg.ns;G.outVol=+d.querySelector("#sovo").value/100;VK.setOutVol(G.outVol);VK.cfgRead(d);const restart=mic!==GC.mic||ns!==VK.cfg.ns;GC.mic=mic;const out=d.querySelector("#sout");if(out)GC.out=out.value;gcSave();applyOut();
+ d.querySelector("#sok").onclick=()=>{GC.ptt=key;GC.vad=+d.querySelector("#svad").value;const mic=d.querySelector("#smic").value,ns=VK.cfg.ns;G.outVol=+d.querySelector("#sovo").value/100;VK.setOutVol(G.outVol);VK.cfgRead(d);const restart=mic!==GC.mic||ns!==VK.cfg.ns;GC.mic=mic;const out=d.querySelector("#sout");if(out){GC.out=out.value;GC.outName=out.value?out.selectedOptions[0].textContent:""}gcSave();applyOut();
   const open=d.querySelector("#smode").value==="open";d.remove();if(open!==G.open)setOpen(open);
   const off=!VK.cfg.stay;if((restart||off&&VK.held)&&G.enc){const was=G.tx;micOff();if(off)VK.micRelease();if(was||G.open)talk(true,G.open?"open":undefined)}else if(off)VK.micRelease();if(G.me&&!ROOMV)VK.micHold(GC.mic);ctl()}}
 function guestDiagExtra(){

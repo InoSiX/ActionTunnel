@@ -27,7 +27,8 @@ namespace ActionTunnel.Applet
         readonly Thread th;
         readonly Action<string> report;
         readonly bool alone;
-        readonly string device;
+        readonly string wanted;
+        string device; // the one in use now; null: the default
         volatile bool stopping;
 
         // since the last report
@@ -35,10 +36,10 @@ namespace ActionTunnel.Applet
 
         /// <param name="report">Called about once a second with a line of JSON: how long sound waits at each stage.</param>
         /// <param name="alone">Take the speakers for the game alone: the shortest way, but nothing else is heard meanwhile.</param>
-        /// <param name="device">Other speakers than the default ones, for tests.</param>
-        public NativeSound(Action<string> report, bool alone, string device = null)
+        /// <param name="wanted">The name of the speakers chosen; the default ones are used while they are not there.</param>
+        public NativeSound(Action<string> report, bool alone, string wanted = null)
         {
-            this.report = report; this.alone = alone; this.device = device;
+            this.report = report; this.alone = alone; this.wanted = wanted;
             th = new Thread(Run) { IsBackground = true, Name = "game-sound", Priority = ThreadPriority.Highest };
             th.SetApartmentState(ApartmentState.MTA);
         }
@@ -138,7 +139,8 @@ namespace ActionTunnel.Applet
 
         void Play()
         {
-            var id = SoundOut.DefaultId();
+            device = SoundOut.FindId(wanted);
+            var id = device ?? SoundOut.DefaultId();
             using (var wifi = new WifiQuiet())
             using (var o = Open())
             {
@@ -213,7 +215,7 @@ namespace ActionTunnel.Applet
                     if (tick - looked >= 2000)
                     {
                         looked = tick;
-                        if (SoundOut.DefaultId() != id) break; // other speakers or headphones: follow them
+                        if ((SoundOut.FindId(wanted) ?? SoundOut.DefaultId()) != id) break; // other speakers or headphones: follow them
                     }
                 }
             }
