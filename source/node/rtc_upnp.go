@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -40,6 +41,7 @@ type rtcRoomPort struct {
 	extIP  string // the router's public address; "" when not mapped or not public
 	mapped bool
 	refs   int
+	also   func() []net.IP // this PC's other addresses, which reach the port too
 }
 
 var (
@@ -54,6 +56,7 @@ type rtcUPNPMapping struct {
 	port   int
 	extIP  string
 	mapped bool
+	also   func() []net.IP
 	once   sync.Once
 }
 
@@ -79,7 +82,7 @@ func rtcUPNPOpen(se *webrtc.SettingEngine, desc string, roomID ...string) *rtcUP
 	if se != nil {
 		rtcRoomMux[room](se)
 	}
-	return &rtcUPNPMapping{key: room, port: p.port, extIP: p.extIP, mapped: p.mapped}
+	return &rtcUPNPMapping{key: room, port: p.port, extIP: p.extIP, mapped: p.mapped, also: p.also}
 }
 
 // rtcUPNPNewPort is called with rtcUPNPMu held.
@@ -94,9 +97,9 @@ func rtcUPNPNewPort(room, desc string) *rtcRoomPort {
 			conn.Close() // the router has it for another device
 			continue
 		}
-		mux := webrtc.NewICEUDPMux(nil, conn)
+		mux := oneReader{webrtc.NewICEUDPMux(nil, conn)}
 		rtcRoomMux[room] = func(se *webrtc.SettingEngine) { se.SetICEUDPMux(mux) }
-		p := &rtcRoomPort{conn: conn, mux: mux, port: port}
+		p := &rtcRoomPort{conn: conn, mux: mux, port: port, also: mux.others}
 		if err != nil {
 			logf("router port: UDP %d not mapped (%v); using direct/STUN/relay", port, err)
 			return p
@@ -156,10 +159,53 @@ func upnpMapKept(ext, internal int, proto, desc string) error {
 	return err
 }
 
+// oneReader is the shared port with one of this PC's addresses on it. Pion makes a candidate of
+// each address and has them all read the one socket in turns. A PC with several (WSL, VMware, a
+// VPN) then notes the other side's "use this path" for one address and the answer to its own
+// check for another, turn after turn, and the connection waits many seconds or for good.
+type oneReader struct{ ice.UDPMux }
+
+func (o oneReader) GetListenAddresses() []net.Addr {
+	all := o.UDPMux.GetListenAddresses()
+	if len(all) < 2 {
+		return all
+	}
+	out := outboundIP()
+	for _, a := range all {
+		if u, ok := a.(*net.UDPAddr); ok && u.IP.String() == out {
+			return []net.Addr{a}
+		}
+	}
+	return all[:1]
+}
+
+// others: the addresses left out above, which the answer still lists (advertise).
+func (o oneReader) others() (ips []net.IP) {
+	one := o.GetListenAddresses()
+	for _, a := range o.UDPMux.GetListenAddresses() {
+		if u, ok := a.(*net.UDPAddr); ok && !u.IP.IsLoopback() && len(one) > 0 && a.String() != one[0].String() {
+			ips = append(ips, u.IP)
+		}
+	}
+	return ips
+}
+
 // advertise adds the router's address and port to an answer, so the other side tries the
-// opened port first. Pion itself only lists this PC's own addresses for a shared port.
+// opened port first, and this PC's other addresses, last. Pion itself lists one address.
 func (m *rtcUPNPMapping) advertise(sdp string) string {
-	if m == nil || m.extIP == "" {
+	if m == nil {
+		return sdp
+	}
+	if i := strings.Index(sdp, "a=candidate:"); i >= 0 && m.also != nil {
+		var more string
+		for k, ip := range m.also() {
+			if !strings.Contains(sdp, " "+ip.String()+" "+strconv.Itoa(m.port)+" typ host") {
+				more += "a=candidate:" + strconv.Itoa(842163050+k) + " 1 udp " + strconv.Itoa(2130000000-k*256) + " " + ip.String() + " " + strconv.Itoa(m.port) + " typ host\r\n"
+			}
+		}
+		sdp = sdp[:i] + more + sdp[i:]
+	}
+	if m.extIP == "" {
 		return sdp
 	}
 	i := strings.Index(sdp, "a=candidate:")

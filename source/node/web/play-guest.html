@@ -67,6 +67,8 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .dtab:hover,.dtab:focus-visible{opacity:1}.ov.docked .dock{display:none}.ov.docked .dtab{display:block}
 .stage.idle .ov .dock:not(:hover):not(.lit){opacity:.12}.stage.idle .dtab{opacity:.15}
 .stage>.panel{position:absolute}
+.panel>.pcol{display:flex;flex-direction:column;gap:10px;min-width:0}
+@media (min-width:760px){.panel{width:min(740px,100vw);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-content:start}.panel[hidden]{display:none}.panel>.row:first-child{grid-column:1/-1}}
 .pill{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid var(--line);background:var(--raised);color:var(--muted);white-space:nowrap}
 .pill.fast{color:var(--good);border-color:rgba(74,222,128,.35);background:rgba(74,222,128,.08)}
 .helpq{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--raised);color:var(--muted);font:600 12px/1 system-ui,sans-serif;cursor:pointer;flex:0 0 auto}
@@ -272,20 +274,20 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  <button class="btn sm" id="verr" type="button" hidden></button></div><div class="mepad" id="mepad"></div>
  <button class="btn sm gear" id="bset" type="button" title="Your settings" aria-label="Your settings">${GEAR}</button></section>
  <aside class="panel" id="panel" role="dialog" aria-label="Your settings" hidden><div class="row"><b class="grow">Your settings</b><button class="btn sm" id="pclose" type="button">Close</button></div>
- <section class="card"><div class="row" style="flex-wrap:nowrap"><b class="grow">Your controllers</b><span class="pill" id="padmode">Browser mode</span></div><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
+ <div class="pcol"><section class="card"><div class="row" style="flex-wrap:nowrap"><b class="grow">Your controllers</b><span class="pill" id="padmode">Browser mode</span></div><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="kb"><span>Play with the keyboard, as an Xbox controller</span></label><div id="padkeys" data-padkeys hidden></div>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="bg"><span>Keep sending when not focused</span></label><div class="xs warn" id="bgw" style="margin-top:4px" hidden></div>
  <div class="appbar" id="appbar" hidden><a class="btn sm" id="bappopen" href="#">Open in desktop app</a><a class="btn sm" id="bappdl" href="${NATIVE_DL}">Get app</a><button class="helpq" id="bapphelp" type="button" aria-label="Why use the desktop app?" title="Why use the desktop app?">?</button></div>
  <div class="appbar" id="appupd" hidden><span class="xs warn grow">Newer Play Together app available</span><a class="btn sm" id="bappupd" href="${NATIVE_DL}">Update app</a></div></section>
+ <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section></div><div class="pcol">
  <section class="card small" id="vsec" data-voice hidden><b>Voice</b><div class="row" style="margin-top:8px"><button class="btn sm" id="vset" type="button">Microphone and sound</button><button class="btn sm" id="vroom" type="button">People and volumes</button><button class="btn sm" id="vl" type="button">Leave voice</button></div></section>
  <section class="card small"><b>Game sound</b>${VOL_OK?`<div class="row" style="margin-top:6px;flex-wrap:nowrap"><input type="range" class="vol grow" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv">100%</span></div>`:""}
  <label class="row" style="margin-top:8px"><input type="checkbox" id="fshud"><span>Show quality metrics in full screen</span></label>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="steady"><span>Smoother picture, a little more delay</span></label>
  <label class="row small" id="lowrow" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="lowsnd"><span>Low-delay sound, may crackle on a weak link</span></label>
  <label class="row small" id="alonerow" style="flex-wrap:nowrap;margin-top:8px" hidden><input type="checkbox" id="sndalone"><span>Fastest sound: no other app is heard on this device meanwhile</span></label></section>
- <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section>
  <section class="card small"><b>Delay</b><div class="lat" id="lat" style="margin-top:4px">—</div>
- <p class="xs muted" style="margin:8px 0 0">Your controller uses its own fast lane that skips waiting for lost messages—the newest button press always wins. Your mouse stays on your own PC, and only controller buttons reach the host.</p></section></aside>
+ <p class="xs muted" style="margin:8px 0 0">Your controller uses its own fast lane that skips waiting for lost messages—the newest button press always wins. Your mouse stays on your own PC, and only controller buttons reach the host.</p></section></div></aside>
  <div class="voicebox" id="voice"></div>`;
  $("#bfs").onclick=()=>{const s=$("#stage");if(document.fullscreenElement)exitFs();else if(s.requestFullscreen)s.requestFullscreen().catch(()=>{})};
  $("#fsexit").onclick=exitFs;$("#bleave").onclick=leave;$("#fsleave").onclick=()=>{exitFs();leave()};
@@ -480,7 +482,7 @@ addEventListener("keydown",talkKey(true));addEventListener("keyup",talkKey(false
 // H.265 then H.264 first, and two channels of sound (browsers decode Opus to mono unless their offer asks)
 const stereo=sdp=>sdp.replace(/a=fmtp:(\d+) (.*useinbandfec=1.*)/g,(m,pt,p)=>/stereo=1/.test(p)?m:`a=fmtp:${pt} ${p};stereo=1;sprop-stereo=1`);
 async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;ST.last=null;clearTimeout(ST.discT);clearTimeout(ST.retryT);if(old)try{old.close()}catch(_){}
- stopView();cover(`<span class="spin"></span><span>Connecting to ${esc(ST.j.host)}…</span>`);
+ stopView();cover(`<span class="spin"></span><span>Connecting to Host…</span>`);
  stopSound();const pc=new RTCPeerConnection({iceServers:ST.j.ice||[]});ST.pc=pc;
  const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onScreen;
  // the controller channel: unordered and never resent (lost = replaced by the next state)
@@ -507,7 +509,7 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
  try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp.replace(/a=setup:actpass/g,"a=setup:active"),nohevc:noHevc,smoother:STEADY});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
  catch(e){if(e.status===410){sessionStorage.removeItem("at_play_sid");voiceDraw(e.message);cover(`<b>${esc(e.message)}</b>`);return}
   cover(`<b>${esc(e.message)}</b><button class="btn pri" data-retry type="button">Try again</button>`,true);return}
- clearTimeout(ST.giveUp);ST.giveUp=setTimeout(()=>{if(!ST.up&&pc===ST.pc)report("not connected within 25 seconds"),cover(`<b>${esc(ST.j.host)} did not connect within 25 seconds.</b><button class="btn pri" data-retry type="button">Try again</button>`,true)},25000)}
+ clearTimeout(ST.giveUp);ST.giveUp=setTimeout(()=>{if(!ST.up&&pc===ST.pc)report("not connected within 25 seconds"),cover(`<b>The host did not connect within 25 seconds.</b><button class="btn pri" data-retry type="button">Try again</button>`,true)},25000)}
 
 // Each guest gets H.265 when their browser offers it. Should it then show no picture (or the PC's
 // H.265 encoder fail, see onScreen), connect again asking for H.264.

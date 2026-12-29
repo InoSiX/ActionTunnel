@@ -152,7 +152,7 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
  function drawSound(){const el=q("#plsnd"),s=R.st.sources;if(!el||!s)return;const cur=R.st.sound||0;
   const apps=new Map();for(const x of s.windows){if(!x.app||/^(ApplicationFrameHost|ActionTunnel\.Desktop)$/i.test(x.app))continue;if(!apps.has(x.app)||x.h===cur)apps.set(x.app,x)}
   const opts=[[0,"Automatic: "+(R.st.window?"only the shared window's program":"everything on this PC")],[-1,"Everything on this PC"],
-   ...[...apps.values()].sort((a,b)=>(a.name||a.app).localeCompare(b.name||b.app)).map(x=>[x.h,(x.name||x.app)+' - "'+x.title+' only"']),[-2,"No sound"]];
+   ...[...apps.values()].sort((a,b)=>(a.name||a.app).localeCompare(b.name||b.app)).map(x=>[x.h,(x.name||x.app)+" - "+x.title+" Only"]),[-2,"No sound"]];
   if(!opts.some(o=>o[0]===cur))opts.splice(-1,0,[cur,"A program that has closed"]);
   el.innerHTML=opts.map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("");
   el.onchange=()=>post({op:"sound",sound:+el.value})}
