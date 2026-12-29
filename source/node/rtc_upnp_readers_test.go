@@ -119,7 +119,8 @@ func TestSharedPortOneReader(t *testing.T) {
 	if n := len(mux.others()); n != 3 {
 		t.Fatalf("%d other addresses", n)
 	}
-	sdp := (&rtcUPNPMapping{port: 47300, also: mux.others}).advertise("m=audio\r\na=candidate:1 1 udp 2130706431 192.0.2.1 47300 typ host\r\n")
+	one := mux.GetListenAddresses()[0].(*net.UDPAddr).IP.String() // the first, or this computer's own when it is one of them
+	sdp := (&rtcUPNPMapping{port: 47300, also: mux.others}).advertise("m=audio\r\na=candidate:1 1 udp 2130706431 " + one + " 47300 typ host\r\n")
 	if strings.Count(sdp, " 47300 typ host") != 4 {
 		t.Fatalf("every address is still listed once: %q", sdp)
 	}
