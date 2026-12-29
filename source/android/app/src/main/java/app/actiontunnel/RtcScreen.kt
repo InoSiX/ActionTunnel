@@ -344,14 +344,21 @@ class RtcSession(val node: String, monitor: Int, val name: String, jpeg: Boolean
             else PeerConnection.IceServer.builder(urls).setUsername(s.s("username")).setPassword(s.s("credential")).createIceServer()
         }
         val conf = PeerConnection.RTCConfiguration(ice).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN }
+        // enough of the network addresses to start with, as rtcGathered in views-rtc.js: a server that
+        // never answers (the relay's internet name from inside the home) cost 4 seconds on each connect
         val gathered = CompletableDeferred<Unit>()
+        val enough = Runnable { gathered.complete(Unit) }
         val f = RtcLib.factory(AppState.ctx)
         val p = f.createPeerConnection(conf, object : PeerConnection.Observer {
             override fun onSignalingChange(s: PeerConnection.SignalingState?) {}
             override fun onIceConnectionChange(s: PeerConnection.IceConnectionState?) {}
             override fun onIceConnectionReceivingChange(b: Boolean) {}
             override fun onIceGatheringChange(s: PeerConnection.IceGatheringState?) { if (s == PeerConnection.IceGatheringState.COMPLETE) gathered.complete(Unit) }
-            override fun onIceCandidate(c: IceCandidate?) {}
+            override fun onIceCandidate(c: IceCandidate?) {
+                if (c == null || gathered.isCompleted) return
+                main.removeCallbacks(enough)
+                main.postDelayed(enough, if (" typ host" in c.sdp) 1500L else 400L)
+            }
             override fun onIceCandidatesRemoved(c: Array<out IceCandidate>?) {}
             override fun onAddStream(s: MediaStream?) {}
             override fun onRemoveStream(s: MediaStream?) {}

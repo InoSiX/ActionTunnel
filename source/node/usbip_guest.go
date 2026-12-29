@@ -753,15 +753,12 @@ func (a *App) usbRTCAnswer(sid, guest, offer string) (string, error) {
 		end()
 		return "", err
 	}
-	gather := webrtc.GatheringCompletePromise(pc)
+	gathered := rtcGathered(pc)
 	if err := pc.SetLocalDescription(ans); err != nil {
 		end()
 		return "", err
 	}
-	select {
-	case <-gather:
-	case <-time.After(4 * time.Second):
-	}
+	gathered()
 	go func() { // never connected: let go
 		time.Sleep(30 * time.Second)
 		if s := pc.ConnectionState(); s != webrtc.PeerConnectionStateConnected {

@@ -522,13 +522,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	// 1.0.2: the PC's sound on an audio track (the helper captures what the speakers play)
 	if in.Audio && rtcOfferHasAudio(in.SDP) {
-		// Play Together guests get the sound under a stream name of its own: under the picture's
-		// name the browser holds the picture back to match the sound (about 125 ms on H.264).
-		stream := "screen"
-		if play != "" {
-			stream = "screen-sound"
-		}
-		if tr, err := rtcAddAudio(pc, stream); err == nil {
+		// The sound has a stream name of its own: under the picture's name the viewer holds the
+		// picture, and so the mouse, back to match the sound (about 125 ms on H.264).
+		if tr, err := rtcAddAudio(pc, "screen-sound"); err == nil {
 			s.audio = tr
 		}
 	}
@@ -1060,9 +1056,9 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				s.onNote(msg)
 				continue
 			}
-			// 1.0.2: the PC's sound, one 20 ms Opus packet after an "A"
+			// 1.0.2: the PC's sound, one Opus packet after an "A" (10 ms; 20 from an older helper)
 			if len(msg) > 1 && msg[0] == 'A' {
-				if s.audio != nil && s.audio.WriteSample(media.Sample{Data: msg[1:], Duration: 20 * time.Millisecond}) == nil {
+				if s.audio != nil && s.audio.WriteSample(media.Sample{Data: msg[1:], Duration: opusDuration(msg[1:])}) == nil {
 					s.bytes.Add(int64(len(msg)))
 				}
 				continue
@@ -1306,4 +1302,31 @@ func (a *App) startTURN(port int, relayIP string) error {
 	turnSrv.Unlock()
 	logf("remote screen: TURN relay on UDP %d (relaying from %s)", port, relayIP)
 	return nil
+}
+
+// opusDuration reads how much sound an Opus packet holds from its first bytes (RFC 6716, 3.1).
+func opusDuration(p []byte) time.Duration {
+	if len(p) == 0 {
+		return 0
+	}
+	config := p[0] >> 3
+	var one time.Duration
+	switch {
+	case config >= 16: // CELT: 2.5, 5, 10, 20 ms
+		one = (2500 * time.Microsecond) << (config & 3)
+	case config >= 12: // hybrid: 10, 20 ms
+		one = (10 * time.Millisecond) << (config & 1)
+	default: // SILK: 10, 20, 40, 60 ms
+		one = [4]time.Duration{10, 20, 40, 60}[config&3] * time.Millisecond
+	}
+	switch p[0] & 3 {
+	case 0:
+		return one
+	case 1, 2:
+		return 2 * one
+	}
+	if len(p) < 2 {
+		return one
+	}
+	return time.Duration(p[1]&63) * one
 }

@@ -30,6 +30,18 @@ namespace ActionTunnel.Desktop
 
         static string StateFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", "virtual-speaker.txt");
 
+        /// <summary>VB-CABLE is there, so <see cref="Acquire"/> would make it the default.</summary>
+        public static bool Installed
+        {
+            get
+            {
+                IMMDeviceEnumerator en = null;
+                try { en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo(); return Find(en) != null; }
+                catch { return false; }
+                finally { if (en != null) Marshal.ReleaseComObject(en); }
+            }
+        }
+
         public static void Acquire()
         {
             lock (gate)
