@@ -92,14 +92,11 @@ func (p *usbPeer) watch(dc *webrtc.DataChannel) {
 
 // local sets the description and returns it with the addresses found.
 func (p *usbPeer) local(d webrtc.SessionDescription) (string, error) {
-	gathered := webrtc.GatheringCompletePromise(p.pc)
+	gathered := rtcGathered(p.pc)
 	if err := p.pc.SetLocalDescription(d); err != nil {
 		return "", err
 	}
-	select {
-	case <-gathered:
-	case <-time.After(3 * time.Second):
-	}
+	gathered()
 	return p.port.advertise(p.pc.LocalDescription().SDP), nil
 }
 
