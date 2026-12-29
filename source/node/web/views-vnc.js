@@ -96,7 +96,7 @@ function vncStats(v,rfb,el){let bytes=0,frames=0,at=performance.now();const s=rf
 function vncUsb(v,btn){const n=v.n,box=document.createElement("div");v.usb=usbWin(n.id);let t=0;
  box.className="rtcdrop rtcusb vncusb";box.hidden=true;box.setAttribute("role","dialog");box.setAttribute("aria-label","USB devices");document.body.appendChild(box);
  const open=on=>{box.hidden=!on;btn.setAttribute("aria-expanded",on);clearInterval(t);if(!on)return;
-  const r=btn.getBoundingClientRect();box.style.top=(r.bottom+4)+"px";box.style.right=Math.max(8,innerWidth-r.right)+"px";box.style.maxHeight=Math.max(200,innerHeight-r.bottom-16)+"px";
+  const r=btn.getBoundingClientRect();box.style.top=(r.bottom+4)+"px";box.style.right=dropRight(box,r);box.style.maxHeight=Math.max(200,innerHeight-r.bottom-16)+"px";
   usbPanel(box,n.id,v.usb);t=setInterval(()=>{if(box.hidden||!box.isConnected){clearInterval(t);return}if(!box.querySelector("select:focus"))usbPanel(box,n.id,v.usb)},8000)};
  btn.onclick=e=>{e.stopPropagation();open(box.hidden)};
  const off=e=>{if(!box.hidden&&!box.contains(e.target)&&!btn.contains(e.target)&&!e.target.closest("dialog,#toast"))open(false)};
