@@ -192,7 +192,7 @@ let lsnd=null;
 let ALONE=false;try{ALONE=localStorage.getItem("at_playsoundalone")==="1"}catch(_){}
 let NATIVE_SOUND=!!(window.ATNativeSound&&window.chrome&&window.chrome.webview);
 // about once a second the applet says how long sound waits at each of its stages; where it finds no way to play, this page does
-function onAppletSound(m){try{const d=JSON.parse(m);if(d.error){NATIVE_SOUND=false;return}
+function onAppletSound(m){try{const d=JSON.parse(m);if(d.error){postNative("snd:stop");NATIVE_SOUND=false;setTimeout(()=>{if(lsnd)lsnd.wake()},400);return}
  const x=lsnd;if(x){d.lost=x.lost;x.lost=0;const a=x.spread.splice(0).sort((p,q)=>p-q);if(a.length)Object.assign(d,{arriveMed:+a[a.length>>1].toFixed(1),arriveMax:+a[a.length-1].toFixed(1)})}
  window.SOUND_STATS=d;voiceDirect(d.mode==="ExclusiveTimer")}catch(_){}}
 // while the applet has the speakers for itself, the voice chat's sound goes to it too
@@ -223,7 +223,7 @@ function lowSound(receiver){stopSound();const tap=new Worker("/assets/sound-tap.
    // a wait that never came down in the last second (a burst, two clocks drifting) is cut by one piece
    x.low=Math.min(x.low,x.next-now);if(++x.seen>=50){const over=x.low>LEAD+0.01;x.low=9;x.seen=0;if(over){x.skipped++;return}}
    const src=ctx.createBufferSource();src.buffer=buf;src.connect(gain);src.start(x.next);x.next+=buf.duration}finally{d.close()}};
- x.dec=new AudioDecoder({output:play,error:e=>console.warn("sound",e)});x.dec.configure({codec:"opus",sampleRate:48000,numberOfChannels:2});
+ x.dec=new AudioDecoder({output:play,error:e=>{console.warn("sound",e);if(lsnd===x){stopSound();setTimeout(setLow,300)}}});x.dec.configure({codec:"opus",sampleRate:48000,numberOfChannels:2});
  tap.onmessage=e=>{const f=e.data;if(lsnd!==x||x.dec.state!=="configured")return;
   const step=x.ts===null?0:(f.t-x.ts)|0;if(x.ts!==null&&step<=0)return;x.ts=f.t;if(step>480&&step<48000)x.lost+=Math.round(step/480)-1;if(NATIVE_SOUND)arrival(x,f.t); // late and out of order: left out
   x.dec.decode(new EncodedAudioChunk({type:"key",timestamp:0,data:f.d}))};

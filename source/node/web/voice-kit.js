@@ -497,11 +497,13 @@ VK.picker=(el,o)=>{let src=null,sel=Object.assign({mon:-1,mon2:-1,win:0},o.sel),
   hint.textContent=tab==="screen"?(src&&src.screens.length>1?"Hold Ctrl and click a second screen to share both together.":""):"Only this window is shared, also while others cover it. Minimised or closed, the picture stands still.";
   ident.hidden=!(tab==="screen"&&src&&src.screens.length>1);
   if(!src){grid.innerHTML='<p class="vkhint"><span class="spin"></span> Looking for windows and screens…</p>';return}
-  const mon=sel.mon<0?main():sel.mon,at=document.activeElement&&grid.contains(document.activeElement)?document.activeElement.dataset.k:"",top=grid.scrollTop;
+  const mon=sel.mon<0?main():sel.mon,at=document.activeElement&&grid.contains(document.activeElement)?document.activeElement.dataset.k:"",top=grid.scrollTop,left=grid.scrollLeft;
   grid.innerHTML=tab==="screen"?src.screens.map((s,i)=>card("s"+i,!sel.win&&(i===mon||i===sel.mon2),s.img,"Screen "+(i+1)+(s.primary?" (main)":""),s.w+" × "+s.h)).join("")
    :src.windows.map(w=>card("w"+w.h,sel.win===w.h,w.img,w.title,w.app+(w.min?" · minimised":""))).join("")||'<p class="vkhint">No window is open.</p>';
-  grid.scrollTop=top;if(at){const b=grid.querySelector(`[data-k="${at}"]`);if(b)b.focus({preventScroll:true})}};
+  grid.scrollTop=top;grid.scrollLeft=left;if(at){const b=grid.querySelector(`[data-k="${at}"]`);if(b)b.focus({preventScroll:true})}};
  el.querySelector(".vktabs").onclick=e=>{const b=e.target.closest("[data-t]");if(b){tab=b.dataset.t;draw()}};
+ // a list that only goes sideways is moved by the wheel too
+ grid.addEventListener("wheel",e=>{if(e.ctrlKey||e.shiftKey||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY)||grid.scrollWidth<=grid.clientWidth||grid.scrollHeight>grid.clientHeight+1)return;e.preventDefault();grid.scrollLeft+=e.deltaY*(e.deltaMode===1?33:1)},{passive:false});
  grid.onclick=e=>{const b=e.target.closest("[data-k]");if(!b||!src)return;const n=+b.dataset.k.slice(1);
   if(b.dataset.k[0]==="w")sel={mon:-1,mon2:-1,win:n};
   else{const first=sel.win?-1:sel.mon<0?main():sel.mon;
@@ -513,7 +515,7 @@ VK.picker=(el,o)=>{let src=null,sel=Object.assign({mon:-1,mon2:-1,win:0},o.sel),
    else sel={mon:n,mon2:-1,win:0}}
   draw();o.pick(Object.assign({},sel))};
  draw();
- return {set(s,cur){if(cur)sel=Object.assign({mon:-1,mon2:-1,win:0},cur);const k=JSON.stringify([s,sel]);if(k===el._k)return;el._k=k;const first=!src;src=s;if(first&&src)tab=sel.win?"window":"screen";draw()},
+ return {set(s,cur){if(cur)sel=Object.assign({mon:-1,mon2:-1,win:0},cur);const k=JSON.stringify([s,sel]);if(k===el._k)return;el._k=k;const first=!src;src=s;if(first&&src)tab=sel.win?"window":"screen";draw();if(first&&src){const on=grid.querySelector(".vkcard.on");if(on&&grid.scrollWidth>grid.clientWidth&&grid.scrollHeight<=grid.clientHeight+1)grid.scrollLeft=on.offsetLeft-grid.offsetLeft-2}},
   none(t){grid.innerHTML=`<p class="vkhint">${esc(t)}</p>`}}};
 // the sound follows a chosen window, unless the person chose otherwise: the new choice, or null
 VK.sndFollow=(snd,s,was)=>{const cur=+snd.value,want=s.win||0;if(!(cur===0||(was&&cur===was))||cur===want)return null;

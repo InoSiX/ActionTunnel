@@ -41,7 +41,12 @@ const PLAY_CSS=`#plr{gap:8px}
 #plr .plvacts .btn{padding:3px 8px;font-size:11.5px}
 #plr .vksrc .vktabs button{padding:5px 8px;font-size:12px}
 #plr .vksrc .vkhint{margin:4px 0;font-size:11px}
-#plr .vksrc .vkgrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:none;overflow:visible;align-content:start;padding:2px}
+#plsrc{container-type:inline-size}
+/* always two rows high and three choices wide, the rest by scrolling sideways; the bar's place is kept while there is none */
+#plr .vksrc .vkgrid{--c:calc((100cqw - 16px)/3);grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:var(--c);grid-template-rows:repeat(2,minmax(calc((var(--c) - 12px)*9/16 + 45px),auto));gap:6px;max-height:none;overflow-x:scroll;overflow-y:hidden;align-content:start;padding:2px}
+#plr .vksrc .vkgrid::-webkit-scrollbar{height:12px}#plr .vksrc .vkgrid::-webkit-scrollbar-track,#plr .vksrc .vkgrid::-webkit-scrollbar-corner{background:transparent}
+#plr .vksrc .vkgrid::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px;border:3px solid transparent;background-clip:content-box}#plr .vksrc .vkgrid::-webkit-scrollbar-thumb:hover{background-color:var(--muted)}
+#plr .vksrc .vkgrid>.vkhint{width:100cqw}
 #plr .vksrc .vkcard{padding:4px;border-radius:8px;gap:2px}
 #plr .vksrc .vkthumb{aspect-ratio:16/9;border-radius:5px}
 #plr .vksrc .vkname{font-size:11px}
@@ -74,7 +79,7 @@ const PLAY_CSS=`#plr{gap:8px}
 .plchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:1px 8px 1px 6px}.plchip svg{width:24px}`;
 // the room's window in the compact vertical layout: narrow enough to sit beside a game, as tall as it needs
 // (Windows and Linux apps; a browser popup is opened at PLAY_POP)
-const PLAY_W=500,PLAY_WIDE=940,PLAY_POP="popup,width="+PLAY_W+",height=760";
+const PLAY_W=500,PLAY_WIDE=940,PLAY_POP=()=>{let h=0;try{h=+localStorage.getItem("at_playh")||0}catch(e){}return "popup,width="+PLAY_W+",height="+(h>300?h:760)};
 // the window is as tall as what is in it: asked again whenever that changes (the list of windows, the
 // video options rolled open, a new row of voices, the Voice settings dialog). Too tall for the screen
 // as one column, it goes to two side by side.
@@ -87,6 +92,7 @@ function playFit(root){const m=root.closest("main"),dlg=$("#dlg");if(!POP||!m||(
   if(h>screen.availHeight-(WV?0:80)&&screen.availWidth>=PLAY_WIDE){w=PLAY_WIDE;h=tall(w,true)}
   const db=dlg!==NOWHERE&&dlg.open&&dlg.querySelector(".db");if(db)h=Math.max(h,Math.ceil((db.scrollHeight+136)/.88)); // a dialog is at most 88% of the window
   if(w===lastW&&Math.abs(h-lastH)<3)return;const wider=w-lastW;lastW=w;lastH=h;
+  if(!db&&w===PLAY_W)try{localStorage.setItem("at_playh",h)}catch(e){} // the next room's window opens as tall
   if(WV)WV.postMessage("win:fit:"+w+":"+h);
   else resizeTo(wider?w+outerWidth-innerWidth:outerWidth,Math.min(screen.availHeight,h+outerHeight-innerHeight))};
  const soon=()=>{if(!timer)timer=setTimeout(ask,60)};
