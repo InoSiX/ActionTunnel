@@ -221,7 +221,7 @@ func (a *App) followWake(id, by string, at int64) {
 				wakes.Unlock()
 				if holder {
 					a.raiseFor(a.wakeUsers(id), "wake", name, name+" did not wake up", name+" did not come online within 2 minutes of the wake-up ("+wakeWho(by)+
-						"). Check Wake-on-LAN on it: Home › its name › Wake-on-LAN.", "warning")
+						"). Once it is on, open Monitor for it and press Check again beside Wake-on-LAN.", "warning")
 				}
 				return
 			}

@@ -4,6 +4,8 @@ package main
 // opening files on a device and closing what was opened.
 
 import (
+	"sort"
+	"crypto/sha256"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -62,6 +64,9 @@ const sessionsFile = "sessions.dat"
 var sessKick = make(chan struct{}, 1)
 var sessSaveMu sync.Mutex
 
+// sessSaved: what the sessions file holds, so it is written only when that changes.
+var sessSaved = map[*App]string{}
+
 // sessionsChanged asks for sessions.dat to be written soon. Safe with or without a.mu.
 func (a *App) sessionsChanged() {
 	select {
@@ -71,7 +76,7 @@ func (a *App) sessionsChanged() {
 }
 
 // sessionSaver writes sessions.dat a moment after each change (so a burst of sign-ins is
-// one write), and once a minute anyway (last-used times).
+// one write), and once a minute anyway (last-used times; nothing is written if none moved).
 func (a *App) sessionSaver() {
 	tick := time.NewTicker(time.Minute)
 	for {
@@ -105,7 +110,20 @@ func (a *App) writeSessions() (int, error) {
 	defer sessSaveMu.Unlock()
 	list := a.sessionList()
 	// an empty list is written too: otherwise a signed-out session would come back
-	return len(list), a.vault.Save(sessionsFile, map[string]any{"at": time.Now().Unix(), "sessions": list})
+	sort.Slice(list, func(i, j int) bool { return list[i].Token < list[j].Token })
+	b, err := json.Marshal(list)
+	if err != nil {
+		return len(list), err
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256(b))
+	if sessSaved[a] == sum {
+		return len(list), nil
+	}
+	err = a.vault.Save(sessionsFile, map[string]any{"at": time.Now().Unix(), "sessions": list})
+	if err == nil {
+		sessSaved[a] = sum
+	}
+	return len(list), err
 }
 
 func (a *App) saveSessionsQuiet() {

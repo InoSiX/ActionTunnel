@@ -94,7 +94,22 @@ type connRuntime struct {
 	everOK       bool      // the service has answered at least once
 	lastOK       time.Time // 0.7.6: when it last answered
 	viewInFlight *connViewCall
+	polled       time.Time // the addon loop's last background check
 	mu           sync.Mutex
+}
+
+// pollEvery: how often an addon is asked in the background; 0 = never. Looking at it asks
+// it directly (viewCall), so this is only for alerts and rules.
+func pollEvery(c ConnRec) time.Duration {
+	switch {
+	case c.Type == "pihole" && c.Settings["hosted"] == "1":
+		return 10 * time.Second // a local look that our own Pi-hole still runs
+	case len(c.Rules) > 0:
+		return time.Minute
+	case c.Type == "asus":
+		return 24 * time.Hour // the router's settings backups keep their schedule
+	}
+	return 0
 }
 
 // viewCall runs or joins a single in-flight View() call for this connector.
@@ -787,9 +802,12 @@ func (a *App) connectorLoop() {
 		}
 		a.mu.Unlock()
 		for _, rt := range rts {
-			if rt.c == nil {
+			every := pollEvery(rt.rec)
+			// a little early, so that a minute is not stretched to 70 seconds by the loop's step
+			if rt.c == nil || every == 0 || time.Since(rt.polled) < every-time.Second {
 				continue
 			}
+			rt.polled = time.Now()
 			ev, err := rt.c.Poll()
 			rt.mu.Lock()
 			if err != nil {

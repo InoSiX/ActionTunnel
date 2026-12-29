@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -322,20 +323,63 @@ func (a *App) loadSeen() {
 	}
 }
 
+// Last seen times are only shown after a restart, so they are written when a device is new
+// or has stopped answering, and otherwise every quarter hour: a disk is not woken each
+// minute for the clock moving on.
+const seenEvery = 15 * time.Minute
+
+type seenSaved struct {
+	m  map[string]int64
+	at time.Time
+}
+
+// seenDue: whether m differs enough from what the file holds to be written now.
+func seenDue(last seenSaved, m map[string]int64, now time.Time) bool {
+	if last.m == nil || now.Sub(last.at) >= seenEvery {
+		return !maps.Equal(last.m, m)
+	}
+	for id, t := range m {
+		was, ok := last.m[id]
+		// new, or gone quiet since the file was written: its final time is kept
+		if !ok || (t != was && now.Unix()-t > 90) {
+			return true
+		}
+	}
+	return len(m) != len(last.m)
+}
+
+func (a *App) saveSeen(last *seenSaved, force bool) {
+	a.mu.Lock()
+	m := map[string]int64{}
+	for id, t := range a.online {
+		if a.recGet("node", id) != nil {
+			m[id] = t.Unix()
+		}
+	}
+	a.mu.Unlock()
+	now := time.Now()
+	if !force && !seenDue(*last, m, now) {
+		return
+	}
+	b, _ := json.Marshal(m)
+	if os.WriteFile(filepath.Join(a.dir, "seen.json"), b, 0o600) == nil {
+		*last = seenSaved{m, now}
+	}
+}
+
 func (a *App) seenLoop() {
 	a.loadSeen()
+	var last seenSaved
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
 	for {
-		time.Sleep(time.Minute)
-		a.mu.Lock()
-		m := map[string]int64{}
-		for id, t := range a.online {
-			if a.recGet("node", id) != nil {
-				m[id] = t.Unix()
-			}
+		select {
+		case <-t.C:
+			a.saveSeen(&last, false)
+		case <-a.stopCh:
+			a.saveSeen(&last, true)
+			return
 		}
-		a.mu.Unlock()
-		b, _ := json.Marshal(m)
-		os.WriteFile(filepath.Join(a.dir, "seen.json"), b, 0o600)
 	}
 }
 

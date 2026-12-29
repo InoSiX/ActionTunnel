@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit
 class PushService : Service() {
     companion object {
         private const val LISTENING = "Listening"
+        private const val KEEP_ALIVE = 200
         @Volatile private var running = false
         // the one notification's content: how the connection is, and the alerts still open
         @Volatile private var state = "Connecting…"
@@ -99,6 +100,23 @@ class PushService : Service() {
     private var started = false
     private var site: SiteConn? = null
     private val fetching = Mutex()
+
+    // Seconds between the gateway's keep-alives. Few wake the radio less; a mobile network
+    // that drops a quiet connection sooner makes the phone ask for more of them.
+    private var keepAlive = KEEP_ALIVE
+    @Volatile private var stream: okhttp3.Call? = null
+    @Volatile private var moved = false
+    private var network: android.net.Network? = null
+
+    // With so few keep-alives a dead stream would take minutes to notice, so a change of
+    // network starts it over at once.
+    private val networkWatch = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(n: android.net.Network) {
+            val was = network
+            network = n
+            if (was != null && was != n) { moved = true; keepAlive = KEEP_ALIVE; stream?.cancel() }
+        }
+    }
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -106,6 +124,8 @@ class PushService : Service() {
         startForeground(3, build(this, false), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (!started) {
             started = true
+            try { getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(networkWatch) }
+            catch (e: Exception) { android.util.Log.w("ActionTunnel", "push: cannot watch the network", e) }
             scope.launch { loop() }
             // alerts dismissed or acknowledged on another device send no signal: look now and then
             scope.launch {
@@ -150,7 +170,7 @@ class PushService : Service() {
                             pinnedClient({ if (pin.isEmpty()) emptySet() else setOf(pin) }, 70) { pin = it; Store.putStr("push.fp.${site.id}", it) }
                                 .also { extKey = k; extClient = it }
                         }
-                        u to cl
+                        u to cl.newBuilder().readTimeout(keepAlive + 40L, TimeUnit.SECONDS).build()
                     }
                     "node" -> {
                         val gw = site.nodes.find { it.id == t.s("node") } ?: throw Exception("gateway unknown")
@@ -158,15 +178,17 @@ class PushService : Service() {
                         val probe = nodeProbe?.takeIf { nodeKey == k && it.site.token == site.token && it.site.nodes.firstOrNull() == gw }
                             ?: SiteConn(site.copy(lastAddr = "", nodes = listOf(gw))).also { nodeKey = k; nodeProbe = it }
                         if (probe.addr.isEmpty() && !probe.connect()) throw Exception("gateway not reachable")
-                        "https://${probe.addr}" to probe.longClient.newBuilder().readTimeout(70, TimeUnit.SECONDS).build()
+                        "https://${probe.addr}" to probe.longClient.newBuilder().readTimeout(keepAlive + 40L, TimeUnit.SECONDS).build()
                     }
                     else -> {
                         setState("Alerts are off on your site")
                         delay(10 * 60_000); continue
                     }
                 }
-                val req = Request.Builder().url("$url/api/push/stream?token=${t.s("token")}").build()
-                streamClient.newCall(req).execute().use { r ->
+                val req = Request.Builder().url("$url/api/push/stream?token=${t.s("token")}&ka=$keepAlive").build()
+                val call = streamClient.newCall(req)
+                stream = call
+                call.execute().use { r ->
                     if (!r.isSuccessful) {
                         if (t.s("mode") == "node") nodeProbe?.addr = ""
                         throw Exception("gateway answered ${r.code}")
@@ -192,8 +214,11 @@ class PushService : Service() {
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 nodeProbe?.addr = ""
+                if (moved) { moved = false; backoff = 5_000L; delay(1_000); continue }
+                // silence for longer than the keep-alive: something on the way drops quiet connections
+                if (e is java.net.SocketTimeoutException && state == LISTENING) keepAlive = maxOf(25, keepAlive / 2)
                 if (++fails >= 2) setState("Not connected - Retrying") // one dropped stream is normal
                 delay(backoff); backoff = minOf(backoff * 2, 5 * 60_000L)
             }
@@ -234,7 +259,7 @@ class PushService : Service() {
         redraw(this, sound)
     }
 
-    override fun onDestroy() { running = false; state = "Connecting…"; scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(); super.onDestroy() }
+    override fun onDestroy() { running = false; state = "Connecting…"; try { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(networkWatch) } catch (_: Exception) {}; scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(); super.onDestroy() }
 }
 
 /** Quick Settings tile: wakes the chosen device, from the phone itself on Wi-Fi and through the site. */

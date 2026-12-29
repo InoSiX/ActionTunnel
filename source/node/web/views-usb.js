@@ -348,7 +348,8 @@ function usbHubDraw(rows){if(!rows.length){HUB.el&&HUB.el.remove();HUB.el=null;H
  HUB.el.querySelectorAll("[data-h=pad]").forEach(b=>b.onclick=()=>padShow(rows[+b.dataset.i].target));
  HUB.el.querySelectorAll("[data-h=off]").forEach(b=>b.onclick=async()=>{const r=rows[+b.dataset.i];b.disabled=true;
   try{await api("/api/usb/share?id="+encodeURIComponent(r.id),"DELETE",undefined,r.node===S.me.node?undefined:r.node)}catch(e){toast(e.message,6000)}setTimeout(usbHubLoad,800)})}
-if(!POP){setInterval(()=>{if(!document.hidden)usbHubLoad()},4000);setTimeout(usbHubLoad,1500)}
+let usbHubAt=0;
+if(!POP){setInterval(()=>{if(!document.hidden&&(!S.live||Date.now()-usbHubAt>30000)){usbHubAt=Date.now();usbHubLoad()}},4000);setTimeout(usbHubLoad,1500)}
 
 addEventListener("focus",padStatus);addEventListener("blur",padStatus);
 addEventListener("beforeunload",()=>{if(PF.on){for(const u of ["/api/usb/share?id="+PF.on.sess,"/api/usb/links?id="+PF.on.id])try{fetch(u,{method:"DELETE",headers:{"X-AT":"1"},credentials:"same-origin",keepalive:true})}catch(e){}padMark("")}});

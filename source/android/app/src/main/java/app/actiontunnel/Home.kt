@@ -256,7 +256,7 @@ fun HomeScreen() {
             launch { TopApps.fetch(on.associate { n -> n.s("id") to kinds(n).mapNotNull { TOPK[it] }.distinct() }.filterValues { it.isNotEmpty() }) }
         }
     }
-    Every(3000, AppState.site.s("siteId")) { PowerPrompts.fetch() }
+    Every(if (Live.on) 60_000 else 3000, AppState.site.s("siteId") to Live.on) { PowerPrompts.fetch() }
     val nodes = AppState.nodes().ifEmpty {
         // offline: show what this phone remembers, so it can still wake devices
         Store.site()?.nodes?.map { jobj("id" to it.id, "name" to it.name, "kind" to it.kind, "online" to false, "wake" to "unknown") } ?: emptyList()

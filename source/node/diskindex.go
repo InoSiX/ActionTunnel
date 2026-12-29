@@ -2,7 +2,8 @@ package main
 
 // ---------- whole-disk index (0.9.1) ----------
 //
-// Every device measures its whole disks once a day, only while it is quiet: the read runs
+// Every device measures its whole disks once, and again when someone looks at a measurement
+// more than a day old; only while it is quiet: the read runs
 // at the lowest priority, waits while the processor is busy and stops after two busy
 // minutes (to be tried again later). What it keeps is folders only, each with its total
 // size and file count (folders under 1 MB are counted in their parent), so it stays small.
@@ -198,14 +199,16 @@ func (a *App) diskIndexLoop() {
 	}
 	time.Sleep(10 * time.Minute) // never while the device is starting up
 	var tried time.Time
+	asked := false // someone looked at an old measurement
 	for {
 		if a.inSite() {
 			diskIdx.Lock()
 			own := diskIdx.own
 			diskIdx.Unlock()
-			if (own == nil || time.Since(time.Unix(own.At, 0)) > 24*time.Hour) && time.Since(tried) > 30*time.Minute && a.cpuIdle() {
+			if (own == nil || asked) && time.Since(tried) > 30*time.Minute && a.cpuIdle() {
 				tried = time.Now()
 				if ix := a.buildDiskIndex(); ix != nil {
+					asked = false
 					diskIdx.Lock()
 					diskIdx.own = ix
 					diskIdx.Unlock()
@@ -225,9 +228,16 @@ func (a *App) diskIndexLoop() {
 				a.dropDiskCopies()
 			}
 		}
-		time.Sleep(10 * time.Minute)
+		select {
+		case <-time.After(10 * time.Minute):
+		case <-diskRemeasure:
+			asked = true
+		}
 	}
 }
+
+// diskRemeasure: an old measurement was looked at.
+var diskRemeasure = make(chan struct{}, 1)
 
 func (a *App) fetchDiskIndex(id string) {
 	diskIdx.Lock()
@@ -410,7 +420,7 @@ func (a *App) diskUsageStored(w http.ResponseWriter, r *http.Request, c *Ctx, ta
 			}
 		}
 	}
-	fail(w, 409, "that device is asleep or offline, and no saved measurement of its disks exists yet (it is measured once a day while the device is quiet)")
+	fail(w, 409, "that device is asleep or offline, and no saved measurement of its disks exists yet (it is measured while the device is awake and quiet)")
 }
 
 func (a *App) writeStoredDiskUsage(w http.ResponseWriter, r *http.Request, ix *DiskIndex) {

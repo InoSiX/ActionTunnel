@@ -364,7 +364,7 @@ private fun TorrentDialog(t: JSONObject, cid: String, host: String, cats: List<S
     var tab by remember { mutableStateOf("summary") }
     var data by remember { mutableStateOf<Any?>(null) }
     var err by remember { mutableStateOf("") }
-    Every(5000, tab) {
+    Every(10_000, tab) {
         if (tab == "summary") return@Every
         try { data = AppState.api("GET", "/api/connector/detail?id=${enc(cid)}&item=${enc(t.s("id"))}&tab=$tab", null, host).opt("data"); err = "" } catch (e: Exception) { err = e.message ?: "" }
     }

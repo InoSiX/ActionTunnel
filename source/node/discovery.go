@@ -146,6 +146,7 @@ type beacon struct {
 	TS   int64    `json:"ts"`
 	MAC  string   `json:"mac,omitempty"`
 	Nets []ifInfo `json:"nets"`
+	Ask  bool     `json:"q,omitempty"` // "answer me": just started, woke, moved, or not set up
 	from string
 	seen time.Time
 }
@@ -216,26 +217,23 @@ func (a *App) discovery() {
 func (a *App) discoveryOn(c *net.UDPConn) {
 	stop := make(chan struct{})
 	defer close(stop)
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			a.mu.Lock()
-			b := beacon{AT: 2, ID: a.node.NodeID, Name: a.node.Name, Port: a.node.Port, Site: a.node.SiteID, SN: a.node.SiteName, TS: time.Now().Unix(), Nets: localNets()}
-			if a.inSite() {
-				b.MAC = a.beaconMAC(b)
-			}
-			a.mu.Unlock()
-			msg, _ := json.Marshal(b)
-			for _, n := range b.Nets {
-				c.WriteToUDP(msg, &net.UDPAddr{IP: net.ParseIP(n.Bcast), Port: discoveryPort})
-			}
-			time.Sleep(5 * time.Second)
+	heard := make(chan struct{}, 1) // a device of this cluster was heard
+	go a.announce(c, stop, heard)
+	answered := map[string]time.Time{}
+	// answer sends this device's beacon straight back, at most every 2 seconds to one address
+	answer := func(to *net.UDPAddr) {
+		now := time.Now()
+		if now.Sub(answered[to.IP.String()]) < 2*time.Second {
+			return
 		}
-	}()
+		if len(answered) >= 64 {
+			clear(answered)
+		}
+		answered[to.IP.String()] = now
+		b, _ := a.ownBeacon(false)
+		msg, _ := json.Marshal(b)
+		c.WriteToUDP(msg, &net.UDPAddr{IP: to.IP, Port: discoveryPort})
+	}
 	buf := make([]byte, 8192)
 	errs := 0
 	for {
@@ -256,6 +254,7 @@ func (a *App) discoveryOn(c *net.UDPConn) {
 		if json.Unmarshal(buf[:n], &b) != nil || b.AT != 2 || b.ID == "" || len(b.ID) > 64 || len(b.Name) > 64 {
 			continue
 		}
+		reply := false
 		a.mu.Lock()
 		if b.ID == a.node.NodeID {
 			a.mu.Unlock()
@@ -286,7 +285,17 @@ func (a *App) discoveryOn(c *net.UDPConn) {
 			s.Seen = time.Now()
 		case b.Site == "":
 			a.recordBeaconLocked(b, from.IP.String(), time.Now())
+			if b.Ask && a.inSite() {
+				a.mu.Unlock()
+				answer(from)
+				continue
+			}
 		case a.inSite() && b.Site == a.node.SiteID && hmac.Equal([]byte(b.MAC), []byte(a.beaconMAC(b))) && time.Since(time.Unix(b.TS, 0)).Abs() < 2*time.Minute:
+			select {
+			case heard <- struct{}{}:
+			default:
+			}
+			reply = b.Ask
 			if a.recGet("node", b.ID) != nil {
 				a.online[b.ID] = time.Now()
 				a.addrs[b.ID] = net.JoinHostPort(from.IP.String(), strconv.Itoa(b.Port))
@@ -308,6 +317,76 @@ func (a *App) discoveryOn(c *net.UDPConn) {
 			}
 		}
 		a.mu.Unlock()
+		if reply {
+			answer(from)
+		}
+	}
+}
+
+// Beacons: a device that starts, wakes or moves announces itself quickly until it hears its
+// cluster, then only every beaconSteady. Devices sync every 30 seconds besides.
+const (
+	beaconSteady = 30 * time.Second
+	beaconAlone  = 5 * time.Second // not set up yet: looking for a cluster to join
+)
+
+// announceAgain starts the quick announcing over (the network changed).
+var announceAgain = make(chan struct{}, 1)
+
+// beaconWait: how long after the n-th quick beacon the next one follows. Alone on a
+// network, the waits grow to beaconSteady.
+func beaconWait(n int, inSite, answered bool) time.Duration {
+	switch {
+	case !inSite:
+		return beaconAlone
+	case answered || n >= 5:
+		return beaconSteady
+	}
+	return time.Second << n // 1, 2, 4, 8, 16
+}
+
+// ownBeacon: this device's beacon; ask wants an answer.
+func (a *App) ownBeacon(ask bool) (beacon, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	b := beacon{AT: 2, ID: a.node.NodeID, Name: a.node.Name, Port: a.node.Port, Site: a.node.SiteID, SN: a.node.SiteName, TS: time.Now().Unix(), Nets: localNets(), Ask: ask}
+	in := a.inSite()
+	if in {
+		b.MAC = a.beaconMAC(b)
+	}
+	return b, in
+}
+
+func (a *App) announce(c *net.UDPConn, stop, heard <-chan struct{}) {
+	n, answered := 0, false
+	for {
+		b, in := a.ownBeacon(false)
+		wait := beaconWait(n, in, answered)
+		b.Ask = !in || wait < beaconSteady
+		msg, _ := json.Marshal(b)
+		for _, x := range b.Nets {
+			c.WriteToUDP(msg, &net.UDPAddr{IP: net.ParseIP(x.Bcast), Port: discoveryPort})
+		}
+		if len(b.Nets) > 0 {
+			n++
+		}
+		t := time.NewTimer(wait)
+	waiting:
+		for {
+			select {
+			case <-stop:
+				t.Stop()
+				return
+			case <-announceAgain:
+				n, answered = 0, false
+				break waiting
+			case <-heard:
+				answered = true // the next one follows at the steady pace
+			case <-t.C:
+				break waiting
+			}
+		}
+		t.Stop()
 	}
 }
 
@@ -865,6 +944,9 @@ func upnpKeepLoop() {
 	failing := map[string]string{} // mapping -> the error already logged
 	for {
 		time.Sleep(time.Duration(upnpKeepEvery.Load()))
+		if !upnpTimed.Load() {
+			continue // the mappings stay until removed or the router forgets them
+		}
 		for _, k := range upnpKeptList() {
 			err := upnpAdd(k.port, k.proto, k.desc)
 			if err != nil {
@@ -914,12 +996,24 @@ func upnpAdd(port int, proto, desc string) error {
 	}
 	cl := g.client(upnpRole(desc))
 	g.dropOwnStale(port, proto, cl)
-	_, err = g.soapAs(cl, "AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto},
-		{"NewInternalPort", strconv.Itoa(port)}, {"NewInternalClient", cl}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", "3600"}})
-	if err != nil {
-		// some routers only accept permanent leases
-		_, err = g.soapAs(cl, "AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto},
-			{"NewInternalPort", strconv.Itoa(port)}, {"NewInternalClient", cl}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", "0"}})
+	return addLasting(func(lease string) error {
+		_, err := g.soapAs(cl, "AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto},
+			{"NewInternalPort", strconv.Itoa(port)}, {"NewInternalClient", cl}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", lease}})
+		return err
+	})
+}
+
+// upnpTimed: this router only gives mappings that expire, so they have to be renewed.
+var upnpTimed atomic.Bool
+
+// addLasting asks for a mapping that does not expire, so nothing has to ask again until
+// there is reason to (start, wake, another network or Cluster Master, the router's rules
+// saved, a failed connection). A router that refuses gets a one-hour one, kept up.
+func addLasting(add func(lease string) error) error {
+	err := add("0")
+	if err != nil && add("3600") == nil {
+		upnpTimed.Store(true)
+		return nil
 	}
 	return err
 }
@@ -1123,10 +1217,7 @@ func upnpMapFreeFrom(first, internal int, proto, desc string, prefer int, avoid 
 				{"NewInternalPort", strconv.Itoa(internal)}, {"NewInternalClient", cl}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", lease}})
 			return err
 		}
-		err := add("3600")
-		if err != nil {
-			err = add("0") // some routers only accept permanent leases
-		}
+		err := addLasting(add)
 		if err == nil && check != nil && !check(ext) {
 			g.soapAs(cl, "DeletePortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto}})
 			taken = append(taken, fmt.Sprintf("%d (forwarded to another device)", ext))
@@ -1275,6 +1366,10 @@ func (a *App) netChangeLoop() {
 		}
 		last = now
 		log.Printf("network changed: %s", strings.TrimSpace(now))
+		select {
+		case announceAgain <- struct{}{}:
+		default:
+		}
 		a.mu.Lock()
 		a.publishSelfLocked()
 		a.mu.Unlock()
@@ -1323,21 +1418,12 @@ func mappingLost() bool {
 
 func (a *App) netLoop() {
 	timer := time.NewTimer(10 * time.Second)
-	reset := false
-	check := time.NewTicker(time.Minute)
-	defer check.Stop()
+	reset, ask := false, true // ask: the router is asked for this device's port
 	for {
 		select {
 		case <-timer.C:
-		case <-check.C:
-			if !mappingLost() {
-				continue
-			}
-			logf("UPnP: the router no longer has this device's port mapping; mapping it again")
-			timer.Stop()
-			go a.remapMappings() // whatever dropped it most likely dropped the others too
 		case r := <-a.netKick:
-			reset = reset || r
+			reset, ask = reset || r, true
 			if !timer.Stop() {
 				select {
 				case <-timer.C:
@@ -1345,9 +1431,12 @@ func (a *App) netLoop() {
 				}
 			}
 		}
-		a.netOnce(reset)
-		reset = false
-		mappingLost() // notes that the router lists it
+		a.netOnce(reset, ask)
+		if ask {
+			mappingLost() // notes that the router lists it
+		}
+		reset, ask = false, false
+		// only the public address is looked at from here on (dynamic DNS follows it)
 		timer.Reset(10 * time.Minute)
 	}
 }
@@ -1356,7 +1445,7 @@ func (a *App) netLoop() {
 // With reset, it starts over from the saved settings: the old mapping is removed and
 // earlier errors and the cached public address are forgotten, instead of repeating
 // the last attempt.
-func (a *App) netOnce(reset bool) {
+func (a *App) netOnce(reset, ask bool) {
 	a.mu.Lock()
 	mode, upnp, port, inSite := a.node.Mode, a.node.UPnP, a.node.Port, a.inSite()
 	holder := a.routerDutyLocked() // updstagger.go: a Secondary on short duty leaves the router alone
@@ -1393,7 +1482,11 @@ func (a *App) netOnce(reset bool) {
 		return
 	}
 	want := !away && upnp && (mode == "direct" || (mode == "relay" && holder))
-	if want {
+	netState.Lock()
+	// a mapping that failed or was never made is reason to ask again, as is one that expires
+	ask = ask || !netState.mapped || upnpTimed.Load()
+	netState.Unlock()
+	if want && ask {
 		netState.Lock()
 		oldPort, had := netState.port, netState.mapped
 		netState.Unlock()
@@ -1446,6 +1539,8 @@ func (a *App) netOnce(reset bool) {
 			a.publishSelfLocked()
 			a.mu.Unlock()
 		}
+	} else if want {
+		// mapped and nothing says otherwise: leave the router alone
 	} else if away {
 		netState.Lock() // forgotten, without asking the router here anything
 		netState.mapped, netState.mapErr = false, ""
@@ -1489,6 +1584,9 @@ func (a *App) netOnce(reset bool) {
 	a.mu.Unlock()
 	if ip != "" && (ip != old || reset) {
 		if old != "" && ip != old {
+			if !ask {
+				go a.remapPorts() // a new public address: the router has likely restarted
+			}
 			a.raise("ip_changed", "", "Public IP changed", fmt.Sprintf("%s now reaches the internet as %s (was %s).", a.node.Name, ip, old), "info")
 		}
 		a.updateDDNS(ip)
@@ -1562,7 +1660,7 @@ func (a *App) unmapIfMapped() {
 
 // hReachReset: Settings > Connection > "Check again with the current settings".
 func (a *App) hReachReset(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	a.netOnce(true)
+	a.netOnce(true, true)
 	go a.auditLog(c, "reach.reset", "", true)
 	a.hReach(w, r, c)
 }

@@ -2,6 +2,9 @@
 
 package app.actiontunnel
 
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import android.Manifest
 import android.app.Application
 import android.app.NotificationChannel
@@ -696,9 +699,15 @@ val NAV = listOf(NavItem("home", "Home", Icons.Outlined.Home), NavItem("monitor"
 fun MainScaffold() {
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(AppState.message) { if (AppState.message.isNotEmpty()) { snack.showSnackbar(AppState.message); AppState.message = "" } }
-    Every(30_000) { Notes.poll() }
-    Every(20_000) { if (AppState.foreground) AppState.refresh() }
-    Every(8_000) { if (AppState.foreground) Activity.poll() }
+    // the device says what changed; the timers are then only a safety net
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { Live.listen(AppState.ctx) } }
+    val live = Live.on
+    Every(if (live) 120_000 else 30_000, live) { Notes.poll() }
+    Every(if (live) 60_000 else 20_000, live) { if (AppState.foreground) AppState.refresh() }
+    // a running transfer's progress is still followed
+    val busy = Activity.running > 0
+    Every(if (live && !busy) 60_000 else 8_000, live to busy) { if (AppState.foreground) Activity.poll() }
     Every(30_000) { if (AppState.foreground) Inbox.poll(AppState.ctx) }
     // this phone's own numbers for Monitor on other devices: only while someone looks (0.6.9)
     LaunchedEffect(Unit) { PhoneStats.watchLoop() }

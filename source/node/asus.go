@@ -261,6 +261,11 @@ func anyNum(v any) float64 {
 }
 
 func (r *asusConn) View() (*ConnView, error) {
+	// someone is looking: a good moment for the copies kept of the router's settings
+	defer func() {
+		go r.backupTick()
+		go r.routesTick()
+	}()
 	m, err := r.appGet("nvram_get(productid)", "nvram_get(firmver)", "nvram_get(buildno)", "nvram_get(extendno)", "nvram_get(lan_ipaddr)",
 		"nvram_get(wan0_ipaddr)", "nvram_get(wan0_state_t)", "uptime()", "memory_usage()", "cpu_usage()", "netdev(appobj)", "get_clientlist()")
 	if err != nil {

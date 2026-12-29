@@ -123,7 +123,7 @@ function openAddonWindow(c,mode){closeAddonWindow(c.id,true);let st={};try{st=JS
   if(h&&!h.online){body.innerHTML=`<div class="banner warn"><span class="grow">${esc(h.name)} runs ${esc(c.name)} and is asleep.</span>${can("power.wake",h.id)?`<button class="btn pri sm" data-act="wake" data-arg="${esc(h.id)}">${svg("bolt",16)}Wake ${esc(h.name)}</button>`:""}</div>`;return}
   try{const v=await api("/api/connector?id="+c.id,undefined,undefined,c.host);addonBody(body,c,v)}
   catch(e){body.innerHTML=`<p class="warn">${esc(e.message)}</p>`}};
- tick();rec.t=setInterval(tick,5000);try{localStorage.setItem("at_awmode_"+c.id,"win")}catch(e){}}
+ tick();rec.t=setInterval(()=>{if(!document.hidden)tick()},10000);try{localStorage.setItem("at_awmode_"+c.id,"win")}catch(e){}}
 function closeAddonWindow(id,keep){const r=AW[id];if(r){clearInterval(r.t);r.w.remove();delete AW[id]}if(!keep)try{localStorage.removeItem("at_awmode_"+id)}catch(e){}}
 // the dock: a small panel in the bottom-right corner, only the active downloads
 function openAddonDock(c){closeAddonWindow(c.id,true);const w=document.createElement("div");w.className="adock"+(c.type==="octoprint"?" opdock":"");w.setAttribute("role","status");w.setAttribute("aria-label",awTitle(c));
@@ -139,7 +139,7 @@ function openAddonDock(c){closeAddonWindow(c.id,true);const w=document.createEle
    b.innerHTML=dl.length?`<p class="xs muted">↓ ${rate((v.raw||{}).dl||0)} · ↑ ${rate((v.raw||{}).ul||0)}</p>`+dl.map(i=>`<div class="col" style="gap:2px;padding:4px 0"><div class="row between nowrap small"><span class="ell" title="${esc(i.cells.name)}">${esc(i.cells.name)}</span><span class="xs">${qbPct(i.raw.progress)}</span></div>${barHTML(100*i.raw.progress,100,101)}<span class="xs muted">${rate(i.raw.dl)} · ${qbEta(i.raw.eta)} left</span></div>`).join("")
     :`<div class="row nowrap" style="gap:8px;padding:6px 0"><span class="good">${svg("check",18)}</span><div><b class="small">${all.length?"All downloads are done":"Nothing is downloading"}</b><p class="xs muted">${seed?"Now seeding "+seed+" torrent"+(seed>1?"s":""):"Idle"}</p></div></div>`}
   catch(e){b.innerHTML=`<p class="xs warn">${esc(e.message)}</p>`}};
- tick();rec.t=setInterval(tick,4000);try{localStorage.setItem("at_awmode_"+c.id,"dock")}catch(e){}}
+ tick();rec.t=setInterval(()=>{if(!document.hidden)tick()},10000);try{localStorage.setItem("at_awmode_"+c.id,"dock")}catch(e){}}
 // any other addon docked: its first figures, a compact grid (0.7.4)
 function awDockGeneric(b,c,v){const t=(v.tiles||[]).slice(0,6);b.innerHTML=t.length?`<div class="adgrid">${t.map(x=>`<div><span class="xs muted ell">${esc(x.label)}</span><b class="small ell" title="${esc(x.value)}">${esc(x.value)}</b></div>`).join("")}</div>`:`<p class="xs good">${svg("check",14)} Connected</p>`}
 // windows and docks come back after a reload

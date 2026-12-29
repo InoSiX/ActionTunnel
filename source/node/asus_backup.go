@@ -41,7 +41,7 @@ import (
 const (
 	asusCfgKeep    = 10
 	asusPortsKeep  = 30
-	asusPortsEvery = time.Minute
+	asusPortsEvery = 10 * time.Minute
 	asusCfgDays    = 7 // 0.9.3: default schedule, in days (0 = off)
 )
 

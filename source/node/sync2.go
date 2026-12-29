@@ -77,6 +77,7 @@ func (a *App) hPeerSync2(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.syncMarkLocked(r.Header.Get("X-AT-From"), true, time.Now())
 	if in.Have == nil {
 		mine, h := a.digestLocked()
 		if h == in.Hash {
@@ -95,6 +96,35 @@ func (a *App) hPeerSync2(w http.ResponseWriter, r *http.Request) {
 var syncStats struct {
 	Same, Delta, Full int64
 	BytesOut          int64
+}
+
+// Two devices that reach each other need only one of them to ask: the one with the lower
+// id does the 30-second round. The other still asks when it has a change to send, when the
+// first has been quiet (syncHeardFor), and every syncProveEvery to see that it can still
+// reach it ("seen, but not answering").
+const syncHeardFor, syncProveEvery = 45 * time.Second, 5 * time.Minute
+
+type syncTimes struct{ heard, sent time.Time }
+
+// syncMarkLocked records a sync with id: in = it asked us, out = we reached it. Caller holds a.mu.
+func (a *App) syncMarkLocked(id string, in bool, now time.Time) {
+	if a.syncAt == nil {
+		a.syncAt = map[string]syncTimes{}
+	}
+	t := a.syncAt[id]
+	if in {
+		t.heard = now
+	} else {
+		t.sent = now
+	}
+	a.syncAt[id] = t
+}
+
+// peerSyncsUsLocked: this round with id can be left to id. Caller holds a.mu.
+func (a *App) peerSyncsUsLocked(id string, now time.Time) bool {
+	t := a.syncAt[id]
+	_, unreached := a.unreach[id]
+	return a.node.NodeID > id && !unreached && now.Sub(t.heard) < syncHeardFor && now.Sub(t.sent) < syncProveEvery
 }
 
 // syncPeer brings one peer and this device level: a hash, then (only if needed) the
@@ -123,6 +153,9 @@ func (a *App) syncPeer(id string) {
 		a.syncPeerFull(id)
 		return
 	}
+	a.mu.Lock()
+	a.syncMarkLocked(id, false, time.Now())
+	a.mu.Unlock()
 	if r1.Same {
 		atomic.AddInt64(&syncStats.Same, 1)
 		return
