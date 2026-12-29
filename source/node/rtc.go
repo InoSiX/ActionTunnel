@@ -522,13 +522,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	// 1.0.2: the PC's sound on an audio track (the helper captures what the speakers play)
 	if in.Audio && rtcOfferHasAudio(in.SDP) {
-		// Play Together guests get the sound under a stream name of its own: under the picture's
-		// name the browser holds the picture back to match the sound (about 125 ms on H.264).
-		stream := "screen"
-		if play != "" {
-			stream = "screen-sound"
-		}
-		if tr, err := rtcAddAudio(pc, stream); err == nil {
+		// The sound has a stream name of its own: under the picture's name the viewer holds the
+		// picture, and so the mouse, back to match the sound (about 125 ms on H.264).
+		if tr, err := rtcAddAudio(pc, "screen-sound"); err == nil {
 			s.audio = tr
 		}
 	}
@@ -1060,7 +1056,7 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				s.onNote(msg)
 				continue
 			}
-			// 1.0.2: the PC's sound, one Opus packet after an "A" (20 ms, 10 for Play Together)
+			// 1.0.2: the PC's sound, one Opus packet after an "A" (10 ms; 20 from an older helper)
 			if len(msg) > 1 && msg[0] == 'A' {
 				if s.audio != nil && s.audio.WriteSample(media.Sample{Data: msg[1:], Duration: opusDuration(msg[1:])}) == nil {
 					s.bytes.Add(int64(len(msg)))

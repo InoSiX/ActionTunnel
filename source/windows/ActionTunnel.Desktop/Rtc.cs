@@ -378,7 +378,7 @@ namespace ActionTunnel.Desktop
             finally { awake?.Dispose(); }
         }
 
-        /// <summary>1.0.2: the PC's sound to the viewer: [A][one 20 ms Opus packet] per message.</summary>
+        /// <summary>1.0.2: the PC's sound to the viewer: [A][one Opus packet] per message.</summary>
         void StartSound()
         {
             int skipped = 0; bool told = false;
@@ -401,6 +401,9 @@ namespace ActionTunnel.Desktop
             // the host chose one program: nothing else may be heard, also when it cannot be captured
             if (play && snd > 0) { audio.OnlyProcess = PlaySources.SoundProcess(snd); audio.Strict = true; }
             if (play && (snd == -2 || (snd > 0 && audio.OnlyProcess == 0))) audio.Silent = true;
+            // a remote screen: the quicker capture and smaller pieces, with the sound packed as before
+            if (!play) { audio.FrameMs = 10; audio.LowDelay = audio.FullOpus = true; }
+            audio.NoQuick = VirtualSpeaker.Installed; // not known whether its volume is in the sound taken from it
             audio.Start();
             _ = Note(new Dictionary<string, object> { { "sound", "on" } });
         }

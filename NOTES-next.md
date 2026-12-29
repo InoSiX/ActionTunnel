@@ -4,7 +4,7 @@
 - Guests can tick "Low-delay sound" so the game sound waits much less before playing. It may crackle on a weak link.
 - In the applet, Low-delay sound also takes the shortest way to the speakers and covers short Wi-Fi pauses.
 - Game sound leaves the host PC about 35 ms sooner when the whole PC is shared and Action Tunnel itself plays nothing there. While the host is in voice chat, it takes the older, slower way so voices do not go back to the guests.
-- "Fastest sound" in the applet (off by default) lets the game have the speakers alone. Other apps are silent meanwhile; Action Tunnel's own voice chat is still heard. With an open microphone and speakers, others may hear an echo.
+- "Fastest sound" in the applet (off by default) lets the game have the speakers alone. Other apps are silent meanwhile; Action Tunnel's own voice chat is still heard.
 - Guests at home no longer wait 4 seconds before connecting starts, when the relay does not answer on its internet name.
 - The Play Together room opens at its final size, and its windows and screens scroll sideways in two rows, so the room stays the same height however many are open.
 - "Speakers or headset" in a guest's voice settings is for the game's sound too, not only for the voices.
@@ -12,3 +12,8 @@
 - Guests connect at once. A sharing PC with several network addresses (WSL, VMware, a VPN) could keep them waiting for many seconds, or until the attempt was given up. Voice chat, shared screens and controllers use the same fix.
 - The options panel is wider and shows two columns, and connecting says "Connecting to Host".
 - Sound choices are named "Program - Title Only".
+
+## Remote screen
+- The Android app no longer waits up to 4 seconds before connecting to a PC's screen when the relay does not answer on its internet name (usual at home). A phone's screen seen from a PC, the PC's sound in the VNC screen, and controllers sent over the network connect sooner too.
+- The PC's sound leaves about 35 ms sooner, packed at the same quality: smaller pieces, and the speakers' own sound while Action Tunnel itself plays nothing there. A PC with VB-CABLE keeps the older way of taking the sound.
+- The picture and the mouse no longer wait for the sound.

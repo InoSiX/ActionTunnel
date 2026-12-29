@@ -41,6 +41,10 @@ namespace ActionTunnel.Desktop
         /// <summary>A game: Opus without its look-ahead (4 ms sooner), this thread ahead of ordinary ones, and the
         /// speakers' own sound while the app to leave out is silent (<see cref="SpeakerWatch"/>).</summary>
         public bool LowDelay;
+        /// <summary>With <see cref="LowDelay"/>: the ordinary Opus mode all the same (a remote screen: quality before 4 ms).</summary>
+        public bool FullOpus;
+        /// <summary>With <see cref="LowDelay"/>: never the speakers' own sound (VB-CABLE's volume may not be in it, so it cannot be taken out).</summary>
+        public bool NoQuick;
 
         /// <summary>The Action Tunnel app of this session: this process, or for the service's capture process the tray app.</summary>
         public static int AppProcess(bool agent)
@@ -105,9 +109,9 @@ namespace ActionTunnel.Desktop
             IOpusEncoder enc;
             try
             {
-                enc = OpusCodecFactory.CreateEncoder(Rate, 2, LowDelay ? OpusApplication.OPUS_APPLICATION_RESTRICTED_LOWDELAY : OpusApplication.OPUS_APPLICATION_AUDIO);
+                enc = OpusCodecFactory.CreateEncoder(Rate, 2, LowDelay && !FullOpus ? OpusApplication.OPUS_APPLICATION_RESTRICTED_LOWDELAY : OpusApplication.OPUS_APPLICATION_AUDIO);
                 enc.Bitrate = Bitrate; enc.Complexity = 5; enc.SignalType = OpusSignal.OPUS_SIGNAL_MUSIC;
-                if (!LowDelay) { enc.UseInbandFEC = true; enc.PacketLossPercent = 5; } // the low-delay mode has no such copies
+                if (!LowDelay || FullOpus) { enc.UseInbandFEC = true; enc.PacketLossPercent = 5; } // the low-delay mode has no such copies
             }
             catch (Exception e) { Error = "Opus: " + e.Message; return; }
             var ring = new float[Rate * 2]; int have = 0; // interleaved stereo, at most 1 s
@@ -125,7 +129,7 @@ namespace ActionTunnel.Desktop
                 try { onFrame(m); } catch { }
                 made++;
             }
-            var watch = LowDelay && LeaveOutApp != 0 && OnlyProcess == 0 && !Silent ? new SpeakerWatch(LeaveOutApp) : null;
+            var watch = LowDelay && !NoQuick && LeaveOutApp != 0 && OnlyProcess == 0 && !Silent ? new SpeakerWatch(LeaveOutApp) : null;
             float gain = 1;
             using (watch) while (!stopping)
             {
