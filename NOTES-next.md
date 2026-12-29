@@ -18,6 +18,7 @@
 - The Android app no longer waits up to 4 seconds before connecting to a PC's screen when the relay does not answer on its internet name (usual at home). A phone's screen seen from a PC, the PC's sound in the VNC screen, and controllers sent over the network connect sooner too.
 - The PC's sound leaves about 35 ms sooner, packed at the same quality: smaller pieces, and the speakers' own sound while Action Tunnel itself plays nothing there. A PC with VB-CABLE keeps the older way of taking the sound.
 - The picture and the mouse no longer wait for the sound.
+- A Refresh button connects to the screen again. It is in the title bar (on a phone held upright, in the menu) and beside the message when sharing ends or does not come up.
 
 ## Moonlight removed
 - The Moonlight activity from 1.0.19 is gone. Play Together stays as it was.
