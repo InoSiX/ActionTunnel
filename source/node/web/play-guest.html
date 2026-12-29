@@ -187,6 +187,7 @@ let LOW=false;try{LOW=LOW_OK&&localStorage.getItem("at_playlowsound")==="1"}catc
 const LEAD=0.02,MOST=0.08; // seconds: the wait, and how much more may pile up before pieces are skipped
 let lsnd=null;
 // the Play Together applet plays the sound itself, with a shorter way to the speakers than a page has
+let ALONE=false;try{ALONE=localStorage.getItem("at_playsoundalone")==="1"}catch(_){}
 let NATIVE_SOUND=!!(window.ATNativeSound&&window.chrome&&window.chrome.webview);
 // about once a second the applet says how long sound waits at each of its stages; where it finds no way to play, this page does
 function onAppletSound(m){try{const d=JSON.parse(m);if(d.error){NATIVE_SOUND=false;return}
@@ -220,6 +221,7 @@ function lowSound(receiver){stopSound();const url=URL.createObjectURL(new Blob([
  tap.onmessage=e=>{const f=e.data;if(lsnd!==x||x.dec.state!=="configured")return;
   if(x.ts!==null&&((f.t-x.ts)|0)<=0)return;x.ts=f.t;if(NATIVE_SOUND)arrival(x,f.t); // late and out of order: left out
   x.dec.decode(new EncodedAudioChunk({type:"key",timestamp:0,data:f.d}))};
+ if(NATIVE_SOUND)postNative(ALONE?"snd:alone":"snd:shared");
  receiver.transform=new RTCRtpScriptTransform(tap)}
 // only once connected, and without connecting again: the picture and the link are not touched
 function setLow(){const r=ST.pc&&ST.up&&ST.pc.getReceivers().find(r=>r.track&&r.track.kind==="audio");if(!r)return;
@@ -279,7 +281,8 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  <section class="card small"><b>Game sound</b>${VOL_OK?`<div class="row" style="margin-top:6px;flex-wrap:nowrap"><input type="range" class="vol grow" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv">100%</span></div>`:""}
  <label class="row" style="margin-top:8px"><input type="checkbox" id="fshud"><span>Show quality metrics in full screen</span></label>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="steady"><span>Smoother picture, a little more delay</span></label>
- <label class="row small" id="lowrow" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="lowsnd"><span>Low-delay sound, may crackle on a weak link</span></label></section>
+ <label class="row small" id="lowrow" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="lowsnd"><span>Low-delay sound, may crackle on a weak link</span></label>
+ <label class="row small" id="alonerow" style="flex-wrap:nowrap;margin-top:8px" hidden><input type="checkbox" id="sndalone"><span>Fastest sound: only the game is heard on this device, no voice chat or other apps</span></label></section>
  <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section>
  <section class="card small"><b>Delay</b><div class="lat" id="lat" style="margin-top:4px">—</div>
  <p class="xs muted" style="margin:8px 0 0">Your controller uses its own fast lane that skips waiting for lost messages—the newest button press always wins. Your mouse stays on your own PC, and only controller buttons reach the host.</p></section></aside>
@@ -297,7 +300,8 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  kb.onchange=()=>{KB=kb.checked;try{localStorage.setItem("at_padkb",KB?"1":"0")}catch(_){}ATMap.keyboard(KB);kl.hidden=!KB;kb.blur();
   if(KB){for(const i of [...slots.keys()]){off.add(i);drop(i)}off.delete(-1);use(ATMap.kbPad)}else{drop(-1);off.clear()}drawPads()};
  const sm=$("#steady");sm.checked=STEADY;sm.onchange=()=>{STEADY=sm.checked;try{localStorage.setItem("at_playsteady",STEADY?"1":"0")}catch(_){}sm.blur();if(ST.pc&&ST.sid)connect()};
- const ls=$("#lowsnd");$("#lowrow").hidden=!LOW_OK;ls.checked=LOW;ls.onchange=()=>{LOW=ls.checked;try{localStorage.setItem("at_playlowsound",LOW?"1":"0")}catch(_){}ls.blur();setLow()};
+ const ls=$("#lowsnd");$("#lowrow").hidden=!LOW_OK;ls.checked=LOW;ls.onchange=()=>{LOW=ls.checked;try{localStorage.setItem("at_playlowsound",LOW?"1":"0")}catch(_){}ls.blur();setLow();$("#alonerow").hidden=!NATIVE_SOUND||!LOW};
+ const al=$("#sndalone");$("#alonerow").hidden=!NATIVE_SOUND||!LOW;al.checked=ALONE;al.onchange=()=>{ALONE=al.checked;try{localStorage.setItem("at_playsoundalone",ALONE?"1":"0")}catch(_){}al.blur();postNative(ALONE?"snd:alone":"snd:shared")};
  const bg=$("#bg");bg.checked=BG;bg.onchange=()=>{BG=bg.checked;try{localStorage.setItem("at_padbg",BG?"1":"0")}catch(_){}focusNote()};focusNote();
  const copyRoom=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
  const bao=$("#bappopen"),bad=$("#bappdl"),bau=$("#bappupd"),bah=$("#bapphelp");

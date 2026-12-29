@@ -264,6 +264,7 @@ namespace ActionTunnel.Applet
     internal sealed class AppletForm : Form
     {
         NativeSound sound;
+        bool soundAlone;
         readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
         readonly string startUrl;
         readonly string appVer;
@@ -448,6 +449,13 @@ namespace ActionTunnel.Applet
                         if (playMode && msg.StartsWith("snd:", StringComparison.Ordinal))
                         {
                             if (msg == "snd:stop") { sound?.Dispose(); sound = null; return; }
+                            if (msg == "snd:alone" || msg == "snd:shared")
+                            {
+                                bool want = msg == "snd:alone";
+                                if (want != soundAlone) { sound?.Dispose(); sound = null; } // opened again with the next piece
+                                soundAlone = want;
+                                return;
+                            }
                             if (msg.Length > 40000) return;
                             if (sound == null)
                             {
@@ -455,7 +463,7 @@ namespace ActionTunnel.Applet
                                 {
                                     if (!closing && IsHandleCreated)
                                         BeginInvoke((Action)(() => { try { view.CoreWebView2?.PostWebMessageAsString("snd:" + m); } catch { } }));
-                                }, raw: true);
+                                }, soundAlone);
                                 sound.Start();
                             }
                             int at = msg.IndexOf(':', 4);

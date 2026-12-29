@@ -15,24 +15,26 @@ namespace ActionTunnel.Applet
         const int PerMs = SoundOut.Rate / 1000;
         const int Most = 60 * PerMs;       // more than this waiting here is old: cut
         const int Fade = 3 * PerMs;        // a cut is blended over this much, so it does not click
-        const double FloorMin = 2, FloorMax = 30; // ms left at the lowest moment, beyond the step Windows takes next
+        const double FloorMin = 2, FloorMax = 10; // ms left at the lowest moment, beyond the step Windows takes next
 
         readonly float[] ring = new float[SoundOut.Rate * 2]; // interleaved, the oldest first
         int waiting; // stereo pairs in it
         readonly object gate = new object();
         readonly Thread th;
         readonly Action<string> report;
-        readonly bool raw;
+        readonly bool alone;
+        readonly string device;
         volatile bool stopping;
 
         // since the last report
         double hopSum, hopMax, gapMax, lastAdd; int hops;
 
         /// <param name="report">Called about once a second with a line of JSON: how long sound waits at each stage.</param>
-        /// <param name="raw">Leave out the speakers' own sound effects, which can add delay.</param>
-        public NativeSound(Action<string> report, bool raw)
+        /// <param name="alone">Take the speakers for the game alone: the shortest way, but nothing else is heard meanwhile.</param>
+        /// <param name="device">Other speakers than the default ones, for tests.</param>
+        public NativeSound(Action<string> report, bool alone, string device = null)
         {
-            this.report = report; this.raw = raw;
+            this.report = report; this.alone = alone; this.device = device;
             th = new Thread(Run) { IsBackground = true, Name = "game-sound", Priority = ThreadPriority.Highest };
             th.SetApartmentState(ApartmentState.MTA);
         }
@@ -41,6 +43,7 @@ namespace ActionTunnel.Applet
         public void Dispose() { stopping = true; try { th.Join(500); } catch { } }
 
         [DllImport("kernel32.dll")] static extern void GetSystemTimePreciseAsFileTime(out long t);
+        [DllImport("winmm.dll")] static extern int timeBeginPeriod(int ms);
         [DllImport("avrt.dll", CharSet = CharSet.Unicode)] static extern IntPtr AvSetMmThreadCharacteristics(string task, ref int index);
         /// <summary>Milliseconds since 1970, as the page's clock.</summary>
         static double Now() { GetSystemTimePreciseAsFileTime(out var t); return t / 10000.0 - 11644473600000.0; }
@@ -98,9 +101,10 @@ namespace ActionTunnel.Applet
 
         SoundOut Open()
         {
-            foreach (var m in raw ? new[] { SoundOut.Mode.LowRaw, SoundOut.Mode.Raw, SoundOut.Mode.Low } : new[] { SoundOut.Mode.Low })
-                try { return new SoundOut(m); } catch { }
-            return new SoundOut(SoundOut.Mode.Plain);
+            foreach (var m in new[] { SoundOut.Mode.ExclusiveTimer, SoundOut.Mode.LowRaw, SoundOut.Mode.Raw, SoundOut.Mode.Low })
+                if (alone || m != SoundOut.Mode.ExclusiveTimer)
+                    try { return new SoundOut(m, device); } catch { }
+            return new SoundOut(SoundOut.Mode.Plain, device);
         }
 
         void Play()
@@ -110,15 +114,20 @@ namespace ActionTunnel.Applet
             using (var o = Open())
             {
                 // Windows takes one step at a time and wakes this thread after each
-                int ahead = Math.Min(o.Size, o.Period + Math.Max(o.Period / 4, 2 * PerMs));
+                bool timer = o.How == SoundOut.Mode.ExclusiveTimer; // here nothing wakes it: look every millisecond
+                int least = timer ? 4 * PerMs : o.Period;
+                int ahead = Math.Min(o.Size, timer ? 7 * PerMs : o.Period + Math.Max(o.Period / 4, 2 * PerMs));
+                if (timer) timeBeginPeriod(1);
+                var made = new Conceal(); double madeMs = 0; int volume = Environment.TickCount;
                 var buf = new float[o.Size * 2];
                 o.Start();
                 int looked = Environment.TickCount, seen = looked, told = looked, calm = looked;
+                bool started = false;
                 int lowest = int.MaxValue, gaps = 0, cut = 0, turns = 0; bool dry = true;
                 double floor = FloorMin, waitSum = 0, waitMax = 0, waitMin = 1e9, delaySum = 0;
                 while (!stopping)
                 {
-                    o.Ready.WaitOne(20);
+                    if (timer) Thread.Sleep(1); else o.Ready.WaitOne(20);
                     int padding = o.Padding, left, tick = Environment.TickCount;
                     lock (gate)
                     {
@@ -130,23 +139,30 @@ namespace ActionTunnel.Applet
                             waiting -= n; padding += n;
                         }
                         else n = 0;
-                        o.Write(buf, n);
+                        int real = n;
+                        made.Real(buf, n);
                         left = waiting + padding;
-                        if (left < o.Period) // less than Windows takes next: a gap is heard
+                        int need = least - padding; // still too little: made up, so no hole is heard
+                        if (need > 0 && started) { need = Math.Min(need + PerMs, o.Size - padding); made.Fake(buf, n, need); n += need; madeMs += need / (double)PerMs; }
+                        if (n > 0 && left > 0) started = true;
+                        o.Write(buf, n);
+                        if (left < least) // less than Windows takes next: a gap is heard
                         {
-                            if (!dry) { gaps++; floor = Math.Min(FloorMax, floor + 3); calm = seen = tick; lowest = int.MaxValue; }
+                            if (!dry) { gaps++; floor = Math.Min(FloorMax, floor + 3); calm = tick; lowest = int.MaxValue; }
+                            seen = tick - 440; // soon after the sound is back, what piled up is cut
                             dry = true;
                         }
-                        else { dry = false; lowest = Math.Min(lowest, left); }
+                        else { if (real > 0) dry = false; lowest = Math.Min(lowest, left); }
                         // what never came down in half a second (a burst, two clocks drifting) is cut
                         if (tick - seen >= 500)
                         {
-                            int over = lowest - o.Period - (int)(floor * PerMs);
+                            int over = lowest - least - (int)(floor * PerMs);
                             if (over > 2 * PerMs && lowest != int.MaxValue) cut += Cut(Math.Min(over, Math.Max(0, waiting - Fade)));
                             lowest = int.MaxValue; seen = tick;
                         }
                         if (tick - calm >= 3000) { calm = tick; floor = Math.Max(FloorMin, floor - 1); }
                     }
+                    if (tick - volume >= 100) { volume = tick; o.FollowVolume(); }
                     double ms = left / (double)PerMs;
                     turns++; waitSum += ms; waitMax = Math.Max(waitMax, ms); waitMin = Math.Min(waitMin, ms); delaySum += o.Delay() + (left - padding) / (double)PerMs;
                     if (tick - told >= 1000)
@@ -156,13 +172,13 @@ namespace ActionTunnel.Applet
                         lock (gate)
                         {
                             s = string.Format(CultureInfo.InvariantCulture,
-                                "{{\"mode\":\"{0}\",\"format\":\"{1}\",\"queueAvg\":{2:0.0},\"queueMin\":{3:0.0},\"queueMax\":{4:0.0},\"totalAvg\":{5:0.0},\"gaps\":{6},\"cutMs\":{7:0.0},\"floor\":{8:0},\"hopAvg\":{9:0.0},\"hopMax\":{10:0.0},\"arriveGapMax\":{11:0.0},\"wifi\":\"{12}\"}}",
+                                "{{\"mode\":\"{0}\",\"format\":\"{1}\",\"queueAvg\":{2:0.0},\"queueMin\":{3:0.0},\"queueMax\":{4:0.0},\"totalAvg\":{5:0.0},\"gaps\":{6},\"cutMs\":{7:0.0},\"floor\":{8:0},\"hopAvg\":{9:0.0},\"hopMax\":{10:0.0},\"arriveGapMax\":{11:0.0},\"wifi\":\"{12}\",\"madeUpMs\":{13:0.0}}}",
                                 o.How, o.Format, waitSum / turns, waitMin, waitMax, delaySum / turns, gaps, cut / (double)PerMs, floor,
-                                hops > 0 ? hopSum / hops : 0, hopMax, gapMax, wifi.Result);
+                                hops > 0 ? hopSum / hops : 0, hopMax, gapMax, wifi.Result, madeMs);
                             hopSum = hopMax = gapMax = 0; hops = 0;
                         }
                         Tell(s);
-                        turns = gaps = cut = 0; waitSum = waitMax = delaySum = 0; waitMin = 1e9;
+                        turns = gaps = cut = 0; madeMs = 0; waitSum = waitMax = delaySum = 0; waitMin = 1e9;
                     }
                     if (tick - looked >= 2000)
                     {

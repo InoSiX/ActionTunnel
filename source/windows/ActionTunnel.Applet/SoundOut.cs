@@ -10,7 +10,7 @@ namespace ActionTunnel.Applet
     /// Plain: the ordinary shared path (10 ms steps, with the speakers' sound effects);
     /// Low: the shared path in its shortest steps (IAudioClient3, usually 3 ms);
     /// Raw: ordinary steps, without the speakers' sound effects; LowRaw: both;
-    /// Exclusive: nothing else can play meanwhile, so for measuring only; ExclusiveTimer is the same for
+    /// Exclusive: straight to the driver, and nothing else can play meanwhile; ExclusiveTimer is the same for
     /// drivers that never signal <see cref="Ready"/>: the caller looks at <see cref="Padding"/> instead.
     /// </summary>
     internal sealed class SoundOut : IDisposable
@@ -27,10 +27,21 @@ namespace ActionTunnel.Applet
         public long Written { get; private set; }
         public readonly AutoResetEvent Ready = new AutoResetEvent(false);
 
-        IMMDeviceEnumerator en; IMMDevice dev; IAudioClient3 ac; IAudioRenderClient rc; IAudioClock clk;
+        IMMDeviceEnumerator en; IMMDevice dev; IAudioClient3 ac; IAudioRenderClient rc; IAudioClock clk; IAudioEndpointVolume vol;
         IntPtr fmt;
         int ch = 2, bits = 32; bool isFloat = true;
         ulong clockRate;
+        bool softVolume, softMute; float gain = 1, target = 1;
+
+        /// <summary>In exclusive mode: takes over the volume and mute set in Windows. To be called now and then.</summary>
+        public void FollowVolume()
+        {
+            if (vol == null) return;
+            float t = 1;
+            if (softVolume) { Check(vol.GetMasterVolumeLevel(out var db)); t = (float)Math.Pow(10, Math.Min(0, db) / 20); }
+            if (softMute) { Check(vol.GetMute(out var m)); if (m != 0) t = 0; }
+            target = t;
+        }
 
         public SoundOut(Mode how, string device = null)
         {
@@ -80,6 +91,14 @@ namespace ActionTunnel.Applet
             id = typeof(IAudioClock).GUID;
             Check(ac.GetService(ref id, out var c)); clk = (IAudioClock)c;
             Check(clk.GetFrequency(out clockRate));
+            if (How == Mode.Exclusive || How == Mode.ExclusiveTimer)
+            {
+                // the volume keys only reach this kind of sound where the hardware does the volume
+                id = typeof(IAudioEndpointVolume).GUID;
+                Check(dev.Activate(ref id, 23, IntPtr.Zero, out var v)); vol = (IAudioEndpointVolume)v;
+                Check(vol.QueryHardwareSupport(out var hw)); softVolume = (hw & 1) == 0; softMute = (hw & 2) == 0;
+                FollowVolume(); gain = target;
+            }
             Format = $"{ch} ch {bits}-bit {(isFloat ? "float" : "pcm")}, step {Period * 1000.0 / Rate:0.0} ms, buffer {Size * 1000.0 / Rate:0.0} ms";
         }
 
@@ -164,15 +183,18 @@ namespace ActionTunnel.Applet
             if (n <= 0) return;
             Check(rc.GetBuffer((uint)n, out var data));
             for (int i = 0; i < n; i++)
+            {
+                gain += (target - gain) * 0.002f; // no click when the volume changes
                 for (int c = 0; c < ch; c++)
                 {
-                    float v = ch == 1 ? (s[i * 2] + s[i * 2 + 1]) / 2 : c < 2 ? s[i * 2 + c] : 0;
+                    float v = (ch == 1 ? (s[i * 2] + s[i * 2 + 1]) / 2 : c < 2 ? s[i * 2 + c] : 0) * gain;
                     v = v > 1 ? 1 : v < -1 ? -1 : v;
                     int k = i * ch + c;
                     if (isFloat) ((float*)data)[k] = v;
                     else if (bits == 16) ((short*)data)[k] = (short)(v * 32767);
                     else ((int*)data)[k] = (int)(v * 2147483000.0);
                 }
+            }
             Check(rc.ReleaseBuffer((uint)n, 0));
             Written += n;
         }
@@ -194,8 +216,8 @@ namespace ActionTunnel.Applet
         public void Dispose()
         {
             try { ac?.Stop(); } catch { }
-            foreach (var x in new object[] { clk, rc, ac, dev, en }) if (x != null) try { Marshal.ReleaseComObject(x); } catch { }
-            clk = null; rc = null; ac = null; dev = null; en = null;
+            foreach (var x in new object[] { vol, clk, rc, ac, dev, en }) if (x != null) try { Marshal.ReleaseComObject(x); } catch { }
+            vol = null; clk = null; rc = null; ac = null; dev = null; en = null;
             if (fmt != IntPtr.Zero) Marshal.FreeCoTaskMem(fmt);
             fmt = IntPtr.Zero;
             Ready.Dispose();
@@ -257,6 +279,29 @@ namespace ActionTunnel.Applet
     {
         [PreserveSig] int GetBuffer(uint frames, out IntPtr data);
         [PreserveSig] int ReleaseBuffer(uint frames, int flags);
+    }
+
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioEndpointVolume
+    {
+        [PreserveSig] int RegisterControlChangeNotify(IntPtr n);
+        [PreserveSig] int UnregisterControlChangeNotify(IntPtr n);
+        [PreserveSig] int GetChannelCount(out int n);
+        [PreserveSig] int SetMasterVolumeLevel(float db, IntPtr ctx);
+        [PreserveSig] int SetMasterVolumeLevelScalar(float level, IntPtr ctx);
+        [PreserveSig] int GetMasterVolumeLevel(out float db);
+        [PreserveSig] int GetMasterVolumeLevelScalar(out float level);
+        [PreserveSig] int SetChannelVolumeLevel(int ch, float db, IntPtr ctx);
+        [PreserveSig] int SetChannelVolumeLevelScalar(int ch, float level, IntPtr ctx);
+        [PreserveSig] int GetChannelVolumeLevel(int ch, out float db);
+        [PreserveSig] int GetChannelVolumeLevelScalar(int ch, out float level);
+        [PreserveSig] int SetMute(int mute, IntPtr ctx);
+        [PreserveSig] int GetMute(out int mute);
+        [PreserveSig] int GetVolumeStepInfo(out int step, out int steps);
+        [PreserveSig] int VolumeStepUp(IntPtr ctx);
+        [PreserveSig] int VolumeStepDown(IntPtr ctx);
+        [PreserveSig] int QueryHardwareSupport(out int mask);
+        [PreserveSig] int GetVolumeRange(out float min, out float max, out float step);
     }
 
     [ComImport, Guid("CD63314F-3FBA-4A1B-812C-EF96358728E7"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
