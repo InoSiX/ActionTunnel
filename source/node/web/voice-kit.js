@@ -41,7 +41,10 @@ VK.outRoute=async o=>{const {ctx,bus}=o;try{
   bus.disconnect();bus.connect(tap);tap.connect(ctx.destination);await ctx.setSinkId({type:"none"})}
  else if(o.tap){const tap=o.tap;o.tap=null;bus.disconnect();tap.disconnect();tap.port.onmessage=null;bus.connect(ctx.destination);await ctx.setSinkId(VK.sinkId||"")}
  if(ctx.state==="suspended")ctx.resume().catch(()=>{})}catch(e){VK.noteErr("voice-direct",(e&&e.message)||e)}};
-VK.setDirect=f=>{if(!!f===!!VK.direct)return;VK.direct=f||null;for(const o of VK.outs)VK.outRoute(o)};
+VK.setDirect=f=>{if(!!f===!!VK.direct)return;VK.direct=f||null;for(const o of VK.outs)VK.outRoute(o);
+ // a voice that comes as a WebRTC track is only decoded while the browser has a device to play on:
+ // meanwhile the voices come the other way, as Opus frames that are decoded here
+ const u=VK.sfu;if(u.send){if(f)VK.sfuStop();else VK.sfuStart(u.send,u.o)}};
 VK.gain=(ctx,s,name)=>{let x=VK.gains[s];if(!x||x.ctx!==ctx){const g=ctx.createGain();g.connect(VK.out(ctx));x=VK.gains[s]={g,ctx,name}}x.name=name;x.g.gain.value=(VK.lmute(name)?0:VK.vol(name))*(VK.outVol==null?1:VK.outVol);return x.g};
 VK.apply=()=>{const ov=VK.outVol==null?1:VK.outVol;for(const s in VK.gains){const x=VK.gains[s];x.g.gain.value=(VK.lmute(x.name)?0:VK.vol(x.name))*ov}for(const s in VK.snd){const x=VK.snd[s];if(x.g){x.g.gain.value=(VK.sndOff[s]||VK.lmute(x.name)?0:VK.svol(x.name))*ov}}};
 VK.setOutVol=v=>{VK.outVol=Math.max(0,Math.min(2,isNaN(+v)?1:+v));VK.apply()};
@@ -180,7 +183,7 @@ VK.appletSwitchDialog=(pageUrl,onLeave)=>{if(!VK.canOfferApplet())return;const l
 // When the unordered, never-retransmitted "voice" DataChannel opens, 20 ms Opus frames
 // flow over UDP; if UDP/TURN is blocked, voice stays silently on WebSocket/TCP.
 VK.udp={pc:null,dc:null,open:false,gen:0};
-VK.udpStop=()=>{VK.sfuStop();const u=VK.udp;u.gen++;u.open=false;const d=u.dc,p=u.pc;u.dc=u.pc=null;try{d&&d.close()}catch(_){}try{p&&p.close()}catch(_){}};
+VK.udpStop=()=>{VK.sfuStop();VK.sfu.send=null;const u=VK.udp;u.gen++;u.open=false;const d=u.dc,p=u.pc;u.dc=u.pc=null;try{d&&d.close()}catch(_){}try{p&&p.close()}catch(_){}};
 VK.udpStart=async(send,onFrame,sfu)=>{VK.udpStop();if(typeof RTCPeerConnection==="undefined")return;
  if(sfu)VK.sfuStart(send,sfu);
  const g=VK.udp.gen;
@@ -211,7 +214,7 @@ VK.sfu={pc:null,dc:null,open:false,gen:0,seq:0,slots:[],who:[],o:null,tries:0};
 VK.sfuStop=()=>{const u=VK.sfu;u.gen++;u.open=false;clearTimeout(u.retry);
  for(const sl of u.slots){if(!sl)continue;try{sl.src&&sl.src.disconnect()}catch(_){}sl.el.srcObject=null}u.slots=[];u.who=[];
  const p=u.pc;u.pc=u.dc=null;try{p&&p.close()}catch(_){}};
-VK.sfuStart=async(send,o,again)=>{const u=VK.sfu;if(!again)u.tries=0;const g=u.gen;u.o=o;
+VK.sfuStart=async(send,o,again)=>{const u=VK.sfu;if(!again)u.tries=0;const g=u.gen;u.o=o;u.send=send;if(VK.direct)return;
  try{const pc=new RTCPeerConnection({iceServers:[{urls:["stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}]});u.pc=pc;
   const dc=u.dc=pc.createDataChannel("voice",{ordered:false,maxRetransmits:0});
   for(let i=0;i<12;i++)pc.addTransceiver("audio",{direction:"recvonly"});
