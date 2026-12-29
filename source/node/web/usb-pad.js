@@ -20,6 +20,10 @@ function enc(idx,seq,gp){const b=new ArrayBuffer(ST),v=new DataView(b);v.setUint
  for(let i=0;i<4;i++){let a=gp.axes[i]||0;if(Math.abs(a)<0.02)a=0;v.setInt16(10+2*i,Math.round(Math.max(-1,Math.min(1,a))*32767),true)}
  return new Uint8Array(b)}
 function same(a,b){if(!a||!b)return false;for(let i=4;i<18;i++)if(a[i]!==b[i])return false;return true}
+// enough of the network addresses to start with (as rtcGathered in views-rtc.js, which the guest page lacks)
+function gathered(pc){return new Promise(res=>{let quiet=0;const go=()=>{clearTimeout(quiet);clearTimeout(cap);pc.removeEventListener("icecandidate",on);res()},cap=setTimeout(go,2500);
+ const on=e=>{if(!e.candidate)return go();clearTimeout(quiet);quiet=setTimeout(go,/ typ host/.test(e.candidate.candidate)?1500:400)};
+ pc.addEventListener("icecandidate",on)})}
 const IDLE={buttons:[],axes:[0,0,0,0]};
 function connect(o){
  const L={closed:false,via:"",lag:0,pads:{},seq:{},last:{},sentAt:{},dc:null,ws:null,pc:null,timer:0,pings:{}};
@@ -38,8 +42,7 @@ function connect(o){
    const dc=pc.createDataChannel("pad",{ordered:false,maxRetransmits:0});dc.binaryType="arraybuffer";L.dc=dc;
    dc.onopen=()=>{L.via="WebRTC (direct)";status();if(L.ws){try{L.ws.close()}catch(_){}L.ws=null}};
    dc.onmessage=e=>onMsg(e.data);dc.onclose=()=>{if(!L.closed){L.dc=null;L.via="";ws()}};
-   await pc.setLocalDescription(await pc.createOffer());
-   await new Promise(r=>{if(pc.iceGatheringState==="complete")return r();const t=setTimeout(r,2500);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);r()}})});
+   const found=gathered(pc);await pc.setLocalDescription(await pc.createOffer());await found;
    const sdp=await o.offer(pc.localDescription.sdp);await pc.setRemoteDescription({type:"answer",sdp});
    pc.addEventListener("connectionstatechange",()=>{if(pc.connectionState==="connected"){pc.getStats().then(st=>{st.forEach(x=>{if(x.type==="candidate-pair"&&x.nominated&&x.state==="succeeded"){const lc=st.get(x.localCandidateId);if(lc&&lc.candidateType==="relay"){L.via="WebRTC (relayed)";status()}}})}).catch(()=>{})}});
    setTimeout(()=>{if(!L.closed&&!(L.dc&&L.dc.readyState==="open"))ws()},6000)}

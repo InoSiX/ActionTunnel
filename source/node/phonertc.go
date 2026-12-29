@@ -252,16 +252,13 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 500, err.Error())
 		return
 	}
-	gather := webrtc.GatheringCompletePromise(pc)
+	gathered := rtcGathered(pc)
 	if err := pc.SetLocalDescription(ans); err != nil {
 		pc.Close()
 		fail(w, 500, err.Error())
 		return
 	}
-	select {
-	case <-gather:
-	case <-time.After(5 * time.Second):
-	}
+	gathered()
 	ld := pc.LocalDescription()
 	if ld == nil {
 		pc.Close()

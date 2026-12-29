@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	version       = "1.0.18"
+	version       = "1.0.19"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -588,6 +588,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.discovery()
 	go a.syncLoop()
 	go a.linkLoop() // while away from home (awaylink.go)
+	go a.moonAtStart() // router ports a stopped game left open (moonlight.go)
 	go usbStartup(a.dir) // usbip_windows.go: unbinds devices an earlier run left shared
 	go a.housekeeping()
 	go a.jobs.run()
@@ -1149,6 +1150,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/rtc/drop/list", node("remote.desktop", a.hRTCDropList))
 	m.HandleFunc("POST /api/rtc/drop/end", node("remote.desktop", a.hRTCDropEnd))
 	m.HandleFunc("GET /api/play", node("remote.desktop", a.hPlay)) // after 1.0.2: Play Together links on this PC
+	m.HandleFunc("GET /api/moonlight", node("remote.desktop", a.hMoon)) // after 1.0.18: Activities › Moonlight
+	m.HandleFunc("POST /api/moonlight", node("remote.desktop", a.hMoonDo))
 	m.HandleFunc("GET /api/play/host", node("remote.desktop", a.hPlayHost))
 	m.HandleFunc("POST /api/play/host", node("remote.desktop", a.hPlayHost))
 	m.HandleFunc("POST /api/play", node("remote.desktop", a.hPlay))
