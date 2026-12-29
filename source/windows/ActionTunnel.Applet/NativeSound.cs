@@ -1,28 +1,38 @@
 using System;
-using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace ActionTunnel.Applet
 {
     /// <summary>
-    /// Plays the game's sound (48 kHz stereo, 16-bit) straight to the default speakers in Windows'
-    /// shared mode, keeping only a few milliseconds waiting: a shorter way than a web page has.
+    /// Plays the game's sound (48 kHz stereo, 16-bit) straight to the default speakers, by the
+    /// shortest path they offer, keeping only a few milliseconds waiting. How much waits follows the
+    /// connection: more after a gap was heard, slowly less again while there is none.
     /// </summary>
     internal sealed class NativeSound : IDisposable
     {
-        const int Frame = 4;          // bytes of one stereo sample pair
-        const int PerMs = 48;         // sample pairs a millisecond
-        const int Ahead = 20 * PerMs; // how much the device is kept filled with
-        const int Most = 60 * PerMs;  // more than this waiting here is old: cut
+        const int PerMs = SoundOut.Rate / 1000;
+        const int Most = 60 * PerMs;       // more than this waiting here is old: cut
+        const int Fade = 3 * PerMs;        // a cut is blended over this much, so it does not click
+        const double FloorMin = 2, FloorMax = 35; // ms left at the lowest moment, beyond the step Windows takes next
 
-        readonly Queue<byte[]> q = new Queue<byte[]>();
-        int head, waiting; // bytes used of the first piece; sample pairs waiting
+        readonly float[] ring = new float[SoundOut.Rate * 2]; // interleaved, the oldest first
+        int waiting; // stereo pairs in it
+        readonly object gate = new object();
         readonly Thread th;
+        readonly Action<string> report;
+        readonly bool raw;
         volatile bool stopping;
 
-        public NativeSound()
+        // since the last report
+        double hopSum, hopMax, gapMax, lastAdd; int hops;
+
+        /// <param name="report">Called about once a second with a line of JSON: how long sound waits at each stage.</param>
+        /// <param name="raw">Leave out the speakers' own sound effects, which can add delay.</param>
+        public NativeSound(Action<string> report, bool raw)
         {
+            this.report = report; this.raw = raw;
             th = new Thread(Run) { IsBackground = true, Name = "game-sound", Priority = ThreadPriority.Highest };
             th.SetApartmentState(ApartmentState.MTA);
         }
@@ -30,167 +40,136 @@ namespace ActionTunnel.Applet
         public void Start() => th.Start();
         public void Dispose() { stopping = true; try { th.Join(500); } catch { } }
 
-        public void Add(byte[] pcm)
+        [DllImport("kernel32.dll")] static extern void GetSystemTimePreciseAsFileTime(out long t);
+        [DllImport("avrt.dll", CharSet = CharSet.Unicode)] static extern IntPtr AvSetMmThreadCharacteristics(string task, ref int index);
+        /// <summary>Milliseconds since 1970, as the page's clock.</summary>
+        static double Now() { GetSystemTimePreciseAsFileTime(out var t); return t / 10000.0 - 11644473600000.0; }
+
+        /// <param name="sent">The page's clock when it handed this piece over; 0 where it does not say.</param>
+        public void Add(byte[] pcm, double sent)
         {
-            if (pcm.Length == 0 || pcm.Length % Frame != 0) return;
-            lock (q)
+            int n = pcm.Length / 4;
+            if (n == 0 || pcm.Length % 4 != 0 || n > ring.Length / 4) return;
+            lock (gate)
             {
-                q.Enqueue(pcm);
-                waiting += pcm.Length / Frame;
-                while (waiting > Most && q.Count > 1) Drop();
+                double now = Now();
+                if (sent > 0) { double h = now - sent; hopSum += h; hops++; hopMax = Math.Max(hopMax, h); }
+                if (lastAdd > 0) gapMax = Math.Max(gapMax, now - lastAdd);
+                lastAdd = now;
+                if (waiting + n > Most) Cut(waiting + n - Most);
+                for (int i = 0, o = waiting * 2; i < n * 2; i++) ring[o + i] = (short)(pcm[i * 2] | pcm[i * 2 + 1] << 8) / 32768f;
+                waiting += n;
             }
         }
 
-        void Drop()
+        /// <summary>Leaves out the oldest <paramref name="n"/> pairs, blending what is before into what is after.</summary>
+        int Cut(int n)
         {
-            var p = q.Dequeue();
-            waiting -= (p.Length - head) / Frame;
-            head = 0;
-        }
-
-        int Take(byte[] into, int pairs)
-        {
-            lock (q)
+            n = Math.Min(n, waiting);
+            int f = Math.Min(Fade, waiting - n);
+            for (int i = 0; i < f; i++)
             {
-                int at = 0, want = pairs * Frame;
-                while (at < want && q.Count > 0)
-                {
-                    var p = q.Peek();
-                    int n = Math.Min(p.Length - head, want - at);
-                    Buffer.BlockCopy(p, head, into, at, n);
-                    at += n; head += n; waiting -= n / Frame;
-                    if (head == p.Length) { q.Dequeue(); head = 0; }
-                }
-                return at / Frame;
+                float t = (i + 1f) / (f + 1);
+                for (int c = 0; c < 2; c++) { int k = (n + i) * 2 + c; ring[k] = ring[i * 2 + c] * (1 - t) + ring[k] * t; }
             }
+            Array.Copy(ring, n * 2, ring, 0, (waiting - n) * 2);
+            waiting -= n;
+            return n;
         }
 
         void Run()
         {
+            int task = 0;
+            try { AvSetMmThreadCharacteristics("Pro Audio", ref task); } catch { } // on time also while a game keeps the PC busy
+            int failed = 0;
             while (!stopping)
             {
-                try { Play(); }
-                catch { for (int i = 0; i < 20 && !stopping; i++) Thread.Sleep(50); } // no speakers, or they changed
+                try { Play(); failed = 0; }
+                catch (Exception e)
+                {
+                    // no speakers, or they changed; after a while the page plays the sound itself
+                    if (++failed == 5) Tell("{\"error\":\"" + e.GetType().Name + " " + e.HResult.ToString("x") + "\"}");
+                    for (int i = 0; i < 4 && !stopping; i++) Thread.Sleep(50);
+                }
             }
+        }
+
+        void Tell(string s) { try { report?.Invoke(s); } catch { } }
+
+        SoundOut Open()
+        {
+            foreach (var m in raw ? new[] { SoundOut.Mode.LowRaw, SoundOut.Mode.Raw, SoundOut.Mode.Low } : new[] { SoundOut.Mode.Low })
+                try { return new SoundOut(m); } catch { }
+            return new SoundOut(SoundOut.Mode.Plain);
         }
 
         void Play()
         {
-            var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
-            IMMDevice dev = null; IAudioClient ac = null; IAudioRenderClient rc = null;
-            var fmt = Marshal.AllocCoTaskMem(18);
-            using (var ready = new AutoResetEvent(false))
-                try
+            var id = SoundOut.DefaultId();
+            using (var o = Open())
+            {
+                // Windows takes one step at a time and wakes this thread after each
+                int ahead = Math.Min(o.Size, o.Period + Math.Max(o.Period / 4, 2 * PerMs));
+                var buf = new float[o.Size * 2];
+                o.Start();
+                int looked = Environment.TickCount, seen = looked, told = looked, calm = looked;
+                int lowest = int.MaxValue, gaps = 0, cut = 0, turns = 0; bool dry = true;
+                double floor = FloorMin, waitSum = 0, waitMax = 0, waitMin = 1e9, delaySum = 0;
+                while (!stopping)
                 {
-                    Check(en.GetDefaultAudioEndpoint(0 /* eRender */, 0 /* eConsole */, out dev));
-                    var iid = typeof(IAudioClient).GUID;
-                    Check(dev.Activate(ref iid, 23, IntPtr.Zero, out var o));
-                    ac = (IAudioClient)o;
-                    Marshal.WriteInt16(fmt, 0, 1); Marshal.WriteInt16(fmt, 2, 2);
-                    Marshal.WriteInt32(fmt, 4, 48000); Marshal.WriteInt32(fmt, 8, 48000 * Frame);
-                    Marshal.WriteInt16(fmt, 12, Frame); Marshal.WriteInt16(fmt, 14, 16); Marshal.WriteInt16(fmt, 16, 0);
-                    // EVENTCALLBACK | AUTOCONVERTPCM | SRC_DEFAULT_QUALITY
-                    Check(ac.Initialize(0, unchecked((int)0x88040000), 400_000 /* 40 ms */, 0, fmt, IntPtr.Zero));
-                    Check(ac.SetEventHandle(ready.SafeWaitHandle.DangerousGetHandle()));
-                    Check(ac.GetBufferSize(out var size));
-                    var rid = typeof(IAudioRenderClient).GUID;
-                    Check(ac.GetService(ref rid, out var r));
-                    rc = (IAudioRenderClient)r;
-                    var buf = new byte[size * Frame];
-                    Check(ac.Start());
-                    var id = DefaultId(en);
-                    var looked = Environment.TickCount;
-                    int low = int.MaxValue, seen = Environment.TickCount;
-                    while (!stopping)
+                    o.Ready.WaitOne(20);
+                    int padding = o.Padding, left, tick = Environment.TickCount;
+                    lock (gate)
                     {
-                        ready.WaitOne(20);
-                        Check(ac.GetCurrentPadding(out var padding));
-                        int room = Math.Min((int)size, Ahead) - (int)padding;
-                        if (room > 0)
+                        int n = Math.Min(ahead - padding, waiting);
+                        if (n > 0)
                         {
-                            int got = Take(buf, room);
-                            if (got > 0)
-                            {
-                                Check(rc.GetBuffer((uint)got, out var data));
-                                Marshal.Copy(buf, 0, data, got * Frame);
-                                Check(rc.ReleaseBuffer((uint)got, 0));
-                            }
+                            Array.Copy(ring, buf, n * 2);
+                            Array.Copy(ring, n * 2, ring, 0, (waiting - n) * 2);
+                            waiting -= n; padding += n;
                         }
-                        // what never came down in a second (a burst, two clocks drifting) is cut
-                        lock (q)
+                        else n = 0;
+                        o.Write(buf, n);
+                        left = waiting + padding;
+                        if (left < o.Period) // less than Windows takes next: a gap is heard
                         {
-                            low = Math.Min(low, waiting);
-                            if (Environment.TickCount - seen >= 1000)
-                            {
-                                if (low > 10 * PerMs && q.Count > 1) Drop();
-                                low = int.MaxValue; seen = Environment.TickCount;
-                            }
+                            if (!dry) { gaps++; floor = Math.Min(FloorMax, floor + 3); calm = seen = tick; lowest = int.MaxValue; }
+                            dry = true;
                         }
-                        if (Environment.TickCount - looked >= 2000)
+                        else { dry = false; lowest = Math.Min(lowest, left); }
+                        // what never came down in half a second (a burst, two clocks drifting) is cut
+                        if (tick - seen >= 500)
                         {
-                            looked = Environment.TickCount;
-                            if (DefaultId(en) != id) break; // other speakers or headphones: follow them
+                            int over = lowest - o.Period - (int)(floor * PerMs);
+                            if (over > 2 * PerMs && lowest != int.MaxValue) cut += Cut(Math.Min(over, Math.Max(0, waiting - Fade)));
+                            lowest = int.MaxValue; seen = tick;
                         }
+                        if (tick - calm >= 10000) { calm = tick; floor = Math.Max(FloorMin, floor - 1); }
                     }
-                    ac.Stop();
+                    double ms = left / (double)PerMs;
+                    turns++; waitSum += ms; waitMax = Math.Max(waitMax, ms); waitMin = Math.Min(waitMin, ms); delaySum += o.Delay() + (left - padding) / (double)PerMs;
+                    if (tick - told >= 1000)
+                    {
+                        told = tick;
+                        string s;
+                        lock (gate)
+                        {
+                            s = string.Format(CultureInfo.InvariantCulture,
+                                "{{\"mode\":\"{0}\",\"format\":\"{1}\",\"queueAvg\":{2:0.0},\"queueMin\":{3:0.0},\"queueMax\":{4:0.0},\"totalAvg\":{5:0.0},\"gaps\":{6},\"cutMs\":{7:0.0},\"floor\":{8:0},\"hopAvg\":{9:0.0},\"hopMax\":{10:0.0},\"arriveGapMax\":{11:0.0}}}",
+                                o.How, o.Format, waitSum / turns, waitMin, waitMax, delaySum / turns, gaps, cut / (double)PerMs, floor,
+                                hops > 0 ? hopSum / hops : 0, hopMax, gapMax);
+                            hopSum = hopMax = gapMax = 0; hops = 0;
+                        }
+                        Tell(s);
+                        turns = gaps = cut = 0; waitSum = waitMax = delaySum = 0; waitMin = 1e9;
+                    }
+                    if (tick - looked >= 2000)
+                    {
+                        looked = tick;
+                        if (SoundOut.DefaultId() != id) break; // other speakers or headphones: follow them
+                    }
                 }
-                finally
-                {
-                    Marshal.FreeCoTaskMem(fmt);
-                    foreach (var x in new object[] { rc, ac, dev, en }) if (x != null) Marshal.ReleaseComObject(x);
-                }
-        }
-
-        static string DefaultId(IMMDeviceEnumerator en)
-        {
-            if (en.GetDefaultAudioEndpoint(0, 0, out var d) != 0 || d == null) return "";
-            d.GetId(out var id);
-            Marshal.ReleaseComObject(d);
-            return id;
-        }
-
-        static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
-
-        [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-        class MMDeviceEnumeratorCo { }
-
-        [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IMMDeviceEnumerator
-        {
-            [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
-            [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
-        }
-
-        [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IMMDevice
-        {
-            [PreserveSig] int Activate(ref Guid iid, int clsctx, IntPtr prm, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
-            [PreserveSig] int OpenPropertyStore(int access, out IntPtr store);
-            [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
-        }
-
-        [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IAudioClient
-        {
-            [PreserveSig] int Initialize(int shareMode, int flags, long buffer, long period, IntPtr format, IntPtr session);
-            [PreserveSig] int GetBufferSize(out uint frames);
-            [PreserveSig] int GetStreamLatency(out long latency);
-            [PreserveSig] int GetCurrentPadding(out uint frames);
-            [PreserveSig] int IsFormatSupported(int shareMode, IntPtr format, out IntPtr closest);
-            [PreserveSig] int GetMixFormat(out IntPtr format);
-            [PreserveSig] int GetDevicePeriod(out long normal, out long minimum);
-            [PreserveSig] int Start();
-            [PreserveSig] int Stop();
-            [PreserveSig] int Reset();
-            [PreserveSig] int SetEventHandle(IntPtr handle);
-            [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
-        }
-
-        [ComImport, Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IAudioRenderClient
-        {
-            [PreserveSig] int GetBuffer(uint frames, out IntPtr data);
-            [PreserveSig] int ReleaseBuffer(uint frames, int flags);
+            }
         }
     }
 }

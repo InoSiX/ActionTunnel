@@ -1,0 +1,265 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace ActionTunnel.Applet
+{
+    /// <summary>
+    /// One opening of the speakers through WASAPI, fed with 48 kHz stereo floats. The modes differ in
+    /// how much of Windows' sound path lies between a sample and the speakers:
+    /// Plain: the ordinary shared path (10 ms steps, with the speakers' sound effects);
+    /// Low: the shared path in its shortest steps (IAudioClient3, usually 3 ms);
+    /// Raw: ordinary steps, without the speakers' sound effects; LowRaw: both;
+    /// Exclusive: nothing else can play meanwhile, so for measuring only.
+    /// </summary>
+    internal sealed class SoundOut : IDisposable
+    {
+        public enum Mode { Plain, Low, Raw, LowRaw, Exclusive }
+
+        public const int Rate = 48000;
+        public readonly Mode How;
+        /// <summary>Samples a channel: the device's buffer, and the step in which Windows empties it.</summary>
+        public int Size { get; private set; }
+        public int Period { get; private set; }
+        /// <summary>What was asked for and what the device takes, for the log.</summary>
+        public string Format { get; private set; } = "";
+        public long Written { get; private set; }
+        public readonly AutoResetEvent Ready = new AutoResetEvent(false);
+
+        IMMDeviceEnumerator en; IMMDevice dev; IAudioClient3 ac; IAudioRenderClient rc; IAudioClock clk;
+        IntPtr fmt;
+        int ch = 2, bits = 32; bool isFloat = true;
+        ulong clockRate;
+
+        public SoundOut(Mode how, string device = null)
+        {
+            How = how;
+            try { Open(device); } catch { Dispose(); throw; }
+        }
+
+        void Open(string device)
+        {
+            en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
+            if (device == null) Check(en.GetDefaultAudioEndpoint(0 /* eRender */, 0 /* eConsole */, out dev));
+            else Check(en.GetDevice(device, out dev));
+            Activate();
+            if (How == Mode.Exclusive) OpenExclusive();
+            else
+            {
+                bool low = How == Mode.Low || How == Mode.LowRaw, raw = How == Mode.Raw || How == Mode.LowRaw;
+                if (raw)
+                {
+                    var p = new AudioClientProperties { size = 16, options = 1 /* RAW */ };
+                    Check(ac.SetClientProperties(ref p));
+                }
+                Check(ac.GetMixFormat(out fmt)); // after SetClientProperties: it can depend on it
+                if (low)
+                {
+                    ReadFormat();
+                    if (Marshal.ReadInt32(fmt, 4) != Rate) throw new NotSupportedException("the speakers do not run at 48 kHz");
+                    Check(ac.GetSharedModeEnginePeriod(fmt, out _, out _, out var min, out _));
+                    Check(ac.InitializeSharedAudioStream(0x00040000 /* EVENTCALLBACK */, (int)min, fmt, IntPtr.Zero));
+                    Period = (int)min;
+                }
+                else
+                {
+                    Marshal.FreeCoTaskMem(fmt); fmt = IntPtr.Zero;
+                    fmt = Wave(3, 2, 32);
+                    ReadFormat();
+                    // EVENTCALLBACK | AUTOCONVERTPCM | SRC_DEFAULT_QUALITY
+                    Check(ac.Initialize(0, unchecked((int)0x88040000), 400_000 /* 40 ms */, 0, fmt, IntPtr.Zero));
+                    Check(ac.GetDevicePeriod(out var normal, out _));
+                    Period = (int)(normal * Rate / 10_000_000);
+                }
+            }
+            Check(ac.SetEventHandle(Ready.SafeWaitHandle.DangerousGetHandle()));
+            Check(ac.GetBufferSize(out var size)); Size = (int)size;
+            var id = typeof(IAudioRenderClient).GUID;
+            Check(ac.GetService(ref id, out var r)); rc = (IAudioRenderClient)r;
+            id = typeof(IAudioClock).GUID;
+            Check(ac.GetService(ref id, out var c)); clk = (IAudioClock)c;
+            Check(clk.GetFrequency(out clockRate));
+            Format = $"{ch} ch {bits}-bit {(isFloat ? "float" : "pcm")}, step {Period * 1000.0 / Rate:0.0} ms, buffer {Size * 1000.0 / Rate:0.0} ms";
+        }
+
+        void Activate()
+        {
+            var iid = typeof(IAudioClient3).GUID; // Windows 10 or newer
+            Check(dev.Activate(ref iid, 23, IntPtr.Zero, out var o));
+            ac = (IAudioClient3)o;
+        }
+
+        void OpenExclusive()
+        {
+            foreach (var b in new[] { 16, 24, 32 })
+            {
+                fmt = b == 16 ? Wave(1, 2, 16) : Wide(b);
+                if (ac.IsFormatSupported(1, fmt, IntPtr.Zero) == 0) break;
+                Marshal.FreeCoTaskMem(fmt); fmt = IntPtr.Zero;
+            }
+            if (fmt == IntPtr.Zero) throw new NotSupportedException("no 48 kHz stereo format in exclusive mode");
+            ReadFormat();
+            Check(ac.GetDevicePeriod(out _, out var min));
+            int hr = ac.Initialize(1, 0x00040000, min, min, fmt, IntPtr.Zero);
+            if (hr == unchecked((int)0x88890019)) // the buffer has to be a whole number of the device's blocks
+            {
+                Check(ac.GetBufferSize(out var n));
+                Marshal.ReleaseComObject(ac); ac = null; Activate();
+                min = (long)(10_000_000.0 * n / Rate + 0.5);
+                hr = ac.Initialize(1, 0x00040000, min, min, fmt, IntPtr.Zero);
+            }
+            Check(hr);
+            Period = (int)(min * Rate / 10_000_000);
+        }
+
+        static IntPtr Wave(short tag, short channels, short bits)
+        {
+            var f = Marshal.AllocCoTaskMem(18);
+            short block = (short)(channels * bits / 8);
+            Marshal.WriteInt16(f, 0, tag); Marshal.WriteInt16(f, 2, channels);
+            Marshal.WriteInt32(f, 4, Rate); Marshal.WriteInt32(f, 8, Rate * block);
+            Marshal.WriteInt16(f, 12, block); Marshal.WriteInt16(f, 14, bits); Marshal.WriteInt16(f, 16, 0);
+            return f;
+        }
+
+        /// <summary>32-bit containers holding <paramref name="valid"/> bits of integer sound.</summary>
+        static IntPtr Wide(int valid)
+        {
+            var f = Marshal.AllocCoTaskMem(40);
+            Marshal.WriteInt16(f, 0, unchecked((short)0xFFFE)); Marshal.WriteInt16(f, 2, 2);
+            Marshal.WriteInt32(f, 4, Rate); Marshal.WriteInt32(f, 8, Rate * 8);
+            Marshal.WriteInt16(f, 12, 8); Marshal.WriteInt16(f, 14, 32); Marshal.WriteInt16(f, 16, 22);
+            Marshal.WriteInt16(f, 18, (short)valid); Marshal.WriteInt32(f, 20, 3);
+            Marshal.Copy(new Guid("00000001-0000-0010-8000-00aa00389b71").ToByteArray(), 0, f + 24, 16);
+            return f;
+        }
+
+        void ReadFormat()
+        {
+            int tag = (ushort)Marshal.ReadInt16(fmt, 0);
+            ch = Marshal.ReadInt16(fmt, 2); bits = Marshal.ReadInt16(fmt, 14);
+            isFloat = tag == 3 || (tag == 0xFFFE && Marshal.ReadInt32(fmt, 24) == 3);
+            if (ch < 1 || !(isFloat ? bits == 32 : bits == 16 || bits == 32)) throw new NotSupportedException("the speakers' sound format is not supported");
+        }
+
+        public void Start() => Check(ac.Start());
+
+        /// <summary>Samples a channel waiting in the device's buffer.</summary>
+        public int Padding { get { Check(ac.GetCurrentPadding(out var p)); return (int)p; } }
+
+        /// <summary>Milliseconds between now and when a sample written now would play, as Windows knows it.</summary>
+        public double Delay()
+        {
+            Check(clk.GetPosition(out var pos, out _));
+            return Math.Max(0, (Written - (double)pos * Rate / clockRate) * 1000 / Rate);
+        }
+
+        /// <summary>Hands over <paramref name="n"/> stereo pairs; there must be room for them.</summary>
+        public unsafe void Write(float[] s, int n)
+        {
+            if (n <= 0) return;
+            Check(rc.GetBuffer((uint)n, out var data));
+            for (int i = 0; i < n; i++)
+                for (int c = 0; c < ch; c++)
+                {
+                    float v = ch == 1 ? (s[i * 2] + s[i * 2 + 1]) / 2 : c < 2 ? s[i * 2 + c] : 0;
+                    v = v > 1 ? 1 : v < -1 ? -1 : v;
+                    int k = i * ch + c;
+                    if (isFloat) ((float*)data)[k] = v;
+                    else if (bits == 16) ((short*)data)[k] = (short)(v * 32767);
+                    else ((int*)data)[k] = (int)(v * 2147483000.0);
+                }
+            Check(rc.ReleaseBuffer((uint)n, 0));
+            Written += n;
+        }
+
+        /// <summary>The speakers sound goes to by default now; other than before means they changed.</summary>
+        public static string DefaultId()
+        {
+            var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
+            try
+            {
+                if (en.GetDefaultAudioEndpoint(0, 0, out var d) != 0 || d == null) return "";
+                d.GetId(out var id);
+                Marshal.ReleaseComObject(d);
+                return id;
+            }
+            finally { Marshal.ReleaseComObject(en); }
+        }
+
+        public void Dispose()
+        {
+            try { ac?.Stop(); } catch { }
+            foreach (var x in new object[] { clk, rc, ac, dev, en }) if (x != null) try { Marshal.ReleaseComObject(x); } catch { }
+            clk = null; rc = null; ac = null; dev = null; en = null;
+            if (fmt != IntPtr.Zero) Marshal.FreeCoTaskMem(fmt);
+            fmt = IntPtr.Zero;
+            Ready.Dispose();
+        }
+
+        internal static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
+    }
+
+    // ---------- Core Audio (WASAPI) ----------
+
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+    internal class MMDeviceEnumeratorCo { }
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IMMDeviceEnumerator
+    {
+        [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
+        [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+        [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
+    }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IMMDevice
+    {
+        [PreserveSig] int Activate(ref Guid iid, int clsctx, IntPtr prm, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+        [PreserveSig] int OpenPropertyStore(int access, out IntPtr store);
+        [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AudioClientProperties { public int size, offload, category, options; }
+
+    /// <summary>IAudioClient, IAudioClient2 and IAudioClient3 in one: each only adds to the one before.</summary>
+    [ComImport, Guid("7ED4EE07-8E67-4CD4-8C1A-2B7A5987AD42"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioClient3
+    {
+        [PreserveSig] int Initialize(int shareMode, int flags, long buffer, long period, IntPtr format, IntPtr session);
+        [PreserveSig] int GetBufferSize(out uint frames);
+        [PreserveSig] int GetStreamLatency(out long latency);
+        [PreserveSig] int GetCurrentPadding(out uint frames);
+        [PreserveSig] int IsFormatSupported(int shareMode, IntPtr format, IntPtr closest);
+        [PreserveSig] int GetMixFormat(out IntPtr format);
+        [PreserveSig] int GetDevicePeriod(out long normal, out long minimum);
+        [PreserveSig] int Start();
+        [PreserveSig] int Stop();
+        [PreserveSig] int Reset();
+        [PreserveSig] int SetEventHandle(IntPtr handle);
+        [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+        [PreserveSig] int IsOffloadCapable(int category, out int capable);
+        [PreserveSig] int SetClientProperties(ref AudioClientProperties p);
+        [PreserveSig] int GetBufferSizeLimits(IntPtr format, int eventDriven, out long min, out long max);
+        [PreserveSig] int GetSharedModeEnginePeriod(IntPtr format, out uint normal, out uint step, out uint min, out uint max);
+        [PreserveSig] int GetCurrentSharedModeEnginePeriod(out IntPtr format, out uint period);
+        [PreserveSig] int InitializeSharedAudioStream(int flags, int period, IntPtr format, IntPtr session);
+    }
+
+    [ComImport, Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioRenderClient
+    {
+        [PreserveSig] int GetBuffer(uint frames, out IntPtr data);
+        [PreserveSig] int ReleaseBuffer(uint frames, int flags);
+    }
+
+    [ComImport, Guid("CD63314F-3FBA-4A1B-812C-EF96358728E7"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioClock
+    {
+        [PreserveSig] int GetFrequency(out ulong frequency);
+        [PreserveSig] int GetPosition(out ulong position, out ulong qpc);
+        [PreserveSig] int GetCharacteristics(out int characteristics);
+    }
+}

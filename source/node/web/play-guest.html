@@ -155,7 +155,7 @@ function nativeToGp(row){const [idx,btn,lt,rt,lx,ly,rx,ry]=row;
  b[6]={pressed:lt>30,value:lt/255};b[7]={pressed:rt>30,value:rt/255};
  return {index:idx,id:"Xbox Controller (Fast USB / XInput)",mapping:"standard",connected:true,native:true,raw:[btn,lt,rt,lx,ly,rx,ry],
   buttons:b,axes:[lx/32767,-ly/32767,rx/32767,-ry/32767]}}
-function onNativeMsg(m){if(typeof m!=="string"||!m.startsWith("xpad:"))return;
+function onNativeMsg(m){if(typeof m==="string"&&m.startsWith("snd:"))return onAppletSound(m.slice(4));if(typeof m!=="string"||!m.startsWith("xpad:"))return;
  NATIVE.on=true;NATIVE.at=performance.now();
  if(m.startsWith("xpad:error:")){NATIVE.err=m.slice(11)||"XInput error";drawMode();return}
  try{const rows=JSON.parse(m.slice(5));if(Array.isArray(rows)){NATIVE.err="";NATIVE.pads=rows.map(nativeToGp);poll()}}catch(_){}}
@@ -187,15 +187,21 @@ let LOW=false;try{LOW=LOW_OK&&localStorage.getItem("at_playlowsound")==="1"}catc
 const LEAD=0.02,MOST=0.08; // seconds: the wait, and how much more may pile up before pieces are skipped
 let lsnd=null;
 // the Play Together applet plays the sound itself, with a shorter way to the speakers than a page has
-const NATIVE_SOUND=!!(window.ATNativeSound&&window.chrome&&window.chrome.webview);
+let NATIVE_SOUND=!!(window.ATNativeSound&&window.chrome&&window.chrome.webview);
+// about once a second the applet says how long sound waits at each of its stages; where it finds no way to play, this page does
+function onAppletSound(m){try{const d=JSON.parse(m);if(d.error){NATIVE_SOUND=false;return}
+ const x=lsnd;if(x){const a=x.spread.splice(0).sort((p,q)=>p-q);if(a.length)Object.assign(d,{arriveMed:+a[a.length>>1].toFixed(1),arriveMax:+a[a.length-1].toFixed(1)})}
+ window.SOUND_STATS=d}catch(_){}}
+// how much later than the quickest recent one each packet came (its own clock runs at 48 kHz)
+function arrival(x,ts){if(x.t0===undefined)x.t0=ts;const t=performance.now()-((ts-x.t0)|0)/48;x.quick=Math.min(x.quick===undefined?t:x.quick+0.0005,t);x.spread.push(t-x.quick);if(x.spread.length>500)x.spread.shift()}
 function stopSound(){const x=lsnd;lsnd=null;if(!x)return;x.a.removeEventListener("volumechange",x.vol);removeEventListener("pointerdown",x.wake);
  try{x.dec.close()}catch(_){}x.ctx.close().catch(()=>{});if(NATIVE_SOUND)postNative("snd:stop")}
 function toApplet(x,d){const n=d.numberOfFrames,a=x.a,g=a.muted?0:a.volume,pcm=new Int16Array(n*2),f=new Float32Array(n);
  for(let c=0;c<2;c++){d.copyTo(f,{planeIndex:Math.min(c,d.numberOfChannels-1),format:"f32-planar"});for(let i=0;i<n;i++)pcm[i*2+c]=Math.max(-1,Math.min(1,f[i]*g))*32767}
- postNative("snd:"+btoa(String.fromCharCode.apply(null,new Uint8Array(pcm.buffer))))}
+ postNative("snd:"+(performance.timeOrigin+performance.now()).toFixed(2)+":"+btoa(String.fromCharCode.apply(null,new Uint8Array(pcm.buffer))))}
 function lowSound(receiver){stopSound();const {readable}=receiver.createEncodedStreams();
  const ctx=new AudioContext({sampleRate:48000,latencyHint:"interactive"}),gain=ctx.createGain(),a=$("#aud");gain.connect(ctx.destination);
- const x=lsnd={ctx,gain,a,late:0,skipped:0,next:0,ts:null,low:9,seen:0};
+ const x=lsnd={ctx,gain,a,late:0,skipped:0,spread:[],next:0,ts:null,low:9,seen:0};
  x.vol=()=>{gain.gain.value=a.muted?0:a.volume};x.vol();a.addEventListener("volumechange",x.vol);
  x.wake=()=>{if(ctx.state==="suspended")ctx.resume().catch(()=>{})};addEventListener("pointerdown",x.wake);x.wake();
  const play=d=>{try{if(NATIVE_SOUND){toApplet(x,d);return}
@@ -211,7 +217,7 @@ function lowSound(receiver){stopSound();const {readable}=receiver.createEncodedS
  x.dec=new AudioDecoder({output:play,error:e=>console.warn("sound",e)});x.dec.configure({codec:"opus",sampleRate:48000,numberOfChannels:2});
  // not passed on to the browser's own player, which therefore stays silent
  readable.pipeTo(new WritableStream({write(f){if(lsnd!==x||x.dec.state!=="configured")return;
-   if(x.ts!==null&&((f.timestamp-x.ts)|0)<=0)return;x.ts=f.timestamp; // late and out of order: left out
+   if(x.ts!==null&&((f.timestamp-x.ts)|0)<=0)return;x.ts=f.timestamp;if(NATIVE_SOUND)arrival(x,f.timestamp); // late and out of order: left out
    x.dec.decode(new EncodedAudioChunk({type:"key",timestamp:0,data:f.data}))}})).catch(()=>{})}
 let STEADY=false;try{STEADY=localStorage.getItem("at_playsteady")==="1"}catch(_){}
 let BG=true;try{BG=localStorage.getItem("at_padbg")!=="0"}catch(_){}

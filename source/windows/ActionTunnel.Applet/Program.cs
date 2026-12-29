@@ -444,13 +444,24 @@ namespace ActionTunnel.Applet
                     {
                         var msg = e.TryGetWebMessageAsString();
                         if (string.IsNullOrEmpty(msg)) return;
-                        // the game's sound, decoded by the page: "snd:" + 48 kHz stereo 16-bit
+                        // the game's sound, decoded by the page: "snd:" + the page's clock + ":" + 48 kHz stereo 16-bit
                         if (playMode && msg.StartsWith("snd:", StringComparison.Ordinal))
                         {
                             if (msg == "snd:stop") { sound?.Dispose(); sound = null; return; }
                             if (msg.Length > 40000) return;
-                            if (sound == null) { sound = new NativeSound(); sound.Start(); }
-                            sound.Add(Convert.FromBase64String(msg.Substring(4)));
+                            if (sound == null)
+                            {
+                                sound = new NativeSound(m =>
+                                {
+                                    if (!closing && IsHandleCreated)
+                                        BeginInvoke((Action)(() => { try { view.CoreWebView2?.PostWebMessageAsString("snd:" + m); } catch { } }));
+                                }, raw: true);
+                                sound.Start();
+                            }
+                            int at = msg.IndexOf(':', 4);
+                            double sent = 0;
+                            if (at > 0) double.TryParse(msg.Substring(4, at - 4), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out sent);
+                            sound.Add(Convert.FromBase64String(msg.Substring(at > 0 ? at + 1 : 4)), sent);
                             return;
                         }
                         if (playMode && msg.StartsWith("xpad:rumble:", StringComparison.Ordinal))
