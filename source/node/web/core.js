@@ -295,7 +295,7 @@ const barHTML=(v,max,warnAt)=>{const p=Math.max(0,Math.min(100,100*v/(max||100))
 // that dropped meanwhile reconnects, while the page keeps its place.
 let resumeAt=0,hiddenAt=0;
 function pageResumed(){if(!S.me||Date.now()-resumeAt<2000)return;resumeAt=Date.now();hiddenAt=0;
- stopBg();S.bg=[setInterval(refreshSite,15000),setInterval(pollNotes,30000),setInterval(pollActivity,8000)];
+ bgStart();
  refreshSite();pollNotes();pollActivity();
  // the page itself stays as it was (scroll, selection, what was typed); its own timers pick up again
  if(typeof mbResume==="function")mbResume()}
@@ -304,7 +304,31 @@ window.addEventListener("pageshow",e=>{if(e.persisted)pageResumed()});
 window.addEventListener("online",pageResumed);
 window.addEventListener("focus",pageResumed);
 document.addEventListener("resume",pageResumed);
-function stopBg(){(Array.isArray(S.bg)?S.bg:S.bg?[S.bg]:[]).forEach(clearInterval);S.bg=null}
+function stopBg(){(Array.isArray(S.bg)?S.bg:S.bg?[S.bg]:[]).forEach(clearInterval);S.bg=null;eventsStop()}
+// The device tells an open page what changed (GET /api/events), and the page asks for that
+// part. The timers remain for an older or unreachable device, and as a rare safety net.
+function bgStart(tunnels){stopBg();const at={};
+ // while events arrive, a timer acts only this often; a running transfer's progress is still followed
+ const slow=(k,f,ms)=>()=>{if(!S.live||Date.now()-(at[k]||(at[k]=Date.now()))>=ms){at[k]=Date.now();f()}};
+ const act=slow("act",pollActivity,60000);
+ S.bg=[setInterval(slow("site",refreshSite,60000),15000),setInterval(slow("notes",pollNotes,120000),30000),
+  setInterval(()=>{if(S.activity&&S.activity.active&&S.activity.active.length)pollActivity();else act()},8000)];
+ if(tunnels)S.bg.push(setInterval(slow("tun",tunnels,60000),15000));
+ eventsStart()}
+const EVENT_DO={site:()=>refreshSite(),notes:()=>pollNotes(),activity:()=>pollActivity(),tunnels:()=>pollTunnels(),prompts:()=>ppPoll(),usb:()=>{if(typeof usbHubLoad==="function")usbHubLoad()}};
+function eventsStop(){const e=S.events;S.events=null;S.live=false;if(e){e.stop=true;e.ctl&&e.ctl.abort()}}
+async function eventsStart(){if(S.events||!S.me)return;const me=S.events={stop:false};
+ while(!me.stop){me.ctl=new AbortController();let heard=Date.now();
+  // a connection that has gone silent (the device sends something every minute) is dropped
+  const watch=setInterval(()=>{if(Date.now()-heard>90000)me.ctl.abort()},15000);let gone=false;
+  try{const r=await fetch("/api/events",{headers:{"X-AT":"1"},credentials:"same-origin",signal:me.ctl.signal});
+   if(r.ok&&r.body&&(r.headers.get("content-type")||"").includes("event-stream")){const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
+    for(;;){const{done,value}=await rd.read();if(done||me.stop)break;heard=Date.now();buf+=dec.decode(value,{stream:true});
+     let i;while((i=buf.indexOf("\n\n"))>=0){const m=buf.slice(0,i);buf=buf.slice(i+2);if(!m.startsWith("data:"))continue;
+      S.live=true;try{JSON.parse(m.slice(5)).changed.forEach(t=>EVENT_DO[t]&&EVENT_DO[t]())}catch(e){}}}}
+   else gone=r.status===404}catch(e){}
+  clearInterval(watch);S.live=false;if(gone||me.stop)break;
+  await new Promise(f=>setTimeout(f,5000))}}
 let booting=null;
 function bootError(msg){stopBg();const app=$("#app");if(app!==NOWHERE)app.classList.add("hide");
  const a=$("#auth");
@@ -339,7 +363,7 @@ async function boot1(again){
   try{S.prefs=Object.assign({units:"bits",units_temp:"C",hidden:{}},S.me.layout||{})}catch(e){}
   if(!S.node||!S.site.nodes.some(n=>n.id===S.node))S.node=S.me.node;
   $("#auth").classList.add("hide");$("#app").classList.remove("hide");shell();route();
-  stopBg();S.bg=[setInterval(refreshSite,15000),setInterval(pollNotes,30000),setInterval(pollActivity,8000),setInterval(pollTunnels,15000)];pollNotes();pollActivity();pollTunnels();return}
+  bgStart(pollTunnels);pollNotes();pollActivity();pollTunnels();return}
  // signed out: the background polls stop, so their 401 answers no longer redraw the sign-in
  // screen every few seconds (which cleared what was being typed, 0.6.2)
  stopBg();
@@ -1182,7 +1206,7 @@ function ppText(p){const w=PP_WORD[p.action]||"Power action";if(p.stage==="messa
 function promptPill(id){const p=S.prompts[id];return `<span class="pill warn xs num" data-pprompt="${esc(id)}" title="Its screen asks whoever is there, who can cancel"${p?"":" hidden"}>${p?esc(ppText(p)):""}</span>`}
 function ppPaint(){document.querySelectorAll("[data-pprompt]").forEach(el=>{const p=S.prompts[el.dataset.pprompt];el.hidden=!p;if(p)el.textContent=ppText(p)})}
 async function ppPoll(){if(!S.me||!S.site||document.hidden)return;try{const r=await api("/api/power/prompts");const m={};for(const[id,p]of Object.entries(r.prompts||{}))m[id]={action:p.action,stage:p.stage,end:Date.now()+p.left*1000};S.prompts=m}catch(e){S.prompts={}}ppPaint()}
-setInterval(ppPoll,3000);setInterval(ppPaint,1000);
+let ppAt=0;setInterval(()=>{if(!S.live||Date.now()-ppAt>60000){ppAt=Date.now();ppPoll()}},3000);setInterval(ppPaint,1000);
 // why a device is offline, beside its name (as on the phone app)
 function offPill(n){if(n.online||(n.waking&&(n.waking.state==="waking"||n.waking.state==="failed")))return"";const t=notAnswering(n)?"Not answering":offLabel(n);
  return `<span class="pill ${t==="Asleep"||t==="Restarting"?"warn":"crit"} xs" title="${esc(nodeState(n))}">${esc(t)}</span>`}

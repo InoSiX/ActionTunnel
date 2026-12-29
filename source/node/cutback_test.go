@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bufio"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -89,5 +93,61 @@ func TestPushKeepAlive(t *testing.T) {
 		if got := pushKeepAlive(q); got != want {
 			t.Errorf("ka=%q: %v, want %v", q, got, want)
 		}
+	}
+}
+
+func TestEventsIgnoreClocks(t *testing.T) {
+	a := steadyJSON([]byte(`{"nodes":[{"id":"a","online":true,"lastSeen":1}],"prompts":{"a":{"stage":"x","left":9}}}`))
+	b := steadyJSON([]byte(`{"nodes":[{"id":"a","online":true,"lastSeen":2}],"prompts":{"a":{"stage":"x","left":7}}}`))
+	if a != b {
+		t.Fatalf("clocks count as news:\n%s\n%s", a, b)
+	}
+	c := steadyJSON([]byte(`{"nodes":[{"id":"a","online":false,"lastSeen":2}],"prompts":{}}`))
+	if a == c {
+		t.Fatal("a device going offline is news")
+	}
+	got := changedTopics(map[string]string{"site": "1", "usb": "1"}, map[string]string{"site": "2", "usb": "1", "notes": "0"})
+	if len(got) != 2 || got[0] != "notes" || got[1] != "site" {
+		t.Fatalf("changed %v", got)
+	}
+}
+
+// The stream names every topic at once, then only what changed.
+func TestEventsStream(t *testing.T) {
+	a, c := newDropTestApp(t)
+	a.power = &PowerState{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { a.hEvents(w, r, c) }))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	lines := make(chan string, 16)
+	go func() {
+		s := bufio.NewScanner(resp.Body)
+		for s.Scan() {
+			if strings.HasPrefix(s.Text(), "data:") {
+				lines <- s.Text()
+			}
+		}
+	}()
+	next := func() string {
+		select {
+		case l := <-lines:
+			return l
+		case <-time.After(3 * eventEvery):
+			return ""
+		}
+	}
+	if l := next(); !strings.Contains(l, "site") || !strings.Contains(l, "notes") || !strings.Contains(l, "activity") {
+		t.Fatalf("first message: %q", l)
+	}
+	if l := next(); l != "" {
+		t.Fatalf("nothing changed, yet: %q", l)
+	}
+	bumpTopic("activity")
+	if l := next(); l != `data: {"changed":["activity"]}` {
+		t.Fatalf("after a peer's transfer: %q", l)
 	}
 }

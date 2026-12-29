@@ -604,6 +604,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.indexLoop()
 	go a.diskIndexLoop()
 	go a.netLoop()
+	go a.eventWatch()
 	go a.nameBrowseLoop()
 	go a.netAnnounceLoop() // 0.9.9: the names in Windows' Network view (netannounce.go)
 	go a.netChangeLoop()
@@ -1163,6 +1164,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/vnc/builtin", node("devices.config", a.hVNCBuiltinSet))
 	// 0.5.0
 	m.HandleFunc("GET /api/activity", site("", a.hActivity))
+	m.HandleFunc("GET /api/events", site("", a.hEvents))
+	m.HandleFunc("POST /api/peer/changed", a.peer(a.hPeerChanged))
 	m.HandleFunc("POST /api/rclone/install", node("", a.hRcloneInstall))
 	m.HandleFunc("POST /api/ffmpeg/install", node("", a.hFfmpegInstall))
 	m.HandleFunc("GET /api/ffmpeg/install", node("", a.hFfmpegStatus))
