@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Generalized standalone Windows guest applet: a single portable .exe (WebView2 assemblies
-       and native loader embedded as resources) for Voice, Watch Together, Play Together and Moonlight rooms.
+       and native loader embedded as resources) for Voice, Watch Together, and Play Together.
        Registers actiontunnel-applet:// (and keeps actiontunnel-play:// as a compatibility alias)
        per-user in HKCU (no admin required). Provides
        250 Hz unfocused XInput controller input (PadReader) on /guest/play. -->
