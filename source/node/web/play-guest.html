@@ -200,7 +200,11 @@ function voiceDirect(on){toVoice({t:"at-voice-direct",on})}
 // how much later than the quickest recent one each packet came (its own clock runs at 48 kHz)
 function arrival(x,ts){if(x.t0===undefined)x.t0=ts;const t=performance.now()-((ts-x.t0)|0)/48;x.quick=Math.min(x.quick===undefined?t:x.quick+0.005,t);x.spread.push(t-x.quick);if(x.spread.length>500)x.spread.shift()}
 function stopSound(){const x=lsnd;lsnd=null;if(!x)return;try{x.receiver.transform=null}catch(_){}x.tap.terminate();x.a.removeEventListener("volumechange",x.vol);removeEventListener("pointerdown",x.wake);
- try{x.dec.close()}catch(_){}x.ctx.close().catch(()=>{});if(NATIVE_SOUND){postNative("snd:stop");voiceDirect(false)}}
+ try{x.dec.close()}catch(_){}x.ctx.close().catch(()=>{});if(NATIVE_SOUND){postNative("snd:stop");givenBack()}}
+// Once the applet has had the speakers for itself, the browser's player stands still for good, also
+// when they are free again: it needs its stream set anew. The applet takes a moment to let go.
+function givenBack(){let n=0;const go=()=>{if(lsnd&&ALONE)return;if(!n)voiceDirect(false);if(lsnd)return;
+  const a=$("#aud"),s=a&&a.srcObject;if(!s||n&&!a.paused)return;a.srcObject=new MediaStream(s.getTracks());a.play().catch(()=>{});if(++n<6)setTimeout(go,700)};setTimeout(go,400)}
 function toApplet(x,d){const n=d.numberOfFrames,a=x.a,g=a.muted?0:a.volume,pcm=new Int16Array(n*2),f=new Float32Array(n);
  for(let c=0;c<2;c++){d.copyTo(f,{planeIndex:Math.min(c,d.numberOfChannels-1),format:"f32-planar"});for(let i=0;i<n;i++)pcm[i*2+c]=Math.max(-1,Math.min(1,f[i]*g))*32767}
  postNative("snd:"+(performance.timeOrigin+performance.now()).toFixed(2)+":"+btoa(String.fromCharCode.apply(null,new Uint8Array(pcm.buffer))))}
@@ -303,7 +307,7 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
   if(KB){for(const i of [...slots.keys()]){off.add(i);drop(i)}off.delete(-1);use(ATMap.kbPad)}else{drop(-1);off.clear()}drawPads()};
  const sm=$("#steady");sm.checked=STEADY;sm.onchange=()=>{STEADY=sm.checked;try{localStorage.setItem("at_playsteady",STEADY?"1":"0")}catch(_){}sm.blur();if(ST.pc&&ST.sid)connect()};
  const ls=$("#lowsnd");$("#lowrow").hidden=!LOW_OK;ls.checked=LOW;ls.onchange=()=>{LOW=ls.checked;try{localStorage.setItem("at_playlowsound",LOW?"1":"0")}catch(_){}ls.blur();setLow();$("#alonerow").hidden=!NATIVE_SOUND||!LOW};
- const al=$("#sndalone");$("#alonerow").hidden=!NATIVE_SOUND||!LOW;al.checked=ALONE;al.onchange=()=>{ALONE=al.checked;try{localStorage.setItem("at_playsoundalone",ALONE?"1":"0")}catch(_){}al.blur();postNative(ALONE?"snd:alone":"snd:shared");if(!ALONE)voiceDirect(false)};
+ const al=$("#sndalone");$("#alonerow").hidden=!NATIVE_SOUND||!LOW;al.checked=ALONE;al.onchange=()=>{ALONE=al.checked;try{localStorage.setItem("at_playsoundalone",ALONE?"1":"0")}catch(_){}al.blur();postNative(ALONE?"snd:alone":"snd:shared");if(!ALONE)givenBack()};
  const bg=$("#bg");bg.checked=BG;bg.onchange=()=>{BG=bg.checked;try{localStorage.setItem("at_padbg",BG?"1":"0")}catch(_){}focusNote()};focusNote();
  const copyRoom=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
  const bao=$("#bappopen"),bad=$("#bappdl"),bau=$("#bappupd"),bah=$("#bapphelp");
@@ -501,7 +505,7 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
  try{pc.addTransceiver("audio",{direction:"recvonly"})}catch(_){}
  pc.ontrack=e=>{// as little waiting as the browser allows before showing a picture (a game, not a film)
   try{e.receiver.jitterBufferTarget=0}catch(_){}try{e.receiver.playoutDelayHint=0}catch(_){}
-  if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);a.play().catch(()=>{a.muted=true;$("#bmute").textContent="Unmute"});return}
+  if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);a.play().catch(e=>{if(e.name!=="NotAllowedError")return;a.muted=true;$("#bmute").textContent="Unmute"});return}
   ST.video=true;showTrack(e.track)};
  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(pc!==ST.pc)return;
   if(s==="connected"){ST.up=true;setLow();ST.retry=0;clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}

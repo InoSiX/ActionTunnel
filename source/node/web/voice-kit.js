@@ -39,7 +39,7 @@ VK.outRoute=async o=>{const {ctx,bus}=o;try{
  if(VK.direct){await ctx.audioWorklet.addModule(VK.asset("mumble-worklet.js"));if(!VK.direct||o.tap)return;
   const tap=o.tap=new AudioWorkletNode(ctx,"mix-tap",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit"});tap.port.onmessage=e=>{if(VK.direct)VK.direct(e.data)};
   bus.disconnect();bus.connect(tap);tap.connect(ctx.destination);await ctx.setSinkId({type:"none"})}
- else if(o.tap){const tap=o.tap;o.tap=null;bus.disconnect();tap.disconnect();tap.port.onmessage=null;bus.connect(ctx.destination);await ctx.setSinkId(VK.sinkId||"")}
+ else if(o.tap){const tap=o.tap;o.tap=null;bus.disconnect();tap.disconnect();tap.port.onmessage=null;bus.connect(ctx.destination);setTimeout(()=>{if(!VK.direct&&ctx.state==="suspended")ctx.resume().catch(()=>{})},1000);await ctx.setSinkId(VK.sinkId||"")}
  if(ctx.state==="suspended")ctx.resume().catch(()=>{})}catch(e){VK.noteErr("voice-direct",(e&&e.message)||e)}};
 VK.setDirect=f=>{if(!!f===!!VK.direct)return;VK.direct=f||null;for(const o of VK.outs)VK.outRoute(o);
  // a voice that comes as a WebRTC track is only decoded while the browser has a device to play on:
