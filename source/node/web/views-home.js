@@ -119,7 +119,7 @@ VIEWS.home=V=>{
   const tops=on.map(n=>[n.id,[...new Set(homeKinds(n,en).filter(k=>TOPK[k]).map(k=>TOPK[k][0]))]]).filter(x=>x[1].length);
   await Promise.all([fetchMetrics(ids),...tops.map(async([id,ks])=>{try{S.top[id]=await api("/api/top?n=5&k="+ks.join(","),undefined,undefined,id)}catch(e){S.top[id]={cpuError:e.message,gpuError:e.message,netError:e.message,diskError:e.message}}})]);
   ids.forEach(id=>{if(S.metrics[id])pushHist(id,S.metrics[id])});if(S.view==="home"&&!$("dialog[open]").open)draw()});
- S.timers.push(setInterval(async()=>{await refreshSite()},10000))};
+ S.timers.push(setInterval(async()=>{if(!S.live)await refreshSite()},10000))};
 
 // a system limit holding Action Tunnel back on a device (limits.go)
 ACT.limitInfo=async(a,b)=>{const x=((S.metrics[a]||{}).warnings||[]).find(w=>w.id===b.dataset.id);if(!x)return;
