@@ -449,25 +449,33 @@ function showTrack(track){stopView();let stop=false;
  const draw=()=>{if(stop)return;paint(v,v.videoWidth,v.videoHeight);each(draw)};
  v.onpause=()=>{if(!stop)v.play().catch(()=>{})};v.play().catch(()=>{});each(draw);
  view=()=>{stop=true;v.srcObject=null;v.remove()}}
-// ---------- H.265 in the Windows applet ----------
-// WebView2 (159) crashes when its own player gets H.265 over WebRTC, and its WebCodecs decoder plays
-// the same pictures. So the applet turns H.265 on, and this page takes each picture off the live
-// connection before that player (picture-tap.js) and decodes it itself. H.264 goes the usual way.
-let TAP265=false,tap=null;
-const tapReady=(async()=>{try{if(window.ATTap265&&window.VideoDecoder&&window.Worker&&window.RTCRtpScriptTransform)
+// ---------- H.265 the browser decodes but does not take over WebRTC (Edge, the Windows applet) ----------
+// The host sends it on the usual video track labelled VP8, each picture numbered (rtc_wrap265.go).
+// picture-tap.js takes the pictures off before the browser's VP8 decoder; they are decoded here.
+let TAP265=false,tap=null;const HOLD=120; // ms a missing picture is waited for, then a fresh one is asked for
+const tapReady=(async()=>{try{if(!window.VideoDecoder||!window.Worker||!window.RTCRtpScriptTransform)return;
+ if(RTCRtpReceiver.getCapabilities("video").codecs.some(c=>/h265/i.test(c.mimeType)))return; // takes it the usual way
  TAP265=!!(await VideoDecoder.isConfigSupported({codec:"hev1.1.6.L153.B0",codedWidth:1920,codedHeight:1080,hardwareAcceleration:"prefer-hardware"})).supported}catch(_){}})();
-function stopTap(){const x=tap;tap=null;if(!x)return;x.w.terminate();try{x.dec&&x.dec.close()}catch(_){}}
-function tapPicture(receiver){stopTap();const x=tap={w:new Worker("/assets/picture-tap.js"),dec:null,size:"",frames:0,got:0,keys:0,late:0,errs:0,ms:0,ts:null,err:""};
+function stopTap(){const x=tap;tap=null;if(!x)return;clearTimeout(x.timer);x.w.terminate();try{x.dec&&x.dec.close()}catch(_){}}
+function tapPicture(receiver,scr){stopTap();
+ const x=tap={w:new Worker("/assets/picture-tap.js"),dec:null,size:"",next:-1,wait:new Map(),timer:0,asked:0,frames:0,got:0,keys:0,lost:0,errs:0,ms:0,err:""};
  const drop=()=>{try{x.dec&&x.dec.close()}catch(_){}x.dec=null;x.size=""},at=new Map();
- const bad=e=>{x.err=String(e&&e.message||e);drop();if(++x.errs>3&&tap===x){stopTap();useH264()}};
- const out=f=>{if(tap===x){x.errs=0;x.frames++;const t=at.get(f.timestamp);if(t)x.ms=performance.now()-t;at.delete(f.timestamp);ST.video=true;paint(f,f.displayWidth,f.displayHeight)}f.close()};
- x.w.onmessage=e=>{const m=e.data;if(tap!==x)return;if(m.err){x.err=m.err;return}
-  const a=new Uint8Array(m.d);x.got++;if(x.ts!==null&&((m.t-x.ts)|0)<=0){x.late++;return}x.ts=m.t;
-  let key=false;for(let i=0;i+3<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==1)continue;const t=(a[i+3]>>1)&63;key=t===32||t>=16&&t<=23;if(key||t<16)break;i+=3}
-  try{if(key){x.keys++;const s=hevcSize(a);if(s&&(!x.dec||x.size!==s.w+"x"+s.h)){drop();x.dec=new VideoDecoder({output:out,error:bad});
+ // from here on only a key frame helps: asked for now, and again while none comes
+ const fresh=()=>{x.next=-1;x.wait.clear();clearTimeout(x.timer);if(tap!==x)return;const now=Date.now();
+  if(now-x.asked>350&&scr.readyState==="open"){x.asked=now;scr.send('{"t":"kf"}')}x.timer=setTimeout(()=>{if(x.next<0)fresh()},400)};
+ const bad=e=>{x.err=String(e&&e.message||e);drop();if(tap!==x)return;if(++x.errs>3){stopTap();useH264()}else fresh()};
+ const out=f=>{if(tap===x){x.errs=0;x.frames++;const t=at.get(f.timestamp);if(t)x.ms=performance.now()-t;at.delete(f.timestamp);paint(f,f.displayWidth,f.displayHeight)}f.close()};
+ const decode=m=>{x.next=m.n+1;const a=new Uint8Array(m.d,m.o);
+  try{if(m.key){x.keys++;const s=hevcSize(a);if(s&&(!x.dec||x.size!==s.w+"x"+s.h)){drop();x.dec=new VideoDecoder({output:out,error:bad});
      x.dec.configure({codec:"hev1.1.6.L153.B0",codedWidth:s.w,codedHeight:s.h,hardwareAcceleration:"prefer-hardware",optimizeForLatency:true});x.size=s.w+"x"+s.h}}
-   if(!x.dec)return;const us=Math.round(m.t*100/9);if(at.size>200)at.clear();at.set(us,performance.now());
-   x.dec.decode(new EncodedVideoChunk({type:key?"key":"delta",timestamp:us,data:a}))}catch(err){bad(err)}};
+   if(!x.dec||x.dec.decodeQueueSize>12){fresh();return}
+   if(at.size>200)at.clear();at.set(m.n*1000,performance.now());
+   x.dec.decode(new EncodedVideoChunk({type:m.key?"key":"delta",timestamp:m.n*1000,data:a}))}catch(err){bad(err)}};
+ x.w.onmessage=e=>{const m=e.data;if(tap!==x)return;if(m.err){x.err=m.err;return}
+  x.got++;if(m.key&&(x.next<0||m.n>=x.next)){for(const n of x.wait.keys())if(n<=m.n)x.wait.delete(n);x.lost+=x.next<0?0:m.n-x.next;x.next=m.n} // a whole picture: whatever is missing before it no longer matters
+  if(x.next<0){if(!x.asked)fresh();return}if(m.n<x.next)return;x.wait.set(m.n,m);
+  while(x.next>=0&&x.wait.has(x.next)){const f=x.wait.get(x.next);x.wait.delete(x.next);decode(f)}
+  if(x.next<0)return;clearTimeout(x.timer);x.timer=x.wait.size?setTimeout(()=>{x.lost++;fresh()},HOLD):0};
  receiver.transform=new RTCRtpScriptTransform(x.w)}
 // the picture size in an H.265 key frame (as rtcHevcSize in voice-kit.js)
 function hevcSize(a){for(let i=0;i+5<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==1||((a[i+3]>>1)&63)!==33)continue;
@@ -537,7 +545,7 @@ function gathered(pc){return new Promise(res=>{let quiet=0;const go=()=>{clearTi
  const on=e=>{if(!e.candidate)return go();clearTimeout(quiet);quiet=setTimeout(go,/ typ host/.test(e.candidate.candidate)?1500:400)};
  pc.addEventListener("icecandidate",on);if(pc.iceGatheringState==="complete")go()})}
 async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;ST.last=null;clearTimeout(ST.discT);clearTimeout(ST.retryT);if(old)try{old.close()}catch(_){}
- if(window.ATTap265)await tapReady;
+ await tapReady;
  stopView();stopTap();cover(`<span class="spin"></span><span>Connecting to Host…</span>`);
  stopSound();const pc=new RTCPeerConnection({iceServers:ST.j.ice||[]});ST.pc=pc;
  const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onScreen;
@@ -548,12 +556,12 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
   else if(d[0]===82&&d.length>=4)rumble(d[1],d[2],d[3])};
  pad.onopen=()=>{for(const s of slots.values())s.last=""}; // everything goes out again
  try{const tr=pc.addTransceiver("video",{direction:"recvonly"});const caps=RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities("video");
-  if(caps&&tr.setCodecPreferences){const rank=c=>/h265/i.test(c.mimeType)?0:/h264/i.test(c.mimeType)?1:2;tr.setCodecPreferences(caps.codecs.filter(c=>!window.ATTap265||TAP265&&!noHevc||!/h265/i.test(c.mimeType)).sort((a,b)=>rank(a)-rank(b)))}}catch(_){}
+  if(caps&&tr.setCodecPreferences){const rank=c=>/h265/i.test(c.mimeType)?0:/h264/i.test(c.mimeType)?1:2;tr.setCodecPreferences([...caps.codecs].sort((a,b)=>rank(a)-rank(b)))}}catch(_){}
  try{pc.addTransceiver("audio",{direction:"recvonly"})}catch(_){}
  pc.ontrack=e=>{// as little waiting as the browser allows before showing a picture (a game, not a film)
   try{e.receiver.jitterBufferTarget=0}catch(_){}try{e.receiver.playoutDelayHint=0}catch(_){}
   if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);soundOut();a.play().catch(e=>{if(e.name!=="NotAllowedError")return;a.muted=true;$("#bmute").textContent="Unmute"});return}
-  ST.video=true;if(TAP265)tapPicture(e.receiver);showTrack(e.track)};
+  ST.video=true;if(TAP265&&!noHevc)tapPicture(e.receiver,scr);showTrack(e.track)};
  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(pc!==ST.pc)return;
   if(s==="connected"){ST.up=true;setLow();ST.retry=0;clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
   if(s==="failed"){report("the connection failed");clearTimeout(ST.discT);const n=(ST.retry||0)+1;ST.retry=n;
@@ -562,7 +570,7 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
   if(s==="disconnected"){report("the connection dropped");clearTimeout(ST.discT);cover(`<span class="spin"></span><span>Reconnecting…</span>`);ST.discT=setTimeout(()=>{if(pc===ST.pc&&ST.sid&&pc.connectionState==="disconnected")connect()},3000)}};
  const o=await pc.createOffer();o.sdp=stereo(o.sdp);await pc.setLocalDescription(o);
  await gathered(pc);
- try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp.replace(/a=setup:actpass/g,"a=setup:active"),nohevc:noHevc,smoother:STEADY});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
+ try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp.replace(/a=setup:actpass/g,"a=setup:active"),nohevc:noHevc,wrap265:TAP265&&!noHevc,smoother:STEADY});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
  catch(e){if(e.status===410){sessionStorage.removeItem("at_play_sid");voiceDraw(e.message);cover(`<b>${esc(e.message)}</b>`);return}
   cover(`<b>${esc(e.message)}</b><button class="btn pri" data-retry type="button">Try again</button>`,true);return}
  clearTimeout(ST.giveUp);ST.giveUp=setTimeout(()=>{if(!ST.up&&pc===ST.pc)report("not connected within 25 seconds"),cover(`<b>The host did not connect within 25 seconds.</b><button class="btn pri" data-retry type="button">Try again</button>`,true)},25000)}
@@ -618,6 +626,7 @@ setInterval(async()=>{const pc=ST.pc;if(!pc||!ST.up)return;let fps=0,via="",jb=0
   if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the host's relay":"direct"}})}catch(_){}
  const now=performance.now(),all=bytes+(ST.jpegBytes||0),was=ST.last;ST.last={now,all,lost,got,jbd,jbn,pc,jpegs:ST.jpegs||0};if(!was)return;
  const sec=(now-was.now)/1000,n=ST.last.jpegs-was.jpegs,dl=Math.max(0,lost-was.lost),dg=got-was.got;
+ if(tap&&ST.codec==="h265"){codec="H265";const f=tap.frames;fps=(f-(tap.was||0))/sec;tap.was=f}
  if(!codec&&n){codec="JPEG";fps=n/sec}
  if(was.pc===pc&&jbn>was.jbn)jb=1000*(jbd-was.jbd)/(jbn-was.jbn);
  ST.fps=Math.round(fps);ST.jb=jb;ST.via=via;ST.q={codec:codec||"—",res:ST.res||"—",fps:ST.fps,mbps:Math.max(0,(all-was.all)*8/sec/1e6),loss:dl+dg>0?100*dl/(dl+dg):0};showLat();
@@ -633,7 +642,7 @@ function showLat(){showQual();drawMine();const el=$("#lat");if(!el)return;const 
 
 async function leave(){$("#vframe")?.remove(); // first, or voice says you were removed when you only left
  const df=document.getElementById("atdbtn")?.parentElement;if(df)document.body.appendChild(df);document.body.classList.remove("in-room");clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);try{if(ST.pad&&ST.pad.readyState==="open")for(const s of slots.values())send(packet(s.slot,++s.seq,null,true))}catch(_){}
- try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";stopSound();stopView();if(lock)lock.release().catch(()=>{});sessionStorage.removeItem("at_play_sid");
+ try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";stopSound();stopView();if(lock)lock.release().catch(()=>{});stopTap();sessionStorage.removeItem("at_play_sid");
  $("#app").innerHTML=lone(`<h1>Play Together</h1><p>You left the game.</p><button class="btn" type="button" id="again">Join again</button>`);$("#again").onclick=()=>location.reload()}
 addEventListener("pagehide",()=>{if(ST.sid&&ST.pc)navigator.sendBeacon&&navigator.sendBeacon("/api/guest/play/leave?n="+encodeURIComponent(NODE),new Blob([JSON.stringify({sid:ST.sid})],{type:"application/json"}))});
 

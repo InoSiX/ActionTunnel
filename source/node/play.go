@@ -345,6 +345,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		Why, Stats            string // "report": what a guest's page saw go wrong
 		Direct                bool
 		NoHEVC                bool // this guest's browser could not show the H.265 it offered
+		Wrap265               bool // this guest's page decodes H.265 itself (rtc_wrap265.go)
 		Smoother              bool // this guest wants even motion more than the least delay
 	}
 	if !readJSON(w, r, &in) {
@@ -454,12 +455,12 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		// each guest has a connection and an encoder of their own. With one codec for the room
 		// (the usual), a guest who cannot play H.265 moves everyone to H.264 while they are in.
 		codec, mode := playWanted(&lk)
-		takes265 := !in.NoHEVC && strings.Contains(strings.ToUpper(in.SDP), " H265/90000")
+		takes265 := !in.NoHEVC && (strings.Contains(strings.ToUpper(in.SDP), " H265/90000") || offerTakesWrap(in.SDP, in.Wrap265))
 		if codec == "h265" && (!takes265 || !lk.Mixed && !playAll265(lk.ID, in.SID)) {
 			codec = "h264"
 		}
 		res, code, msg := a.rtcOpen(rtcOfferIn{Room: lk.ID, SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
-			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true, AtOnce: !in.Smoother}, name, in.SID)
+			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true, AtOnce: !in.Smoother, Wrap265: in.Wrap265 && !in.NoHEVC}, name, in.SID)
 		if code != 0 {
 			fail(w, code, msg)
 			return

@@ -1,6 +1,7 @@
-// Play Together in the Windows applet: hands each H.265 picture from the browser's receiver to the
-// page, which decodes it with WebCodecs. WebView2's own player for it crashes. H.264 passes through.
-const is265=v=>{try{const m=v.getMetadata().mimeType;if(m)return /h265|hevc/i.test(m)}catch(_){}
- const a=new Uint8Array(v.data,0,Math.min(8,v.data.byteLength)),i=a[2]===1?3:4;return !(a[i]&129)&&a[i+1]===1}; // an H.265 unit starts with two bytes, the second is 1
+// Play Together: hands each H.265 picture that came labelled VP8 (rtc_wrap265.go) from the browser's
+// receiver to the page, which decodes it. Anything else goes on to the browser's own decoder.
 onrtctransform=e=>{const r=e.transformer.readable.getReader(),w=e.transformer.writable.getWriter();
- (async()=>{for(;;){const {done,value}=await r.read();if(done)return;if(is265(value))postMessage({t:value.timestamp,d:value.data},[value.data]);else await w.write(value)}})().catch(x=>postMessage({err:String(x)}))};
+ (async()=>{for(;;){const {done,value}=await r.read();if(done)return;
+  const b=value.data,a=new Uint8Array(b),h=a.length&&a[0]&1?3:10;
+  if(a.length>h+7&&a[h]===65&&a[h+1]===84&&a[h+2]===53)postMessage({n:new DataView(b).getUint32(h+3),key:h===10,o:h+7,d:b},[b]);
+  else await w.write(value)}})().catch(x=>postMessage({err:String(x)}))};
