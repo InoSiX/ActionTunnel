@@ -263,6 +263,15 @@ namespace ActionTunnel.Applet
 
     internal sealed class AppletForm : Form
     {
+        NativeSound sound;
+        bool soundAlone;
+        string soundTo = "";
+        bool micOpen;
+        void Heard(byte[] pcm)
+        {
+            if (closing || !IsHandleCreated) return;
+            BeginInvoke((Action)(() => { try { view.CoreWebView2?.PostWebMessageAsString("ref:" + Convert.ToBase64String(pcm)); } catch { } }));
+        }
         readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
         readonly string startUrl;
         readonly string appVer;
@@ -400,6 +409,7 @@ namespace ActionTunnel.Applet
             Controls.Add(view);
             view.KeyDown += OnViewKeyDown;
             Load += async (s, e) => await InitAsync();
+            FormClosed += (s, e) => { sound?.Dispose(); sound = null; };
             FormClosing += (s, e) =>
             {
                 closing = true;
@@ -424,7 +434,7 @@ namespace ActionTunnel.Applet
 
                 var flags = $"window.ATApplet=true;window.ATAppletVersion=\"{appVer}\";";
                 if (playMode)
-                    flags += $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";";
+                    flags += $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";window.ATNativeSound=true;";
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(flags);
                 core.ContainsFullScreenElementChanged += (s, e) =>
                 {
@@ -442,6 +452,54 @@ namespace ActionTunnel.Applet
                     {
                         var msg = e.TryGetWebMessageAsString();
                         if (string.IsNullOrEmpty(msg)) return;
+                        // the voice chat's microphone is open: it hears the speakers, so the page needs to know what they play
+                        if (playMode && (msg == "mic:1" || msg == "mic:0"))
+                        {
+                            micOpen = msg == "mic:1";
+                            if (sound != null) sound.Heard = micOpen ? Heard : (Action<byte[]>)null;
+                            return;
+                        }
+                        // the game's sound, decoded by the page: "snd:" + the page's clock + ":" + 48 kHz stereo 16-bit
+                        if (playMode && msg.StartsWith("snd:", StringComparison.Ordinal))
+                        {
+                            if (msg == "snd:stop") { sound?.Dispose(); sound = null; return; }
+                            if (msg == "snd:alone" || msg == "snd:shared")
+                            {
+                                bool want = msg == "snd:alone";
+                                if (want != soundAlone) { sound?.Dispose(); sound = null; } // opened again with the next piece
+                                soundAlone = want;
+                                return;
+                            }
+                            if (msg.StartsWith("snd:to:", StringComparison.Ordinal)) // the speakers chosen, by name; empty: the default ones
+                            {
+                                var to = msg.Substring(7);
+                                if (to != soundTo) { sound?.Dispose(); sound = null; }
+                                soundTo = to;
+                                return;
+                            }
+                            if (msg.Length > 40000) return;
+                            if (sound == null)
+                            {
+                                sound = new NativeSound(m =>
+                                {
+                                    if (!closing && IsHandleCreated)
+                                        BeginInvoke((Action)(() => { try { view.CoreWebView2?.PostWebMessageAsString("snd:" + m); } catch { } }));
+                                }, soundAlone, soundTo);
+                                if (micOpen) sound.Heard = Heard;
+                                sound.Start();
+                            }
+                            int at = msg.IndexOf(':', 4);
+                            double sent = 0;
+                            if (at > 0) double.TryParse(msg.Substring(4, at - 4), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out sent);
+                            sound.Add(Convert.FromBase64String(msg.Substring(at > 0 ? at + 1 : 4)), sent);
+                            return;
+                        }
+                        // the voice chat's, while the speakers are taken for this program alone
+                        if (playMode && msg.StartsWith("voc:", StringComparison.Ordinal))
+                        {
+                            if (msg.Length < 4000) sound?.AddVoice(Convert.FromBase64String(msg.Substring(4)));
+                            return;
+                        }
                         if (playMode && msg.StartsWith("xpad:rumble:", StringComparison.Ordinal))
                         {
                             var parts = msg.Split(':');

@@ -67,6 +67,8 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .dtab:hover,.dtab:focus-visible{opacity:1}.ov.docked .dock{display:none}.ov.docked .dtab{display:block}
 .stage.idle .ov .dock:not(:hover):not(.lit){opacity:.12}.stage.idle .dtab{opacity:.15}
 .stage>.panel{position:absolute}
+.panel>.pcol{display:flex;flex-direction:column;gap:10px;min-width:0}
+@media (min-width:760px){.panel{width:min(740px,100vw);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-content:start}.panel[hidden]{display:none}.panel>.row:first-child{grid-column:1/-1}}
 .pill{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid var(--line);background:var(--raised);color:var(--muted);white-space:nowrap}
 .pill.fast{color:var(--good);border-color:rgba(74,222,128,.35);background:rgba(74,222,128,.08)}
 .helpq{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--raised);color:var(--muted);font:600 12px/1 system-ui,sans-serif;cursor:pointer;flex:0 0 auto}
@@ -155,7 +157,7 @@ function nativeToGp(row){const [idx,btn,lt,rt,lx,ly,rx,ry]=row;
  b[6]={pressed:lt>30,value:lt/255};b[7]={pressed:rt>30,value:rt/255};
  return {index:idx,id:"Xbox Controller (Fast USB / XInput)",mapping:"standard",connected:true,native:true,raw:[btn,lt,rt,lx,ly,rx,ry],
   buttons:b,axes:[lx/32767,-ly/32767,rx/32767,-ry/32767]}}
-function onNativeMsg(m){if(typeof m!=="string"||!m.startsWith("xpad:"))return;
+function onNativeMsg(m){if(typeof m==="string"&&m.startsWith("snd:"))return onAppletSound(m.slice(4));if(typeof m==="string"&&m.startsWith("ref:")){const b=atob(m.slice(4)),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);const f=$("#vframe");if(f&&f.contentWindow)f.contentWindow.postMessage({t:"at-voice-ref",b:u.buffer},location.origin,[u.buffer]);return}if(typeof m!=="string"||!m.startsWith("xpad:"))return;
  NATIVE.on=true;NATIVE.at=performance.now();
  if(m.startsWith("xpad:error:")){NATIVE.err=m.slice(11)||"XInput error";drawMode();return}
  try{const rows=JSON.parse(m.slice(5));if(Array.isArray(rows)){NATIVE.err="";NATIVE.pads=rows.map(nativeToGp);poll()}}catch(_){}}
@@ -179,6 +181,72 @@ const slotSeq=[0,0,0,0];
 function use(g){const used=new Set([...slots.values()].map(x=>x.slot));let k=0;while(used.has(k))k++;if(k>3)return;
  off.delete(g.index);slots.set(g.index,{slot:k,seq:slotSeq[k],last:"",sent:0,twice:false,g});drawPads();poll()}
 function drop(i){const s=slots.get(i);if(!s)return;slots.delete(i);slotSeq[s.slot]=++s.seq;send(packet(s.slot,s.seq,null,true));drawPads()}
+// Low-delay sound: the browser holds sound back to ride out uneven arrival, far longer than it
+// holds the picture. When ticked, this page takes each packet as it arrives and plays it itself
+// after a short, fixed wait. A packet later than that is heard as a gap.
+const LOW_OK=!!(window.AudioDecoder&&window.AudioContext&&window.Worker&&window.RTCRtpScriptTransform);
+let LOW=false;try{LOW=LOW_OK&&localStorage.getItem("at_playlowsound")==="1"}catch(_){}
+const LEAD=0.02,MOST=0.08; // seconds: the wait, and how much more may pile up before pieces are skipped
+let lsnd=null;
+// the Play Together applet plays the sound itself, with a shorter way to the speakers than a page has
+let ALONE=false;try{ALONE=localStorage.getItem("at_playsoundalone")==="1"}catch(_){}
+let NATIVE_SOUND=!!(window.ATNativeSound&&window.chrome&&window.chrome.webview);
+// about once a second the applet says how long sound waits at each of its stages; where it finds no way to play, this page does
+function onAppletSound(m){try{const d=JSON.parse(m);if(d.error){postNative("snd:stop");NATIVE_SOUND=false;setTimeout(()=>{if(lsnd)lsnd.wake()},400);return}
+ const x=lsnd;if(x){d.lost=x.lost;x.lost=0;const a=x.spread.splice(0).sort((p,q)=>p-q);if(a.length)Object.assign(d,{arriveMed:+a[a.length>>1].toFixed(1),arriveMax:+a[a.length-1].toFixed(1)})}
+ window.SOUND_STATS=d;HEARS=!!(lsnd&&d.hears);voiceDirect(d.mode==="ExclusiveTimer"||HEARS&&VS.mic)}catch(_){}}
+// while the applet has the speakers for itself, the voice chat's sound goes to it too
+// the browser cannot take out of the microphone what the applet plays: the voice page does that itself, and the
+// voices then go the same way as the game, so that they are taken out too
+let HEARS=false;
+function voiceDirect(on){toVoice({t:"at-voice-direct",on});toVoice({t:"at-voice-echo",on:HEARS})}
+// how much later than the quickest recent one each packet came (its own clock runs at 48 kHz)
+function arrival(x,ts){if(x.t0===undefined)x.t0=ts;const t=performance.now()-((ts-x.t0)|0)/48;x.quick=Math.min(x.quick===undefined?t:x.quick+0.005,t);x.spread.push(t-x.quick);if(x.spread.length>500)x.spread.shift()}
+function stopSound(){const x=lsnd;lsnd=null;HEARS=false;if(!x)return;handBack(x);x.a.removeEventListener("volumechange",x.vol);removeEventListener("pointerdown",x.wake);
+ try{x.dec.close()}catch(_){}x.ctx.close().catch(()=>{});if(NATIVE_SOUND){postNative("snd:stop");givenBack()}}
+// The packets go to the browser's player again only when it is running: while it stands still it keeps
+// them all, and would then play seconds behind and too fast until it has caught up.
+async function handBack(x){const taken=async()=>{let n=0;try{(await x.receiver.getStats()).forEach(s=>{if(s.type==="inbound-rtp")n=s.totalSamplesReceived||0})}catch(_){}return n};
+ let was=await taken();for(let i=0;i<60&&!lsnd;i++){await new Promise(r=>setTimeout(r,60));const n=await taken();if(n>was)break;was=n}
+ if(!lsnd)try{x.receiver.transform=null}catch(_){}x.tap.terminate()}
+// "Speakers or headset" in the voice settings is for the game's sound too. The browser knows a
+// device by a number of its own, the applet by its name.
+async function soundOut(){let c={};try{c=JSON.parse(localStorage.getItem("at_guest_cfg")||"{}")||{}}catch(_){}const id=String(c.out||""),a=$("#aud"),x=lsnd;let name=id?String(c.outName||""):"";
+ for(const p of [a,x&&x.ctx])if(p&&p.setSinkId&&(p.sinkId||"")!==id)p.setSinkId(id).catch(e=>console.warn("sound device",e));
+ if(!NATIVE_SOUND||!x)return;
+ if(id&&!name)try{name=((await navigator.mediaDevices.enumerateDevices()).find(d=>d.kind==="audiooutput"&&d.deviceId===id)||{}).label||""}catch(_){}
+ if(lsnd===x)postNative("snd:to:"+name)}
+// Once the applet has had the speakers for itself, the browser's player stands still for good, also
+// when they are free again: it needs its stream set anew. The applet takes a moment to let go.
+function givenBack(){let n=0;const go=()=>{if(lsnd&&ALONE)return;if(!n)voiceDirect(false);if(lsnd)return;
+  const a=$("#aud"),s=a&&a.srcObject;if(!s||n&&!a.paused)return;a.srcObject=new MediaStream(s.getTracks());a.play().catch(()=>{});if(++n<6)setTimeout(go,700)};setTimeout(go,400)}
+function toApplet(x,d){const n=d.numberOfFrames,a=x.a,g=a.muted?0:a.volume,pcm=new Int16Array(n*2),f=new Float32Array(n);
+ for(let c=0;c<2;c++){d.copyTo(f,{planeIndex:Math.min(c,d.numberOfChannels-1),format:"f32-planar"});for(let i=0;i<n;i++)pcm[i*2+c]=Math.max(-1,Math.min(1,f[i]*g))*32767}
+ postNative("snd:"+(performance.timeOrigin+performance.now()).toFixed(2)+":"+btoa(String.fromCharCode.apply(null,new Uint8Array(pcm.buffer))))}
+function lowSound(receiver){stopSound();const tap=new Worker("/assets/sound-tap.js");
+ const ctx=new AudioContext({sampleRate:48000,latencyHint:"interactive"}),gain=ctx.createGain(),a=$("#aud");gain.connect(ctx.destination);
+ const x=lsnd={receiver,tap,ctx,gain,a,late:0,skipped:0,lost:0,spread:[],next:0,ts:null,low:9,seen:0};
+ x.vol=()=>{gain.gain.value=a.muted?0:a.volume};x.vol();a.addEventListener("volumechange",x.vol);
+ x.wake=()=>{if(ctx.state==="suspended")ctx.resume().catch(()=>{})};addEventListener("pointerdown",x.wake);x.wake();
+ const play=d=>{try{if(NATIVE_SOUND){toApplet(x,d);return}
+   if(ctx.state!=="running"){x.next=0;return} // nothing piles up while it cannot play
+   const n=d.numberOfFrames,buf=ctx.createBuffer(2,n,d.sampleRate);
+   for(let c=0;c<2;c++)d.copyTo(buf.getChannelData(c),{planeIndex:Math.min(c,d.numberOfChannels-1),format:"f32-planar"});
+   const now=ctx.currentTime;
+   if(x.next<now+0.005){if(x.next)x.late++;x.next=now+LEAD;x.low=9;x.seen=0}
+   else if(x.next>now+LEAD+MOST){x.skipped++;return}
+   // a wait that never came down in the last second (a burst, two clocks drifting) is cut by one piece
+   x.low=Math.min(x.low,x.next-now);if(++x.seen>=50){const over=x.low>LEAD+0.01;x.low=9;x.seen=0;if(over){x.skipped++;return}}
+   const src=ctx.createBufferSource();src.buffer=buf;src.connect(gain);src.start(x.next);x.next+=buf.duration}finally{d.close()}};
+ x.dec=new AudioDecoder({output:play,error:e=>{console.warn("sound",e);if(lsnd===x){stopSound();setTimeout(setLow,300)}}});x.dec.configure({codec:"opus",sampleRate:48000,numberOfChannels:2});
+ tap.onmessage=e=>{const f=e.data;if(lsnd!==x||x.dec.state!=="configured")return;
+  const step=x.ts===null?0:(f.t-x.ts)|0;if(x.ts!==null&&step<=0)return;x.ts=f.t;if(step>480&&step<48000)x.lost+=Math.round(step/480)-1;if(NATIVE_SOUND)arrival(x,f.t); // late and out of order: left out
+  x.dec.decode(new EncodedAudioChunk({type:"key",timestamp:0,data:f.d}))};
+ if(NATIVE_SOUND)postNative(ALONE?"snd:alone":"snd:shared");soundOut();
+ receiver.transform=new RTCRtpScriptTransform(tap)}
+// only once connected, and without connecting again: the picture and the link are not touched
+function setLow(){const r=ST.pc&&ST.up&&ST.pc.getReceivers().find(r=>r.track&&r.track.kind==="audio");if(!r)return;
+ try{if(!LOW)stopSound();else if(!lsnd||lsnd.receiver!==r)lowSound(r)}catch(e){console.warn("sound",e);stopSound()}}
 let STEADY=false;try{STEADY=localStorage.getItem("at_playsteady")==="1"}catch(_){}
 let BG=true;try{BG=localStorage.getItem("at_padbg")!=="0"}catch(_){}
 const allowed=()=>(BG||(!document.hidden&&document.hasFocus()))&&!ATMap.configuring();
@@ -225,18 +293,20 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  <button class="btn sm" id="verr" type="button" hidden></button></div><div class="mepad" id="mepad"></div>
  <button class="btn sm gear" id="bset" type="button" title="Your settings" aria-label="Your settings">${GEAR}</button></section>
  <aside class="panel" id="panel" role="dialog" aria-label="Your settings" hidden><div class="row"><b class="grow">Your settings</b><button class="btn sm" id="pclose" type="button">Close</button></div>
- <section class="card"><div class="row" style="flex-wrap:nowrap"><b class="grow">Your controllers</b><span class="pill" id="padmode">Browser mode</span></div><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
+ <div class="pcol"><section class="card"><div class="row" style="flex-wrap:nowrap"><b class="grow">Your controllers</b><span class="pill" id="padmode">Browser mode</span></div><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="kb"><span>Play with the keyboard, as an Xbox controller</span></label><div id="padkeys" data-padkeys hidden></div>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="bg"><span>Keep sending when not focused</span></label><div class="xs warn" id="bgw" style="margin-top:4px" hidden></div>
  <div class="appbar" id="appbar" hidden><a class="btn sm" id="bappopen" href="#">Open in desktop app</a><a class="btn sm" id="bappdl" href="${NATIVE_DL}">Get app</a><button class="helpq" id="bapphelp" type="button" aria-label="Why use the desktop app?" title="Why use the desktop app?">?</button></div>
  <div class="appbar" id="appupd" hidden><span class="xs warn grow">Newer Play Together app available</span><a class="btn sm" id="bappupd" href="${NATIVE_DL}">Update app</a></div></section>
+ <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section></div><div class="pcol">
  <section class="card small" id="vsec" data-voice hidden><b>Voice</b><div class="row" style="margin-top:8px"><button class="btn sm" id="vset" type="button">Microphone and sound</button><button class="btn sm" id="vroom" type="button">People and volumes</button><button class="btn sm" id="vl" type="button">Leave voice</button></div></section>
  <section class="card small"><b>Game sound</b>${VOL_OK?`<div class="row" style="margin-top:6px;flex-wrap:nowrap"><input type="range" class="vol grow" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv">100%</span></div>`:""}
  <label class="row" style="margin-top:8px"><input type="checkbox" id="fshud"><span>Show quality metrics in full screen</span></label>
- <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="steady"><span>Smoother picture, a little more delay</span></label></section>
- <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section>
+ <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="steady"><span>Smoother picture, a little more delay</span></label>
+ <label class="row small" id="lowrow" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="lowsnd"><span>Low-delay sound, may crackle on a weak link</span></label>
+ <label class="row small" id="alonerow" style="flex-wrap:nowrap;margin-top:8px" hidden><input type="checkbox" id="sndalone"><span>Fastest sound: no other app is heard on this device meanwhile</span></label></section>
  <section class="card small"><b>Delay</b><div class="lat" id="lat" style="margin-top:4px">—</div>
- <p class="xs muted" style="margin:8px 0 0">Your controller uses its own fast lane that skips waiting for lost messages—the newest button press always wins. Your mouse stays on your own PC, and only controller buttons reach the host.</p></section></aside>
+ <p class="xs muted" style="margin:8px 0 0">Your controller uses its own fast lane that skips waiting for lost messages—the newest button press always wins. Your mouse stays on your own PC, and only controller buttons reach the host.</p></section></div></aside>
  <div class="voicebox" id="voice"></div>`;
  $("#bfs").onclick=()=>{const s=$("#stage");if(document.fullscreenElement)exitFs();else if(s.requestFullscreen)s.requestFullscreen().catch(()=>{})};
  $("#fsexit").onclick=exitFs;$("#bleave").onclick=leave;$("#fsleave").onclick=()=>{exitFs();leave()};
@@ -251,6 +321,8 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  kb.onchange=()=>{KB=kb.checked;try{localStorage.setItem("at_padkb",KB?"1":"0")}catch(_){}ATMap.keyboard(KB);kl.hidden=!KB;kb.blur();
   if(KB){for(const i of [...slots.keys()]){off.add(i);drop(i)}off.delete(-1);use(ATMap.kbPad)}else{drop(-1);off.clear()}drawPads()};
  const sm=$("#steady");sm.checked=STEADY;sm.onchange=()=>{STEADY=sm.checked;try{localStorage.setItem("at_playsteady",STEADY?"1":"0")}catch(_){}sm.blur();if(ST.pc&&ST.sid)connect()};
+ const ls=$("#lowsnd");$("#lowrow").hidden=!LOW_OK;ls.checked=LOW;ls.onchange=()=>{LOW=ls.checked;try{localStorage.setItem("at_playlowsound",LOW?"1":"0")}catch(_){}ls.blur();setLow();$("#alonerow").hidden=!NATIVE_SOUND||!LOW};
+ const al=$("#sndalone");$("#alonerow").hidden=!NATIVE_SOUND||!LOW;al.checked=ALONE;al.onchange=()=>{ALONE=al.checked;try{localStorage.setItem("at_playsoundalone",ALONE?"1":"0")}catch(_){}al.blur();postNative(ALONE?"snd:alone":"snd:shared");if(!ALONE)givenBack()};
  const bg=$("#bg");bg.checked=BG;bg.onchange=()=>{BG=bg.checked;try{localStorage.setItem("at_padbg",BG?"1":"0")}catch(_){}focusNote()};focusNote();
  const copyRoom=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
  const bao=$("#bappopen"),bad=$("#bappdl"),bau=$("#bappupd"),bah=$("#bapphelp");
@@ -416,6 +488,9 @@ function wireVoiceControls(){
  const room=()=>{panel(false);exitFs();voiceShow(true)};$("#vroom").onclick=room;
  $("#verr").onclick=()=>{if(!VS.blocked)return room();try{$("#vframe").contentDocument.getElementById("sndgate").click()}catch(_){room()}}}
 addEventListener("message",e=>{if(e.origin!==location.origin)return;const m=e.data||{};
+ if(m.t==="at-voice-pcm"){if(m.b instanceof ArrayBuffer&&m.b.byteLength===1920)postNative("voc:"+btoa(String.fromCharCode.apply(null,new Uint8Array(m.b))));return}
+ if(m.t==="at-voice-mic"){VS.mic=!!m.on;if(NATIVE_SOUND)postNative("mic:"+(m.on?1:0));return}
+ if(m.t==="at-voice-out"){soundOut();return}
  if(m.t==="at-voice-state"){if(VS.muted===!!m.muted&&VS.open===!!m.open)return;VS.muted=!!m.muted;VS.open=!!m.open;drawMine()}
  else if(m.t==="at-voice-roster"){VS.users=Array.isArray(m.users)?m.users:[];VS.err=String(m.err||"");drawSeats()}
  else if(m.t==="at-voice-blocked"){if(VS.blocked!==!!m.on){VS.blocked=!!m.on;drawMine()}}
@@ -427,9 +502,14 @@ addEventListener("keydown",talkKey(true));addEventListener("keyup",talkKey(false
 
 // H.265 then H.264 first, and two channels of sound (browsers decode Opus to mono unless their offer asks)
 const stereo=sdp=>sdp.replace(/a=fmtp:(\d+) (.*useinbandfec=1.*)/g,(m,pt,p)=>/stereo=1/.test(p)?m:`a=fmtp:${pt} ${p};stereo=1;sprop-stereo=1`);
+// enough of the network addresses to start with (as rtcGathered in views-rtc.js): one server that
+// never answers, such as the relay's internet name from inside the home, cost 4 seconds on each connect
+function gathered(pc){return new Promise(res=>{let quiet=0;const go=()=>{clearTimeout(quiet);clearTimeout(cap);pc.removeEventListener("icecandidate",on);res()},cap=setTimeout(go,4000);
+ const on=e=>{if(!e.candidate)return go();clearTimeout(quiet);quiet=setTimeout(go,/ typ host/.test(e.candidate.candidate)?1500:400)};
+ pc.addEventListener("icecandidate",on);if(pc.iceGatheringState==="complete")go()})}
 async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;ST.last=null;clearTimeout(ST.discT);clearTimeout(ST.retryT);if(old)try{old.close()}catch(_){}
- stopView();cover(`<span class="spin"></span><span>Connecting to ${esc(ST.j.host)}…</span>`);
- const pc=new RTCPeerConnection({iceServers:ST.j.ice||[]});ST.pc=pc;
+ stopView();cover(`<span class="spin"></span><span>Connecting to Host…</span>`);
+ stopSound();const pc=new RTCPeerConnection({iceServers:ST.j.ice||[]});ST.pc=pc;
  const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onScreen;
  // the controller channel: unordered and never resent (lost = replaced by the next state)
  const pad=pc.createDataChannel("pad",{ordered:false,maxRetransmits:0});pad.binaryType="arraybuffer";ST.pad=pad;
@@ -442,20 +522,20 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
  try{pc.addTransceiver("audio",{direction:"recvonly"})}catch(_){}
  pc.ontrack=e=>{// as little waiting as the browser allows before showing a picture (a game, not a film)
   try{e.receiver.jitterBufferTarget=0}catch(_){}try{e.receiver.playoutDelayHint=0}catch(_){}
-  if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);a.play().catch(()=>{a.muted=true;$("#bmute").textContent="Unmute"});return}
+  if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);soundOut();a.play().catch(e=>{if(e.name!=="NotAllowedError")return;a.muted=true;$("#bmute").textContent="Unmute"});return}
   ST.video=true;showTrack(e.track)};
  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(pc!==ST.pc)return;
-  if(s==="connected"){ST.up=true;ST.retry=0;clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
+  if(s==="connected"){ST.up=true;setLow();ST.retry=0;clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
   if(s==="failed"){report("the connection failed");clearTimeout(ST.discT);const n=(ST.retry||0)+1;ST.retry=n;
    if(n<=5){const wait=Math.min(5000,1000*Math.pow(2,n-1));cover(`<span class="spin"></span><span>Connection lost. Reconnecting in ${Math.round(wait/1000)} s…</span><button class="btn pri" data-retry type="button">Try now</button>`,true);ST.retryT=setTimeout(()=>{if(pc===ST.pc&&ST.sid)connect()},wait)}
    else cover(`<b>No path to ${esc(ST.j.host)} was found.</b><span class="small">The PC's network may block it. Ask the host to check that the Cluster Master's router forwards the relay's UDP port (UPnP does it when it is on).</span><button class="btn pri" data-retry type="button">Try again</button>`,true)}
   if(s==="disconnected"){report("the connection dropped");clearTimeout(ST.discT);cover(`<span class="spin"></span><span>Reconnecting…</span>`);ST.discT=setTimeout(()=>{if(pc===ST.pc&&ST.sid&&pc.connectionState==="disconnected")connect()},3000)}};
  const o=await pc.createOffer();o.sdp=stereo(o.sdp);await pc.setLocalDescription(o);
- await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
- try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp,nohevc:noHevc,smoother:STEADY});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
+ await gathered(pc);
+ try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp.replace(/a=setup:actpass/g,"a=setup:active"),nohevc:noHevc,smoother:STEADY});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
  catch(e){if(e.status===410){sessionStorage.removeItem("at_play_sid");voiceDraw(e.message);cover(`<b>${esc(e.message)}</b>`);return}
   cover(`<b>${esc(e.message)}</b><button class="btn pri" data-retry type="button">Try again</button>`,true);return}
- clearTimeout(ST.giveUp);ST.giveUp=setTimeout(()=>{if(!ST.up&&pc===ST.pc)report("not connected within 25 seconds"),cover(`<b>${esc(ST.j.host)} did not connect within 25 seconds.</b><button class="btn pri" data-retry type="button">Try again</button>`,true)},25000)}
+ clearTimeout(ST.giveUp);ST.giveUp=setTimeout(()=>{if(!ST.up&&pc===ST.pc)report("not connected within 25 seconds"),cover(`<b>The host did not connect within 25 seconds.</b><button class="btn pri" data-retry type="button">Try again</button>`,true)},25000)}
 
 // Each guest gets H.265 when their browser offers it. Should it then show no picture (or the PC's
 // H.265 encoder fail, see onScreen), connect again asking for H.264.
@@ -486,10 +566,24 @@ function report(why){const now=Date.now(),q=ST.q||{},told=ST.told||(ST.told={});
  const stats=[ST.pc&&ST.pc.connectionState,q.codec,q.res,q.fps!=null&&q.fps+" fps",q.mbps!=null&&q.mbps.toFixed(1)+" Mbit/s",q.loss!=null&&q.loss.toFixed(1)+" % lost",ST.jb&&"picture held "+Math.round(ST.jb)+" ms",ST.rtt!=null&&"ping "+Math.round(ST.rtt)+" ms",ST.via].filter(Boolean).join(", ");
  API("report",{sid:ST.sid,why,stats}).catch(()=>{})}
 
+// once a minute, how the PC's sound is doing goes to the sharing PC's log, to compare settings and builds.
+// held: how long the browser keeps sound before playing it; wants: what it aims for after recent hold-ups
+// on the network; filled in: sound it made up because none had come (all since the line before).
+// With low-delay sound the browser's player stands still and its counts say nothing, so they are left out.
+let sndWas=null;
+function soundStats(pc,s){let a=null,rtt=null,out=null;s.forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="audio")a=r;else if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated)rtt=r.currentRoundTripTime;else if(r.type==="media-playout"&&r.kind==="audio")out=r});
+ if(!a)return;const now=performance.now(),o=out||{},low=lsnd?(NATIVE_SOUND?"low-delay, played by the applet":"low-delay, played by the page"):"",v={pc,now,low,bytes:a.bytesReceived||0,got:a.packetsReceived||0,lost:a.packetsLost||0,delay:a.jitterBufferDelay||0,aim:a.jitterBufferTargetDelay||0,n:a.jitterBufferEmittedCount||0,made:a.concealedSamples||0,quiet:a.silentConcealedSamples||0,outD:o.totalPlayoutDelay||0,outN:o.totalSamplesCount||0},w=sndWas;
+ if(!w||w.pc!==pc||w.low!==low){sndWas=v;ST.sndHeld=null;return}
+ const n=v.n-w.n,sec=(now-w.now)/1000;if(low)ST.sndHeld=null;else if(n>0)ST.sndHeld=1000*(v.delay-w.delay)/n;
+ if(sec<60)return;sndWas=v;const c=s.get(a.codecId)||{},outN=v.outN-w.outN,ms=x=>Math.round(1000*x)+" ms";
+ const stats=[(c.mimeType||"?").split("/").pop()+(c.channels?" "+c.channels+" ch":""),Math.round((v.bytes-w.bytes)*8/sec/1000)+" kbit/s",(sec*1000/Math.max(1,v.got-w.got)).toFixed(0)+" ms a packet",
+  low||(n>0?"held "+ms((v.delay-w.delay)/n)+", wants "+ms((v.aim-w.aim)/n):"not held by the browser"),!low&&outN>0&&"speakers "+ms((v.outD-w.outD)/outN),"jitter "+ms(a.jitter||0),(v.lost-w.lost)+" lost",!low&&"filled in "+Math.max(0,Math.round((v.made-w.made-v.quiet+w.quiet)/48))+" ms",rtt!=null&&"round trip "+ms(rtt)].filter(Boolean).join(", ");
+ if(ST.sid)API("report",{sid:ST.sid,why:"sound",stats}).catch(()=>{})}
+
 // a ping on the controller's own channel every second: the delay a button press takes to the PC and back
 setInterval(()=>{const b=new ArrayBuffer(9),d=new DataView(b);d.setUint8(0,84);d.setFloat64(1,performance.now(),true);send(b)},1000);
 setInterval(async()=>{const pc=ST.pc;if(!pc||!ST.up)return;let fps=0,via="",jb=0,jbd=0,jbn=0,bytes=0,codec="",lost=0,got=0;
- try{const s=await pc.getStats();s.forEach(r=>{if(r.type==="inbound-rtp"){bytes+=r.bytesReceived||0;
+ try{const s=await pc.getStats();soundStats(pc,s);s.forEach(r=>{if(r.type==="inbound-rtp"){bytes+=r.bytesReceived||0;
    if(r.kind==="video"&&r.bytesReceived){fps=r.framesPerSecond||0;lost=r.packetsLost||0;got=r.packetsReceived||0;const c=s.get(r.codecId);if(c)codec=c.mimeType.split("/")[1];jbd=r.jitterBufferDelay||0;jbn=r.jitterBufferEmittedCount||0}}
   if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the host's relay":"direct"}})}catch(_){}
  const now=performance.now(),all=bytes+(ST.jpegBytes||0),was=ST.last;ST.last={now,all,lost,got,jbd,jbn,pc,jpegs:ST.jpegs||0};if(!was)return;
@@ -504,12 +598,12 @@ function showQual(){const q=ST.q,el=$("#qual");if(!q||!el)return;const bw=(q.mbp
  const h=$("#hud");if(h)h.innerHTML=`${esc(q.codec)} · ${esc(q.res)}<br>${q.fps} fps · ${bw}${ST.rtt==null?"":`<br>${Math.round(ST.rtt/2)} ms to the PC`}`;placeHud()}
 function showLat(){showQual();drawMine();const el=$("#lat");if(!el)return;const r=ST.rtt,c=r==null?"":r<40?"good":r<90?"warn":"crit";
  el.innerHTML=`${r==null?"Controller: measuring…":`Controller to the PC: <b class="${c}">${Math.round(r/2)} ms</b> <span class="xs muted">(${Math.round(r)} ms there and back)</span>`}
- ${ST.jb?`<br>Picture held ${Math.round(ST.jb)} ms before showing`:""}${ST.via?`<br><span class="xs muted">Connected ${esc(ST.via)}</span>`:""}
+ ${ST.jb?`<br>Picture held ${Math.round(ST.jb)} ms before showing`:""}${ST.sndHeld?`<br>Sound held ${Math.round(ST.sndHeld)} ms before playing`:""}${ST.via?`<br><span class="xs muted">Connected ${esc(ST.via)}</span>`:""}
  ${ST.padErr?`<br><span class="crit small">${esc(ST.padErr)}</span>`:""}`}
 
 async function leave(){$("#vframe")?.remove(); // first, or voice says you were removed when you only left
  const df=document.getElementById("atdbtn")?.parentElement;if(df)document.body.appendChild(df);document.body.classList.remove("in-room");clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);try{if(ST.pad&&ST.pad.readyState==="open")for(const s of slots.values())send(packet(s.slot,++s.seq,null,true))}catch(_){}
- try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";stopView();if(lock)lock.release().catch(()=>{});sessionStorage.removeItem("at_play_sid");
+ try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";stopSound();stopView();if(lock)lock.release().catch(()=>{});sessionStorage.removeItem("at_play_sid");
  $("#app").innerHTML=lone(`<h1>Play Together</h1><p>You left the game.</p><button class="btn" type="button" id="again">Join again</button>`);$("#again").onclick=()=>location.reload()}
 addEventListener("pagehide",()=>{if(ST.sid&&ST.pc)navigator.sendBeacon&&navigator.sendBeacon("/api/guest/play/leave?n="+encodeURIComponent(NODE),new Blob([JSON.stringify({sid:ST.sid})],{type:"application/json"}))});
 
