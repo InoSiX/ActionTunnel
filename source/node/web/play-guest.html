@@ -197,14 +197,12 @@ function onAppletSound(m){try{const d=JSON.parse(m);if(d.error){NATIVE_SOUND=fal
 function voiceDirect(on){toVoice({t:"at-voice-direct",on})}
 // how much later than the quickest recent one each packet came (its own clock runs at 48 kHz)
 function arrival(x,ts){if(x.t0===undefined)x.t0=ts;const t=performance.now()-((ts-x.t0)|0)/48;x.quick=Math.min(x.quick===undefined?t:x.quick+0.005,t);x.spread.push(t-x.quick);if(x.spread.length>500)x.spread.shift()}
-// hands each packet from the browser's receiver to this page, instead of on to the browser's own player
-const TAP="onrtctransform=e=>{const r=e.transformer.readable.getReader();(async()=>{for(;;){const {done,value}=await r.read();if(done)return;postMessage({t:value.timestamp,d:value.data},[value.data])}})().catch(()=>{})}";
 function stopSound(){const x=lsnd;lsnd=null;if(!x)return;try{x.receiver.transform=null}catch(_){}x.tap.terminate();x.a.removeEventListener("volumechange",x.vol);removeEventListener("pointerdown",x.wake);
  try{x.dec.close()}catch(_){}x.ctx.close().catch(()=>{});if(NATIVE_SOUND){postNative("snd:stop");voiceDirect(false)}}
 function toApplet(x,d){const n=d.numberOfFrames,a=x.a,g=a.muted?0:a.volume,pcm=new Int16Array(n*2),f=new Float32Array(n);
  for(let c=0;c<2;c++){d.copyTo(f,{planeIndex:Math.min(c,d.numberOfChannels-1),format:"f32-planar"});for(let i=0;i<n;i++)pcm[i*2+c]=Math.max(-1,Math.min(1,f[i]*g))*32767}
  postNative("snd:"+(performance.timeOrigin+performance.now()).toFixed(2)+":"+btoa(String.fromCharCode.apply(null,new Uint8Array(pcm.buffer))))}
-function lowSound(receiver){stopSound();const url=URL.createObjectURL(new Blob([TAP],{type:"text/javascript"})),tap=new Worker(url);URL.revokeObjectURL(url);
+function lowSound(receiver){stopSound();const tap=new Worker("/assets/sound-tap.js");
  const ctx=new AudioContext({sampleRate:48000,latencyHint:"interactive"}),gain=ctx.createGain(),a=$("#aud");gain.connect(ctx.destination);
  const x=lsnd={receiver,tap,ctx,gain,a,late:0,skipped:0,spread:[],next:0,ts:null,low:9,seen:0};
  x.vol=()=>{gain.gain.value=a.muted?0:a.volume};x.vol();a.addEventListener("volumechange",x.vol);
