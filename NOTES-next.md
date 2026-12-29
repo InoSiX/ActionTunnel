@@ -18,3 +18,8 @@
 - The Android app no longer waits up to 4 seconds before connecting to a PC's screen when the relay does not answer on its internet name (usual at home). A phone's screen seen from a PC, the PC's sound in the VNC screen, and controllers sent over the network connect sooner too.
 - The PC's sound leaves about 35 ms sooner, packed at the same quality: smaller pieces, and the speakers' own sound while Action Tunnel itself plays nothing there. A PC with VB-CABLE keeps the older way of taking the sound.
 - The picture and the mouse no longer wait for the sound.
+
+## Moonlight removed
+- The Moonlight activity from 1.0.19 is gone. Play Together stays as it was.
+- A PC that shared with it closes any router ports it left open and stops the Sunshine that Action Tunnel set up, once, at the first start.
+- Sunshine, Moonlight and ViGEmBus stay installed. Remove Sunshine and Moonlight in Windows Settings › Apps if you don't use them; Play Together needs ViGEmBus for controllers.
