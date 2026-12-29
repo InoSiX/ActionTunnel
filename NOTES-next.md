@@ -1,0 +1,1 @@
+- Remote screen: the USB and settings drop-downs no longer run off the left edge of a narrow window (also the VNC viewer's USB list).

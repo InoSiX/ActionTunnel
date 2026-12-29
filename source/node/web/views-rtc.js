@@ -287,6 +287,9 @@ function rtcTabs(n,cfg,first,sc){let kept={};try{kept=JSON.parse(sessionStorage.
  T.warm=()=>{if(T.warmed||T.mons<2)return;T.warmed=true;let i=0;for(let m=0;m<Math.min(T.mons,4);m++){const k=String(m);setTimeout(()=>{if(!T.map[k]&&k!==T.cur){open(k);T.draw()}},300*i++)}};
  if(T.cur[0]==="w"&&!winOf(T.cur))T.cur=String(first);
  open(T.cur);T.draw();return T.map[T.cur]}
+// a drop-down's right edge lines up with its button's, unless that would push it off the left edge
+// of a narrow window; it must be showing, so its width can be read
+function dropRight(el,r){return Math.max(8,Math.min(innerWidth-r.right,document.documentElement.clientWidth-el.offsetWidth-8))+"px"}
 function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
  // opened from a shortcut (views-shortcuts.js): its settings, in this window
  if(sc)Object.assign(st,{q:sc.q,fps:sc.fps,codec:sc.codec,direct:sc.direct});
@@ -394,14 +397,14 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const perfEl=document.createElement("p");perfEl.className="xs muted";perfEl.style.margin="0";drop.appendChild(perfEl);
  document.body.appendChild(drop);
  fitSel.addEventListener("pointerdown",()=>{fitSel.value=fitGet()});
- const dropAt=()=>{const r=setBtn.getBoundingClientRect();drop.style.top=(r.bottom+4)+"px";drop.style.right=Math.max(8,innerWidth-r.right)+"px"};
+ const dropAt=()=>{const r=setBtn.getBoundingClientRect();drop.style.top=(r.bottom+4)+"px";drop.style.right=dropRight(drop,r)};
  setBtn.onclick=e=>{e.stopPropagation();drop.hidden=!drop.hidden;setBtn.setAttribute("aria-expanded",!drop.hidden);if(!drop.hidden)dropAt()};
  const dropOff=e=>{if(!drop.hidden&&!drop.contains(e.target)&&e.target!==setBtn&&!setBtn.contains(e.target)){drop.hidden=true;setBtn.setAttribute("aria-expanded","false")}};document.addEventListener("pointerdown",dropOff,true);
  // after 1.0.3: USB devices for this PC (views-usb.js): the picker drops down from the USB button;
  // the data goes over USB over IP, not through this window's stream
  const usbB=w.querySelector("[data-rw=usb]"),usbD=document.createElement("div");R.usb=phone?null:usbWin(n.id);
  if(usbB){usbD.className="rtcdrop rtcusb";usbD.hidden=true;usbD.setAttribute("role","dialog");usbD.setAttribute("aria-label","USB devices");document.body.appendChild(usbD);
-  const usbAt=()=>{const r=usbB.getBoundingClientRect();usbD.style.top=(r.bottom+4)+"px";usbD.style.right=Math.max(8,innerWidth-r.right)+"px";usbD.style.maxHeight=Math.max(200,innerHeight-r.bottom-16)+"px"};
+  const usbAt=()=>{const r=usbB.getBoundingClientRect();usbD.style.top=(r.bottom+4)+"px";usbD.style.right=dropRight(usbD,r);usbD.style.maxHeight=Math.max(200,innerHeight-r.bottom-16)+"px"};
   let usbT=0;usbB.onclick=e=>{e.stopPropagation();usbD.hidden=!usbD.hidden;usbB.setAttribute("aria-expanded",!usbD.hidden);clearInterval(usbT);
    if(!usbD.hidden){usbAt();usbPanel(usbD,n.id,R.usb);usbT=setInterval(()=>{if(usbD.hidden||!usbD.isConnected){clearInterval(usbT);return}if(!usbD.querySelector("select:focus"))usbPanel(usbD,n.id,R.usb)},8000)}};
   usbPadButton(w.querySelector("[data-rw=pad]"),n.id,()=>usbB.click());
