@@ -1,66 +1,66 @@
 {
   "channel": "stable",
-  "expires": 1861567038,
+  "expires": 1861622992,
   "files": {
     "linux-amd64": {
-      "sha256": "e564ba17fe3dd5bea66fa28e931212cd956db5368d3465ab8df657fb1c05d899",
-      "size": "35917984",
+      "sha256": "a370eda276c46f50c9cf0fb172f40ac7ba874a0787e3decef647379947eaeeea",
+      "size": "35999904",
       "url": "linux-x64/actiontunnel"
     },
     "linux-amd64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "b3b03568a9265ad18a9dc3e8d32281b21e3c9468dc6e776bbf6e30c2b3460fcf",
+      "sha256": "a2ebc2d30e9ad9c902c9c4220319365e95b036b7806b6c8e2c1732ad5bb4ae8f",
       "size": "1040384",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "linux-arm64": {
-      "sha256": "c2a8a45850c1f420d62033be41bb82ac0d33809a032ecd78d1c37e82c6bc0821",
+      "sha256": "860bebe88e31b168104332fbc49d044d99fb41f9559bb19225a451258f683678",
       "size": "33816736",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "linux-arm64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "b3b03568a9265ad18a9dc3e8d32281b21e3c9468dc6e776bbf6e30c2b3460fcf",
+      "sha256": "a2ebc2d30e9ad9c902c9c4220319365e95b036b7806b6c8e2c1732ad5bb4ae8f",
       "size": "1040384",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "2d1cb8e6323773a5e82209ba74097c77be4e52f1e75733c9cd8ada7668154e83",
+      "sha256": "38a800c5bfbaec9552079b7a4e6bc6a679056b43e4d3aacfc699df3ef939b287",
       "size": "34888469",
-      "url": "android/ActionTunnel-1.0.18.apk"
+      "url": "android/ActionTunnel-1.0.19.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "5adb7872dc983040b572b0acef58883e5fa4eb4f22ec0b18316321f91dec002b",
-      "size": "12453706",
-      "url": "linux-x64/actiontunnel_1.0.18_amd64.deb"
+      "sha256": "8e5e8dbe65e2c36e280baeabb7f03e69a6e8d693fffa3f2aa0170f8232e1ec1b",
+      "size": "12475286",
+      "url": "linux-x64/actiontunnel_1.0.19_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "08e7223e5ae6e95f3a0230589782aaa72659b2b607a365926629cffc9459c40e",
-      "size": "11368834",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.18_arm64.deb"
+      "sha256": "cf984db99c89e3730ca97dcbc208945c387e39337e20636383395b52752d65f5",
+      "size": "11391248",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.19_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "8e8a57247fa593d852697f35ae613c2b91bb382cea3bee9f45e6670af3bb7614",
-      "size": "15063040",
-      "url": "synology/ActionTunnel-1.0.18-x86_64.spk"
+      "sha256": "a3a53dde119133d9a7dcc1ba41f07b407a04b514053cfe38c0620c930eda4713",
+      "size": "15093760",
+      "url": "synology/ActionTunnel-1.0.19-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "b74c979da5325130eec38910be17dc1d7cb69b61e364333d30c3632f0779407e",
-      "size": "18397887",
-      "url": "windows/ActionTunnel-1.0.18-Setup.exe"
+      "sha256": "e251a7f05d96d3f04b3d3ff0a045487508e0fd2145e7ec124772ecd0b3baaf90",
+      "size": "18426070",
+      "url": "windows/ActionTunnel-1.0.19-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "b74c979da5325130eec38910be17dc1d7cb69b61e364333d30c3632f0779407e",
-      "size": "18397887",
-      "url": "windows/ActionTunnel-1.0.18-Setup.exe"
+      "sha256": "e251a7f05d96d3f04b3d3ff0a045487508e0fd2145e7ec124772ecd0b3baaf90",
+      "size": "18426070",
+      "url": "windows/ActionTunnel-1.0.19-Setup.exe"
     }
   },
-  "notes": "Away PCs stay reachable from home, faster Play Together pictures, no more folder watching on NAS and Linux.",
-  "sig": "VkVcX5GyceO809+OOcuKS8caD54cjj2wnLoxBhJkVAOCICFJ+Xevc90+snK8i7HowKQUfuoR3fc0vs/zx4VDDg==",
-  "version": "1.0.18"
+  "notes": "Moonlight, under Activities: a second, lower-delay way to play one Windows PC's games on another.",
+  "sig": "7kv564e6fYe+63U2U6E7UD7P2gnxr5hwdOjR0wDwVtFITZF4wo4FTGRrfnb075yyCbdEfK3bykYXKesvW16rCQ==",
+  "version": "1.0.19"
 }
