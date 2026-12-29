@@ -193,7 +193,7 @@ let ALONE=false;try{ALONE=localStorage.getItem("at_playsoundalone")==="1"}catch(
 let NATIVE_SOUND=!!(window.ATNativeSound&&window.chrome&&window.chrome.webview);
 // about once a second the applet says how long sound waits at each of its stages; where it finds no way to play, this page does
 function onAppletSound(m){try{const d=JSON.parse(m);if(d.error){NATIVE_SOUND=false;return}
- const x=lsnd;if(x){const a=x.spread.splice(0).sort((p,q)=>p-q);if(a.length)Object.assign(d,{arriveMed:+a[a.length>>1].toFixed(1),arriveMax:+a[a.length-1].toFixed(1)})}
+ const x=lsnd;if(x){d.lost=x.lost;x.lost=0;const a=x.spread.splice(0).sort((p,q)=>p-q);if(a.length)Object.assign(d,{arriveMed:+a[a.length>>1].toFixed(1),arriveMax:+a[a.length-1].toFixed(1)})}
  window.SOUND_STATS=d;voiceDirect(d.mode==="ExclusiveTimer")}catch(_){}}
 // while the applet has the speakers for itself, the voice chat's sound goes to it too
 function voiceDirect(on){toVoice({t:"at-voice-direct",on})}
@@ -206,7 +206,7 @@ function toApplet(x,d){const n=d.numberOfFrames,a=x.a,g=a.muted?0:a.volume,pcm=n
  postNative("snd:"+(performance.timeOrigin+performance.now()).toFixed(2)+":"+btoa(String.fromCharCode.apply(null,new Uint8Array(pcm.buffer))))}
 function lowSound(receiver){stopSound();const tap=new Worker("/assets/sound-tap.js");
  const ctx=new AudioContext({sampleRate:48000,latencyHint:"interactive"}),gain=ctx.createGain(),a=$("#aud");gain.connect(ctx.destination);
- const x=lsnd={receiver,tap,ctx,gain,a,late:0,skipped:0,spread:[],next:0,ts:null,low:9,seen:0};
+ const x=lsnd={receiver,tap,ctx,gain,a,late:0,skipped:0,lost:0,spread:[],next:0,ts:null,low:9,seen:0};
  x.vol=()=>{gain.gain.value=a.muted?0:a.volume};x.vol();a.addEventListener("volumechange",x.vol);
  x.wake=()=>{if(ctx.state==="suspended")ctx.resume().catch(()=>{})};addEventListener("pointerdown",x.wake);x.wake();
  const play=d=>{try{if(NATIVE_SOUND){toApplet(x,d);return}
@@ -221,7 +221,7 @@ function lowSound(receiver){stopSound();const tap=new Worker("/assets/sound-tap.
    const src=ctx.createBufferSource();src.buffer=buf;src.connect(gain);src.start(x.next);x.next+=buf.duration}finally{d.close()}};
  x.dec=new AudioDecoder({output:play,error:e=>console.warn("sound",e)});x.dec.configure({codec:"opus",sampleRate:48000,numberOfChannels:2});
  tap.onmessage=e=>{const f=e.data;if(lsnd!==x||x.dec.state!=="configured")return;
-  if(x.ts!==null&&((f.t-x.ts)|0)<=0)return;x.ts=f.t;if(NATIVE_SOUND)arrival(x,f.t); // late and out of order: left out
+  const step=x.ts===null?0:(f.t-x.ts)|0;if(x.ts!==null&&step<=0)return;x.ts=f.t;if(step>480&&step<48000)x.lost+=Math.round(step/480)-1;if(NATIVE_SOUND)arrival(x,f.t); // late and out of order: left out
   x.dec.decode(new EncodedAudioChunk({type:"key",timestamp:0,data:f.d}))};
  if(NATIVE_SOUND)postNative(ALONE?"snd:alone":"snd:shared");
  receiver.transform=new RTCRtpScriptTransform(tap)}

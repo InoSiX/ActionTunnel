@@ -38,6 +38,9 @@ namespace ActionTunnel.Desktop
         public bool Silent;
         /// <summary>Leave the default speakers as they are (no VB-CABLE switch): the user is at this PC.</summary>
         public bool KeepSpeakers;
+        /// <summary>A game: Opus without its look-ahead (4 ms sooner), this thread ahead of ordinary ones, and the
+        /// speakers' own sound while the app to leave out is silent (<see cref="SpeakerWatch"/>).</summary>
+        public bool LowDelay;
 
         /// <summary>The Action Tunnel app of this session: this process, or for the service's capture process the tray app.</summary>
         public static int AppProcess(bool agent)
@@ -78,8 +81,15 @@ namespace ActionTunnel.Desktop
         public void Start() => th.Start();
         public void Dispose() { stopping = true; try { th.Join(1500); } catch { } }
 
+        [DllImport("avrt.dll", CharSet = CharSet.Unicode)] static extern IntPtr AvSetMmThreadCharacteristics(string task, ref int index);
+
         void Run()
         {
+            if (LowDelay)
+            {
+                int task = 0;
+                try { th.Priority = ThreadPriority.Highest; AvSetMmThreadCharacteristics("Pro Audio", ref task); } catch { } // on time also while a game keeps the PC busy
+            }
             // Keep Concentus types out of this method so a missing/mismatched DLL or JIT failure
             // is caught here instead of terminating ActionTunnel.Desktop.exe on this background thread.
             // with VB-CABLE installed, the sound goes through it so a TV that is off still gives sound
@@ -95,9 +105,9 @@ namespace ActionTunnel.Desktop
             IOpusEncoder enc;
             try
             {
-                enc = OpusCodecFactory.CreateEncoder(Rate, 2, OpusApplication.OPUS_APPLICATION_AUDIO);
+                enc = OpusCodecFactory.CreateEncoder(Rate, 2, LowDelay ? OpusApplication.OPUS_APPLICATION_RESTRICTED_LOWDELAY : OpusApplication.OPUS_APPLICATION_AUDIO);
                 enc.Bitrate = Bitrate; enc.Complexity = 5; enc.SignalType = OpusSignal.OPUS_SIGNAL_MUSIC;
-                enc.UseInbandFEC = true; enc.PacketLossPercent = 5;
+                if (!LowDelay) { enc.UseInbandFEC = true; enc.PacketLossPercent = 5; } // the low-delay mode has no such copies
             }
             catch (Exception e) { Error = "Opus: " + e.Message; return; }
             var ring = new float[Rate * 2]; int have = 0; // interleaved stereo, at most 1 s
@@ -115,9 +125,11 @@ namespace ActionTunnel.Desktop
                 try { onFrame(m); } catch { }
                 made++;
             }
-            while (!stopping)
+            var watch = LowDelay && LeaveOutApp != 0 && OnlyProcess == 0 && !Silent ? new SpeakerWatch(LeaveOutApp) : null;
+            float gain = 1;
+            using (watch) while (!stopping)
             {
-                Capture cap = null;
+                Capture cap = null; bool quick = false;
                 try
                 {
                     // left out: everything the PC plays except that process tree (Windows 10 2004 or newer);
@@ -135,6 +147,13 @@ namespace ActionTunnel.Desktop
                         break;
                     }
                     if (OnlyProcess != 0) try { cap = new Capture(OnlyProcess, true); } catch { if (Strict) throw; }
+                    if (watch != null && watch.Quiet)
+                        try
+                        {
+                            cap = new Capture(); quick = true; gain = watch.Gain;
+                            if (cap.SourceRate != Rate) { cap.Dispose(); cap = null; quick = false; watch.Never(); }
+                        }
+                        catch { cap = null; quick = false; watch.Never(); }
                     if (cap == null && LeaveOutApp != 0) try { cap = new Capture(LeaveOutApp); } catch { if (Strict) throw; }
                     if (cap == null) cap = new Capture();
                     Error = "";
@@ -146,7 +165,10 @@ namespace ActionTunnel.Desktop
                             const int most = Rate * 2 * 3 / 10;
                             int need = Math.Min(frames * 2, most);
                             if (have + need > most) { int drop = Math.Min(have, have + need - most); drop -= drop % 2; Array.Copy(ring, drop, ring, 0, have - drop); have -= drop; }
-                            Array.Copy(buf, 0, ring, have, need); have += need;
+                            Array.Copy(buf, 0, ring, have, need);
+                            if (quick) // this sound has the PC's volume in it: take that out again
+                                for (int i = 0; i < need; i += 2) { gain += (watch.Gain - gain) * 0.002f; ring[have + i] *= gain; ring[have + i + 1] *= gain; }
+                            have += need;
                         });
                         double now = clock.Elapsed.TotalMilliseconds;
                         if (have >= Frame * 2) lastData = now;
@@ -159,6 +181,7 @@ namespace ActionTunnel.Desktop
                             while (made < due && !stopping) Emit(true);
                         }
                         else if (made > due + 500 / FrameMs) made = due; // the PC's sound clock runs a little fast: let it
+                        if (watch != null && watch.Quiet != quick) break; // the app began to play, or has stopped
                         if (cap.DefaultChanged()) break; // other speakers or headphones were chosen: follow them
                         cap.Wait(10); // until Windows has more, not for a fixed time
                     }
@@ -180,6 +203,106 @@ namespace ActionTunnel.Desktop
             }
         }
 
+        /// <summary>
+        /// Whether the speakers' own sound can be taken as it is. Windows hands over "everything except one
+        /// program" about 35 ms later than what the speakers play (measured on Windows 10 22H2), so that way is
+        /// only needed while the program to leave out has sound open on these speakers. The speakers' sound
+        /// comes with the PC's volume in it, unless the hardware does the volume: <see cref="Gain"/> undoes that.
+        /// </summary>
+        sealed class SpeakerWatch : IDisposable
+        {
+            readonly int app;
+            readonly ManualResetEvent end = new ManualResetEvent(false);
+            readonly ManualResetEventSlim first = new ManualResetEventSlim();
+            volatile bool quiet, never; volatile float gain = 1;
+            public float Gain => gain;
+            public bool Quiet => quiet && !never;
+            public void Never() => never = true;
+
+            public SpeakerWatch(int app)
+            {
+                this.app = app;
+                var t = new Thread(Run) { IsBackground = true, Name = "rtc-sound-watch" };
+                t.SetApartmentState(ApartmentState.MTA); t.Start();
+                first.Wait(500);
+            }
+
+            public void Dispose() => end.Set();
+
+            void Run()
+            {
+                bool any = false; var since = Stopwatch.StartNew();
+                do
+                {
+                    bool ok = false;
+                    try { ok = Look(); } catch { }
+                    if (!ok) { quiet = false; any = true; since.Restart(); }
+                    else if (!any || since.ElapsedMilliseconds > 3000) quiet = true; // not back and forth between two words
+                    first.Set();
+                } while (!never && !end.WaitOne(100));
+                quiet = false;
+            }
+
+            bool Look()
+            {
+                IMMDeviceEnumerator en = null; IMMDevice dev = null; object vo = null, mo = null; IAudioSessionEnumerator all = null;
+                try
+                {
+                    en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
+                    if (en.GetDefaultAudioEndpoint(0, 1, out dev) != 0) return false;
+                    var iid = typeof(IAudioEndpointVolume).GUID;
+                    if (dev.Activate(ref iid, 23, IntPtr.Zero, out vo) != 0) return false;
+                    var vol = (IAudioEndpointVolume)vo;
+                    if (vol.QueryHardwareSupport(out var hw) != 0 || vol.GetMasterVolumeLevel(out var db) != 0 || vol.GetMute(out var mute) != 0) return false;
+                    if (mute != 0) return false;
+                    if ((hw & 1) != 0) db = 0;
+                    if (db < -50) return false;
+                    gain = (float)Math.Pow(10, -db / 20);
+                    iid = typeof(IAudioSessionManager2).GUID;
+                    if (dev.Activate(ref iid, 23, IntPtr.Zero, out mo) != 0) return false;
+                    if (((IAudioSessionManager2)mo).GetSessionEnumerator(out all) != 0 || all.GetCount(out int n) != 0) return false;
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (all.GetSession(i, out var o) != 0) continue;
+                        try
+                        {
+                            var c = (IAudioSessionControl2)o;
+                            if (c.GetState(out int state) != 0 || state != 1 /* active */) continue;
+                            c.GetProcessId(out uint pid);
+                            if (InTree((int)pid)) return false;
+                        }
+                        finally { Marshal.ReleaseComObject(o); }
+                    }
+                    return true;
+                }
+                finally { foreach (var x in new object[] { all, mo, vo, dev, en }) if (x != null) try { Marshal.ReleaseComObject(x); } catch { } }
+            }
+
+            [StructLayout(LayoutKind.Sequential)]
+            struct BasicInfo { public IntPtr status, peb, affinity, priority, pid, parent; }
+            [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr p, int what, out BasicInfo info, int size, out int got);
+            [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+            [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+            /// <summary>The process is the one to leave out, or was started by it or by one of its children.</summary>
+            bool InTree(int pid)
+            {
+                for (int k = 0; k < 8 && pid > 4; k++)
+                {
+                    if (pid == app) return true;
+                    var h = OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid);
+                    if (h == IntPtr.Zero) return false;
+                    try
+                    {
+                        if (NtQueryInformationProcess(h, 0, out var b, Marshal.SizeOf<BasicInfo>(), out _) != 0) return false;
+                        pid = (int)b.parent;
+                    }
+                    finally { CloseHandle(h); }
+                }
+                return false;
+            }
+        }
+
         /// <summary>One opening of the default speakers (or the named output) in loopback, giving 48 kHz stereo floats.</summary>
         internal sealed class Capture : IDisposable
         {
@@ -193,6 +316,7 @@ namespace ActionTunnel.Desktop
             double pos; // resampling position (in input frames)
             float lastL, lastR;
             readonly AutoResetEvent ready;
+            public int SourceRate => rate;
             float[] outBuf = new float[Rate * 2];
             readonly Stopwatch since = Stopwatch.StartNew();
 
@@ -208,7 +332,7 @@ namespace ActionTunnel.Desktop
                     Marshal.WriteInt16(fmt, 0, 3); Marshal.WriteInt16(fmt, 2, 2);
                     Marshal.WriteInt32(fmt, 4, Rate); Marshal.WriteInt32(fmt, 8, Rate * 8);
                     Marshal.WriteInt16(fmt, 12, 8); Marshal.WriteInt16(fmt, 14, 32); Marshal.WriteInt16(fmt, 16, 0);
-                    // LOOPBACK | EVENTCALLBACK | AUTOCONVERTPCM (the event is set but the packets are polled)
+                    // LOOPBACK | EVENTCALLBACK | AUTOCONVERTPCM 
                     Check(ac.Initialize(0, unchecked((int)0x80060000), 2_000_000, 0, fmt, IntPtr.Zero));
                 }
                 finally { Marshal.FreeCoTaskMem(fmt); }
@@ -263,7 +387,7 @@ namespace ActionTunnel.Desktop
                         isFloat = new Guid(sub) == new Guid("00000003-0000-0010-8000-00aa00389b71");
                     }
                     if (ch < 1 || rate < 8000 || (!isFloat && bits != 16 && bits != 24 && bits != 32)) throw new Exception("the speakers' sound format is not supported");
-                    int hr = ac.Initialize(0 /* shared */, 0x00020000 /* LOOPBACK */, 2_000_000 /* 200 ms */, 0, fmt, IntPtr.Zero);
+                    int hr = ac.Initialize(0 /* shared */, 0x00060000 /* LOOPBACK | EVENTCALLBACK */, 2_000_000 /* 200 ms */, 0, fmt, IntPtr.Zero);
                     if (hr < 0)
                     {
                         var ex = Marshal.GetExceptionForHR(hr);
@@ -273,6 +397,8 @@ namespace ActionTunnel.Desktop
                     }
                 }
                 finally { Marshal.FreeCoTaskMem(fmt); }
+                ready = new AutoResetEvent(false); // where Windows does not signal it (before 10 1703), Wait ends by itself
+                Check(ac.SetEventHandle(ready.SafeWaitHandle.DangerousGetHandle()));
                 var ciid = typeof(IAudioCaptureClient).GUID;
                 Check(ac.GetService(ref ciid, out var c2));
                 cc = (IAudioCaptureClient)c2;
@@ -457,6 +583,60 @@ namespace ActionTunnel.Desktop
             [PreserveSig] int Reset();
             [PreserveSig] int SetEventHandle(IntPtr handle);
             [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+        }
+
+        [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IAudioEndpointVolume
+        {
+            [PreserveSig] int RegisterControlChangeNotify(IntPtr n);
+            [PreserveSig] int UnregisterControlChangeNotify(IntPtr n);
+            [PreserveSig] int GetChannelCount(out int n);
+            [PreserveSig] int SetMasterVolumeLevel(float db, IntPtr ctx);
+            [PreserveSig] int SetMasterVolumeLevelScalar(float level, IntPtr ctx);
+            [PreserveSig] int GetMasterVolumeLevel(out float db);
+            [PreserveSig] int GetMasterVolumeLevelScalar(out float level);
+            [PreserveSig] int SetChannelVolumeLevel(int ch, float db, IntPtr ctx);
+            [PreserveSig] int SetChannelVolumeLevelScalar(int ch, float level, IntPtr ctx);
+            [PreserveSig] int GetChannelVolumeLevel(int ch, out float db);
+            [PreserveSig] int GetChannelVolumeLevelScalar(int ch, out float level);
+            [PreserveSig] int SetMute(int mute, IntPtr ctx);
+            [PreserveSig] int GetMute(out int mute);
+            [PreserveSig] int GetVolumeStepInfo(out int step, out int steps);
+            [PreserveSig] int VolumeStepUp(IntPtr ctx);
+            [PreserveSig] int VolumeStepDown(IntPtr ctx);
+            [PreserveSig] int QueryHardwareSupport(out int mask);
+        }
+
+        [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IAudioSessionManager2
+        {
+            [PreserveSig] int GetAudioSessionControl(IntPtr session, int flags, out IntPtr control);
+            [PreserveSig] int GetSimpleAudioVolume(IntPtr session, int flags, out IntPtr volume);
+            [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator all);
+        }
+
+        [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IAudioSessionEnumerator
+        {
+            [PreserveSig] int GetCount(out int n);
+            [PreserveSig] int GetSession(int i, [MarshalAs(UnmanagedType.IUnknown)] out object session);
+        }
+
+        [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IAudioSessionControl2
+        {
+            [PreserveSig] int GetState(out int state);
+            [PreserveSig] int GetDisplayName(out IntPtr s);
+            [PreserveSig] int SetDisplayName(IntPtr s, IntPtr ctx);
+            [PreserveSig] int GetIconPath(out IntPtr s);
+            [PreserveSig] int SetIconPath(IntPtr s, IntPtr ctx);
+            [PreserveSig] int GetGroupingParam(out Guid g);
+            [PreserveSig] int SetGroupingParam(ref Guid g, IntPtr ctx);
+            [PreserveSig] int RegisterAudioSessionNotification(IntPtr n);
+            [PreserveSig] int UnregisterAudioSessionNotification(IntPtr n);
+            [PreserveSig] int GetSessionIdentifier(out IntPtr s);
+            [PreserveSig] int GetSessionInstanceIdentifier(out IntPtr s);
+            [PreserveSig] int GetProcessId(out uint pid);
         }
 
         [ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
