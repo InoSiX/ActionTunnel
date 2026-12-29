@@ -12,6 +12,7 @@
 - Guests connect at once. A sharing PC with several network addresses (WSL, VMware, a VPN) could keep them waiting for many seconds, or until the attempt was given up. Voice chat, shared screens and controllers use the same fix.
 - The options panel is wider and shows two columns, and connecting says "Connecting to Host".
 - Sound choices are named "Program - Title Only".
+- The guest page writes one line a minute about the game sound to the sharing PC's log, and shows how long the browser holds the sound.
 
 ## Remote screen
 - The USB and settings drop-downs no longer run off the left edge of a narrow window (also the VNC viewer's USB list).

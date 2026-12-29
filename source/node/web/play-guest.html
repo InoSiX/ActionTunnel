@@ -568,15 +568,16 @@ function report(why){const now=Date.now(),q=ST.q||{},told=ST.told||(ST.told={});
 
 // once a minute, how the PC's sound is doing goes to the sharing PC's log, to compare settings and builds.
 // held: how long the browser keeps sound before playing it; wants: what it aims for after recent hold-ups
-// on the network; filled in: sound it made up because none had come (all since the line before)
+// on the network; filled in: sound it made up because none had come (all since the line before).
+// With low-delay sound the browser's player stands still and its counts say nothing, so they are left out.
 let sndWas=null;
 function soundStats(pc,s){let a=null,rtt=null,out=null;s.forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="audio")a=r;else if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated)rtt=r.currentRoundTripTime;else if(r.type==="media-playout"&&r.kind==="audio")out=r});
- if(!a)return;const now=performance.now(),o=out||{},v={pc,now,bytes:a.bytesReceived||0,got:a.packetsReceived||0,lost:a.packetsLost||0,delay:a.jitterBufferDelay||0,aim:a.jitterBufferTargetDelay||0,n:a.jitterBufferEmittedCount||0,made:a.concealedSamples||0,quiet:a.silentConcealedSamples||0,outD:o.totalPlayoutDelay||0,outN:o.totalSamplesCount||0},w=sndWas;
- if(!w||w.pc!==pc){sndWas=v;ST.sndHeld=null;return}
- const n=v.n-w.n,sec=(now-w.now)/1000;if(n>0)ST.sndHeld=1000*(v.delay-w.delay)/n;
+ if(!a)return;const now=performance.now(),o=out||{},low=lsnd?(NATIVE_SOUND?"low-delay, played by the applet":"low-delay, played by the page"):"",v={pc,now,low,bytes:a.bytesReceived||0,got:a.packetsReceived||0,lost:a.packetsLost||0,delay:a.jitterBufferDelay||0,aim:a.jitterBufferTargetDelay||0,n:a.jitterBufferEmittedCount||0,made:a.concealedSamples||0,quiet:a.silentConcealedSamples||0,outD:o.totalPlayoutDelay||0,outN:o.totalSamplesCount||0},w=sndWas;
+ if(!w||w.pc!==pc||w.low!==low){sndWas=v;ST.sndHeld=null;return}
+ const n=v.n-w.n,sec=(now-w.now)/1000;if(low)ST.sndHeld=null;else if(n>0)ST.sndHeld=1000*(v.delay-w.delay)/n;
  if(sec<60)return;sndWas=v;const c=s.get(a.codecId)||{},outN=v.outN-w.outN,ms=x=>Math.round(1000*x)+" ms";
  const stats=[(c.mimeType||"?").split("/").pop()+(c.channels?" "+c.channels+" ch":""),Math.round((v.bytes-w.bytes)*8/sec/1000)+" kbit/s",(sec*1000/Math.max(1,v.got-w.got)).toFixed(0)+" ms a packet",
-  n>0?"held "+ms((v.delay-w.delay)/n)+", wants "+ms((v.aim-w.aim)/n):"not held by the browser",outN>0&&"speakers "+ms((v.outD-w.outD)/outN),"jitter "+ms(a.jitter||0),(v.lost-w.lost)+" lost","filled in "+Math.max(0,Math.round((v.made-w.made-v.quiet+w.quiet)/48))+" ms",rtt!=null&&"round trip "+ms(rtt)].filter(Boolean).join(", ");
+  low||(n>0?"held "+ms((v.delay-w.delay)/n)+", wants "+ms((v.aim-w.aim)/n):"not held by the browser"),!low&&outN>0&&"speakers "+ms((v.outD-w.outD)/outN),"jitter "+ms(a.jitter||0),(v.lost-w.lost)+" lost",!low&&"filled in "+Math.max(0,Math.round((v.made-w.made-v.quiet+w.quiet)/48))+" ms",rtt!=null&&"round trip "+ms(rtt)].filter(Boolean).join(", ");
  if(ST.sid)API("report",{sid:ST.sid,why:"sound",stats}).catch(()=>{})}
 
 // a ping on the controller's own channel every second: the delay a button press takes to the PC and back
