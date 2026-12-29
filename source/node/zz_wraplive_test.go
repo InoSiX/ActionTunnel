@@ -43,6 +43,7 @@ func TestWrapLive(t *testing.T) {
 		t.Skip()
 	}
 	loss, _ := strconv.ParseFloat(os.Getenv("WRAPLOSS"), 64)
+	gap, _ := strconv.Atoi(os.Getenv("WRAPGAP"))
 	raw, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +149,11 @@ func TestWrapLive(t *testing.T) {
 					default:
 					}
 					if st == webrtc.PeerConnectionStateConnected {
+						if gap > 0 && i%gap == gap-1 { // this picture never comes
+							tr.num++
+							i++
+							continue
+						}
 						writeVideoFrame(tr, aus[i%len(aus)], time.Second/60)
 						sent.Add(1)
 						i++

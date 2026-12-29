@@ -474,8 +474,9 @@ function tapPicture(receiver,scr){stopTap();
  x.w.onmessage=e=>{const m=e.data;if(tap!==x)return;if(m.err){x.err=m.err;return}
   x.got++;if(m.key&&(x.next<0||m.n>=x.next)){for(const n of x.wait.keys())if(n<=m.n)x.wait.delete(n);x.lost+=x.next<0?0:m.n-x.next;x.next=m.n} // a whole picture: whatever is missing before it no longer matters
   if(x.next<0){if(!x.asked)fresh();return}if(m.n<x.next)return;x.wait.set(m.n,m);
-  while(x.next>=0&&x.wait.has(x.next)){const f=x.wait.get(x.next);x.wait.delete(x.next);decode(f)}
-  if(x.next<0)return;clearTimeout(x.timer);x.timer=x.wait.size?setTimeout(()=>{x.lost++;fresh()},HOLD):0};
+  const was=x.next;while(x.next>=0&&x.wait.has(x.next)){const f=x.wait.get(x.next);x.wait.delete(x.next);decode(f)}
+  if(x.next<0)return;if(x.next!==was||m.key||!x.wait.size){clearTimeout(x.timer);x.timer=0} // the wait is for one missing picture, however many come after it
+  if(x.wait.size&&!x.timer)x.timer=setTimeout(()=>{x.timer=0;x.lost++;fresh()},HOLD)};
  receiver.transform=new RTCRtpScriptTransform(x.w)}
 // the picture size in an H.265 key frame (as rtcHevcSize in voice-kit.js)
 function hevcSize(a){for(let i=0;i+5<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==1||((a[i+3]>>1)&63)!==33)continue;
