@@ -40,8 +40,10 @@ type swapTrack struct {
 	ts     uint32
 	bound  bool
 	stream string
-	atOnce bool  // the viewer is to show each picture as soon as it has it
-	delay  uint8 // the viewer's id for the playout delay header, 0 when it takes none
+	atOnce bool   // the viewer is to show each picture as soon as it has it
+	delay  uint8  // the viewer's id for the playout delay header, 0 when it takes none
+	wrap   bool   // H.265 goes as VP8 (rtc_wrap265.go)
+	num    uint32 // the number of the next wrapped picture
 }
 
 func newSwapTrack(codec, stream string) *swapTrack {
@@ -62,7 +64,9 @@ func (t *swapTrack) Bind(c webrtc.TrackLocalContext) (webrtc.RTPCodecParameters,
 	for _, p := range c.CodecParameters() {
 		name, n := "", 1
 		switch {
-		case strings.EqualFold(p.MimeType, webrtc.MimeTypeH265):
+		case t.wrap && strings.EqualFold(p.MimeType, webrtc.MimeTypeVP8):
+			name = "h265"
+		case strings.EqualFold(p.MimeType, webrtc.MimeTypeH265) && !t.wrap:
 			name = "h265"
 		case strings.EqualFold(p.MimeType, webrtc.MimeTypeH264):
 			name = "h264"
@@ -91,6 +95,9 @@ func (t *swapTrack) Bind(c webrtc.TrackLocalContext) (webrtc.RTPCodecParameters,
 		}
 	}
 	t.pay = map[string]rtp.Payloader{"h264": &codecs.H264Payloader{}, "h265": &codecs.H265Payloader{}}
+	if t.wrap {
+		t.pay["h265"] = vp8Plain{}
+	}
 	return p, nil
 }
 
@@ -127,7 +134,12 @@ func (t *swapTrack) WriteSample(s media.Sample) error {
 	if !t.bound || len(s.Data) == 0 {
 		return nil
 	}
-	parts := t.pay[t.cur].Payload(1188, s.Data)
+	data := s.Data
+	if t.wrap && t.cur == "h265" {
+		data = wrap265(data, t.num)
+		t.num++
+	}
+	parts := t.pay[t.cur].Payload(1188, data)
 	// Smooth out large-frame RTP bursts (e.g. 2560x1440 keyframes) into at most 4 micro-bursts
 	// spaced by 1 ms so the UDP socket/router doesn't drop packets and trigger NACK freezes.
 	// Small P-frames (<= 24 packets) go out immediately with zero added latency.

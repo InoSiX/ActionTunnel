@@ -310,6 +310,7 @@ type rtcOfferIn struct {
 	Cursor   *bool  `json:"cursor"`   // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
 	Audio    bool   `json:"audio"`    // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
 	DC265    bool   `json:"dc265"`    // after 1.0.4: the viewer decodes H.265 from a data channel (the Windows app)
+	Wrap265  bool   `json:"-"`        // the page takes H.265 labelled VP8 (rtc_wrap265.go)
 	// after 1.0.6: no picture, only the PC's sound (the VNC viewer, whose protocol has none)
 	SoundOnly bool `json:"soundOnly"`
 	// after 1.0.7: opened as a hidden tab (capture starts when it is shown)
@@ -395,6 +396,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	s := &rtcSession{id: randHex(8), user: who, pc: pc, upnp: upnp, input: make(chan string, 256), ready: make(chan struct{}), started: time.Now(),
 		play: play, activity: activity, pad: make(chan []byte, 64), monitor: in.Monitor, window: in.Window, soundOnly: in.SoundOnly}
 	s.held.Store(in.Held && play == "")
+	wrap := offerTakesWrap(in.SDP, in.Wrap265)
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		switch dc.Label() {
 		case "screen":
@@ -402,6 +404,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			s.screen = dc
 			s.mu.Unlock()
 			dc.SetBufferedAmountLowThreshold(512 << 10)
+			if wrap {
+				s.wrapKeyAsks(dc)
+			}
 		case "video":
 			if s.vdc != nil {
 				s.vdc.open(dc, askKeyFrame(s.input))
@@ -470,7 +475,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	// PC); the JPEG frames on the "screen" channel stay as the fallback
 	// 0.9.3: or AV1, VP9, VP8 through ffmpeg on the PC, when the viewer asks and both have it
 	have, encs := a.rtcCodecs()
-	vcodec := rtcPickCodec(strings.ToLower(in.Codec), dcOfferSDP(in.SDP, in.DC265), have)
+	vcodec := rtcPickCodec(strings.ToLower(in.Codec), dcOfferSDP(in.SDP, in.DC265 || wrap), have)
 	s.switchable = vcodec == "h264" || vcodec == "h265"
 	track := vcodec
 	if in.DC265 && s.switchable {
@@ -486,7 +491,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		var err error
 		if s.switchable {
 			st := newSwapTrack(track, "screen")
-			st.atOnce = in.AtOnce
+			st.atOnce, st.wrap = in.AtOnce, wrap
 			tr = st
 			resendPlain.Store(true)
 		} else {
@@ -508,6 +513,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 									s.noteLoss(r.FractionLost, r.TotalLost)
 								}
 							case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+								if st, ok := tr.(*swapTrack); ok && st.wrapped() {
+									continue
+								}
 								s.keyAsks.Add(1)
 								select {
 								case s.input <- `{"t":"kf"}`:
@@ -592,7 +600,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	// waited for last: the capture helper above starts while the addresses are still being found
 	gathered()
-	return map[string]any{"sdp": s.upnp.advertise(pc.LocalDescription().SDP), "id": s.id, "dc265": s.vdc != nil && vcodec == "h265", "codec": vcodec, "soundOnly": in.SoundOnly}, 0, ""
+	return map[string]any{"sdp": s.upnp.advertise(pc.LocalDescription().SDP), "id": s.id, "dc265": s.vdc != nil && vcodec == "h265", "codec": vcodec, "wrap": wrap, "soundOnly": in.SoundOnly}, 0, ""
 }
 
 // rtcStartCapture starts the helper that captures (or, for a Play Together room, only takes

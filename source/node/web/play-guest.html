@@ -449,6 +449,44 @@ function showTrack(track){stopView();let stop=false;
  const draw=()=>{if(stop)return;paint(v,v.videoWidth,v.videoHeight);each(draw)};
  v.onpause=()=>{if(!stop)v.play().catch(()=>{})};v.play().catch(()=>{});each(draw);
  view=()=>{stop=true;v.srcObject=null;v.remove()}}
+// ---------- H.265 the browser decodes but does not take over WebRTC (Edge, the Windows applet) ----------
+// The host sends it on the usual video track labelled VP8, each picture numbered (rtc_wrap265.go).
+// picture-tap.js takes the pictures off before the browser's VP8 decoder; they are decoded here.
+let TAP265=false,tap=null;const HOLD=120; // ms a missing picture is waited for, then a fresh one is asked for
+const tapReady=(async()=>{try{if(!window.VideoDecoder||!window.Worker||!window.RTCRtpScriptTransform)return;
+ if(RTCRtpReceiver.getCapabilities("video").codecs.some(c=>/h265/i.test(c.mimeType)))return; // takes it the usual way
+ TAP265=!!(await VideoDecoder.isConfigSupported({codec:"hev1.1.6.L153.B0",codedWidth:1920,codedHeight:1080,hardwareAcceleration:"prefer-hardware"})).supported}catch(_){}})();
+function stopTap(){const x=tap;tap=null;if(!x)return;clearTimeout(x.timer);x.w.terminate();try{x.dec&&x.dec.close()}catch(_){}}
+function tapPicture(receiver,scr){stopTap();
+ const x=tap={w:new Worker("/assets/picture-tap.js"),dec:null,size:"",next:-1,wait:new Map(),timer:0,asked:0,frames:0,got:0,keys:0,lost:0,errs:0,ms:0,err:""};
+ const drop=()=>{try{x.dec&&x.dec.close()}catch(_){}x.dec=null;x.size=""},at=new Map();
+ // from here on only a key frame helps: asked for now, and again while none comes
+ const fresh=()=>{x.next=-1;x.wait.clear();clearTimeout(x.timer);if(tap!==x)return;const now=Date.now();
+  if(now-x.asked>350&&scr.readyState==="open"){x.asked=now;scr.send('{"t":"kf"}')}x.timer=setTimeout(()=>{if(x.next<0)fresh()},400)};
+ const bad=e=>{x.err=String(e&&e.message||e);drop();if(tap!==x)return;if(++x.errs>3){stopTap();useH264()}else fresh()};
+ const out=f=>{if(tap===x){x.errs=0;x.frames++;const t=at.get(f.timestamp);if(t)x.ms=performance.now()-t;at.delete(f.timestamp);paint(f,f.displayWidth,f.displayHeight)}f.close()};
+ const decode=m=>{x.next=m.n+1;const a=new Uint8Array(m.d,m.o);
+  try{if(m.key){x.keys++;const s=hevcSize(a);if(s&&(!x.dec||x.size!==s.w+"x"+s.h)){drop();x.dec=new VideoDecoder({output:out,error:bad});
+     x.dec.configure({codec:"hev1.1.6.L153.B0",codedWidth:s.w,codedHeight:s.h,hardwareAcceleration:"prefer-hardware",optimizeForLatency:true});x.size=s.w+"x"+s.h}}
+   if(!x.dec||x.dec.decodeQueueSize>12){fresh();return}
+   if(at.size>200)at.clear();at.set(m.n*1000,performance.now());
+   x.dec.decode(new EncodedVideoChunk({type:m.key?"key":"delta",timestamp:m.n*1000,data:a}))}catch(err){bad(err)}};
+ x.w.onmessage=e=>{const m=e.data;if(tap!==x)return;if(m.err){x.err=m.err;return}
+  x.got++;if(m.key&&(x.next<0||m.n>=x.next)){for(const n of x.wait.keys())if(n<=m.n)x.wait.delete(n);x.lost+=x.next<0?0:m.n-x.next;x.next=m.n} // a whole picture: whatever is missing before it no longer matters
+  if(x.next<0){if(!x.asked)fresh();return}if(m.n<x.next)return;x.wait.set(m.n,m);
+  const was=x.next;while(x.next>=0&&x.wait.has(x.next)){const f=x.wait.get(x.next);x.wait.delete(x.next);decode(f)}
+  if(x.next<0)return;if(x.next!==was||m.key||!x.wait.size){clearTimeout(x.timer);x.timer=0} // the wait is for one missing picture, however many come after it
+  if(x.wait.size&&!x.timer)x.timer=setTimeout(()=>{x.timer=0;x.lost++;fresh()},HOLD)};
+ receiver.transform=new RTCRtpScriptTransform(x.w)}
+// the picture size in an H.265 key frame (as rtcHevcSize in voice-kit.js)
+function hevcSize(a){for(let i=0;i+5<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==1||((a[i+3]>>1)&63)!==33)continue;
+  const d=[];let z=0;for(let j=i+5;j<a.length&&d.length<96;j++){const c=a[j];if(z>=2&&c===3){z=0;continue}z=c?0:z+1;d.push(c)}
+  let p=0;const u=n=>{let v=0;while(n--){v=v*2+((d[p>>3]>>(7-(p&7)))&1);p++}return v},ue=()=>{let n=0;while(n<31&&!u(1))n++;return (2**n)-1+u(n)};
+  u(4);const sub=u(3);u(1);u(96);const has=[];for(let k=0;k<sub;k++)has.push([u(1),u(1)]);if(sub)for(let k=sub;k<8;k++)u(2);has.forEach(([pr,lv])=>{if(pr)u(88);if(lv)u(8)});
+  ue();const chroma=ue();if(chroma===3)u(1);let wd=ue(),ht=ue();
+  if(u(1)){const l=ue(),r=ue(),t=ue(),b=ue(),sx=chroma===1||chroma===2?2:1,sy=chroma===1?2:1;wd-=(l+r)*sx;ht-=(t+b)*sy}
+  return wd>0&&ht>0?{w:wd,h:ht}:null}
+ return null}
 // no video element is playing to keep the screen on, and a controller is not "activity" to the system
 let lock=null;
 async function stayAwake(){try{if(navigator.wakeLock&&!document.hidden&&ST.up&&(!lock||lock.released))lock=await navigator.wakeLock.request("screen")}catch(_){}}
@@ -508,7 +546,8 @@ function gathered(pc){return new Promise(res=>{let quiet=0;const go=()=>{clearTi
  const on=e=>{if(!e.candidate)return go();clearTimeout(quiet);quiet=setTimeout(go,/ typ host/.test(e.candidate.candidate)?1500:400)};
  pc.addEventListener("icecandidate",on);if(pc.iceGatheringState==="complete")go()})}
 async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;ST.last=null;clearTimeout(ST.discT);clearTimeout(ST.retryT);if(old)try{old.close()}catch(_){}
- stopView();cover(`<span class="spin"></span><span>Connecting to Host…</span>`);
+ await tapReady;
+ stopView();stopTap();cover(`<span class="spin"></span><span>Connecting to Host…</span>`);
  stopSound();const pc=new RTCPeerConnection({iceServers:ST.j.ice||[]});ST.pc=pc;
  const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onScreen;
  // the controller channel: unordered and never resent (lost = replaced by the next state)
@@ -523,7 +562,7 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
  pc.ontrack=e=>{// as little waiting as the browser allows before showing a picture (a game, not a film)
   try{e.receiver.jitterBufferTarget=0}catch(_){}try{e.receiver.playoutDelayHint=0}catch(_){}
   if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);soundOut();a.play().catch(e=>{if(e.name!=="NotAllowedError")return;a.muted=true;$("#bmute").textContent="Unmute"});return}
-  ST.video=true;showTrack(e.track)};
+  ST.video=true;if(TAP265&&!noHevc)tapPicture(e.receiver,scr);showTrack(e.track)};
  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(pc!==ST.pc)return;
   if(s==="connected"){ST.up=true;setLow();ST.retry=0;clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
   if(s==="failed"){report("the connection failed");clearTimeout(ST.discT);const n=(ST.retry||0)+1;ST.retry=n;
@@ -532,7 +571,7 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
   if(s==="disconnected"){report("the connection dropped");clearTimeout(ST.discT);cover(`<span class="spin"></span><span>Reconnecting…</span>`);ST.discT=setTimeout(()=>{if(pc===ST.pc&&ST.sid&&pc.connectionState==="disconnected")connect()},3000)}};
  const o=await pc.createOffer();o.sdp=stereo(o.sdp);await pc.setLocalDescription(o);
  await gathered(pc);
- try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp.replace(/a=setup:actpass/g,"a=setup:active"),nohevc:noHevc,smoother:STEADY});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
+ try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp.replace(/a=setup:actpass/g,"a=setup:active"),nohevc:noHevc,wrap265:TAP265&&!noHevc,smoother:STEADY});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
  catch(e){if(e.status===410){sessionStorage.removeItem("at_play_sid");voiceDraw(e.message);cover(`<b>${esc(e.message)}</b>`);return}
   cover(`<b>${esc(e.message)}</b><button class="btn pri" data-retry type="button">Try again</button>`,true);return}
  clearTimeout(ST.giveUp);ST.giveUp=setTimeout(()=>{if(!ST.up&&pc===ST.pc)report("not connected within 25 seconds"),cover(`<b>The host did not connect within 25 seconds.</b><button class="btn pri" data-retry type="button">Try again</button>`,true)},25000)}
@@ -541,7 +580,7 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
 // H.265 encoder fail, see onScreen), connect again asking for H.264.
 let noHevc=false;
 function useH264(){if(noHevc)return;noHevc=true;report("H.265 gave no picture, asking for H.264");connect()}
-function watchHevc(pc){let waited=0,base=null;const count=async()=>{let n=0;(await pc.getStats()).forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video")n=r.framesDecoded||0});return n};
+function watchHevc(pc){let waited=0,base=null;const count=async()=>{if(tap)return tap.frames;let n=0;(await pc.getStats()).forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video")n=r.framesDecoded||0});return n};
  count().then(n=>base=n).catch(()=>base=0);const t=setInterval(async()=>{if(pc!==ST.pc||ST.codec!=="h265")return clearInterval(t);if(pc.connectionState!=="connected"||base===null)return;
  let n=0;try{n=await count()}catch(_){return}
  if(pc!==ST.pc||n>base)return clearInterval(t);if(++waited>=6){clearInterval(t);useH264()}},1000)}
@@ -588,6 +627,7 @@ setInterval(async()=>{const pc=ST.pc;if(!pc||!ST.up)return;let fps=0,via="",jb=0
   if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the host's relay":"direct"}})}catch(_){}
  const now=performance.now(),all=bytes+(ST.jpegBytes||0),was=ST.last;ST.last={now,all,lost,got,jbd,jbn,pc,jpegs:ST.jpegs||0};if(!was)return;
  const sec=(now-was.now)/1000,n=ST.last.jpegs-was.jpegs,dl=Math.max(0,lost-was.lost),dg=got-was.got;
+ if(tap&&ST.codec==="h265"){codec="H265";const f=tap.frames;fps=(f-(tap.was||0))/sec;tap.was=f}
  if(!codec&&n){codec="JPEG";fps=n/sec}
  if(was.pc===pc&&jbn>was.jbn)jb=1000*(jbd-was.jbd)/(jbn-was.jbn);
  ST.fps=Math.round(fps);ST.jb=jb;ST.via=via;ST.q={codec:codec||"—",res:ST.res||"—",fps:ST.fps,mbps:Math.max(0,(all-was.all)*8/sec/1e6),loss:dl+dg>0?100*dl/(dl+dg):0};showLat();
@@ -603,7 +643,7 @@ function showLat(){showQual();drawMine();const el=$("#lat");if(!el)return;const 
 
 async function leave(){$("#vframe")?.remove(); // first, or voice says you were removed when you only left
  const df=document.getElementById("atdbtn")?.parentElement;if(df)document.body.appendChild(df);document.body.classList.remove("in-room");clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);try{if(ST.pad&&ST.pad.readyState==="open")for(const s of slots.values())send(packet(s.slot,++s.seq,null,true))}catch(_){}
- try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";stopSound();stopView();if(lock)lock.release().catch(()=>{});sessionStorage.removeItem("at_play_sid");
+ try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";stopSound();stopView();if(lock)lock.release().catch(()=>{});stopTap();sessionStorage.removeItem("at_play_sid");
  $("#app").innerHTML=lone(`<h1>Play Together</h1><p>You left the game.</p><button class="btn" type="button" id="again">Join again</button>`);$("#again").onclick=()=>location.reload()}
 addEventListener("pagehide",()=>{if(ST.sid&&ST.pc)navigator.sendBeacon&&navigator.sendBeacon("/api/guest/play/leave?n="+encodeURIComponent(NODE),new Blob([JSON.stringify({sid:ST.sid})],{type:"application/json"}))});
 
