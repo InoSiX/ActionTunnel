@@ -10,11 +10,12 @@ namespace ActionTunnel.Applet
     /// Plain: the ordinary shared path (10 ms steps, with the speakers' sound effects);
     /// Low: the shared path in its shortest steps (IAudioClient3, usually 3 ms);
     /// Raw: ordinary steps, without the speakers' sound effects; LowRaw: both;
-    /// Exclusive: nothing else can play meanwhile, so for measuring only.
+    /// Exclusive: nothing else can play meanwhile, so for measuring only; ExclusiveTimer is the same for
+    /// drivers that never signal <see cref="Ready"/>: the caller looks at <see cref="Padding"/> instead.
     /// </summary>
     internal sealed class SoundOut : IDisposable
     {
-        public enum Mode { Plain, Low, Raw, LowRaw, Exclusive }
+        public enum Mode { Plain, Low, Raw, LowRaw, Exclusive, ExclusiveTimer }
 
         public const int Rate = 48000;
         public readonly Mode How;
@@ -43,7 +44,7 @@ namespace ActionTunnel.Applet
             if (device == null) Check(en.GetDefaultAudioEndpoint(0 /* eRender */, 0 /* eConsole */, out dev));
             else Check(en.GetDevice(device, out dev));
             Activate();
-            if (How == Mode.Exclusive) OpenExclusive();
+            if (How == Mode.Exclusive || How == Mode.ExclusiveTimer) OpenExclusive(How == Mode.Exclusive);
             else
             {
                 bool low = How == Mode.Low || How == Mode.LowRaw, raw = How == Mode.Raw || How == Mode.LowRaw;
@@ -72,7 +73,7 @@ namespace ActionTunnel.Applet
                     Period = (int)(normal * Rate / 10_000_000);
                 }
             }
-            Check(ac.SetEventHandle(Ready.SafeWaitHandle.DangerousGetHandle()));
+            if (How != Mode.ExclusiveTimer) Check(ac.SetEventHandle(Ready.SafeWaitHandle.DangerousGetHandle()));
             Check(ac.GetBufferSize(out var size)); Size = (int)size;
             var id = typeof(IAudioRenderClient).GUID;
             Check(ac.GetService(ref id, out var r)); rc = (IAudioRenderClient)r;
@@ -89,7 +90,7 @@ namespace ActionTunnel.Applet
             ac = (IAudioClient3)o;
         }
 
-        void OpenExclusive()
+        void OpenExclusive(bool signalled)
         {
             foreach (var b in new[] { 16, 24, 32 })
             {
@@ -100,16 +101,19 @@ namespace ActionTunnel.Applet
             if (fmt == IntPtr.Zero) throw new NotSupportedException("no 48 kHz stereo format in exclusive mode");
             ReadFormat();
             Check(ac.GetDevicePeriod(out _, out var min));
-            int hr = ac.Initialize(1, 0x00040000, min, min, fmt, IntPtr.Zero);
+            int flags = signalled ? 0x00040000 /* EVENTCALLBACK */ : 0;
+            long step = min; // the timer's way: a buffer of four steps, kept about two steps full
+            if (!signalled) min *= 4;
+            int hr = ac.Initialize(1, flags, min, signalled ? min : 0, fmt, IntPtr.Zero);
             if (hr == unchecked((int)0x88890019)) // the buffer has to be a whole number of the device's blocks
             {
                 Check(ac.GetBufferSize(out var n));
                 Marshal.ReleaseComObject(ac); ac = null; Activate();
                 min = (long)(10_000_000.0 * n / Rate + 0.5);
-                hr = ac.Initialize(1, 0x00040000, min, min, fmt, IntPtr.Zero);
+                hr = ac.Initialize(1, flags, min, signalled ? min : 0, fmt, IntPtr.Zero);
             }
             Check(hr);
-            Period = (int)(min * Rate / 10_000_000);
+            Period = (int)((signalled ? min : step) * Rate / 10_000_000);
         }
 
         static IntPtr Wave(short tag, short channels, short bits)

@@ -15,7 +15,7 @@ namespace ActionTunnel.Applet
         const int PerMs = SoundOut.Rate / 1000;
         const int Most = 60 * PerMs;       // more than this waiting here is old: cut
         const int Fade = 3 * PerMs;        // a cut is blended over this much, so it does not click
-        const double FloorMin = 2, FloorMax = 35; // ms left at the lowest moment, beyond the step Windows takes next
+        const double FloorMin = 2, FloorMax = 30; // ms left at the lowest moment, beyond the step Windows takes next
 
         readonly float[] ring = new float[SoundOut.Rate * 2]; // interleaved, the oldest first
         int waiting; // stereo pairs in it
@@ -106,6 +106,7 @@ namespace ActionTunnel.Applet
         void Play()
         {
             var id = SoundOut.DefaultId();
+            using (var wifi = new WifiQuiet())
             using (var o = Open())
             {
                 // Windows takes one step at a time and wakes this thread after each
@@ -144,7 +145,7 @@ namespace ActionTunnel.Applet
                             if (over > 2 * PerMs && lowest != int.MaxValue) cut += Cut(Math.Min(over, Math.Max(0, waiting - Fade)));
                             lowest = int.MaxValue; seen = tick;
                         }
-                        if (tick - calm >= 10000) { calm = tick; floor = Math.Max(FloorMin, floor - 1); }
+                        if (tick - calm >= 3000) { calm = tick; floor = Math.Max(FloorMin, floor - 1); }
                     }
                     double ms = left / (double)PerMs;
                     turns++; waitSum += ms; waitMax = Math.Max(waitMax, ms); waitMin = Math.Min(waitMin, ms); delaySum += o.Delay() + (left - padding) / (double)PerMs;
@@ -155,9 +156,9 @@ namespace ActionTunnel.Applet
                         lock (gate)
                         {
                             s = string.Format(CultureInfo.InvariantCulture,
-                                "{{\"mode\":\"{0}\",\"format\":\"{1}\",\"queueAvg\":{2:0.0},\"queueMin\":{3:0.0},\"queueMax\":{4:0.0},\"totalAvg\":{5:0.0},\"gaps\":{6},\"cutMs\":{7:0.0},\"floor\":{8:0},\"hopAvg\":{9:0.0},\"hopMax\":{10:0.0},\"arriveGapMax\":{11:0.0}}}",
+                                "{{\"mode\":\"{0}\",\"format\":\"{1}\",\"queueAvg\":{2:0.0},\"queueMin\":{3:0.0},\"queueMax\":{4:0.0},\"totalAvg\":{5:0.0},\"gaps\":{6},\"cutMs\":{7:0.0},\"floor\":{8:0},\"hopAvg\":{9:0.0},\"hopMax\":{10:0.0},\"arriveGapMax\":{11:0.0},\"wifi\":\"{12}\"}}",
                                 o.How, o.Format, waitSum / turns, waitMin, waitMax, delaySum / turns, gaps, cut / (double)PerMs, floor,
-                                hops > 0 ? hopSum / hops : 0, hopMax, gapMax);
+                                hops > 0 ? hopSum / hops : 0, hopMax, gapMax, wifi.Result);
                             hopSum = hopMax = gapMax = 0; hops = 0;
                         }
                         Tell(s);
