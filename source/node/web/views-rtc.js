@@ -49,6 +49,10 @@ let RTC_DC265=false;
 const rtcDcProbe=(async()=>{try{if(!(window.chrome&&window.chrome.webview)||!window.VideoDecoder||!window.MediaStreamTrackGenerator)return;
  RTC_DC265=!!(await VideoDecoder.isConfigSupported({codec:"hev1.1.6.L153.B0",codedWidth:1920,codedHeight:1080,hardwareAcceleration:"prefer-hardware"})).supported}catch(e){}})();
 const RTC_DC265_WHY="needs “Graphics card decodes video” and HEVC Video Extensions";
+// a panel under its title-bar button: right edges line up, but never past the window's left edge
+// (the button can sit near the left of a narrow window); call it with the panel shown
+function dropUnder(box,btn){const r=btn.getBoundingClientRect();box.style.top=(r.bottom+4)+"px";
+ box.style.right=Math.max(8,Math.min(innerWidth-r.right,innerWidth-box.offsetWidth-8))+"px";return r}
 // a whole picture per call (in order); show(stream) once, kf() asks for a key frame, fail() gives up
 function rtcDc265(show,kf,fail){let dec=null,size="",gen=null,wr=null,n=0,need=true,errs=0,asked=0,done=false;
  const ask=()=>{need=true;if(Date.now()-asked>1000){asked=Date.now();kf()}};
@@ -394,14 +398,14 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const perfEl=document.createElement("p");perfEl.className="xs muted";perfEl.style.margin="0";drop.appendChild(perfEl);
  document.body.appendChild(drop);
  fitSel.addEventListener("pointerdown",()=>{fitSel.value=fitGet()});
- const dropAt=()=>{const r=setBtn.getBoundingClientRect();drop.style.top=(r.bottom+4)+"px";drop.style.right=Math.max(8,innerWidth-r.right)+"px"};
+ const dropAt=()=>dropUnder(drop,setBtn);
  setBtn.onclick=e=>{e.stopPropagation();drop.hidden=!drop.hidden;setBtn.setAttribute("aria-expanded",!drop.hidden);if(!drop.hidden)dropAt()};
  const dropOff=e=>{if(!drop.hidden&&!drop.contains(e.target)&&e.target!==setBtn&&!setBtn.contains(e.target)){drop.hidden=true;setBtn.setAttribute("aria-expanded","false")}};document.addEventListener("pointerdown",dropOff,true);
  // after 1.0.3: USB devices for this PC (views-usb.js): the picker drops down from the USB button;
  // the data goes over USB over IP, not through this window's stream
  const usbB=w.querySelector("[data-rw=usb]"),usbD=document.createElement("div");R.usb=phone?null:usbWin(n.id);
  if(usbB){usbD.className="rtcdrop rtcusb";usbD.hidden=true;usbD.setAttribute("role","dialog");usbD.setAttribute("aria-label","USB devices");document.body.appendChild(usbD);
-  const usbAt=()=>{const r=usbB.getBoundingClientRect();usbD.style.top=(r.bottom+4)+"px";usbD.style.right=Math.max(8,innerWidth-r.right)+"px";usbD.style.maxHeight=Math.max(200,innerHeight-r.bottom-16)+"px"};
+  const usbAt=()=>{const r=dropUnder(usbD,usbB);usbD.style.maxHeight=Math.max(200,innerHeight-r.bottom-16)+"px"};
   let usbT=0;usbB.onclick=e=>{e.stopPropagation();usbD.hidden=!usbD.hidden;usbB.setAttribute("aria-expanded",!usbD.hidden);clearInterval(usbT);
    if(!usbD.hidden){usbAt();usbPanel(usbD,n.id,R.usb);usbT=setInterval(()=>{if(usbD.hidden||!usbD.isConnected){clearInterval(usbT);return}if(!usbD.querySelector("select:focus"))usbPanel(usbD,n.id,R.usb)},8000)}};
   usbPadButton(w.querySelector("[data-rw=pad]"),n.id,()=>usbB.click());
