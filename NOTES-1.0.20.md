@@ -10,3 +10,4 @@
 - Whole disks are measured once, then again when you look at a measurement more than a day old. The saved sizes show at once while the folder is read again.
 - Drive health and Wake-on-LAN readiness are read when a device is set up, and on "Check again". With a drive health alert on, drives are also read once a day.
 - Router ports are asked for as lasting ones, and again on start, wake, another network or Cluster Master, a changed public address, saved router rules or a failed VPN connection. They are closed when the service stops.
+- Open web pages and the Android app are told what changed (power prompts, alerts, transfers, devices, tunnels, USB) and ask only then. With an older device they keep asking as before.
