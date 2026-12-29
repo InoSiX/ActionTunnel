@@ -58,6 +58,8 @@ func (a *App) guestTunnelHandler(service string) http.Handler {
 		m.HandleFunc("GET /api/guest/usb/{op}", a.hGuestUsb)
 		m.HandleFunc("POST /api/guest/usb/{op}", a.hGuestUsb)
 	case "play":
+		m.HandleFunc("GET /guest/moon", a.hMoonGuestPage)
+		m.HandleFunc("POST /api/guest/moon/{op}", a.hGuestMoon)
 		m.HandleFunc("GET /guest/play", a.hPlayGuestPage)
 		m.HandleFunc("GET /guest/play/ActionTunnelPlay.exe", a.hGuestApplet)
 		m.HandleFunc("GET /guest/applet/ActionTunnelApplet.exe", a.hGuestApplet)
@@ -259,7 +261,7 @@ func (a *App) guestTunnelNeeded(service string) bool {
 		}
 		return false
 	case "play":
-		return playTunnelNeeded()
+		return playTunnelNeeded() || moonTunnelNeeded()
 	}
 	return false
 }

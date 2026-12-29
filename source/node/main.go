@@ -749,6 +749,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /guest/play", a.hPlayGuestPage)       // after 1.0.2: a Play Together guest link
 	m.HandleFunc("POST /api/guest/play/{op}", a.hGuestPlay) // join, offer (the screen), voice, leave
 	m.HandleFunc("POST /api/peer/pguest/{op}", a.peer(a.hPeerPlayGuest))
+	m.HandleFunc("GET /guest/moon", a.hMoonGuestPage) // a Moonlight room's link
+	m.HandleFunc("POST /api/guest/moon/{op}", a.hGuestMoon)
+	m.HandleFunc("POST /api/peer/mguest/{op}", a.peer(a.hPeerMoonGuest))
 	m.HandleFunc("GET /guest/watch", a.hWatchGuestPage)      // 0.9.5: a Watch Together guest link
 	m.HandleFunc("GET /api/guest/watch/{op}", a.hGuestWatch) // its room, chat, picture and voice ticket
 	m.HandleFunc("POST /api/guest/watch/{op}", a.hGuestWatch)

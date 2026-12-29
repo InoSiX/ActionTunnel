@@ -1,28 +1,33 @@
 package main
 
-// ---------- Moonlight (after 1.0.18): a second way to play together ----------
+// ---------- Moonlight (after 1.0.18; rooms after 1.0.19) ----------
 //
-// Play Together (play.go) needs only a browser on the friend's side. This activity trades that
-// for less delay: the PC that shares runs Sunshine and the other PC plays in Moonlight, the two
+// Play Together (play.go) needs only a browser on the guest's side. This activity trades that
+// for less delay: the PC that shares runs Sunshine and the guests play in Moonlight, the two
 // GameStream programs, so the picture is decoded and shown by a native program instead of a
 // browser's video pipeline. Both are GPL-3.0, so they are installed from their own releases
-// when someone asks (deps.go) and only driven from here, never bundled or linked.
+// (deps.go) and only driven from here, never bundled or linked.
 //
-//	Moonlight ◀══ UDP straight between the two PCs: picture, sound, controllers ══▶ Sunshine
-//	Action Tunnel only starts the two, pairs them (the PIN is typed by nobody), picks the
-//	fastest address between them and gives Moonlight its low-delay settings. It is never in
-//	the path of the picture or the controller.
+//	guest's page or applet ──join (the room's link; passed on to the PC)──▶ the PC's service
+//	guest's Moonlight ◀══ UDP straight between them: picture, sound, controllers ══▶ Sunshine
+//
+// Someone makes a room on the PC they sit at and sends its link. In the Windows applet the
+// guest presses Join: the applet starts Moonlight to pair with a PIN this service knows, then
+// to play, with its low-delay settings. Elsewhere the guest adds the address in Moonlight and
+// types the PIN it shows on the room's page. A room opens the router's ports for Sunshine and
+// lets its guests in; its end closes them, forgets the guests and stops Sunshine.
 //
 // Sunshine's stock settings already are its lowest-delay ones (NVENC P1, AMF ultra low latency,
 // one-frame rate control); what is set here is what differs: Intel's fastest preset, Xbox 360
-// controllers, its web page for this PC only, and, unless switched off, no mouse and keyboard
-// from players. Sunshine runs only while it is used: started for a game, stopped after 30 quiet
-// minutes, when it was this app that started it.
+// controllers, its web page for this PC only, and, unless switched on, no mouse and keyboard
+// from players.
 
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,11 +48,10 @@ import (
 )
 
 const (
-	moonPort    = 47989 // GameStream's fixed ports: Moonlight counts the others from this one
-	moonGuest   = "Friend: "
-	moonDevice  = "Action Tunnel: "
-	moonIdle    = 30 * time.Minute
-	moonMaxOpen = 12 * time.Hour
+	moonGuest  = "Friend: "        // how Sunshine lists a room's guests
+	moonDevice = "Action Tunnel: " // 1.0.19 paired the cluster's own PCs under this
+	moonIdle   = 30 * time.Minute  // a room nobody is in ends
+	moonMax    = 3                 // guests: with the PC's own controller, four players
 )
 
 var (
@@ -62,20 +66,18 @@ var (
 	moonMap       = upnpMapKept
 	moonUnmap     = upnpUnmap
 	moonExtIP     = upnpExternalIP
-	moonDialPort  = strconv.Itoa(moonPort)
 	moonHTTP      = &http.Client{Timeout: 8 * time.Second,
 		// Sunshine's page has a certificate it made itself; the address is always this PC
 		Transport:     &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 )
 
-func sunshineExe() string  { return programFilesPath(`Sunshine\sunshine.exe`) }
-func moonlightExe() string { return programFilesPath(`Moonlight Game Streaming\Moonlight.exe`) }
+func sunshineExe() string { return programFilesPath(`Sunshine\sunshine.exe`) }
 
 // moonState is what is kept (moonlight.json): Sunshine's sign-in and the router ports to close.
 type moonState struct {
 	User, Pass string
-	OpenUntil  int64 // the router's ports are open for players outside, until then
+	OpenUntil  int64 // the router's ports were opened for a room that may last until then
 	Desk       bool  // players may also use the mouse and keyboard
 }
 
@@ -83,19 +85,30 @@ var moon struct {
 	sync.Mutex
 	loaded  bool
 	st      moonState
-	job     map[string]*moonPairJob
+	room    *moonRoom
 	started bool // this app started Sunshine, so it also stops it
 	extIP   string
-	ticking bool
-	idle    time.Time
 }
 
 // moonOp: one change to Sunshine at a time (starting it, its settings, the router's ports).
 var moonOp sync.Mutex
 
-type moonPairJob struct {
-	State, Error string // "waiting", "done", "error"
-	at           time.Time
+type moonRoom struct {
+	id, hash, token, url, warn, by, label string
+	exp                                   int64
+	tunnel                                bool
+	idle                                  time.Time // someone was in it, or it was made
+	guests                                map[string]*moonPlayer
+	pairing                               string // the guest whose Moonlight is being let in
+	pairEnd                               time.Time
+	banned                                map[string]bool
+}
+
+type moonPlayer struct {
+	sid, name, ip string
+	cert          string // the name Sunshine keeps it under
+	state, err    string // "" (joined), "pairing", "in"
+	seen          time.Time
 }
 
 func (a *App) moonFile() string { return filepath.Join(a.dir, "moonlight.json") }
@@ -232,13 +245,6 @@ func (a *App) moonReady() error {
 		moon.started = true
 		moon.Unlock()
 	}
-	moon.Lock()
-	moon.idle = time.Now()
-	if !moon.ticking {
-		moon.ticking = true
-		go a.moonTick()
-	}
-	moon.Unlock()
 	if _, err := a.sunCall("GET", "/api/config", nil); err == errMoonLogin {
 		// a new Sunshine has no sign-in yet and lets this PC choose the first
 		old := a.moonGet()
@@ -322,44 +328,6 @@ func moonStreamingNow() bool {
 	return false
 }
 
-// moonTick runs while Sunshine is used: it closes the router's ports when their time is up and
-// stops Sunshine after a quiet while. It ends with Sunshine.
-func (a *App) moonTick() {
-	for {
-		time.Sleep(time.Minute)
-		if a.moonTickOnce(time.Now()) {
-			return
-		}
-	}
-}
-
-func (a *App) moonTickOnce(now time.Time) (done bool) {
-	st := a.moonGet()
-	if st.OpenUntil > 0 && st.OpenUntil <= now.Unix() {
-		a.moonClose()
-		st.OpenUntil = 0
-	}
-	busy := moonStreaming()
-	moonOp.Lock()
-	defer moonOp.Unlock()
-	moon.Lock()
-	if busy || st.OpenUntil > 0 {
-		moon.idle = now
-	}
-	quiet, ours := now.Sub(moon.idle) > moonIdle, moon.started
-	if !quiet {
-		moon.Unlock()
-		return false
-	}
-	moon.ticking, moon.started = false, false
-	moon.Unlock()
-	if ours {
-		logf("moonlight: nobody played for %s, stopping Sunshine", moonIdle)
-		moonService("stop")
-	}
-	return true
-}
-
 // ---------- pairing ----------
 
 type moonClient struct {
@@ -417,38 +385,65 @@ func moonPIN() string {
 	return fmt.Sprintf("%04d", n.Int64())
 }
 
-// moonPair waits for one of the cluster's PCs to ask with this PIN and lets it in. A PIN is
-// never tried on a player who was already waiting; one who asks meanwhile without knowing it
-// fails the pairing's own check.
-func (a *App) moonPair(name, pin string, seen map[string]bool, j *moonPairJob) {
-	set := func(st, e string) {
+// moonPair waits for a guest's Moonlight to ask with this PIN and lets it in. A PIN is never
+// tried on a player who was already waiting; one who asks meanwhile without knowing it fails
+// the pairing's own check.
+func (a *App) moonPair(rm *moonRoom, g *moonPlayer, pin string, seen map[string]bool) {
+	set := func(st, e string) bool {
 		moon.Lock()
-		j.State, j.Error = st, e
+		defer moon.Unlock()
+		if rm.pairing == g.sid {
+			rm.pairing = ""
+		}
+		g.state, g.err = st, e
+		return moon.room == rm && rm.guests[g.sid] == g
+	}
+	for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(400 * time.Millisecond) {
+		moon.Lock()
+		gone := moon.room != rm || rm.guests[g.sid] != g
 		moon.Unlock()
-	}
-	for end := time.Now().Add(75 * time.Second); time.Now().Before(end); time.Sleep(400 * time.Millisecond) {
-		l, listed := a.sunPending()
-		if !listed {
-			if a.sunPin("", pin, name) {
-				set("done", "")
-				return
-			}
-			continue
+		if gone {
+			return
 		}
-		for _, p := range l {
-			id, _ := p["id"].(string)
-			if id == "" || seen[id] {
-				continue
-			}
-			seen[id] = true
-			if a.sunPin(id, pin, name) {
-				logf("moonlight: paired %s", name)
-				set("done", "")
-				return
+		ok := false
+		if l, listed := a.sunPending(); !listed {
+			ok = a.sunPin("", pin, g.cert)
+		} else {
+			for _, p := range l {
+				id, _ := p["id"].(string)
+				if id == "" || seen[id] || ok {
+					continue
+				}
+				seen[id] = true
+				ok = a.sunPin(id, pin, g.cert)
 			}
 		}
+		if ok {
+			logf("moonlight: %s is in", g.name)
+			if !set("in", "") { // the room ended or they were removed meanwhile
+				a.moonForget(func(n string) bool { return n == g.cert })
+			}
+			return
+		}
 	}
-	set("error", "Moonlight did not ask to pair in time: check that both PCs can reach each other")
+	set("", "Moonlight did not reach the PC in time. Press Join to try again.")
+}
+
+// moonForget unpairs the players whose name in Sunshine passes.
+func (a *App) moonForget(which func(name string) bool) {
+	cl, err := a.moonClients()
+	if err != nil {
+		return
+	}
+	for _, c := range cl {
+		if which(c.Name) {
+			a.sunCall("POST", "/api/clients/unpair", map[string]string{"uuid": c.UUID})
+		}
+	}
+}
+
+func moonOurs(n string) bool {
+	return strings.HasPrefix(n, moonGuest) || strings.HasPrefix(n, moonDevice)
 }
 
 // ---------- the router, for players outside ----------
@@ -463,7 +458,7 @@ func (a *App) moonOpen(d time.Duration) error {
 	fails := func(err error) error {
 		a.moonUnmapAll()
 		if strings.Contains(err.Error(), "718") {
-			return errors.New("the router already sends Moonlight's ports to another device; only one PC at a time can be open to the internet")
+			return errors.New("the router already sends Moonlight's ports to another device; only one PC of a home can have a Moonlight room open to the internet")
 		}
 		return errors.New("the router did not open the ports: " + err.Error())
 	}
@@ -480,7 +475,7 @@ func (a *App) moonOpen(d time.Duration) error {
 	ip, err := moonExtIP()
 	if err != nil || !publicIPv4(ip) {
 		a.moonUnmapAll()
-		return errors.New("this network has no public address of its own (the provider shares one), so players outside cannot reach it directly; use Play Together for them")
+		return errors.New("this network has no public address of its own (the provider shares one), so guests outside cannot reach it")
 	}
 	moon.Lock()
 	moon.extIP = ip
@@ -505,222 +500,181 @@ func (a *App) moonUnmapAll() {
 	a.moonPut(func(s *moonState) { s.OpenUntil = 0 })
 }
 
-// moonClose closes the ports and forgets the friends: they were let in for this time only.
-func (a *App) moonClose() {
+// moonAtStart: ports left open by a stop in the middle of a room, which is gone now.
+func (a *App) moonAtStart() {
+	if a.moonGet().OpenUntil == 0 {
+		return
+	}
 	moonOp.Lock()
 	defer moonOp.Unlock()
 	a.moonUnmapAll()
-	if cl, err := a.moonClients(); err == nil {
-		for _, c := range cl {
-			if strings.HasPrefix(c.Name, moonGuest) {
-				a.sunCall("POST", "/api/clients/unpair", map[string]string{"uuid": c.UUID})
-			}
-		}
-	}
-	logf("moonlight: closed to the internet")
-}
-
-// moonAtStart: ports left open by a stop in the middle of a game. While their time runs they
-// are opened again (the router's lease needs renewing), else closed.
-func (a *App) moonAtStart() {
-	st := a.moonGet()
-	if st.OpenUntil == 0 {
-		return
-	}
-	left := time.Until(time.Unix(st.OpenUntil, 0))
-	if left > 0 && a.moonReady() == nil && a.moonOpen(left) == nil {
-		return
-	}
-	a.moonReady()
-	a.moonClose()
-}
-
-// ---------- the PC that plays ----------
-
-type moonPath struct {
-	Addr string  `json:"addr"`
-	MS   float64 `json:"ms"` // round trip
-	Home bool    `json:"home"`
-}
-
-// moonProbe finds the address of the sharing PC that answers fastest from here.
-func moonProbe(addrs []string) []moonPath {
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	out := []moonPath{}
-	for i, ad := range addrs {
-		ip := net.ParseIP(ad)
-		if i >= 12 || ip == nil {
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			best := time.Duration(-1)
-			for range 3 {
-				t := time.Now()
-				c, err := net.DialTimeout("tcp", net.JoinHostPort(ip.String(), moonDialPort), 1500*time.Millisecond)
-				if err != nil {
-					if best < 0 {
-						return
-					}
-					continue
-				}
-				d := time.Since(t)
-				c.Close()
-				if best < 0 || d < best {
-					best = d
-				}
-			}
-			ms := float64(best.Microseconds()) / 1000
-			mu.Lock()
-			out = append(out, moonPath{ip.String(), ms, !publicIPv4(ip.String()) && ms < 12})
-			mu.Unlock()
-		}()
-	}
-	wg.Wait()
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Home != out[j].Home {
-			return out[i].Home
-		}
-		return out[i].MS < out[j].MS
-	})
-	return out
-}
-
-type moonStream struct {
-	Addr           string
-	Home           bool
-	Width, Height  int
-	FPS, Kbps      int // 0 = by the connection
-	Even, Stats    bool
-	HostSound, HDR bool
-	Window         bool
-}
-
-// moonArgs: Moonlight's command line. Least delay: each picture is shown the moment it is
-// decoded (no V-sync, no frame pacing), at 120 pictures a second at home, where a picture also
-// waits half as long for its turn; 60 and a gentle bitrate outside, where a queue in the
-// connection costs far more than that.
-func moonArgs(s moonStream) []string {
-	fps, kbps := 60, 15000
-	if s.Home {
-		fps, kbps = 120, 50000
-	}
-	fps, kbps = clampInt(s.FPS, 30, 240, fps), clampInt(s.Kbps, 1000, 150000, kbps)
-	w, h := clampInt(s.Width, 640, 3840, 1920), clampInt(s.Height, 360, 2160, 1080)
-	tog := func(on bool, n string) string {
-		if on {
-			return "--" + n
-		}
-		return "--no-" + n
-	}
-	mode := "fullscreen"
-	if s.Window {
-		mode = "windowed"
-	}
-	return []string{"stream", s.Addr, "Desktop", "--resolution", fmt.Sprintf("%dx%d", w, h), "--fps", strconv.Itoa(fps),
-		"--bitrate", strconv.Itoa(kbps), "--display-mode", mode, tog(s.Even, "vsync"), tog(s.Even, "frame-pacing"),
-		"--audio-config", "stereo", tog(s.HostSound, "audio-on-host"), tog(s.Stats, "performance-overlay"), tog(s.HDR, "hdr"),
-		"--multi-controller", "--no-game-optimization", "--no-quit-after"}
-}
-
-// moonLaunch starts Moonlight on the desktop of the person at this PC.
-var moonLaunch = func(a *App, args []string) error {
-	exe := moonlightExe()
-	if exe == "" {
-		return errors.New("Moonlight is not installed on this PC")
-	}
-	if !a.helper.connected() {
-		return errors.New("nobody is signed in to this PC's desktop, or the Action Tunnel tray app is not running there")
-	}
-	// no argument holds a space or a quote: addresses are parsed, the rest is ours
-	a.helper.add(HelperCmd{Type: "launch", Exe: exe, Cmd: `"` + exe + `" ` + strings.Join(args, " ")})
-	return nil
-}
-
-// moonEndPairing closes the Moonlight window that did the pairing: it stays on "Pairing
-// completed" until someone presses OK.
-func moonEndPairing() {
-	if runtime.GOOS != "windows" {
-		return
-	}
-	cmd := exec.Command("tasklist", "/FI", "IMAGENAME eq Moonlight.exe", "/FO", "CSV", "/NH")
-	hideWindow(cmd)
-	out, _ := cmd.Output()
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Split(line, `","`)
-		if len(f) < 2 {
-			continue
-		}
-		pid, _ := strconv.Atoi(f[1])
-		if _, line, err := procCmdline(pid); err == nil && strings.Contains(line, " pair ") {
-			killProc(pid)
-		}
-	}
-}
-
-// ---------- the page's calls ----------
-
-// GET /api/moonlight: what this PC has and who may play.
-func (a *App) hMoon(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	st := a.moonGet()
-	m := map[string]any{"ok": moonOS, "sunshine": sunshineExe() != "", "moonlight": moonlightExe() != "", "desktop": a.helper.connected(),
-		"desk": st.Desk, "openUntil": st.OpenUntil, "addrs": ownIPv4s(), "up": false}
-	vi, _, _, _ := a.depState(depByID("vigembus"))
-	m["vigem"] = vi
-	moon.Lock()
-	if moon.extIP != "" {
-		m["ip"] = moon.extIP
-		m["addrs"] = append(ownIPv4s(), moon.extIP)
-	}
-	jobs := map[string]any{}
-	for id, j := range moon.job {
-		jobs[id] = map[string]string{"state": j.State, "error": j.Error}
-	}
-	moon.Unlock()
-	m["jobs"] = jobs
 	if sunUp() {
-		m["up"] = true
-		if cl, err := a.moonClients(); err == errMoonLogin {
-			m["login"] = st.User != "" // no sign-in kept yet: it is made when first used
-		} else if err == nil {
-			l := []map[string]any{}
-			for _, x := range cl {
-				l = append(l, map[string]any{"name": x.Name, "uuid": x.UUID})
-			}
-			m["clients"] = l
-			m["streaming"] = moonStreaming()
-			if p, ok := a.sunPending(); ok {
-				w := []map[string]any{}
-				for _, x := range p {
-					w = append(w, map[string]any{"id": x["id"], "name": x["name"], "address": x["address"]})
-				}
-				m["waiting"] = w
-			}
+		a.moonForget(moonOurs)
+	}
+}
+
+// ---------- the room ----------
+
+func (a *App) moonCreate(by, label, tunnel string, hours float64) (*moonRoom, error) {
+	moon.Lock()
+	have := moon.room != nil
+	moon.Unlock()
+	if have {
+		return nil, errors.New("this PC already has a Moonlight room: end it first")
+	}
+	if err := a.moonReady(); err != nil {
+		return nil, err
+	}
+	a.moonForget(moonOurs) // guests of a room that did not end properly
+	if !(hours > 0) {
+		hours = 4
+	}
+	d := time.Duration(min(hours, 24) * float64(time.Hour))
+	base, _ := a.guestBase()
+	warn := []string{}
+	viaTun := false
+	if p := normalizeDropTunnelProvider(tunnel); p != dropTunnelNone && p != "" {
+		if u, err := a.ensureGuestTunnel("play", p); err == nil {
+			base, viaTun = u, true
+		} else {
+			warn = append(warn, "The zero-account tunnel did not start ("+err.Error()+"), so this link uses the cluster's internet name.")
 		}
+	}
+	if err := a.moonOpen(d); err != nil {
+		warn = append(warn, "Only guests on your home network can join: "+err.Error()+". Play Together works for the others.")
+	}
+	if base == "" {
+		warn = append(warn, "This cluster has no internet address yet, so the link only works at home.")
+	}
+	tok := randHex(24)
+	sum := sha256.Sum256([]byte(tok))
+	rm := &moonRoom{id: randHex(6), token: tok, hash: hex.EncodeToString(sum[:]), by: by, label: label, exp: time.Now().Add(d).Unix(),
+		tunnel: viaTun, warn: strings.Join(warn, " "), idle: time.Now(), guests: map[string]*moonPlayer{}, banned: map[string]bool{}}
+	a.mu.Lock()
+	self := a.node.NodeID
+	a.mu.Unlock()
+	if base != "" {
+		rm.url = base + "/guest/moon?n=" + self + "#" + tok
+	}
+	moon.Lock()
+	defer moon.Unlock()
+	if moon.room != nil { // made twice at once: the first stands
+		return nil, errors.New("this PC already has a Moonlight room: end it first")
+	}
+	moon.room = rm
+	return rm, nil
+}
+
+func (a *App) moonWatch(rm *moonRoom) {
+	for {
+		time.Sleep(20 * time.Second)
+		moon.Lock()
+		gone := moon.room != rm
+		moon.Unlock()
+		if gone {
+			return
+		}
+		if why := moonOver(rm, time.Now(), moonStreaming()); why != "" {
+			a.moonEnd(rm, why)
+			return
+		}
+	}
+}
+
+// moonOver: why a room should end now, "" while it goes on.
+func moonOver(rm *moonRoom, now time.Time, playing bool) string {
+	moon.Lock()
+	defer moon.Unlock()
+	if playing {
+		rm.idle = now
+	}
+	for sid, g := range rm.guests {
+		if now.Sub(g.seen) < time.Minute {
+			rm.idle = now
+		} else if g.state == "" && now.Sub(g.seen) > 5*time.Minute { // closed the page before getting in
+			delete(rm.guests, sid)
+		}
+	}
+	switch {
+	case rm.exp <= now.Unix():
+		return "its time ran out"
+	case now.Sub(rm.idle) > moonIdle:
+		return "nobody was in it"
+	}
+	return ""
+}
+
+// moonEnd ends a room: whoever plays drops out, the guests are forgotten, the router's ports
+// close, and Sunshine stops when it was started from here.
+func (a *App) moonEnd(rm *moonRoom, why string) {
+	moon.Lock()
+	if moon.room != rm {
+		moon.Unlock()
+		return
+	}
+	moon.room = nil
+	moon.Unlock()
+	moonOp.Lock()
+	defer moonOp.Unlock()
+	a.moonForget(moonOurs)
+	if a.moonGet().OpenUntil > 0 {
+		a.moonUnmapAll()
+	}
+	moon.Lock()
+	ours := moon.started
+	moon.started = false
+	moon.Unlock()
+	if ours { // this cuts the streams as well; a restart first would race it
+		moonService("stop")
+	} else {
+		a.moonDrop()
+	}
+	logf("moonlight: the room ended (%s)", why)
+}
+
+// moonDrop ends the streams that are on: unpairing alone only stops the next one. Sunshine has
+// no way to end one player's, so the others come back in by themselves or with Join.
+func (a *App) moonDrop() {
+	if moonStreaming() {
+		a.sunCall("POST", "/api/restart", nil)
+	}
+}
+
+// ---------- the host's page ----------
+
+// GET /api/moonlight: what this PC has, and its room.
+func (a *App) hMoon(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	vi, _, _, _ := a.depState(depByID("vigembus"))
+	m := map[string]any{"ok": moonOS, "sunshine": sunshineExe() != "" || !(runtime.GOOS == "windows"), "vigem": vi, "desk": a.moonGet().Desk}
+	moon.Lock()
+	if rm := moon.room; rm != nil {
+		gs := []map[string]any{}
+		for _, g := range rm.guests {
+			gs = append(gs, map[string]any{"sid": g.sid, "name": g.name, "in": g.state == "in"})
+		}
+		sort.Slice(gs, func(i, j int) bool { return gs[i]["name"].(string) < gs[j]["name"].(string) })
+		m["room"] = map[string]any{"url": rm.url, "token": rm.token, "warn": rm.warn, "exp": rm.exp, "label": rm.label, "guests": gs, "max": moonMax}
+	}
+	has := moon.room != nil
+	moon.Unlock()
+	if has {
+		m["playing"] = moonStreaming()
 	}
 	writeJSON(w, 200, m)
 }
 
-var moonPINre = regexp.MustCompile(`^\d{4}$`)
-
-// POST /api/moonlight {action}: "ready", "pair", "friend", "unpair", "open", "close", "desk",
-// "login" and "stop" on the PC that shares; "probe", "join" and "play" on the PC that plays.
+// POST /api/moonlight {action}: "create", "end", "remove", "desk", "login".
 func (a *App) hMoonDo(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
-		Action, Name, PIN, ID, UUID string
-		User, Pass                  string
-		Addrs                       []string
-		Hours                       float64
-		Desk, Again                 bool
-		moonStream
+		Action, Label, Tunnel, SID, User, Pass string
+		Hours                                  float64
+		Desk                                   bool
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	if !moonOS {
-		fail(w, 400, "Moonlight is used between Windows PCs here: choose a Windows PC")
+		fail(w, 400, "Moonlight rooms are made on a Windows PC")
 		return
 	}
 	bad := func(err error) bool {
@@ -734,121 +688,57 @@ func (a *App) hMoonDo(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		return true
 	}
-	name := strings.TrimSpace(strings.Map(func(r rune) rune {
-		if r < 32 || r == 127 {
-			return -1
-		}
-		return r
-	}, in.Name))
-	if rl := []rune(name); len(rl) > 25 {
-		name = string(rl[:25]) // Sunshine takes 128 bytes, the prefix included
-	}
+	moon.Lock()
+	rm := moon.room
+	moon.Unlock()
 	audit := func(what string) { a.auditLog(c, "moonlight", what, true) }
 	switch in.Action {
-	case "ready":
-		if bad(a.moonReady()) {
-			return
+	case "create":
+		label := strings.TrimSpace(in.Label)
+		if rl := []rune(label); len(rl) > 60 {
+			label = string(rl[:60])
 		}
-	case "pair": // answers {paired:true}, or the PIN the other PC's Moonlight has to use
-		if name == "" {
-			fail(w, 400, "which PC?")
-			return
-		}
-		if bad(a.moonReady()) {
-			return
-		}
-		cl, err := a.moonClients()
+		n, err := a.moonCreate(c.Name, label, in.Tunnel, in.Hours)
 		if bad(err) {
 			return
 		}
-		name = moonDevice + name
-		for _, x := range cl {
-			if x.Name != name {
-				continue
-			}
-			if !in.Again {
-				writeJSON(w, 200, map[string]any{"paired": true})
-				return
-			}
-			a.sunCall("POST", "/api/clients/unpair", map[string]string{"uuid": x.UUID})
+		go a.moonWatch(n)
+		audit("made a room")
+	case "end":
+		if rm != nil {
+			a.moonEnd(rm, c.Name+" ended it")
+			audit("ended the room")
 		}
-		seen := map[string]bool{}
-		l, _ := a.sunPending()
-		for _, p := range l {
-			id, _ := p["id"].(string)
-			seen[id] = true
-		}
-		pin, id := moonPIN(), randHex(8)
-		j := &moonPairJob{State: "waiting", at: time.Now()}
+	case "remove":
 		moon.Lock()
-		if moon.job == nil {
-			moon.job = map[string]*moonPairJob{}
-		}
-		for k, x := range moon.job {
-			if time.Since(x.at) > 10*time.Minute {
-				delete(moon.job, k)
+		var g *moonPlayer
+		if rm != nil {
+			if g = rm.guests[in.SID]; g != nil {
+				delete(rm.guests, in.SID)
+				rm.banned[in.SID], rm.banned[g.ip+"|"+g.name] = true, true
 			}
 		}
-		moon.job[id] = j
 		moon.Unlock()
-		go a.moonPair(name, pin, seen, j)
-		audit("pairing " + name)
-		writeJSON(w, 200, map[string]any{"pin": pin, "job": id})
-		return
-	case "friend": // someone without Action Tunnel: the PIN their Moonlight shows
-		if !moonPINre.MatchString(in.PIN) {
-			fail(w, 400, "the PIN is the 4 digits their Moonlight shows")
+		if g == nil {
+			fail(w, 404, "that guest is not here any more")
 			return
 		}
-		if name == "" {
-			name = "Player"
+		if g.state == "in" {
+			a.moonForget(func(n string) bool { return n == g.cert })
+			a.moonDrop()
 		}
-		l, listed := a.sunPending()
-		if listed {
-			if len(l) == 0 {
-				fail(w, 400, "nobody is waiting: they add this PC in Moonlight first, then read you the PIN")
-				return
-			}
-			if in.ID == "" && len(l) == 1 {
-				in.ID, _ = l[0]["id"].(string)
-			}
-			if in.ID == "" {
-				fail(w, 400, "more than one player is waiting: choose which one this PIN is from")
-				return
-			}
-		}
-		if !a.sunPin(in.ID, in.PIN, moonGuest+name) {
-			fail(w, 400, "that PIN was not right: they start again in Moonlight for a new one")
-			return
-		}
-		audit("let in a friend: " + name)
-	case "unpair":
-		if _, err := a.sunCall("POST", "/api/clients/unpair", map[string]string{"uuid": in.UUID}); bad(err) {
-			return
-		}
-		audit("removed a player")
-	case "open":
-		h := in.Hours
-		if !(h > 0) {
-			h = 4
-		}
-		d := min(time.Duration(min(h, 100)*float64(time.Hour)), moonMaxOpen)
-		if bad(a.moonReady()) || bad(a.moonOpen(d)) {
-			return
-		}
-		audit("opened to the internet for " + d.String())
-	case "close":
-		a.moonClose()
-		audit("closed to the internet")
+		audit("removed " + g.name)
 	case "desk":
 		old := a.moonGet().Desk
 		if bad(a.moonPut(func(s *moonState) { s.Desk = in.Desk })) {
 			return
 		}
-		if err := a.moonReady(); err != nil {
-			a.moonPut(func(s *moonState) { s.Desk = old })
-			bad(err)
-			return
+		if rm != nil { // else it is set when the next room is made
+			if err := a.moonReady(); err != nil {
+				a.moonPut(func(s *moonState) { s.Desk = old })
+				bad(err)
+				return
+			}
 		}
 		audit("mouse and keyboard of players: " + strconv.FormatBool(in.Desk))
 	case "login":
@@ -864,42 +754,6 @@ func (a *App) hMoonDo(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			bad(err)
 			return
 		}
-	case "stop":
-		a.moonClose()
-		moonOp.Lock()
-		moon.Lock()
-		moon.started = false
-		moon.Unlock()
-		err := moonService("stop")
-		moonOp.Unlock()
-		if bad(err) {
-			return
-		}
-		audit("stopped sharing")
-	case "probe":
-		writeJSON(w, 200, map[string]any{"paths": moonProbe(in.Addrs)})
-		return
-	case "join", "play":
-		ip := net.ParseIP(in.Addr)
-		if ip == nil {
-			fail(w, 400, "not an address")
-			return
-		}
-		in.Addr = ip.String()
-		args := []string{"pair", in.Addr, "--pin", in.PIN}
-		if in.Action == "play" {
-			moonEndPairing()
-			args = moonArgs(in.moonStream)
-		} else if !moonPINre.MatchString(in.PIN) {
-			fail(w, 400, "the PIN has 4 digits")
-			return
-		}
-		if bad(moonLaunch(a, args)) {
-			return
-		}
-		if in.Action == "play" {
-			audit("plays on " + in.Addr)
-		}
 	default:
 		fail(w, 400, "no such action")
 		return
@@ -907,58 +761,268 @@ func (a *App) hMoonDo(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	okJSON(w)
 }
 
-// ---------- installing the two programs ----------
+// ---------- the guest's page ----------
 
-func (a *App) installMoon(id string) (string, error) {
+// GET /guest/moon: the page a room's link opens (no sign-in).
+func (a *App) hMoonGuestPage(w http.ResponseWriter, r *http.Request) {
+	b, _ := webFS.ReadFile("web/moon-guest.html")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Write(b)
+}
+
+// /api/guest/moon/{op}?n=<PC> (no sign-in): the guest page's calls, answered by the PC that
+// shares (passed on to it when the guest reached another device of the cluster).
+func (a *App) hGuestMoon(w http.ResponseWriter, r *http.Request) {
+	if a.locked() {
+		fail(w, 423, "not available right now")
+		return
+	}
+	target := r.URL.Query().Get("n")
+	a.mu.Lock()
+	self := a.node.NodeID
+	a.mu.Unlock()
+	if target != "" && target != self {
+		a.wgForward(w, r, target, "/api/peer/mguest/"+r.PathValue("op"), clientIP(r))
+		return
+	}
+	a.moonServe(w, r, r.PathValue("op"), clientIP(r))
+}
+
+func (a *App) hPeerMoonGuest(w http.ResponseWriter, r *http.Request) {
+	ip := r.Header.Get("X-AT-Client")
+	if net.ParseIP(ip) == nil {
+		ip = clientIP(r)
+	}
+	a.moonServe(w, r, r.PathValue("op"), ip)
+}
+
+// moonAddrs: where a guest's Moonlight finds this PC, the likeliest first. A guest who comes
+// from the home network, or from the router's own public address, is at home.
+func moonAddrs(ip, ext string) []string {
+	home := ownIPv4s()
+	if len(home) > 4 {
+		home = home[:4]
+	}
+	if ext == "" {
+		return home
+	}
+	p := net.ParseIP(ip)
+	if ip == ext || p != nil && !p.IsLoopback() && privateIP(ip) {
+		return append(home, ext)
+	}
+	return append([]string{ext}, home...)
+}
+
+const moonGone = "This Moonlight room has ended, or the link is not complete."
+
+func (a *App) moonServe(w http.ResponseWriter, r *http.Request, op, ip string) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		fail(w, 405, "use POST")
+		return
+	}
+	var in struct{ Token, SID, Name, PIN string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	sum := sha256.Sum256([]byte(strings.TrimSpace(in.Token)))
+	a.mu.Lock()
+	host := a.node.Name
+	a.mu.Unlock()
+	moon.Lock()
+	defer moon.Unlock()
+	rm := moon.room
+	if rm == nil || rm.exp <= time.Now().Unix() || rm.hash != hex.EncodeToString(sum[:]) {
+		fail(w, 410, moonGone)
+		return
+	}
+	if rm.banned[in.SID] {
+		fail(w, 403, "The host removed you from this room.")
+		return
+	}
+	g := rm.guests[in.SID]
+	if g != nil {
+		g.seen = time.Now()
+	}
+	state := func() {
+		busy := rm.pairing != "" && rm.pairing != g.sid && time.Now().Before(rm.pairEnd)
+		writeJSON(w, 200, map[string]any{"sid": g.sid, "name": g.name, "host": host, "label": rm.label, "state": g.state, "error": g.err,
+			"busy": busy, "addrs": moonAddrs(ip, moon.extIP), "exp": rm.exp})
+	}
+	// startPair: g is the one whose Moonlight is let in now; one at a time, or a PIN could be
+	// tried on another guest's
+	startPair := func() bool {
+		if rm.pairing != "" && rm.pairing != g.sid && time.Now().Before(rm.pairEnd) {
+			fail(w, 409, "Someone else is just joining. Try again in a moment.")
+			return false
+		}
+		rm.pairing, rm.pairEnd = g.sid, time.Now().Add(65*time.Second)
+		return true
+	}
+	if op != "info" && op != "join" && g == nil {
+		fail(w, 404, "You are not in this room any more. Join again.")
+		return
+	}
+	switch op {
+	case "info":
+		writeJSON(w, 200, map[string]any{"host": host, "label": rm.label, "full": g == nil && len(rm.guests) >= moonMax})
+	case "join":
+		if g == nil {
+			if len(rm.guests) >= moonMax {
+				fail(w, 409, "This room is full ("+strconv.Itoa(moonMax)+" guests).")
+				return
+			}
+			name := strings.TrimSuffix(guestName(in.Name), " (guest)")
+			if rm.banned[ip+"|"+name] {
+				fail(w, 403, "The host removed you from this room.")
+				return
+			}
+			sid := randHex(16)
+			g = &moonPlayer{sid: sid, name: name, ip: ip, seen: time.Now(), cert: moonGuest + name + " " + sid[:6]}
+			rm.guests[sid] = g
+			logf("moonlight: %s joined the room from %s", name, ip)
+		}
+		state()
+	case "room":
+		state()
+	case "pair": // the applet: its Moonlight asks with the PIN given here
+		if g.state == "pairing" {
+			fail(w, 409, "Already joining.")
+			return
+		}
+		if !startPair() {
+			return
+		}
+		g.state, g.err = "pairing", ""
+		old := g.cert
+		g.cert = moonGuest + g.name + " " + randHex(3)
+		pin := moonPIN()
+		moon.Unlock()
+		a.moonForget(func(n string) bool { return n == old }) // the same guest, pairing anew
+		seen := map[string]bool{}
+		l, _ := a.sunPending()
+		for _, p := range l {
+			id, _ := p["id"].(string)
+			seen[id] = true
+		}
+		moon.Lock()
+		go a.moonPair(rm, g, pin, seen)
+		writeJSON(w, 200, map[string]any{"pin": pin})
+	case "pin": // by hand: the PIN their Moonlight shows
+		if !moonPINre.MatchString(in.PIN) {
+			fail(w, 400, "The PIN is the 4 digits Moonlight shows.")
+			return
+		}
+		if g.state == "pairing" || !startPair() {
+			if g.state == "pairing" {
+				fail(w, 409, "Already joining.")
+			}
+			return
+		}
+		cert := g.cert
+		moon.Unlock()
+		err := a.moonByHand(in.PIN, cert, ip)
+		moon.Lock()
+		rm.pairing = ""
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		g.state, g.err = "in", ""
+		if moon.room != rm || rm.guests[g.sid] != g {
+			go a.moonForget(func(n string) bool { return n == cert })
+			fail(w, 410, moonGone)
+			return
+		}
+		logf("moonlight: %s is in", g.name)
+		state()
+	case "leave":
+		delete(rm.guests, g.sid)
+		cert := g.cert
+		if g.state == "in" {
+			go a.moonForget(func(n string) bool { return n == cert })
+		}
+		okJSON(w)
+	default:
+		fail(w, 404, "no such call")
+	}
+}
+
+// moonByHand gives Sunshine the PIN a guest read off their Moonlight.
+func (a *App) moonByHand(pin, cert, ip string) error {
+	id := ""
+	if l, listed := a.sunPending(); listed {
+		for _, p := range l {
+			pid, _ := p["id"].(string)
+			if ad, _ := p["address"].(string); len(l) == 1 || ad == ip {
+				id = pid
+			}
+		}
+		if len(l) == 0 {
+			return errors.New("Moonlight is not asking to join yet. Click this PC in Moonlight, then type the PIN it shows.")
+		}
+		if id == "" {
+			return errors.New("Two people are joining at once. Close the PIN window in Moonlight, wait a moment and try again.")
+		}
+	}
+	if !a.sunPin(id, pin, cert) {
+		return errors.New("That PIN was not right. Click this PC in Moonlight again for a new one.")
+	}
+	return nil
+}
+
+var moonPINre = regexp.MustCompile(`^\d{4}$`)
+
+// ---------- installing Sunshine ----------
+
+func (a *App) installSunshine() (string, error) {
+	const id = "sunshine"
 	if runtime.GOOS != "windows" {
 		return "", errors.New("this program is for Windows")
 	}
-	repo, name, prog, exe := "LizardByte/Sunshine", "sunshine.msi", "Sunshine", sunshineExe
-	pick := func(n string) bool {
-		return strings.HasSuffix(n, "-installer.msi") && strings.Contains(n, runtime.GOARCH)
-	}
-	if id == "moonlight" {
-		repo, name, prog, exe = "moonlight-stream/moonlight-qt", "moonlight-setup.exe", "Moonlight", moonlightExe
-		pick = func(n string) bool { return strings.HasPrefix(n, "moonlightsetup-") && strings.HasSuffix(n, ".exe") }
-	}
 	depStep(id, "Finding the newest release")
-	u, err := ghLatestAsset(repo, pick)
+	u, err := ghLatestAsset("LizardByte/Sunshine", func(n string) bool {
+		return strings.HasSuffix(n, "-installer.msi") && strings.Contains(n, runtime.GOARCH)
+	})
 	if err != nil {
 		return "", err
 	}
-	f, err := a.downloadTo(id, u, name)
+	f, err := a.downloadTo(id, u, "sunshine.msi")
 	if err != nil {
-		return "", errors.New("cannot download " + prog + ": " + err.Error())
+		return "", errors.New("cannot download Sunshine: " + err.Error())
 	}
 	defer os.Remove(f)
 	depStep(id, "Checking the installer's signature")
 	if err := verifyAuthenticode(f); err != nil {
-		return "", errors.New("refused the " + prog + " installer: " + err.Error())
+		return "", errors.New("refused the Sunshine installer: " + err.Error())
 	}
-	depStep(id, "Installing "+prog)
-	cmd := exec.Command(f, "/quiet", "/norestart")
-	if id == "sunshine" {
-		cmd = exec.Command("msiexec", "/i", f, "/quiet", "/norestart")
+	depStep(id, "Installing Sunshine")
+	if err := runOut(exec.Command("msiexec", "/i", f, "/quiet", "/norestart")); err != nil && !msiRebootOnly(err) {
+		return "", errors.New("the Sunshine installer failed: " + err.Error())
 	}
-	if err := runOut(cmd); err != nil && !msiRebootOnly(err) {
-		return "", errors.New("the " + prog + " installer failed: " + err.Error())
+	if sunshineExe() == "" {
+		return "", errors.New("the installer ended but Sunshine is not there")
 	}
-	if exe() == "" {
-		return "", errors.New("the installer ended but " + prog + " is not there")
-	}
-	if id == "sunshine" {
-		// it runs only while someone plays: Action Tunnel starts it
-		runOut(exec.Command("sc", "config", "SunshineService", "start=", "demand"))
-		moon.Lock()
-		moon.started = true // the installer started it
-		moon.Unlock()
-		// at once: until it has a sign-in, any program on this PC could choose one
-		if err := sunWait(25 * time.Second); err == nil {
-			err = a.moonReady()
-			if err != nil {
-				logf("moonlight: Sunshine is installed, but: %v", err)
-			}
+	// it runs only while there is a room: Action Tunnel starts it
+	runOut(exec.Command("sc", "config", "SunshineService", "start=", "demand"))
+	moon.Lock()
+	moon.started = true // the installer started it
+	moon.Unlock()
+	// at once: until it has a sign-in, any program on this PC could choose one
+	if err := sunWait(25 * time.Second); err == nil {
+		if err := a.moonReady(); err != nil {
+			logf("moonlight: Sunshine is installed, but: %v", err)
 		}
 	}
-	return prog + " is installed.", nil
+	return "Sunshine is installed.", nil
+}
+
+// moonTunnelNeeded: the room's link goes through this PC's zero-account tunnel.
+func moonTunnelNeeded() bool {
+	moon.Lock()
+	defer moon.Unlock()
+	return moon.room != nil && moon.room.tunnel
 }

@@ -61,8 +61,7 @@ var depCatalog = []depSpec{
 	// streaming tools use (its project is retired; 1.22.0 is its last, signed release)
 	{ID: "vigembus", Name: "ViGEmBus", Adds: "Game controllers of Remote screen viewers and Play Together guests appear on this PC as Xbox controllers", Lic: "BSD-3-Clause", URL: "https://github.com/nefarius/ViGEmBus/releases", OS: []string{"windows"}, Optional: true},
 	// after 1.0.18: Activities › Moonlight (moonlight.go)
-	{ID: "sunshine", Name: "Sunshine", Adds: "Activities › Moonlight: sharing this PC's screen and games with the least delay", Lic: "GPL", URL: "https://github.com/LizardByte/Sunshine/releases/latest", OS: []string{"windows"}, Optional: true},
-	{ID: "moonlight", Name: "Moonlight", Adds: "Activities › Moonlight: playing on another PC with the least delay", Lic: "GPL", URL: "https://github.com/moonlight-stream/moonlight-qt/releases/latest", OS: []string{"windows"}, Optional: true},
+	{ID: "sunshine", Name: "Sunshine", Adds: "Activities › Moonlight: sharing this PC's screen and games with guests, with the least delay", Lic: "GPL", URL: "https://github.com/LizardByte/Sunshine/releases/latest", OS: []string{"windows"}, Optional: true},
 	// Remote screen sound while the PC's TV is off (VirtualSpeaker.cs). Its licence does not let
 	// another program's installer run its setup, so it is installed by hand.
 	{ID: "vbcable", Name: "VB-CABLE", Adds: "Remote screen sound while this PC's TV or speakers are off (a virtual speaker)", Lic: "Donationware", URL: "https://vb-audio.com/Cable/", OS: []string{"windows"}, Optional: true},
@@ -348,9 +347,6 @@ func (a *App) depState(d *depSpec) (installed bool, detail string, canInstall bo
 		why = "Download it from vb-audio.com, run VBCABLE_Setup_x64.exe as administrator, restart the PC, then check that your usual speaker and microphone are still the defaults"
 	case "sunshine":
 		installed = sunshineExe() != ""
-		canInstall = runtime.GOOS == "windows"
-	case "moonlight":
-		installed = moonlightExe() != ""
 		canInstall = runtime.GOOS == "windows"
 	case "vigembus":
 		installed = vigemInstalled()
@@ -735,8 +731,8 @@ func (a *App) runDepInstall(id, pw string) (string, error) {
 		return aptInstall(id, "wireguard-tools")
 	case "usbipd", "usbipwin2":
 		return a.installUsbipWin(id)
-	case "sunshine", "moonlight":
-		return a.installMoon(id)
+	case "sunshine":
+		return a.installSunshine()
 	case "vigembus":
 		return a.installViGEmBus()
 	case "vncserver":

@@ -205,7 +205,7 @@ namespace ActionTunnel.Applet
             {
                 var lbl = new Label
                 {
-                    Text = "Paste your Voice, Watch Together, or Play Together link:",
+                    Text = "Paste your Voice, Watch Together, Play Together or Moonlight link:",
                     Left = 16, Top = 16, Width = 428, Height = 32
                 };
                 var box = new TextBox
@@ -267,6 +267,8 @@ namespace ActionTunnel.Applet
         readonly string startUrl;
         readonly string appVer;
         readonly bool playMode;
+        readonly bool moonMode;
+        MoonGuest moon;
         PadReader pads;
         volatile bool closing;
 
@@ -391,8 +393,9 @@ namespace ActionTunnel.Applet
             appVer = ver;
             playMode = Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
                        uri.AbsolutePath.StartsWith("/guest/play", StringComparison.OrdinalIgnoreCase);
+            moonMode = uri != null && uri.AbsolutePath.Equals("/guest/moon", StringComparison.OrdinalIgnoreCase);
             Text = (playMode ? "Play Together" : "Action Tunnel") + FullTitle;
-            Size = new Size(playMode ? 1280 : 1024, playMode ? 760 : 700);
+            Size = moonMode ? new Size(640, 640) : new Size(playMode ? 1280 : 1024, playMode ? 760 : 700);
             MinimumSize = new Size(480, 380);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(15, 17, 21);
@@ -405,6 +408,7 @@ namespace ActionTunnel.Applet
                 closing = true;
                 try { pads?.Dispose(); } catch { }
                 pads = null;
+                moon?.Dispose();
             };
         }
 
@@ -425,6 +429,23 @@ namespace ActionTunnel.Applet
                 var flags = $"window.ATApplet=true;window.ATAppletVersion=\"{appVer}\";";
                 if (playMode)
                     flags += $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";";
+                if (moonMode)
+                {
+                    flags += "window.ATMoon=1;";
+                    moon = new MoonGuest(m =>
+                    {
+                        if (closing) return;
+                        try
+                        {
+                            BeginInvoke((Action)(() =>
+                            {
+                                if (!closing && view.CoreWebView2 != null)
+                                    try { view.CoreWebView2.PostWebMessageAsString(m); } catch { }
+                            }));
+                        }
+                        catch { }
+                    });
+                }
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(flags);
                 core.ContainsFullScreenElementChanged += (s, e) =>
                 {
@@ -442,6 +463,15 @@ namespace ActionTunnel.Applet
                     {
                         var msg = e.TryGetWebMessageAsString();
                         if (string.IsNullOrEmpty(msg)) return;
+                        // only the room's own page may start Moonlight, not one it leads to
+                        if (moonMode && msg.StartsWith("moon:", StringComparison.Ordinal) &&
+                            Uri.TryCreate(e.Source, UriKind.Absolute, out var from) &&
+                            Uri.TryCreate(startUrl, UriKind.Absolute, out var room) &&
+                            Uri.Compare(from, room, UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) == 0)
+                        {
+                            moon?.Handle(msg);
+                            return;
+                        }
                         if (playMode && msg.StartsWith("xpad:rumble:", StringComparison.Ordinal))
                         {
                             var parts = msg.Split(':');
