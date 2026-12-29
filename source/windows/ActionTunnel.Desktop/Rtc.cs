@@ -393,6 +393,7 @@ namespace ActionTunnel.Desktop
                 finally { sendLock.Release(); }
                 if (!told && audio != null && audio.Error != "") { told = true; _ = Note(new Dictionary<string, object> { { "sound", "off" }, { "why", audio.Error } }); }
             });
+            if (play) { audio.FrameMs = 10; audio.LowDelay = true; } // a game: smaller pieces leave sooner
             // the voice chat plays in this app and must not go to the viewer or the guests again
             audio.LeaveOutApp = LoopbackAudio.AppSoundProcess(LoopbackAudio.AppProcess(Agent));
             // a shared window brings only its own program's sound: no call or chat on this PC comes back to the room
@@ -401,7 +402,8 @@ namespace ActionTunnel.Desktop
             if (play && snd > 0) { audio.OnlyProcess = PlaySources.SoundProcess(snd); audio.Strict = true; }
             if (play && (snd == -2 || (snd > 0 && audio.OnlyProcess == 0))) audio.Silent = true;
             // a remote screen: the quicker capture and smaller pieces, with the sound packed as before
-            if (!play) { audio.FrameMs = 10; audio.LowDelay = audio.FullOpus = true; audio.NoQuick = VirtualSpeaker.Installed; }
+            if (!play) { audio.FrameMs = 10; audio.LowDelay = audio.FullOpus = true; }
+            audio.NoQuick = VirtualSpeaker.Installed; // not known whether its volume is in the sound taken from it
             audio.Start();
             _ = Note(new Dictionary<string, object> { { "sound", "on" } });
         }

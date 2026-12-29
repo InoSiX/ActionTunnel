@@ -30,10 +30,25 @@ VK.lmute=n=>!!(VK.prefs[VK.k(n)]||{}).m;
 // the volume of the sound of their shared screen, apart from their voice
 VK.svol=n=>{const p=VK.prefs[VK.k(n)];return p&&p.sv!=null?+p.sv:1};
 VK.setPref=(n,o)=>{const k=VK.k(n),p=Object.assign(VK.prefs[k]||{},o);if((p.v==null||p.v===1)&&(p.sv==null||p.sv===1)&&!p.m)delete VK.prefs[k];else VK.prefs[k]=p;try{localStorage.setItem("at_vkp",JSON.stringify(VK.prefs))}catch(e){}VK.apply()};
-VK.gain=(ctx,s,name)=>{let x=VK.gains[s];if(!x||x.ctx!==ctx){const g=ctx.createGain();g.connect(ctx.destination);x=VK.gains[s]={g,ctx,name}}x.name=name;x.g.gain.value=(VK.lmute(name)?0:VK.vol(name))*(VK.outVol==null?1:VK.outVol);return x.g};
+// Everything heard goes through one point of its context. While the Play Together applet has the
+// speakers for itself (VK.direct: where to hand the sound), no page can play: the sound then goes
+// there in 10 ms pieces, and the context runs without a device.
+VK.direct=null;VK.outs=[];
+VK.out=ctx=>{let o=VK.outs.find(o=>o.ctx===ctx);if(!o){VK.outs=VK.outs.filter(o=>o.ctx.state!=="closed");o={ctx,bus:ctx.createGain(),tap:null};o.bus.connect(ctx.destination);VK.outs.push(o);if(VK.direct)VK.outRoute(o)}return o.bus};
+VK.outRoute=async o=>{const {ctx,bus}=o;try{
+ if(VK.direct){await ctx.audioWorklet.addModule(VK.asset("mumble-worklet.js"));if(!VK.direct||o.tap)return;
+  const tap=o.tap=new AudioWorkletNode(ctx,"mix-tap",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit"});tap.port.onmessage=e=>{if(VK.direct)VK.direct(e.data)};
+  bus.disconnect();bus.connect(tap);tap.connect(ctx.destination);await ctx.setSinkId({type:"none"})}
+ else if(o.tap){const tap=o.tap;o.tap=null;bus.disconnect();tap.disconnect();tap.port.onmessage=null;bus.connect(ctx.destination);setTimeout(()=>{if(!VK.direct&&ctx.state==="suspended")ctx.resume().catch(()=>{})},1000);await ctx.setSinkId(VK.sinkId||"")}
+ if(ctx.state==="suspended")ctx.resume().catch(()=>{})}catch(e){VK.noteErr("voice-direct",(e&&e.message)||e)}};
+VK.setDirect=f=>{if(!!f===!!VK.direct)return;VK.direct=f||null;for(const o of VK.outs)VK.outRoute(o);
+ // a voice that comes as a WebRTC track is only decoded while the browser has a device to play on:
+ // meanwhile the voices come the other way, as Opus frames that are decoded here
+ const u=VK.sfu;if(u.send){if(f)VK.sfuStop();else VK.sfuStart(u.send,u.o)}};
+VK.gain=(ctx,s,name)=>{let x=VK.gains[s];if(!x||x.ctx!==ctx){const g=ctx.createGain();g.connect(VK.out(ctx));x=VK.gains[s]={g,ctx,name}}x.name=name;x.g.gain.value=(VK.lmute(name)?0:VK.vol(name))*(VK.outVol==null?1:VK.outVol);return x.g};
 VK.apply=()=>{const ov=VK.outVol==null?1:VK.outVol;for(const s in VK.gains){const x=VK.gains[s];x.g.gain.value=(VK.lmute(x.name)?0:VK.vol(x.name))*ov}for(const s in VK.snd){const x=VK.snd[s];if(x.g){x.g.gain.value=(VK.sndOff[s]||VK.lmute(x.name)?0:VK.svol(x.name))*ov}}};
 VK.setOutVol=v=>{VK.outVol=Math.max(0,Math.min(2,isNaN(+v)?1:+v));VK.apply()};
-VK.setSink=id=>{VK.sinkId=id||"";if(VK.sctx&&VK.sctx.setSinkId)VK.sctx.setSinkId(VK.sinkId).catch(()=>{})};
+VK.setSink=id=>{VK.sinkId=id||"";if(!VK.direct&&VK.sctx&&VK.sctx.setSinkId)VK.sctx.setSinkId(VK.sinkId).catch(()=>{})};
 // set their screen's sound, turn it back on if it was off, and keep its tile in step
 VK.screenVol=(name,v)=>{const u=VK.sharer(name);if(u){VK.sndOff[u.session]=v<=0;if(v<=0)VK.sndDrop(String(u.session));const el=VK.views[u.session]&&VK.views[u.session].el,sl=el&&el.querySelector('[data-vk="svol"]'),bt=el&&el.querySelector('[data-vk="snd"]');if(sl)sl.value=Math.round(v*100);if(bt)bt.textContent=v<=0?"🔇":"🔊"}VK.unlock();VK.setPref(name,{sv:v})};
 VK.unlock=()=>{if(VK.sctx&&VK.sctx.state==="suspended")VK.sctx.resume().catch(()=>{})};
@@ -65,7 +80,14 @@ VK.guard=()=>VK.cfg.echo&&Date.now()<VK.heardAt?(+VK.cfg.echoDb||14):0;
 
 // ---- the microphone: browser echo cancellation, noise suppression and level, a low cut,
 // and (strong noise removal) RNNoise, before the 20 ms pieces are taken ----
-VK.audioIn=dev=>{const a={echoCancellation:true,noiseSuppression:VK.cfg.ns==="normal",autoGainControl:true,channelCount:1};if(dev)a.deviceId={exact:dev};return a};
+VK.audioIn=dev=>{const own=VK.ownEcho,a={echoCancellation:!own,noiseSuppression:!own&&VK.cfg.ns==="normal",autoGainControl:!own,channelCount:1};if(dev)a.deviceId={exact:dev};return a};
+// While another program plays the sound (the Play Together applet), the browser cannot take it out of the
+// microphone. That program then says what it plays (VK.echoRef), and sound-echo.js takes it out.
+VK.ownEcho=false;VK.echoW=null;VK.canOwnEcho=()=>typeof MediaStreamTrackProcessor!=="undefined"&&typeof MediaStreamTrackGenerator!=="undefined";
+VK.echoRef=b=>{if(VK.echoW)VK.echoW.postMessage({ref:b},[b])};
+VK.echoOff=()=>{if(VK.echoW)VK.echoW.terminate();VK.echoW=null};
+VK.echoMic=stream=>{VK.echoOff();if(!VK.ownEcho)return stream;try{const from=new MediaStreamTrackProcessor({track:stream.getAudioTracks()[0]}).readable,gen=new MediaStreamTrackGenerator({kind:"audio"}),to=gen.writable,w=VK.echoW=new Worker(VK.asset("sound-echo.js"));
+ w.postMessage({from,to},[from,to]);return new MediaStream([gen])}catch(e){VK.noteErr("voice-echo",(e&&e.message)||e);VK.echoOff();return stream}};
 // Per-user Bluetooth HFP detection (local hint only; never affects anyone else's audio quality)
 VK.btMicWarn=stream=>{try{const t=stream&&stream.getAudioTracks&&stream.getAudioTracks()[0];if(!t)return "";const st=(t.getSettings&&t.getSettings())||{},lbl=String(t.label||"");if((st.sampleRate&&st.sampleRate<=16000)||/hands[- ]?free|\bhfp\b|\bsco\b/i.test(lbl))return "Your microphone looks like a Bluetooth headset in call mode ("+(st.sampleRate?Math.round(st.sampleRate/1000)+" kHz":"narrowband")+"). Using a separate mic keeps full-quality audio on your headphones."}catch(_){}return ""};
 VK.nsLoad=async ctx=>{try{if(!VK.wasm){const simd=WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));
@@ -73,7 +95,7 @@ VK.nsLoad=async ctx=>{try{if(!VK.wasm){const simd=WebAssembly.validate(new Uint8
  if(VK.nsCtx!==ctx){await ctx.audioWorklet.addModule(VK.asset("rnnoise-worklet.js"));VK.nsCtx=ctx}return true}catch(e){console.warn("RNNoise",e);return false}};
 // src → low cut (80 Hz: rumble, desk knocks) → RNNoise (strong) → the capture node; returns what to disconnect
 VK.micChain=async(ctx,stream,capture)=>{const src=ctx.createMediaStreamSource(stream),hp=ctx.createBiquadFilter();hp.type="highpass";hp.frequency.value=80;src.connect(hp);let last=hp,rn=null;
- if(VK.cfg.ns==="strong"&&await VK.nsLoad(ctx)){try{rn=new AudioWorkletNode(ctx,"@sapphi-red/web-noise-suppressor/rnnoise",{processorOptions:{maxChannels:1,wasmBinary:VK.wasm.slice(0)}});last.connect(rn);last=rn}catch(e){console.warn(e)}}
+ if((VK.cfg.ns==="strong"||VK.ownEcho&&VK.cfg.ns!=="off")&&await VK.nsLoad(ctx)){try{rn=new AudioWorkletNode(ctx,"@sapphi-red/web-noise-suppressor/rnnoise",{processorOptions:{maxChannels:1,wasmBinary:VK.wasm.slice(0)}});last.connect(rn);last=rn}catch(e){console.warn(e)}}
  last.connect(capture);return {src,hp,rn,disconnect(){try{src.disconnect()}catch(e){}try{hp.disconnect()}catch(e){}if(rn){try{rn.port.postMessage("destroy");rn.disconnect()}catch(e){}}}}};
 // the settings above, as fields for a settings dialog (ids vkns, vkecho).
 // opt.noShare omits screen-share settings (for activities like Watch Together where sharing isn't available).
@@ -168,7 +190,7 @@ VK.appletSwitchDialog=(pageUrl,onLeave)=>{if(!VK.canOfferApplet())return;const l
 // When the unordered, never-retransmitted "voice" DataChannel opens, 20 ms Opus frames
 // flow over UDP; if UDP/TURN is blocked, voice stays silently on WebSocket/TCP.
 VK.udp={pc:null,dc:null,open:false,gen:0};
-VK.udpStop=()=>{VK.sfuStop();const u=VK.udp;u.gen++;u.open=false;const d=u.dc,p=u.pc;u.dc=u.pc=null;try{d&&d.close()}catch(_){}try{p&&p.close()}catch(_){}};
+VK.udpStop=()=>{VK.sfuStop();VK.sfu.send=null;const u=VK.udp;u.gen++;u.open=false;const d=u.dc,p=u.pc;u.dc=u.pc=null;try{d&&d.close()}catch(_){}try{p&&p.close()}catch(_){}};
 VK.udpStart=async(send,onFrame,sfu)=>{VK.udpStop();if(typeof RTCPeerConnection==="undefined")return;
  if(sfu)VK.sfuStart(send,sfu);
  const g=VK.udp.gen;
@@ -199,7 +221,7 @@ VK.sfu={pc:null,dc:null,open:false,gen:0,seq:0,slots:[],who:[],o:null,tries:0};
 VK.sfuStop=()=>{const u=VK.sfu;u.gen++;u.open=false;clearTimeout(u.retry);
  for(const sl of u.slots){if(!sl)continue;try{sl.src&&sl.src.disconnect()}catch(_){}sl.el.srcObject=null}u.slots=[];u.who=[];
  const p=u.pc;u.pc=u.dc=null;try{p&&p.close()}catch(_){}};
-VK.sfuStart=async(send,o,again)=>{const u=VK.sfu;if(!again)u.tries=0;const g=u.gen;u.o=o;
+VK.sfuStart=async(send,o,again)=>{const u=VK.sfu;if(!again)u.tries=0;const g=u.gen;u.o=o;u.send=send;if(VK.direct)return;
  try{const pc=new RTCPeerConnection({iceServers:[{urls:["stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}]});u.pc=pc;
   const dc=u.dc=pc.createDataChannel("voice",{ordered:false,maxRetransmits:0});
   for(let i=0;i<12;i++)pc.addTransceiver("audio",{direction:"recvonly"});
@@ -296,7 +318,7 @@ VK.appList=()=>new Promise(res=>{const w=window.chrome&&window.chrome.webview;if
  const done=v=>{clearTimeout(t);w.removeEventListener("message",on);VK.apps=v;res(v)};
  const on=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(m.startsWith("vsound:list:"))try{done(JSON.parse(m.slice(12)))}catch(e){done(null)}};
  const t=setTimeout(()=>done(null),1500);w.addEventListener("message",on);w.postMessage("vsound:list")});
-VK.sndOptions=cur=>{const o=[[0,"Everything except Action Tunnel (recommended)"],...(VK.apps||[]).map(x=>[x.h,(x.name||x.app)+' - "'+x.title+' only"']),[-2,"No sound"]];
+VK.sndOptions=cur=>{const o=[[0,"Everything except Action Tunnel (recommended)"],...(VK.apps||[]).map(x=>[x.h,(x.name||x.app)+" - "+x.title+" Only"]),[-2,"No sound"]];
  if(!o.some(x=>x[0]===cur))o.splice(-1,0,[cur,"The program chosen before"]);return o};
 VK.appSoundEnd=S2=>{if(!S2||!S2.onSound)return;const w=window.chrome.webview;w.removeEventListener("message",S2.onSound);S2.onSound=null;w.postMessage("vsound:stop")};
 VK.appSound=(S2,pick)=>{VK.appSoundEnd(S2);S2.app=true;S2.snd=pick;
@@ -482,11 +504,13 @@ VK.picker=(el,o)=>{let src=null,sel=Object.assign({mon:-1,mon2:-1,win:0},o.sel),
   hint.textContent=tab==="screen"?(src&&src.screens.length>1?"Hold Ctrl and click a second screen to share both together.":""):"Only this window is shared, also while others cover it. Minimised or closed, the picture stands still.";
   ident.hidden=!(tab==="screen"&&src&&src.screens.length>1);
   if(!src){grid.innerHTML='<p class="vkhint"><span class="spin"></span> Looking for windows and screens…</p>';return}
-  const mon=sel.mon<0?main():sel.mon,at=document.activeElement&&grid.contains(document.activeElement)?document.activeElement.dataset.k:"",top=grid.scrollTop;
+  const mon=sel.mon<0?main():sel.mon,at=document.activeElement&&grid.contains(document.activeElement)?document.activeElement.dataset.k:"",top=grid.scrollTop,left=grid.scrollLeft;
   grid.innerHTML=tab==="screen"?src.screens.map((s,i)=>card("s"+i,!sel.win&&(i===mon||i===sel.mon2),s.img,"Screen "+(i+1)+(s.primary?" (main)":""),s.w+" × "+s.h)).join("")
    :src.windows.map(w=>card("w"+w.h,sel.win===w.h,w.img,w.title,w.app+(w.min?" · minimised":""))).join("")||'<p class="vkhint">No window is open.</p>';
-  grid.scrollTop=top;if(at){const b=grid.querySelector(`[data-k="${at}"]`);if(b)b.focus({preventScroll:true})}};
+  grid.scrollTop=top;grid.scrollLeft=left;if(at){const b=grid.querySelector(`[data-k="${at}"]`);if(b)b.focus({preventScroll:true})}};
  el.querySelector(".vktabs").onclick=e=>{const b=e.target.closest("[data-t]");if(b){tab=b.dataset.t;draw()}};
+ // a list that only goes sideways is moved by the wheel too
+ grid.addEventListener("wheel",e=>{if(e.ctrlKey||e.shiftKey||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY)||grid.scrollWidth<=grid.clientWidth||grid.scrollHeight>grid.clientHeight+1)return;e.preventDefault();grid.scrollLeft+=e.deltaY*(e.deltaMode===1?33:1)},{passive:false});
  grid.onclick=e=>{const b=e.target.closest("[data-k]");if(!b||!src)return;const n=+b.dataset.k.slice(1);
   if(b.dataset.k[0]==="w")sel={mon:-1,mon2:-1,win:n};
   else{const first=sel.win?-1:sel.mon<0?main():sel.mon;
@@ -498,7 +522,7 @@ VK.picker=(el,o)=>{let src=null,sel=Object.assign({mon:-1,mon2:-1,win:0},o.sel),
    else sel={mon:n,mon2:-1,win:0}}
   draw();o.pick(Object.assign({},sel))};
  draw();
- return {set(s,cur){if(cur)sel=Object.assign({mon:-1,mon2:-1,win:0},cur);const k=JSON.stringify([s,sel]);if(k===el._k)return;el._k=k;const first=!src;src=s;if(first&&src)tab=sel.win?"window":"screen";draw()},
+ return {set(s,cur){if(cur)sel=Object.assign({mon:-1,mon2:-1,win:0},cur);const k=JSON.stringify([s,sel]);if(k===el._k)return;el._k=k;const first=!src;src=s;if(first&&src)tab=sel.win?"window":"screen";draw();if(first&&src){const on=grid.querySelector(".vkcard.on");if(on&&grid.scrollWidth>grid.clientWidth&&grid.scrollHeight<=grid.clientHeight+1)grid.scrollLeft=on.offsetLeft-grid.offsetLeft-2}},
   none(t){grid.innerHTML=`<p class="vkhint">${esc(t)}</p>`}}};
 // the sound follows a chosen window, unless the person chose otherwise: the new choice, or null
 VK.sndFollow=(snd,s,was)=>{const cur=+snd.value,want=s.win||0;if(!(cur===0||(was&&cur===was))||cur===want)return null;
@@ -684,7 +708,7 @@ VK.shareSound=async S2=>{const at=S2.stream.getAudioTracks()[0];
 VK.shareEnd=S2=>{if(S2.unfeed)S2.unfeed();if(S2.stopTicker){try{S2.stopTicker()}catch(e){}S2.stopTicker=null}clearInterval(S2.timer);if(S2.onVis){document.removeEventListener("visibilitychange",S2.onVis);S2.onVis=null}if(S2.vid){try{S2.vid.pause();S2.vid.srcObject=null;S2.vid.remove()}catch(e){}S2.vid=null}S2.scaleCv=S2.camCv=null;try{S2.areader&&S2.areader.cancel()}catch(e){}try{S2.atrack&&S2.atrack.stop()}catch(e){}try{S2.aenc&&S2.aenc.state!=="closed"&&S2.aenc.close()}catch(e){}S2.aenc=null;VK.previewClose()};
 // hearing it: one decoder and play-out queue for each person sharing
 VK.snd={};VK.sndOff={};
-VK.sndCtx=()=>{if(!VK.sctx||VK.sctx.state==="closed"){try{VK.sctx=new AudioContext({latencyHint:"interactive",sampleRate:48000})}catch(e){VK.sctx=new AudioContext()}if(VK.sinkId&&VK.sctx.setSinkId)VK.sctx.setSinkId(VK.sinkId).catch(()=>{})}if(VK.sctx.state==="suspended")VK.sctx.resume().catch(()=>{});return VK.sctx};
+VK.sndCtx=()=>{if(!VK.sctx||VK.sctx.state==="closed"){try{VK.sctx=new AudioContext({latencyHint:"interactive",sampleRate:48000})}catch(e){VK.sctx=new AudioContext()}if(VK.sinkId&&!VK.direct&&VK.sctx.setSinkId)VK.sctx.setSinkId(VK.sinkId).catch(()=>{})}if(VK.sctx.state==="suspended")VK.sctx.resume().catch(()=>{});return VK.sctx};
 VK.soundIn=b=>{const s=new DataView(b.buffer,b.byteOffset).getUint32(4),data=b.subarray(8),L=VK.last;if(!L||typeof AudioDecoder==="undefined")return;const u=L.users[s];
  if(!u||!u.share||VK.hidden[s]||(u.channel||0)!==L.chan||VK.sndOff[s])return;let x=VK.snd[s];
  if(!x||x.dec.state==="closed"){const ctx=VK.sndCtx();x=VK.snd[s]={ctx,next:0,ts:0,name:u.name};
@@ -692,7 +716,7 @@ VK.soundIn=b=>{const s=new DataView(b.buffer,b.byteOffset).getUint32(4),data=b.s
  x.got=(x.got||0)+1;x.name=u.name;try{x.dec.decode(new EncodedAudioChunk({type:"key",timestamp:(x.ts+=20000),data}))}catch(e){}};
 VK.sndPlay=(s,a)=>{const x=VK.snd[s];if(!x){a.close();return}const ctx=x.ctx,n=a.numberOfFrames,ch=Math.min(2,a.numberOfChannels),buf=ctx.createBuffer(ch,n,a.sampleRate);
  try{for(let c=0;c<ch;c++){const p=new Float32Array(n);a.copyTo(p,{planeIndex:c,format:"f32-planar"});buf.copyToChannel(p,c)}}catch(e){a.close();return}a.close();
- if(!x.g){x.g=ctx.createGain();x.g.connect(ctx.destination)}const ov=VK.outVol==null?1:VK.outVol;x.g.gain.value=(VK.sndOff[s]||VK.lmute(x.name)?0:VK.svol(x.name))*ov;
+ if(!x.g){x.g=ctx.createGain();x.g.connect(VK.out(ctx))}const ov=VK.outVol==null?1:VK.outVol;x.g.gain.value=(VK.sndOff[s]||VK.lmute(x.name)?0:VK.svol(x.name))*ov;
  const src=ctx.createBufferSource();src.buffer=buf;src.connect(x.g);const now=ctx.currentTime;let t=x.next;if(t<now+0.03||t>now+0.5)t=now+0.12;src.start(t);x.next=t+buf.duration;
  if(!VK.lmute(x.name)&&VK.vol(x.name)>0)VK.heardAt=Math.max(VK.heardAt,Date.now()+(t+buf.duration-now)*1000+250)};
 VK.sndDrop=s=>{const x=VK.snd[s];if(!x)return;delete VK.snd[s];try{x.dec.close()}catch(e){}try{x.g&&x.g.disconnect()}catch(e){}};

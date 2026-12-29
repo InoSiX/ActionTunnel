@@ -8,6 +8,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net472</TargetFramework>
     <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>ActionTunnelApplet</AssemblyName>
     <RootNamespace>ActionTunnel.Applet</RootNamespace>
     <ApplicationIcon>..\ActionTunnel.Desktop\icon.ico</ApplicationIcon>

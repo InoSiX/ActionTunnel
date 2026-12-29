@@ -2435,7 +2435,7 @@ namespace ActionTunnel.Desktop
             MinimumSize = new Size(300, 220);
             saved = WinStore.Get(Key, "bounds") != "";
             // voice opens at the size its controls need (0.7.7), the others at a fixed default
-            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route == "sharepick") PlaceWindow(540, 780); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else if (route.StartsWith("playhost/")) PlaceWindow(1180, 820); else PlaceWindow(760, 620);
+            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else if (route == "folder") PlaceWindow(980, 700); else if (route == "sharepick") PlaceWindow(540, 780); else if (route.StartsWith("usbpad/")) PlaceWindow(480, 720); else if (route.StartsWith("playhost/")) PlaceRoom(); else PlaceWindow(760, 620);
             ShowInTaskbar = true;
             if (route.StartsWith("shortcut/"))
             {
@@ -2511,6 +2511,22 @@ namespace ActionTunnel.Desktop
             if (ContainsFocus || Form.ActiveForm == this) web.Focus();
         }
 
+        /// <summary>The Play Together room opens at the size the last one had, so it does not change size as its page appears.</summary>
+        void PlaceRoom()
+        {
+            var p = WinStore.Get("playroom", "size").Split(',');
+            if (p.Length != 2 || !int.TryParse(p[0], out var w) || !int.TryParse(p[1], out var h) || w < 300 || h < 300 || w > 4000 || h > 6000) { w = 500; h = 760; }
+            PlaceWindow(w, h);
+            if (!saved) { roomWidth = w; roomStart = new Size(w, h); }
+        }
+        Size roomStart;
+        protected override void OnLoad(EventArgs e)
+        {
+            // the page's size, without the frame: only known exactly once the window exists
+            if (!roomStart.IsEmpty) ResizeClient(roomStart.Width, roomStart.Height);
+            base.OnLoad(e);
+        }
+
         readonly bool saved;
         bool fitted;
         int roomWidth = 500; // the width the Play Together room's page last asked for
@@ -2529,7 +2545,8 @@ namespace ActionTunnel.Desktop
             if (saved && !room && !route.StartsWith("voice")) return;
             var p = wh.Split(':');
             if (p.Length != 2 || !int.TryParse(p[0], out var w) || !int.TryParse(p[1], out var h) || w <= 200 || h <= 150 || w >= 4000 || h >= 6000) return;
-            bool sameWidth = first ? saved && w == roomWidth : w == roomWidth;
+            if (room && first) WinStore.Set("playroom", "size", w + "," + h);
+            bool sameWidth = w == roomWidth;
             roomWidth = w;
             if (room && sameWidth) ResizeHeight(h); else ResizeClient(w, h);
         }
