@@ -20,6 +20,10 @@ namespace ActionTunnel.Applet
         readonly float[] ring = new float[SoundOut.Rate * 2]; // interleaved, the oldest first
         int waiting; // stereo pairs in it
         readonly object gate = new object();
+        const int VoiceStart = 25 * PerMs, VoiceMost = 90 * PerMs; // the voice chat waits a little before it starts
+        readonly float[] voice = new float[VoiceMost * 2];
+        int voiceWaiting; bool voiceOn;
+        long voicePieces;
         readonly Thread th;
         readonly Action<string> report;
         readonly bool alone;
@@ -63,6 +67,31 @@ namespace ActionTunnel.Applet
                 for (int i = 0, o = waiting * 2; i < n * 2; i++) ring[o + i] = (short)(pcm[i * 2] | pcm[i * 2 + 1] << 8) / 32768f;
                 waiting += n;
             }
+        }
+
+        /// <summary>The voice chat's sound, mixed into the game's.</summary>
+        public void AddVoice(byte[] pcm)
+        {
+            int n = pcm.Length / 4;
+            if (n == 0 || pcm.Length % 4 != 0 || n > VoiceMost / 2) return;
+            lock (gate)
+            {
+                voicePieces++;
+                if (voiceWaiting + n > VoiceMost) { int drop = voiceWaiting + n - VoiceMost / 2; drop = Math.Min(drop, voiceWaiting); Array.Copy(voice, drop * 2, voice, 0, (voiceWaiting - drop) * 2); voiceWaiting -= drop; }
+                for (int i = 0, o = voiceWaiting * 2; i < n * 2; i++) voice[o + i] = (short)(pcm[i * 2] | pcm[i * 2 + 1] << 8) / 32768f;
+                voiceWaiting += n;
+            }
+        }
+
+        void MixVoice(float[] s, int n)
+        {
+            if (!voiceOn && voiceWaiting < VoiceStart) return;
+            voiceOn = true;
+            int m = Math.Min(n, voiceWaiting);
+            for (int i = 0; i < m * 2; i++) s[i] += voice[i];
+            Array.Copy(voice, m * 2, voice, 0, (voiceWaiting - m) * 2);
+            voiceWaiting -= m;
+            if (m < n) voiceOn = false; // ran out: they stopped talking, or it is late
         }
 
         /// <summary>Leaves out the oldest <paramref name="n"/> pairs, blending what is before into what is after.</summary>
@@ -145,6 +174,7 @@ namespace ActionTunnel.Applet
                         int need = least - padding; // still too little: made up, so no hole is heard
                         if (need > 0 && started) { need = Math.Min(need + PerMs, o.Size - padding); made.Fake(buf, n, need); n += need; madeMs += need / (double)PerMs; }
                         if (n > 0 && left > 0) started = true;
+                        if (n > 0) MixVoice(buf, n);
                         o.Write(buf, n);
                         if (left < least) // less than Windows takes next: a gap is heard
                         {
@@ -172,9 +202,9 @@ namespace ActionTunnel.Applet
                         lock (gate)
                         {
                             s = string.Format(CultureInfo.InvariantCulture,
-                                "{{\"mode\":\"{0}\",\"format\":\"{1}\",\"queueAvg\":{2:0.0},\"queueMin\":{3:0.0},\"queueMax\":{4:0.0},\"totalAvg\":{5:0.0},\"gaps\":{6},\"cutMs\":{7:0.0},\"floor\":{8:0},\"hopAvg\":{9:0.0},\"hopMax\":{10:0.0},\"arriveGapMax\":{11:0.0},\"wifi\":\"{12}\",\"madeUpMs\":{13:0.0}}}",
+                                "{{\"mode\":\"{0}\",\"format\":\"{1}\",\"queueAvg\":{2:0.0},\"queueMin\":{3:0.0},\"queueMax\":{4:0.0},\"totalAvg\":{5:0.0},\"gaps\":{6},\"cutMs\":{7:0.0},\"floor\":{8:0},\"hopAvg\":{9:0.0},\"hopMax\":{10:0.0},\"arriveGapMax\":{11:0.0},\"wifi\":\"{12}\",\"madeUpMs\":{13:0.0},\"voice\":{14}}}",
                                 o.How, o.Format, waitSum / turns, waitMin, waitMax, delaySum / turns, gaps, cut / (double)PerMs, floor,
-                                hops > 0 ? hopSum / hops : 0, hopMax, gapMax, wifi.Result, madeMs);
+                                hops > 0 ? hopSum / hops : 0, hopMax, gapMax, wifi.Result, madeMs, voicePieces);
                             hopSum = hopMax = gapMax = 0; hops = 0;
                         }
                         Tell(s);

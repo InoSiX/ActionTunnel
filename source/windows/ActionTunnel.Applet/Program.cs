@@ -472,6 +472,12 @@ namespace ActionTunnel.Applet
                             sound.Add(Convert.FromBase64String(msg.Substring(at > 0 ? at + 1 : 4)), sent);
                             return;
                         }
+                        // the voice chat's, while the speakers are taken for this program alone
+                        if (playMode && msg.StartsWith("voc:", StringComparison.Ordinal))
+                        {
+                            if (msg.Length < 4000) sound?.AddVoice(Convert.FromBase64String(msg.Substring(4)));
+                            return;
+                        }
                         if (playMode && msg.StartsWith("xpad:rumble:", StringComparison.Ordinal))
                         {
                             var parts = msg.Split(':');

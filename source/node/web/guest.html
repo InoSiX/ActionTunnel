@@ -265,7 +265,7 @@ function setOpen(on){G.open=on;GC.open=on;gcSave();send({t:"ptt",on:!on});G.held
 // In Watch Together (ROOMV), screen-share options are omitted and the dialog pops out to the parent viewport.
 // the speakers others are heard through: the voice's sound and a shared screen's (Firefox and Safari keep the system's choice)
 const canSink=typeof AudioContext!=="undefined"&&"setSinkId" in AudioContext.prototype;
-function applyOut(){if(!canSink)return;VK.setSink(GC.out);if(G.ctx)G.ctx.setSinkId(GC.out||"").catch(()=>{})}
+function applyOut(){if(!canSink)return;VK.setSink(GC.out);if(G.ctx&&!VK.direct)G.ctx.setSinkId(GC.out||"").catch(()=>{})}
 async function settings(){let devs=[],outs=[];try{if(!VK.held){const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}const all=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.deviceId!=="default"&&d.deviceId!=="communications"),of=k=>all.filter(d=>d.kind===k&&d.deviceId).map(d=>({deviceId:d.deviceId,label:d.label}));devs=of("audioinput");if(canSink)outs=of("audiooutput")}catch(e){}
  if(IN_FRAME&&!OWN){parent.postMessage({t:"at-wt-voice-settings",ptt:GC.ptt,vad:GC.vad,mic:GC.mic,open:G.open,ns:VK.cfg.ns,echo:VK.cfg.echo,outVol:G.outVol,devs,outs,out:GC.out,diag:guestDiagExtra().voice},location.origin);return}
  let key=GC.ptt;const d=document.createElement("div");d.className="dlg";
@@ -313,6 +313,7 @@ function guestDiagExtra(){
  };
 }
 if(IN_FRAME)addEventListener("message",e=>{if(e.origin!==location.origin)return;const m=e.data||{};
+ if(m.t==="at-voice-direct"){if(OWN&&canSink){VK.setDirect(m.on?b=>parent.postMessage({t:"at-voice-pcm",b},location.origin,[b]):null);if(!m.on)applyOut()}return}
  if(m.t==="at-wt-open-settings")settings();
  else if(m.t==="at-voice-mute"){if(G.muted!==!!m.on){const b=$("#mu");if(b)b.click()}}
  else if(m.t==="at-voice-open"){if(G.open!==!!m.on)setOpen(!!m.on)}

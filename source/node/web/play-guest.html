@@ -192,13 +192,15 @@ let NATIVE_SOUND=!!(window.ATNativeSound&&window.chrome&&window.chrome.webview);
 // about once a second the applet says how long sound waits at each of its stages; where it finds no way to play, this page does
 function onAppletSound(m){try{const d=JSON.parse(m);if(d.error){NATIVE_SOUND=false;return}
  const x=lsnd;if(x){const a=x.spread.splice(0).sort((p,q)=>p-q);if(a.length)Object.assign(d,{arriveMed:+a[a.length>>1].toFixed(1),arriveMax:+a[a.length-1].toFixed(1)})}
- window.SOUND_STATS=d}catch(_){}}
+ window.SOUND_STATS=d;voiceDirect(d.mode==="ExclusiveTimer")}catch(_){}}
+// while the applet has the speakers for itself, the voice chat's sound goes to it too
+function voiceDirect(on){toVoice({t:"at-voice-direct",on})}
 // how much later than the quickest recent one each packet came (its own clock runs at 48 kHz)
 function arrival(x,ts){if(x.t0===undefined)x.t0=ts;const t=performance.now()-((ts-x.t0)|0)/48;x.quick=Math.min(x.quick===undefined?t:x.quick+0.005,t);x.spread.push(t-x.quick);if(x.spread.length>500)x.spread.shift()}
 // hands each packet from the browser's receiver to this page, instead of on to the browser's own player
 const TAP="onrtctransform=e=>{const r=e.transformer.readable.getReader();(async()=>{for(;;){const {done,value}=await r.read();if(done)return;postMessage({t:value.timestamp,d:value.data},[value.data])}})().catch(()=>{})}";
 function stopSound(){const x=lsnd;lsnd=null;if(!x)return;try{x.receiver.transform=null}catch(_){}x.tap.terminate();x.a.removeEventListener("volumechange",x.vol);removeEventListener("pointerdown",x.wake);
- try{x.dec.close()}catch(_){}x.ctx.close().catch(()=>{});if(NATIVE_SOUND)postNative("snd:stop")}
+ try{x.dec.close()}catch(_){}x.ctx.close().catch(()=>{});if(NATIVE_SOUND){postNative("snd:stop");voiceDirect(false)}}
 function toApplet(x,d){const n=d.numberOfFrames,a=x.a,g=a.muted?0:a.volume,pcm=new Int16Array(n*2),f=new Float32Array(n);
  for(let c=0;c<2;c++){d.copyTo(f,{planeIndex:Math.min(c,d.numberOfChannels-1),format:"f32-planar"});for(let i=0;i<n;i++)pcm[i*2+c]=Math.max(-1,Math.min(1,f[i]*g))*32767}
  postNative("snd:"+(performance.timeOrigin+performance.now()).toFixed(2)+":"+btoa(String.fromCharCode.apply(null,new Uint8Array(pcm.buffer))))}
@@ -282,7 +284,7 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  <label class="row" style="margin-top:8px"><input type="checkbox" id="fshud"><span>Show quality metrics in full screen</span></label>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="steady"><span>Smoother picture, a little more delay</span></label>
  <label class="row small" id="lowrow" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="lowsnd"><span>Low-delay sound, may crackle on a weak link</span></label>
- <label class="row small" id="alonerow" style="flex-wrap:nowrap;margin-top:8px" hidden><input type="checkbox" id="sndalone"><span>Fastest sound: only the game is heard on this device, no voice chat or other apps</span></label></section>
+ <label class="row small" id="alonerow" style="flex-wrap:nowrap;margin-top:8px" hidden><input type="checkbox" id="sndalone"><span>Fastest sound: no other app is heard on this device meanwhile</span></label></section>
  <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section>
  <section class="card small"><b>Delay</b><div class="lat" id="lat" style="margin-top:4px">—</div>
  <p class="xs muted" style="margin:8px 0 0">Your controller uses its own fast lane that skips waiting for lost messages—the newest button press always wins. Your mouse stays on your own PC, and only controller buttons reach the host.</p></section></aside>
@@ -301,7 +303,7 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
   if(KB){for(const i of [...slots.keys()]){off.add(i);drop(i)}off.delete(-1);use(ATMap.kbPad)}else{drop(-1);off.clear()}drawPads()};
  const sm=$("#steady");sm.checked=STEADY;sm.onchange=()=>{STEADY=sm.checked;try{localStorage.setItem("at_playsteady",STEADY?"1":"0")}catch(_){}sm.blur();if(ST.pc&&ST.sid)connect()};
  const ls=$("#lowsnd");$("#lowrow").hidden=!LOW_OK;ls.checked=LOW;ls.onchange=()=>{LOW=ls.checked;try{localStorage.setItem("at_playlowsound",LOW?"1":"0")}catch(_){}ls.blur();setLow();$("#alonerow").hidden=!NATIVE_SOUND||!LOW};
- const al=$("#sndalone");$("#alonerow").hidden=!NATIVE_SOUND||!LOW;al.checked=ALONE;al.onchange=()=>{ALONE=al.checked;try{localStorage.setItem("at_playsoundalone",ALONE?"1":"0")}catch(_){}al.blur();postNative(ALONE?"snd:alone":"snd:shared")};
+ const al=$("#sndalone");$("#alonerow").hidden=!NATIVE_SOUND||!LOW;al.checked=ALONE;al.onchange=()=>{ALONE=al.checked;try{localStorage.setItem("at_playsoundalone",ALONE?"1":"0")}catch(_){}al.blur();postNative(ALONE?"snd:alone":"snd:shared");if(!ALONE)voiceDirect(false)};
  const bg=$("#bg");bg.checked=BG;bg.onchange=()=>{BG=bg.checked;try{localStorage.setItem("at_padbg",BG?"1":"0")}catch(_){}focusNote()};focusNote();
  const copyRoom=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
  const bao=$("#bappopen"),bad=$("#bappdl"),bau=$("#bappupd"),bah=$("#bapphelp");
@@ -467,6 +469,7 @@ function wireVoiceControls(){
  const room=()=>{panel(false);exitFs();voiceShow(true)};$("#vroom").onclick=room;
  $("#verr").onclick=()=>{if(!VS.blocked)return room();try{$("#vframe").contentDocument.getElementById("sndgate").click()}catch(_){room()}}}
 addEventListener("message",e=>{if(e.origin!==location.origin)return;const m=e.data||{};
+ if(m.t==="at-voice-pcm"){if(m.b instanceof ArrayBuffer&&m.b.byteLength===1920)postNative("voc:"+btoa(String.fromCharCode.apply(null,new Uint8Array(m.b))));return}
  if(m.t==="at-voice-state"){if(VS.muted===!!m.muted&&VS.open===!!m.open)return;VS.muted=!!m.muted;VS.open=!!m.open;drawMine()}
  else if(m.t==="at-voice-roster"){VS.users=Array.isArray(m.users)?m.users:[];VS.err=String(m.err||"");drawSeats()}
  else if(m.t==="at-voice-blocked"){if(VS.blocked!==!!m.on){VS.blocked=!!m.on;drawMine()}}

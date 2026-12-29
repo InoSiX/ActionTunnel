@@ -30,10 +30,22 @@ VK.lmute=n=>!!(VK.prefs[VK.k(n)]||{}).m;
 // the volume of the sound of their shared screen, apart from their voice
 VK.svol=n=>{const p=VK.prefs[VK.k(n)];return p&&p.sv!=null?+p.sv:1};
 VK.setPref=(n,o)=>{const k=VK.k(n),p=Object.assign(VK.prefs[k]||{},o);if((p.v==null||p.v===1)&&(p.sv==null||p.sv===1)&&!p.m)delete VK.prefs[k];else VK.prefs[k]=p;try{localStorage.setItem("at_vkp",JSON.stringify(VK.prefs))}catch(e){}VK.apply()};
-VK.gain=(ctx,s,name)=>{let x=VK.gains[s];if(!x||x.ctx!==ctx){const g=ctx.createGain();g.connect(ctx.destination);x=VK.gains[s]={g,ctx,name}}x.name=name;x.g.gain.value=(VK.lmute(name)?0:VK.vol(name))*(VK.outVol==null?1:VK.outVol);return x.g};
+// Everything heard goes through one point of its context. While the Play Together applet has the
+// speakers for itself (VK.direct: where to hand the sound), no page can play: the sound then goes
+// there in 10 ms pieces, and the context runs without a device.
+VK.direct=null;VK.outs=[];
+VK.out=ctx=>{let o=VK.outs.find(o=>o.ctx===ctx);if(!o){VK.outs=VK.outs.filter(o=>o.ctx.state!=="closed");o={ctx,bus:ctx.createGain(),tap:null};o.bus.connect(ctx.destination);VK.outs.push(o);if(VK.direct)VK.outRoute(o)}return o.bus};
+VK.outRoute=async o=>{const {ctx,bus}=o;try{
+ if(VK.direct){await ctx.audioWorklet.addModule(VK.asset("mumble-worklet.js"));if(!VK.direct||o.tap)return;
+  const tap=o.tap=new AudioWorkletNode(ctx,"mix-tap",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit"});tap.port.onmessage=e=>{if(VK.direct)VK.direct(e.data)};
+  bus.disconnect();bus.connect(tap);tap.connect(ctx.destination);await ctx.setSinkId({type:"none"})}
+ else if(o.tap){const tap=o.tap;o.tap=null;bus.disconnect();tap.disconnect();tap.port.onmessage=null;bus.connect(ctx.destination);await ctx.setSinkId(VK.sinkId||"")}
+ if(ctx.state==="suspended")ctx.resume().catch(()=>{})}catch(e){VK.noteErr("voice-direct",(e&&e.message)||e)}};
+VK.setDirect=f=>{if(!!f===!!VK.direct)return;VK.direct=f||null;for(const o of VK.outs)VK.outRoute(o)};
+VK.gain=(ctx,s,name)=>{let x=VK.gains[s];if(!x||x.ctx!==ctx){const g=ctx.createGain();g.connect(VK.out(ctx));x=VK.gains[s]={g,ctx,name}}x.name=name;x.g.gain.value=(VK.lmute(name)?0:VK.vol(name))*(VK.outVol==null?1:VK.outVol);return x.g};
 VK.apply=()=>{const ov=VK.outVol==null?1:VK.outVol;for(const s in VK.gains){const x=VK.gains[s];x.g.gain.value=(VK.lmute(x.name)?0:VK.vol(x.name))*ov}for(const s in VK.snd){const x=VK.snd[s];if(x.g){x.g.gain.value=(VK.sndOff[s]||VK.lmute(x.name)?0:VK.svol(x.name))*ov}}};
 VK.setOutVol=v=>{VK.outVol=Math.max(0,Math.min(2,isNaN(+v)?1:+v));VK.apply()};
-VK.setSink=id=>{VK.sinkId=id||"";if(VK.sctx&&VK.sctx.setSinkId)VK.sctx.setSinkId(VK.sinkId).catch(()=>{})};
+VK.setSink=id=>{VK.sinkId=id||"";if(!VK.direct&&VK.sctx&&VK.sctx.setSinkId)VK.sctx.setSinkId(VK.sinkId).catch(()=>{})};
 // set their screen's sound, turn it back on if it was off, and keep its tile in step
 VK.screenVol=(name,v)=>{const u=VK.sharer(name);if(u){VK.sndOff[u.session]=v<=0;if(v<=0)VK.sndDrop(String(u.session));const el=VK.views[u.session]&&VK.views[u.session].el,sl=el&&el.querySelector('[data-vk="svol"]'),bt=el&&el.querySelector('[data-vk="snd"]');if(sl)sl.value=Math.round(v*100);if(bt)bt.textContent=v<=0?"🔇":"🔊"}VK.unlock();VK.setPref(name,{sv:v})};
 VK.unlock=()=>{if(VK.sctx&&VK.sctx.state==="suspended")VK.sctx.resume().catch(()=>{})};
@@ -684,7 +696,7 @@ VK.shareSound=async S2=>{const at=S2.stream.getAudioTracks()[0];
 VK.shareEnd=S2=>{if(S2.unfeed)S2.unfeed();if(S2.stopTicker){try{S2.stopTicker()}catch(e){}S2.stopTicker=null}clearInterval(S2.timer);if(S2.onVis){document.removeEventListener("visibilitychange",S2.onVis);S2.onVis=null}if(S2.vid){try{S2.vid.pause();S2.vid.srcObject=null;S2.vid.remove()}catch(e){}S2.vid=null}S2.scaleCv=S2.camCv=null;try{S2.areader&&S2.areader.cancel()}catch(e){}try{S2.atrack&&S2.atrack.stop()}catch(e){}try{S2.aenc&&S2.aenc.state!=="closed"&&S2.aenc.close()}catch(e){}S2.aenc=null;VK.previewClose()};
 // hearing it: one decoder and play-out queue for each person sharing
 VK.snd={};VK.sndOff={};
-VK.sndCtx=()=>{if(!VK.sctx||VK.sctx.state==="closed"){try{VK.sctx=new AudioContext({latencyHint:"interactive",sampleRate:48000})}catch(e){VK.sctx=new AudioContext()}if(VK.sinkId&&VK.sctx.setSinkId)VK.sctx.setSinkId(VK.sinkId).catch(()=>{})}if(VK.sctx.state==="suspended")VK.sctx.resume().catch(()=>{});return VK.sctx};
+VK.sndCtx=()=>{if(!VK.sctx||VK.sctx.state==="closed"){try{VK.sctx=new AudioContext({latencyHint:"interactive",sampleRate:48000})}catch(e){VK.sctx=new AudioContext()}if(VK.sinkId&&!VK.direct&&VK.sctx.setSinkId)VK.sctx.setSinkId(VK.sinkId).catch(()=>{})}if(VK.sctx.state==="suspended")VK.sctx.resume().catch(()=>{});return VK.sctx};
 VK.soundIn=b=>{const s=new DataView(b.buffer,b.byteOffset).getUint32(4),data=b.subarray(8),L=VK.last;if(!L||typeof AudioDecoder==="undefined")return;const u=L.users[s];
  if(!u||!u.share||VK.hidden[s]||(u.channel||0)!==L.chan||VK.sndOff[s])return;let x=VK.snd[s];
  if(!x||x.dec.state==="closed"){const ctx=VK.sndCtx();x=VK.snd[s]={ctx,next:0,ts:0,name:u.name};
@@ -692,7 +704,7 @@ VK.soundIn=b=>{const s=new DataView(b.buffer,b.byteOffset).getUint32(4),data=b.s
  x.got=(x.got||0)+1;x.name=u.name;try{x.dec.decode(new EncodedAudioChunk({type:"key",timestamp:(x.ts+=20000),data}))}catch(e){}};
 VK.sndPlay=(s,a)=>{const x=VK.snd[s];if(!x){a.close();return}const ctx=x.ctx,n=a.numberOfFrames,ch=Math.min(2,a.numberOfChannels),buf=ctx.createBuffer(ch,n,a.sampleRate);
  try{for(let c=0;c<ch;c++){const p=new Float32Array(n);a.copyTo(p,{planeIndex:c,format:"f32-planar"});buf.copyToChannel(p,c)}}catch(e){a.close();return}a.close();
- if(!x.g){x.g=ctx.createGain();x.g.connect(ctx.destination)}const ov=VK.outVol==null?1:VK.outVol;x.g.gain.value=(VK.sndOff[s]||VK.lmute(x.name)?0:VK.svol(x.name))*ov;
+ if(!x.g){x.g=ctx.createGain();x.g.connect(VK.out(ctx))}const ov=VK.outVol==null?1:VK.outVol;x.g.gain.value=(VK.sndOff[s]||VK.lmute(x.name)?0:VK.svol(x.name))*ov;
  const src=ctx.createBufferSource();src.buffer=buf;src.connect(x.g);const now=ctx.currentTime;let t=x.next;if(t<now+0.03||t>now+0.5)t=now+0.12;src.start(t);x.next=t+buf.duration;
  if(!VK.lmute(x.name)&&VK.vol(x.name)>0)VK.heardAt=Math.max(VK.heardAt,Date.now()+(t+buf.duration-now)*1000+250)};
 VK.sndDrop=s=>{const x=VK.snd[s];if(!x)return;delete VK.snd[s];try{x.dec.close()}catch(e){}try{x.g&&x.g.disconnect()}catch(e){}};
