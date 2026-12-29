@@ -276,7 +276,7 @@ async function settings(){let devs=[],outs=[];try{if(!VK.held){const s=await nav
   <label class="fld"><span>Voice activation level (open microphone): <b id="svadv">${GC.vad} dB</b></span><input type="range" id="svad" min="-70" max="-10" value="${GC.vad}"></label>
   <label class="fld"><span>Voice volume: <b id="sovol">${ovPct}%</b></span><input type="range" id="sovo" min="0" max="200" step="5" value="${ovPct}"></label>
   <label class="fld"><span>Microphone</span><select id="smic"><option value="">The system's choice</option>${devs.map((x,i)=>`<option value="${esc(x.deviceId)}"${x.deviceId===GC.mic?" selected":""}>${esc(x.label||"Microphone "+(i+1))}</option>`).join("")}</select></label>
-  ${outs.length?`<label class="fld"><span>Speakers or headset</span><select id="sout"><option value="">The system's choice</option>${outs.map((x,i)=>`<option value="${esc(x.deviceId)}"${x.deviceId===GC.out?" selected":""}>${esc(x.label||"Speaker "+(i+1))}</option>`).join("")}</select></label>`:""}
+  ${outs.length?`<label class="fld"><span>Speakers or headset${OWN?" (for the game and the voices)":""}</span><select id="sout"><option value="">The system's choice</option>${outs.map((x,i)=>`<option value="${esc(x.deviceId)}"${x.deviceId===GC.out?" selected":""}>${esc(x.label||"Speaker "+(i+1))}</option>`).join("")}</select></label>`:""}
   ${VK.cfgHTML({noShare:ROOMV})}
   ${VK.diagHTML()}
   <div class="row" style="justify-content:flex-end"><button class="btn" type="button" id="sno">Cancel</button><button class="btn pri" type="button" id="sok">Save</button></div></div>`;
@@ -313,6 +313,8 @@ function guestDiagExtra(){
  };
 }
 if(IN_FRAME)addEventListener("message",e=>{if(e.origin!==location.origin)return;const m=e.data||{};
+ if(m.t==="at-voice-ref"){if(OWN&&m.b instanceof ArrayBuffer)VK.echoRef(m.b);return}
+ if(m.t==="at-voice-echo"){const on=OWN&&!!m.on&&VK.canOwnEcho();if(on!==VK.ownEcho){VK.ownEcho=on;if(G.enc){const was=G.tx;micOff();if(was||G.open)talk(true,G.open?"open":undefined)}}return}
  if(m.t==="at-voice-direct"){if(OWN&&canSink){VK.setDirect(m.on?b=>parent.postMessage({t:"at-voice-pcm",b},location.origin,[b]):null);if(!m.on)applyOut()}return}
  if(m.t==="at-wt-open-settings")settings();
  else if(m.t==="at-voice-mute"){if(G.muted!==!!m.on){const b=$("#mu");if(b)b.click()}}
@@ -375,7 +377,7 @@ async function micOn(){if(G.enc)return true;if(!can){G.err="This browser cannot 
   // phones hold the sound back until a tap: resume() then waits for that tap, so do not wait on it
   await Promise.race([c.resume().catch(()=>{}),new Promise(ok=>setTimeout(ok,1500))]);
   G.stream=await VK.micGet(GC.mic,VK.keeps()&&!ROOMV);const btW=VK.btMicWarn(G.stream);if(btW||VK.micFell){G.err=VK.micFell||btW;draw()}
-  await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");G.mic=await VK.micChain(c,G.stream,node);G.mic.node=node;
+  await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");G.mic=await VK.micChain(c,VK.echoMic(G.stream),node);if(OWN)tell({t:"at-voice-mic",on:true});G.mic.node=node;
   G.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=G.last?1:0;if(!VK.udpSend(d)&&G.ws&&G.ws.readyState===1)G.ws.send(d);if(G.last){G.last=false;if(!G.open)G.sending=false}},error:e=>{G.err="Microphone: "+e.message;draw()}});
   G.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000,application:"voip"}});
   let t=0;node.port.onmessage=e=>{if(!G.sending||G.muted)return;const enc=last=>{G.last=last;const a=new AudioData({format:"f32-planar",sampleRate:48000,numberOfFrames:960,numberOfChannels:1,timestamp:(t+=20000),data:e.data});G.enc.encode(a);a.close()};
@@ -383,7 +385,7 @@ async function micOn(){if(G.enc)return true;if(!can){G.err="This browser cannot 
     if(db>=(+GC.vad||-50)+(G.vadOn?0:VK.guard()))G.hang=20;else if(G.hang>0)G.hang--;const on=G.hang>0;if(on!==G.vadOn){G.vadOn=on;ctl();draw();if(!on){enc(true);return}}if(!on)return}
    enc(false);if(G.stopAfter&&--G.stopAfter===0){G.last=true}};return true}
  catch(e){G.err="The microphone could not be used: "+VK.micWhy(e);micOff();draw();return false}}
-function micOff(){G.sending=false;G.tx=false;try{G.mic&&G.mic.disconnect()}catch(_){}try{G.enc&&G.enc.close()}catch(_){}try{VK.micStop(G.stream)}catch(_){}G.mic=G.enc=G.stream=null}
+function micOff(){G.sending=false;G.tx=false;try{G.mic&&G.mic.disconnect()}catch(_){}try{G.enc&&G.enc.close()}catch(_){}try{VK.micStop(G.stream)}catch(_){}if(G.enc&&OWN)tell({t:"at-voice-mic",on:false});VK.echoOff();G.mic=G.enc=G.stream=null}
 async function talk(on,src){if(on){if(G.muted)return;if(!await micOn())return;G.stopAfter=0;G.last=false;G.sending=true;G.tx=true;G.held=src!=="open"}
  else{const was=G.held;G.held=false;if(!G.open){G.stopAfter=2;G.tx=false}else if(was)G.vadOn=true}ctl();draw()}
 // 0.9.5: the push-to-talk key chosen under Settings (Space unless changed; F-keys work while typing)

@@ -80,7 +80,14 @@ VK.guard=()=>VK.cfg.echo&&Date.now()<VK.heardAt?(+VK.cfg.echoDb||14):0;
 
 // ---- the microphone: browser echo cancellation, noise suppression and level, a low cut,
 // and (strong noise removal) RNNoise, before the 20 ms pieces are taken ----
-VK.audioIn=dev=>{const a={echoCancellation:true,noiseSuppression:VK.cfg.ns==="normal",autoGainControl:true,channelCount:1};if(dev)a.deviceId={exact:dev};return a};
+VK.audioIn=dev=>{const own=VK.ownEcho,a={echoCancellation:!own,noiseSuppression:!own&&VK.cfg.ns==="normal",autoGainControl:!own,channelCount:1};if(dev)a.deviceId={exact:dev};return a};
+// While another program plays the sound (the Play Together applet), the browser cannot take it out of the
+// microphone. That program then says what it plays (VK.echoRef), and sound-echo.js takes it out.
+VK.ownEcho=false;VK.echoW=null;VK.canOwnEcho=()=>typeof MediaStreamTrackProcessor!=="undefined"&&typeof MediaStreamTrackGenerator!=="undefined";
+VK.echoRef=b=>{if(VK.echoW)VK.echoW.postMessage({ref:b},[b])};
+VK.echoOff=()=>{if(VK.echoW)VK.echoW.terminate();VK.echoW=null};
+VK.echoMic=stream=>{VK.echoOff();if(!VK.ownEcho)return stream;try{const from=new MediaStreamTrackProcessor({track:stream.getAudioTracks()[0]}).readable,gen=new MediaStreamTrackGenerator({kind:"audio"}),to=gen.writable,w=VK.echoW=new Worker(VK.asset("sound-echo.js"));
+ w.postMessage({from,to},[from,to]);return new MediaStream([gen])}catch(e){VK.noteErr("voice-echo",(e&&e.message)||e);VK.echoOff();return stream}};
 // Per-user Bluetooth HFP detection (local hint only; never affects anyone else's audio quality)
 VK.btMicWarn=stream=>{try{const t=stream&&stream.getAudioTracks&&stream.getAudioTracks()[0];if(!t)return "";const st=(t.getSettings&&t.getSettings())||{},lbl=String(t.label||"");if((st.sampleRate&&st.sampleRate<=16000)||/hands[- ]?free|\bhfp\b|\bsco\b/i.test(lbl))return "Your microphone looks like a Bluetooth headset in call mode ("+(st.sampleRate?Math.round(st.sampleRate/1000)+" kHz":"narrowband")+"). Using a separate mic keeps full-quality audio on your headphones."}catch(_){}return ""};
 VK.nsLoad=async ctx=>{try{if(!VK.wasm){const simd=WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));
@@ -88,7 +95,7 @@ VK.nsLoad=async ctx=>{try{if(!VK.wasm){const simd=WebAssembly.validate(new Uint8
  if(VK.nsCtx!==ctx){await ctx.audioWorklet.addModule(VK.asset("rnnoise-worklet.js"));VK.nsCtx=ctx}return true}catch(e){console.warn("RNNoise",e);return false}};
 // src → low cut (80 Hz: rumble, desk knocks) → RNNoise (strong) → the capture node; returns what to disconnect
 VK.micChain=async(ctx,stream,capture)=>{const src=ctx.createMediaStreamSource(stream),hp=ctx.createBiquadFilter();hp.type="highpass";hp.frequency.value=80;src.connect(hp);let last=hp,rn=null;
- if(VK.cfg.ns==="strong"&&await VK.nsLoad(ctx)){try{rn=new AudioWorkletNode(ctx,"@sapphi-red/web-noise-suppressor/rnnoise",{processorOptions:{maxChannels:1,wasmBinary:VK.wasm.slice(0)}});last.connect(rn);last=rn}catch(e){console.warn(e)}}
+ if((VK.cfg.ns==="strong"||VK.ownEcho&&VK.cfg.ns!=="off")&&await VK.nsLoad(ctx)){try{rn=new AudioWorkletNode(ctx,"@sapphi-red/web-noise-suppressor/rnnoise",{processorOptions:{maxChannels:1,wasmBinary:VK.wasm.slice(0)}});last.connect(rn);last=rn}catch(e){console.warn(e)}}
  last.connect(capture);return {src,hp,rn,disconnect(){try{src.disconnect()}catch(e){}try{hp.disconnect()}catch(e){}if(rn){try{rn.port.postMessage("destroy");rn.disconnect()}catch(e){}}}}};
 // the settings above, as fields for a settings dialog (ids vkns, vkecho).
 // opt.noShare omits screen-share settings (for activities like Watch Together where sharing isn't available).

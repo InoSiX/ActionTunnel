@@ -157,7 +157,7 @@ function nativeToGp(row){const [idx,btn,lt,rt,lx,ly,rx,ry]=row;
  b[6]={pressed:lt>30,value:lt/255};b[7]={pressed:rt>30,value:rt/255};
  return {index:idx,id:"Xbox Controller (Fast USB / XInput)",mapping:"standard",connected:true,native:true,raw:[btn,lt,rt,lx,ly,rx,ry],
   buttons:b,axes:[lx/32767,-ly/32767,rx/32767,-ry/32767]}}
-function onNativeMsg(m){if(typeof m==="string"&&m.startsWith("snd:"))return onAppletSound(m.slice(4));if(typeof m!=="string"||!m.startsWith("xpad:"))return;
+function onNativeMsg(m){if(typeof m==="string"&&m.startsWith("snd:"))return onAppletSound(m.slice(4));if(typeof m==="string"&&m.startsWith("ref:")){const b=atob(m.slice(4)),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);const f=$("#vframe");if(f&&f.contentWindow)f.contentWindow.postMessage({t:"at-voice-ref",b:u.buffer},location.origin,[u.buffer]);return}if(typeof m!=="string"||!m.startsWith("xpad:"))return;
  NATIVE.on=true;NATIVE.at=performance.now();
  if(m.startsWith("xpad:error:")){NATIVE.err=m.slice(11)||"XInput error";drawMode();return}
  try{const rows=JSON.parse(m.slice(5));if(Array.isArray(rows)){NATIVE.err="";NATIVE.pads=rows.map(nativeToGp);poll()}}catch(_){}}
@@ -194,12 +194,15 @@ let NATIVE_SOUND=!!(window.ATNativeSound&&window.chrome&&window.chrome.webview);
 // about once a second the applet says how long sound waits at each of its stages; where it finds no way to play, this page does
 function onAppletSound(m){try{const d=JSON.parse(m);if(d.error){postNative("snd:stop");NATIVE_SOUND=false;setTimeout(()=>{if(lsnd)lsnd.wake()},400);return}
  const x=lsnd;if(x){d.lost=x.lost;x.lost=0;const a=x.spread.splice(0).sort((p,q)=>p-q);if(a.length)Object.assign(d,{arriveMed:+a[a.length>>1].toFixed(1),arriveMax:+a[a.length-1].toFixed(1)})}
- window.SOUND_STATS=d;voiceDirect(d.mode==="ExclusiveTimer")}catch(_){}}
+ window.SOUND_STATS=d;HEARS=!!(lsnd&&d.hears);voiceDirect(d.mode==="ExclusiveTimer"||HEARS&&VS.mic)}catch(_){}}
 // while the applet has the speakers for itself, the voice chat's sound goes to it too
-function voiceDirect(on){toVoice({t:"at-voice-direct",on})}
+// the browser cannot take out of the microphone what the applet plays: the voice page does that itself, and the
+// voices then go the same way as the game, so that they are taken out too
+let HEARS=false;
+function voiceDirect(on){toVoice({t:"at-voice-direct",on});toVoice({t:"at-voice-echo",on:HEARS})}
 // how much later than the quickest recent one each packet came (its own clock runs at 48 kHz)
 function arrival(x,ts){if(x.t0===undefined)x.t0=ts;const t=performance.now()-((ts-x.t0)|0)/48;x.quick=Math.min(x.quick===undefined?t:x.quick+0.005,t);x.spread.push(t-x.quick);if(x.spread.length>500)x.spread.shift()}
-function stopSound(){const x=lsnd;lsnd=null;if(!x)return;handBack(x);x.a.removeEventListener("volumechange",x.vol);removeEventListener("pointerdown",x.wake);
+function stopSound(){const x=lsnd;lsnd=null;HEARS=false;if(!x)return;handBack(x);x.a.removeEventListener("volumechange",x.vol);removeEventListener("pointerdown",x.wake);
  try{x.dec.close()}catch(_){}x.ctx.close().catch(()=>{});if(NATIVE_SOUND){postNative("snd:stop");givenBack()}}
 // The packets go to the browser's player again only when it is running: while it stands still it keeps
 // them all, and would then play seconds behind and too fast until it has caught up.
@@ -486,6 +489,7 @@ function wireVoiceControls(){
  $("#verr").onclick=()=>{if(!VS.blocked)return room();try{$("#vframe").contentDocument.getElementById("sndgate").click()}catch(_){room()}}}
 addEventListener("message",e=>{if(e.origin!==location.origin)return;const m=e.data||{};
  if(m.t==="at-voice-pcm"){if(m.b instanceof ArrayBuffer&&m.b.byteLength===1920)postNative("voc:"+btoa(String.fromCharCode.apply(null,new Uint8Array(m.b))));return}
+ if(m.t==="at-voice-mic"){VS.mic=!!m.on;if(NATIVE_SOUND)postNative("mic:"+(m.on?1:0));return}
  if(m.t==="at-voice-out"){soundOut();return}
  if(m.t==="at-voice-state"){if(VS.muted===!!m.muted&&VS.open===!!m.open)return;VS.muted=!!m.muted;VS.open=!!m.open;drawMine()}
  else if(m.t==="at-voice-roster"){VS.users=Array.isArray(m.users)?m.users:[];VS.err=String(m.err||"");drawSeats()}

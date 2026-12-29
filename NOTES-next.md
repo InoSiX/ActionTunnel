@@ -8,6 +8,7 @@
 - Guests at home no longer wait 4 seconds before connecting starts, when the relay does not answer on its internet name.
 - The Play Together room opens at its final size, and its windows and screens scroll sideways in two rows, so the room stays the same height however many are open.
 - "Speakers or headset" in a guest's voice settings is for the game's sound too, not only for the voices.
+- With low-delay sound in the applet, the game and the others' voices no longer go back into the voice chat through a guest's microphone.
 - Guests connect at once. A sharing PC with several network addresses (WSL, VMware, a VPN) could keep them waiting for many seconds, or until the attempt was given up. Voice chat, shared screens and controllers use the same fix.
 - The options panel is wider and shows two columns, and connecting says "Connecting to Host".
 - Sound choices are named "Program - Title Only".

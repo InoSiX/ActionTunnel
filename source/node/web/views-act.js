@@ -822,7 +822,7 @@ ACT.mbAudio=async(a,b,withVideo,opts)=>{
   </div>
   <div class="vkvscard">
    <div class="vkvshead"><b>${svg("audio",14)}Speakers &amp; Output</b><span class="xs muted">Output</span></div>
-   <label class="fld"><span>Speakers or headset</span><select id="mdout" ${"setSinkId" in AudioContext.prototype?"":"disabled title=\"This browser always uses the system's choice\""}>${opt(outs,MBDEV.out,defOut)}</select></label>
+   <label class="fld"><span>Speakers or headset</span><select id="mdout" ${"setSinkId" in AudioContext.prototype?"":"disabled title=\"This browser always uses the system's choice\""}>${opt(outs,MBDEV.out,defOut)}</select><span class="xs muted">Only the voices play there. Games and other programs on this PC keep the device that Windows gives them.</span></label>
    <div class="vkvsvolrow"><button class="btn sm" type="button" id="mdtout">${svg("audio",14)}Test sound</button><label class="vkvsvol"><span>Volume</span><input type="range" id="mdov" min="0" max="200" step="5" value="${Math.round((VK.outVol==null?1:VK.outVol)*100)}"><b id="mdovv">${Math.round((VK.outVol==null?1:VK.outVol)*100)}%</b></label></div>
   </div>
   ${withVideo&&WV?wtHwHtml():""}

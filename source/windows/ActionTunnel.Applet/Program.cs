@@ -266,6 +266,12 @@ namespace ActionTunnel.Applet
         NativeSound sound;
         bool soundAlone;
         string soundTo = "";
+        bool micOpen;
+        void Heard(byte[] pcm)
+        {
+            if (closing || !IsHandleCreated) return;
+            BeginInvoke((Action)(() => { try { view.CoreWebView2?.PostWebMessageAsString("ref:" + Convert.ToBase64String(pcm)); } catch { } }));
+        }
         readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
         readonly string startUrl;
         readonly string appVer;
@@ -446,6 +452,13 @@ namespace ActionTunnel.Applet
                     {
                         var msg = e.TryGetWebMessageAsString();
                         if (string.IsNullOrEmpty(msg)) return;
+                        // the voice chat's microphone is open: it hears the speakers, so the page needs to know what they play
+                        if (playMode && (msg == "mic:1" || msg == "mic:0"))
+                        {
+                            micOpen = msg == "mic:1";
+                            if (sound != null) sound.Heard = micOpen ? Heard : (Action<byte[]>)null;
+                            return;
+                        }
                         // the game's sound, decoded by the page: "snd:" + the page's clock + ":" + 48 kHz stereo 16-bit
                         if (playMode && msg.StartsWith("snd:", StringComparison.Ordinal))
                         {
@@ -472,6 +485,7 @@ namespace ActionTunnel.Applet
                                     if (!closing && IsHandleCreated)
                                         BeginInvoke((Action)(() => { try { view.CoreWebView2?.PostWebMessageAsString("snd:" + m); } catch { } }));
                                 }, soundAlone, soundTo);
+                                if (micOpen) sound.Heard = Heard;
                                 sound.Start();
                             }
                             int at = msg.IndexOf(':', 4);

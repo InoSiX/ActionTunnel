@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -30,6 +31,23 @@ namespace ActionTunnel.Applet
         readonly string wanted;
         string device; // the one in use now; null: the default
         volatile bool stopping;
+
+        /// <summary>Gets what is played, 10 ms of 16-bit mono at a time, while the microphone is open: the page takes
+        /// it out of what the microphone hears.</summary>
+        public volatile Action<byte[]> Heard;
+        readonly byte[] heard = new byte[PerMs * 10 * 2]; int heardAt;
+        void Tap(float[] s, int from, int n)
+        {
+            var to = Heard;
+            if (to == null) { heardAt = 0; return; }
+            for (int i = from; i < from + n; i++)
+            {
+                float f = s == null ? 0 : (s[i * 2] + s[i * 2 + 1]) * 0.5f;
+                int v = (int)(Math.Max(-1f, Math.Min(1f, f)) * 32767);
+                heard[heardAt++] = (byte)v; heard[heardAt++] = (byte)(v >> 8);
+                if (heardAt == heard.Length) { heardAt = 0; try { to((byte[])heard.Clone()); } catch { } }
+            }
+        }
 
         // since the last report
         double hopSum, hopMax, gapMax, lastAdd; int hops;
@@ -153,7 +171,7 @@ namespace ActionTunnel.Applet
                 var buf = new float[o.Size * 2];
                 o.Start();
                 int looked = Environment.TickCount, seen = looked, told = looked, calm = looked;
-                bool started = false;
+                bool started = false; long played = 0; var ran = Stopwatch.StartNew();
                 int lowest = int.MaxValue, gaps = 0, cut = 0, turns = 0; bool dry = true;
                 double floor = FloorMin, waitSum = 0, waitMax = 0, waitMin = 1e9, delaySum = 0;
                 while (!stopping)
@@ -177,6 +195,11 @@ namespace ActionTunnel.Applet
                         if (need > 0 && started) { need = Math.Min(need + PerMs, o.Size - padding); made.Fake(buf, n, need); n += need; madeMs += need / (double)PerMs; }
                         if (n > 0 && left > 0) started = true;
                         if (n > 0) MixVoice(buf, n);
+                        // the speakers go on without sound: so does what is heard, or the two would drift apart
+                        long hole = Heard == null ? 0 : ran.ElapsedMilliseconds * PerMs - played - n;
+                        if (Heard == null) played = ran.ElapsedMilliseconds * PerMs; else played += n;
+                        if (hole > 5 * PerMs) { Tap(null, 0, (int)Math.Min(hole, 100 * PerMs)); played += hole; }
+                        Tap(buf, 0, n);
                         o.Write(buf, n);
                         if (left < least) // less than Windows takes next: a gap is heard
                         {
@@ -204,7 +227,7 @@ namespace ActionTunnel.Applet
                         lock (gate)
                         {
                             s = string.Format(CultureInfo.InvariantCulture,
-                                "{{\"mode\":\"{0}\",\"format\":\"{1}\",\"queueAvg\":{2:0.0},\"queueMin\":{3:0.0},\"queueMax\":{4:0.0},\"totalAvg\":{5:0.0},\"gaps\":{6},\"cutMs\":{7:0.0},\"floor\":{8:0},\"hopAvg\":{9:0.0},\"hopMax\":{10:0.0},\"arriveGapMax\":{11:0.0},\"wifi\":\"{12}\",\"madeUpMs\":{13:0.0},\"voice\":{14}}}",
+                                "{{\"hears\":true,\"mode\":\"{0}\",\"format\":\"{1}\",\"queueAvg\":{2:0.0},\"queueMin\":{3:0.0},\"queueMax\":{4:0.0},\"totalAvg\":{5:0.0},\"gaps\":{6},\"cutMs\":{7:0.0},\"floor\":{8:0},\"hopAvg\":{9:0.0},\"hopMax\":{10:0.0},\"arriveGapMax\":{11:0.0},\"wifi\":\"{12}\",\"madeUpMs\":{13:0.0},\"voice\":{14}}}",
                                 o.How, o.Format, waitSum / turns, waitMin, waitMax, delaySum / turns, gaps, cut / (double)PerMs, floor,
                                 hops > 0 ? hopSum / hops : 0, hopMax, gapMax, wifi.Result, madeMs, voicePieces);
                             hopSum = hopMax = gapMax = 0; hops = 0;
