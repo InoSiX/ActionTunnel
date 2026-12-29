@@ -1131,6 +1131,13 @@ func (a *App) hPushToken(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	writeJSON(w, 200, out)
 }
 
+// pushKeepAlive: the pause between keep-alives a phone asked for; 25 seconds unless it
+// asked, and never over 10 minutes.
+func pushKeepAlive(q string) time.Duration {
+	n, _ := strconv.Atoi(q)
+	return time.Duration(min(max(n, 25), 600)) * time.Second
+}
+
 func (a *App) hPushStream(w http.ResponseWriter, r *http.Request) {
 	tok := r.URL.Query().Get("token")
 	key := a.pushKey()
@@ -1180,8 +1187,14 @@ func (a *App) hPushStream(w http.ResponseWriter, r *http.Request) {
 		delete(a.push.subs, s)
 		a.push.mu.Unlock()
 	}()
+	// A phone asks for fewer keep-alives (ka, seconds) so its radio rests; whether it was
+	// removed is still looked at every 25 seconds. Older apps expect one every 25.
+	ka := pushKeepAlive(r.URL.Query().Get("ka"))
 	fmt.Fprintf(w, "event: hello\ndata: {}\n\n")
 	fl.Flush()
+	sent := time.Now()
+	check := time.NewTicker(25 * time.Second)
+	defer check.Stop()
 	for {
 		select {
 		case m := <-s.ch:
@@ -1192,12 +1205,15 @@ func (a *App) hPushStream(w http.ResponseWriter, r *http.Request) {
 			}
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev, m)
 			fl.Flush()
-		case <-time.After(25 * time.Second):
+		case <-check.C:
 			if !devLive() || !a.stillPushGateway() {
 				return
 			}
-			fmt.Fprintf(w, ": keep-alive\n\n")
-			fl.Flush()
+			if time.Since(sent) >= ka-time.Second {
+				fmt.Fprintf(w, ": keep-alive\n\n")
+				fl.Flush()
+				sent = time.Now()
+			}
 		case <-s.done:
 			return
 		case <-r.Context().Done():

@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
+	"io"
 	"math"
 	"net"
 	"net/http"
@@ -97,6 +99,34 @@ type Metrics struct {
 	accMin  int64
 	helperS []Sensor
 	helperT time.Time
+
+	paceMu   sync.Mutex
+	paceSec  int       // seconds between the Windows sensor helper's readings
+	paceWant int       // what it should be
+	paceIn   io.Writer // the helper's input; nil while it is not running
+}
+
+// Sensors are read this often (seconds) while someone looks at Monitor, and this often
+// otherwise: the service itself only takes a sample every 15 seconds then.
+const sensorFast, sensorSlow = 2, 15
+
+// paceSensors tells the sensor helper how often to read. A helper that ignores its input
+// (an older one) keeps the pace it was started with.
+func (m *Metrics) paceSensors(sec int) {
+	m.paceMu.Lock()
+	defer m.paceMu.Unlock()
+	m.paceWant = sec
+	if m.paceIn != nil && m.paceSec != sec {
+		if _, err := fmt.Fprintln(m.paceIn, sec); err == nil {
+			m.paceSec = sec
+		}
+	}
+}
+
+func (m *Metrics) sensorInput(w io.Writer, sec int) {
+	m.paceMu.Lock()
+	defer m.paceMu.Unlock()
+	m.paceIn, m.paceSec = w, sec
 }
 
 func newMetrics(a *App) *Metrics {
@@ -133,7 +163,10 @@ func (m *Metrics) run() {
 		d := time.Duration(m.a.node.SampleSec) * time.Second
 		m.a.mu.Unlock()
 		if !watched {
-			d = 15 * time.Second
+			d = sensorSlow * time.Second
+			m.paceSensors(sensorSlow)
+		} else {
+			m.paceSensors(sensorFast)
 		}
 		time.Sleep(d)
 	}
@@ -285,38 +318,107 @@ func subCounter(cur, prev uint64) uint64 {
 	return cur - prev
 }
 
-// slowLoop refreshes things that are expensive to read.
+// slowLoop refreshes things that are expensive to read. Drive health and wake readiness
+// start PowerShell (and may wake a disk), so they are read once, when first set up, and after
+// that only on request ("Check again"), or once a day for drive health while an alert on it
+// is turned on.
 func (m *Metrics) slowLoop() {
-	n := 0
+	var saved hwCheck
+	if m.a.vault != nil {
+		m.a.vault.Load(hwCheckFile, &saved)
+	}
+	if saved.At > 0 {
+		m.mu.Lock()
+		m.phys = saved.Phys
+		m.mu.Unlock()
+		m.setWake(saved.Wake, saved.Why)
+	} else {
+		m.checkHardware(&saved, true)
+	}
+	t := time.NewTicker(60 * time.Second)
+	defer t.Stop()
 	for {
 		sys := systemInfo()
-		var phys []PhysDisk
-		if n%10 == 0 {
-			phys = physDisks()
-		}
-		var wake, why string
-		if n%30 == 0 {
-			r := wolReadiness()
-			wake, why = r.Summary, r.Why
-		}
 		m.mu.Lock()
 		m.sys = sys
-		if phys != nil {
-			// merge temperatures from sensors
-			m.phys = phys
-		}
-		if ow, oy := m.getWake(); wake != "" && (wake != ow || why != oy) {
-			m.setWake(wake, why)
-			go func() {
-				m.a.mu.Lock()
-				m.a.publishSelfLocked()
-				m.a.mu.Unlock()
-			}()
-		}
 		m.mu.Unlock()
-		n++
-		time.Sleep(60 * time.Second)
+		select {
+		case <-t.C:
+			if time.Since(time.Unix(saved.At, 0)) > 24*time.Hour && m.a.wantsDriveHealth() {
+				m.checkHardware(&saved, false)
+			}
+		case done := <-recheckHardware:
+			m.checkHardware(&saved, true)
+			close(done)
+		}
 	}
+}
+
+const hwCheckFile = "hwcheck.dat"
+
+type hwCheck struct {
+	At   int64
+	Phys []PhysDisk
+	Wake string
+	Why  string
+}
+
+// recheckHardware carries "Check again" to slowLoop; the channel sent is closed when done.
+var recheckHardware = make(chan chan struct{})
+
+// checkHardware reads the drives' health, and with wake the wake readiness too.
+func (m *Metrics) checkHardware(saved *hwCheck, wake bool) {
+	if phys := physDisks(); phys != nil {
+		saved.Phys = phys
+	}
+	if wake {
+		r := wolReadiness()
+		if r.Summary != "" {
+			saved.Wake, saved.Why = r.Summary, r.Why
+		}
+	}
+	saved.At = time.Now().Unix()
+	m.mu.Lock()
+	m.phys = saved.Phys
+	m.mu.Unlock()
+	if ow, oy := m.getWake(); saved.Wake != "" && (saved.Wake != ow || saved.Why != oy) {
+		m.setWake(saved.Wake, saved.Why)
+		m.a.mu.Lock()
+		m.a.publishSelfLocked()
+		m.a.mu.Unlock()
+	}
+	if m.a.vault != nil {
+		m.a.vault.Save(hwCheckFile, saved)
+	}
+}
+
+// wantsDriveHealth: an alert on drive health is turned on for this device.
+func (a *App) wantsDriveHealth() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, rr := range a.recList("alert") {
+		if al := decode[AlertRec](rr); al != nil && al.Enabled && al.Type == "smart" && (al.Node == "*" || al.Node == a.node.NodeID) {
+			return true
+		}
+	}
+	return false
+}
+
+// hRecheck: POST /api/recheck reads this device's drive health and wake readiness again.
+func (a *App) hRecheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	done := make(chan struct{})
+	deadline := time.After(90 * time.Second)
+	select {
+	case recheckHardware <- done:
+	case <-deadline:
+		fail(w, 503, "still starting; try again in a minute")
+		return
+	}
+	select {
+	case <-done:
+	case <-deadline:
+	}
+	okJSON(w)
 }
 
 // parseSensorLine decodes one JSON line from ActionTunnel.Sensors.exe, skipping any
@@ -363,14 +465,22 @@ func (m *Metrics) sensorHelper() {
 			time.Sleep(60 * time.Second)
 			continue
 		}
-		cmd := exec.Command(p, "--interval", "2")
+		m.paceMu.Lock()
+		pace := m.paceWant
+		m.paceMu.Unlock()
+		if pace == 0 {
+			pace = sensorFast // the first readings come quickly
+		}
+		cmd := exec.Command(p, "--interval", strconv.Itoa(pace))
 		hideWindow(cmd)
 		out, err := cmd.StdoutPipe()
-		if err != nil || cmd.Start() != nil {
+		in, inErr := cmd.StdinPipe()
+		if err != nil || inErr != nil || cmd.Start() != nil {
 			time.Sleep(60 * time.Second)
 			continue
 		}
 		sensorCmd.Store(cmd)
+		m.sensorInput(in, pace)
 		sc := bufio.NewScanner(out)
 		sc.Buffer(make([]byte, 1<<20), 4<<20)
 		for sc.Scan() {
@@ -381,6 +491,7 @@ func (m *Metrics) sensorHelper() {
 			}
 		}
 		cmd.Wait()
+		m.sensorInput(nil, 0)
 		sensorCmd.Store((*exec.Cmd)(nil))
 		if pawnRestart.Swap(false) {
 			logf("sensor helper restarted: PawnIO was installed")
@@ -470,6 +581,7 @@ func (m *Metrics) snapshot() map[string]any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.viewed = time.Now()
+	go m.paceSensors(sensorFast)
 	a := m.a
 	a.mu.Lock()
 	name, id, kind := a.node.Name, a.node.NodeID, a.node.Kind

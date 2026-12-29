@@ -100,6 +100,19 @@ namespace ActionTunnel.Sensors
             };
             try { computer.Open(); }
             catch (Exception e) { Console.Error.WriteLine("cannot open sensors: " + e.Message); return 2; }
+            // the service writes a number of seconds here to read faster (someone is looking) or slower
+            var wake = new AutoResetEvent(false);
+            var pace = new Thread(() =>
+            {
+                try
+                {
+                    string line;
+                    while ((line = Console.In.ReadLine()) != null)
+                        if (int.TryParse(line.Trim(), out var n) && n >= 1) { Volatile.Write(ref interval, n); wake.Set(); }
+                }
+                catch (System.IO.IOException) { }
+            }) { IsBackground = true };
+            if (!once) pace.Start();
             var visitor = new UpdateVisitor();
             var stdout = Console.OpenStandardOutput();
             try
@@ -115,7 +128,7 @@ namespace ActionTunnel.Sensors
                     stdout.Write(b, 0, b.Length);
                     stdout.Flush();
                     if (once) break;
-                    Thread.Sleep(Math.Max(1, interval) * 1000);
+                    wake.WaitOne(Math.Max(1, Volatile.Read(ref interval)) * 1000);
                 }
             }
             catch (System.IO.IOException) { /* the service went away */ }

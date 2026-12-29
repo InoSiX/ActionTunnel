@@ -280,7 +280,7 @@ func (a *App) hDiskUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	p := strings.TrimSpace(r.URL.Query().Get("path"))
 	fresh := r.URL.Query().Get("fresh") == "1"
-	// 0.9.1: at once from this device's own disk index (measured daily while quiet);
+	// 0.9.1: at once from this device's own disk index (measured once while quiet);
 	// "Measure again" reads the disk now
 	diskIdx.Lock()
 	own := diskIdx.own
@@ -289,6 +289,14 @@ func (a *App) hDiskUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if res, parent, ok := own.usage(p); ok {
 			if t, f, ok := diskSpace(p); ok {
 				res.VolTotal, res.VolFree = t, f
+			}
+			// shown at once; the page then asks for this folder as it is now
+			res.Updating = time.Since(time.Unix(own.At, 0)) > 10*time.Minute
+			if time.Since(time.Unix(own.At, 0)) > 24*time.Hour {
+				select {
+				case diskRemeasure <- struct{}{}:
+				default:
+				}
 			}
 			out := map[string]any{"usage": res, "sep": string(filepath.Separator)}
 			if parent != "" {

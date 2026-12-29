@@ -211,6 +211,7 @@ type App struct {
 	webFails  map[string]*webFail // 0.9.2: failed web sign-ins from the internet (ipban.go)
 	pairs     map[string]pairCode
 	syncNow   chan struct{}
+	syncAt    map[string]syncTimes // when each peer last asked us, and we it (sync2.go)
 	links     awayLinks // awaylink.go
 	online    map[string]time.Time // node ID -> last contact
 	addrs     map[string]string    // node ID -> last working host:port
@@ -655,6 +656,9 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		// 0.8.3: the sessions first: whatever stops this service may not wait long
 		a.saveSessions()
 		a.announceDeparture(getStopWhy(), 2*time.Second) // 0.7.4: "shut down", not "asleep"
+		if getStopWhy() != "restart" {
+			a.closePorts(2 * time.Second) // they do not expire by themselves
+		}
 		for _, s := range srvs {
 			s.Close()
 		}
@@ -1047,6 +1051,7 @@ func (a *App) routes() http.Handler {
 	// node-scoped (proxied to the target node)
 	m.HandleFunc("GET /api/metrics", node("metrics.view", a.hMetrics))
 	m.HandleFunc("GET /api/history", node("metrics.history", a.hHistory))
+	m.HandleFunc("POST /api/recheck", node("metrics.view", a.hRecheck))
 	m.HandleFunc("GET /api/processes", node("procs.view", a.hProcs))
 	m.HandleFunc("GET /api/top", node("procs.view", a.hTop)) // the busiest apps, measured only while asked (0.7.7)
 	m.HandleFunc("POST /api/processes/action", node("procs.control", a.hProcAction))

@@ -44,6 +44,22 @@ func (a *App) routerRulesChanged() {
 	}()
 }
 
+// closePorts removes this device's router mappings as its service stops, waiting at most wait.
+func (a *App) closePorts(wait time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.unmapIfMapped()
+		for _, k := range upnpKeptList() {
+			upnpUnmap(k.port, k.proto)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(wait):
+	}
+}
+
 func (a *App) hPeerRemap(w http.ResponseWriter, r *http.Request) {
 	go a.remapPorts()
 	okJSON(w)

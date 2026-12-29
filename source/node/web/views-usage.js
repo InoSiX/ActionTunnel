@@ -83,7 +83,12 @@ async function usageLoad(U,fresh){const b=U.d.querySelector("#usb"),seq=U.seq=(U
  const sig=d=>JSON.stringify([d.total,d.files,d.dirs,d.items]);
  for(let n=0;n<40&&U.src.kind==="fs"&&U.data.updating;n++){await new Promise(f=>setTimeout(f,1500));if(seq!==U.seq||!U.d.isConnected)return;
   let d;try{d=await api("/api/fs/usage?loc="+encodeURIComponent(usagePath(U)))}catch(e){return}
-  if(seq!==U.seq||!U.d.isConnected)return;const changed=sig(d)!==sig(U.data);if(changed)usageMenuClose(U);U.data=d;if(changed)usageDraw(U)}}
+  if(seq!==U.seq||!U.d.isConnected)return;const changed=sig(d)!==sig(U.data)||!d.updating;if(changed)usageMenuClose(U);U.data=d;if(changed)usageDraw(U)}
+ // a disk's saved measurement is on screen: read this folder now and swap it in
+ if(U.src.kind!=="fs"&&U.data.updating){let r=null;try{r=await api("/api/disk/usage?fresh=1&path="+encodeURIComponent(usagePath(U)),undefined,undefined,U.src.node)}catch(e){}
+  if(seq!==U.seq||!U.d.isConnected)return;usageMenuClose(U);
+  // a reading that could not finish does not replace a complete one
+  if(r&&r.usage&&(!r.usage.partial||U.data.partial))U.data=r.usage;else U.data.updating=false;usageDraw(U)}}
 function usageTitle(U){return U.src.kind==="fs"?locLabel(U.src.loc.split("/").slice(0,3).join("/"))+(U.stack.length?" / "+U.stack.join(" / "):""):nodeName(U.src.node)+" "+usagePath(U)}
 function usageInto(U,name){U.stack.push(name);usageLoad(U,false)}
 function usageGo(U,n){U.stack=U.stack.slice(0,n);usageLoad(U,false)}
@@ -93,7 +98,7 @@ function usageDraw(U){const D=U.data,b=U.d.querySelector("#usb"),h=U.d.querySele
  const items=D.items||[],top=items.filter(i=>i.size>0).slice(0,7),other=items.slice(top.length).reduce((a,i)=>a+i.size,0);
  const parts=top.map((it,i)=>({v:it.size,color:PIE[i%PIE.length],label:it.name})).concat(other>0?[{v:other,color:"var(--muted)",label:"Everything else"}]:[]);
  const vol=D.volTotal>0?pieSVG([{v:D.volTotal-D.volFree,color:"var(--accent)",label:"Used"},{v:D.volFree,color:"var(--line)",label:"Free"}],110,Math.round(100*(D.volTotal-D.volFree)/D.volTotal)+"%"):"";
- b.innerHTML=`<div class="row" style="gap:22px;align-items:center;flex-wrap:wrap;margin:6px 0 12px">
+ b.innerHTML=`${D.updating?'<p class="xs muted" role="status"><span class="spin"></span> Showing the saved sizes. Getting the latest…</p>':""}<div class="row" style="gap:22px;align-items:center;flex-wrap:wrap;margin:6px 0 12px">
   <div class="row nowrap" style="gap:12px;align-items:center">${pieSVG(parts.length?parts:[{v:1,color:"var(--line)",label:"Empty"}],130,mb(D.total))}<div class="col" style="gap:2px">${parts.map(p=>`<span class="xs row nowrap" style="gap:6px"><i style="width:10px;height:10px;border-radius:3px;background:${p.color};display:inline-block"></i><span class="ell" style="max-width:190px">${esc(p.label)}</span><span class="muted">${mb(p.v)}</span></span>`).join("")}</div></div>
   ${vol?`<div class="row nowrap" style="gap:12px;align-items:center">${vol}<dl class="kv"><dt>This folder</dt><dd><b>${mbLong(D.total)}</b></dd><dt>Disk used</dt><dd>${mbLong(D.volTotal-D.volFree)}</dd><dt>Available</dt><dd>${mbLong(D.volFree)}</dd><dt>Total</dt><dd>${mbLong(D.volTotal)}</dd></dl></div>`:`<dl class="kv"><dt>This folder</dt><dd><b>${mbLong(D.total)}</b></dd></dl>`}</div>
   ${D.virtual?'<div class="banner warn small">This folder belongs to the system kernel (like /proc or /sys). Its files are not stored on a disk and report made-up sizes, so they are not counted.</div>':""}${D.stored?`<div class="banner small">${svg("info",14)}<span class="grow">The device is asleep or offline: this is its saved measurement from ${esc(when(D.indexAt))}. Information only; nothing can be changed from it.</span></div>`:""}<p class="xs muted">${D.files.toLocaleString()} files in ${D.dirs.toLocaleString()} folders · ${D.indexed?(D.stored?"saved ":"from the index, updated ")+esc(when(D.indexAt)):"measured in "+((D.tookMs||0)/1000).toFixed(1)+" s"+(D.why?" by reading the disk, because "+esc(D.why):"")}${D.partial?' · <span class="warn">not everything could be measured: the sizes are at least this much</span>':""}. Click a folder to go into it; right-click (long press) for properties${D.stored?"":" or to delete"}.</p>
@@ -157,7 +162,7 @@ ACT.usageTool=async a=>{let l=[];try{l=(await usageRoots()).filter(x=>x[0][0]===
 // 0.9.1: Tools › Disk usage › Whole disks (administrators): any device's disks, also while it
 // sleeps (from the measurement the Primary and Secondary Cluster Master keep)
 function usageDisksCard(nodes){const ns=(nodes||[]).filter(n=>can("users.manage",n.id)&&n.kind!=="agent");if(!ns.length)return "";
- return `<section class="card"><h3>Whole disks</h3><p class="small muted">Everything on a device's disks, for administrators. Each device measures its disks once a day while it is quiet; a sleeping device shows its last measurement (information only).</p>
+ return `<section class="card"><h3>Whole disks</h3><p class="small muted">Everything on a device's disks, for administrators. Each device measures its disks once while it is quiet, and again when you look; a sleeping device shows its last measurement (information only).</p>
   <div class="col" style="gap:6px">${ns.map(n=>`<button class="btn" type="button" data-act="usageDisks" data-arg="${esc(n.id)}" style="justify-content:space-between"><span class="row nowrap" style="gap:6px">${svg(devIcon(n),16)}<b>${esc(n.name)}</b></span><span class="small muted">${n.online!==false?"Disks":"asleep · saved"}</span></button>`).join("")}</div></section>`}
 ACT.usageDisks=async id=>{let r;{const n=nodeById(id);if(n&&!n.online)toast(n.name+" is asleep. Getting its saved disk list from the Cluster Master…",3000)}try{r=await api("/api/disk/usage?path=",undefined,undefined,id)}catch(e){toast(e.message,6000);return}
  const vols=(r.volumes||[]).filter(v=>v.total),nm=nodeName(id);if(!vols.length){toast("No disks to show");return}

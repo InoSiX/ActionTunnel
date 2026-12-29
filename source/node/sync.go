@@ -30,7 +30,7 @@ func (a *App) isOnline(id string) bool {
 		return true
 	}
 	t, ok := a.online[id]
-	// Devices sync every 30 seconds in both directions and send beacons every 5 on the
+	// Devices sync every 30 seconds and send beacons as often on the
 	// LAN. 65 seconds rides out a missed sync without flapping; a device that goes away
 	// is marked offline sooner, by the first call to it that fails.
 	if _, gone := a.departedLocked(id); gone {
@@ -39,10 +39,10 @@ func (a *App) isOnline(id string) bool {
 	return ok && time.Since(t) < 65*time.Second && !a.notAnswering(id)
 }
 
-// isSeen: a sign of life within 25 seconds. Caller holds a.mu.
+// isSeen: a sign of life within 45 seconds (beacons and syncs are 30 apart). Caller holds a.mu.
 func (a *App) isSeen(id string) bool {
 	t, ok := a.online[id]
-	return ok && time.Since(t) < 25*time.Second
+	return ok && time.Since(t) < 45*time.Second
 }
 
 // notAnswering: the last attempt to reach the node failed, within 90 seconds, and
@@ -282,9 +282,11 @@ func (a *App) syncLoop() {
 	// (and every other change) within seconds instead of at the first 30-second tick
 	first := time.After(3 * time.Second)
 	for {
+		periodic := false
 		select {
 		case <-first:
 		case <-t.C:
+			periodic = true
 		case <-a.syncNow:
 			time.Sleep(500 * time.Millisecond)
 		}
@@ -298,7 +300,8 @@ func (a *App) syncLoop() {
 		for _, r := range a.recList("node") {
 			// an away PC brings and fetches changes itself; sending them too would double
 			// what it pays for on a metered network
-			if r.ID != a.node.NodeID && !(a.linkedLocked(r.ID) && time.Since(a.online[r.ID]) < 45*time.Second) {
+			if r.ID != a.node.NodeID && !(a.linkedLocked(r.ID) && time.Since(a.online[r.ID]) < 45*time.Second) &&
+				!(periodic && a.peerSyncsUsLocked(r.ID, time.Now())) {
 				peers = append(peers, r.ID)
 			}
 		}

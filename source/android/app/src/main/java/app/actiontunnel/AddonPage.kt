@@ -141,7 +141,7 @@ fun AddonHost(cur: String) {
     Every(30000) { list = AppState.api("GET", "/api/connectors").a("connectors").objs() }
     val c = list?.find { it.s("id") == cur }
     fun took(v: JSONObject) { view = v; at = System.currentTimeMillis() / 1000 }
-    Every(3000, cur to (c != null)) {
+    Every(10_000, cur to (c != null)) {
         if (c != null && AppState.nodeObj(c.s("host"))?.b("online") != false)
             try { took(AppState.api("GET", "/api/connector?id=${enc(cur)}", null, c.s("host"))) } catch (e: Exception) { view = jobj("status" to "error", "error" to e.message) }
     }

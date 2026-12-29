@@ -10,13 +10,18 @@ import (
 	"time"
 )
 
-// A mapping made with upnpMap is asked for again until upnpUnmap (0.9.4: the VPN's UDP
-// 47112 mapping lapsed an hour after the start and the VPN failed away from home).
+// On a router that only gives mappings that expire, one made with upnpMap is asked for
+// again until upnpUnmap (0.9.4: the VPN's UDP 47112 mapping lapsed an hour after the start
+// and the VPN failed away from home).
 func TestUPnPMappingsAreRenewed(t *testing.T) {
+	defer upnpTimed.Store(false)
 	var adds, dels atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		switch {
+		case strings.Contains(string(b), "<NewLeaseDuration>0<"):
+			w.WriteHeader(500)
+			return
 		case strings.Contains(string(b), "AddPortMapping") && strings.Contains(string(b), "<NewExternalPort>47112<"):
 			adds.Add(1)
 		case strings.Contains(string(b), "DeletePortMapping"):
@@ -108,5 +113,17 @@ func TestUPnPEnsure(t *testing.T) {
 	to.Store("192.168.99.7") // another device holds it
 	if re, _ := upnpEnsure(vpnPort, "UDP", "Action Tunnel VPN"); !re || adds.Load() != 2 {
 		t.Fatalf("forward to another device: remapped=%v adds=%d; want it mapped to this device", re, adds.Load())
+	}
+}
+
+// A router that takes mappings that do not expire is asked once, not again and again.
+func TestUPnPLastingMappingIsNotRenewed(t *testing.T) {
+	upnpTimed.Store(false)
+	var leases []string
+	if err := addLasting(func(l string) error { leases = append(leases, l); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(leases) != 1 || leases[0] != "0" || upnpTimed.Load() {
+		t.Fatalf("leases %v, timed %v; want one lasting mapping", leases, upnpTimed.Load())
 	}
 }
