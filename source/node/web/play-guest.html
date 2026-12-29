@@ -449,6 +449,35 @@ function showTrack(track){stopView();let stop=false;
  const draw=()=>{if(stop)return;paint(v,v.videoWidth,v.videoHeight);each(draw)};
  v.onpause=()=>{if(!stop)v.play().catch(()=>{})};v.play().catch(()=>{});each(draw);
  view=()=>{stop=true;v.srcObject=null;v.remove()}}
+// ---------- H.265 in the Windows applet ----------
+// WebView2 (159) crashes when its own player gets H.265 over WebRTC, and its WebCodecs decoder plays
+// the same pictures. So the applet turns H.265 on, and this page takes each picture off the live
+// connection before that player (picture-tap.js) and decodes it itself. H.264 goes the usual way.
+let TAP265=false,tap=null;
+const tapReady=(async()=>{try{if(window.ATTap265&&window.VideoDecoder&&window.Worker&&window.RTCRtpScriptTransform)
+ TAP265=!!(await VideoDecoder.isConfigSupported({codec:"hev1.1.6.L153.B0",codedWidth:1920,codedHeight:1080,hardwareAcceleration:"prefer-hardware"})).supported}catch(_){}})();
+function stopTap(){const x=tap;tap=null;if(!x)return;x.w.terminate();try{x.dec&&x.dec.close()}catch(_){}}
+function tapPicture(receiver){stopTap();const x=tap={w:new Worker("/assets/picture-tap.js"),dec:null,size:"",frames:0,got:0,keys:0,late:0,errs:0,ms:0,ts:null,err:""};
+ const drop=()=>{try{x.dec&&x.dec.close()}catch(_){}x.dec=null;x.size=""},at=new Map();
+ const bad=e=>{x.err=String(e&&e.message||e);drop();if(++x.errs>3&&tap===x){stopTap();useH264()}};
+ const out=f=>{if(tap===x){x.errs=0;x.frames++;const t=at.get(f.timestamp);if(t)x.ms=performance.now()-t;at.delete(f.timestamp);ST.video=true;paint(f,f.displayWidth,f.displayHeight)}f.close()};
+ x.w.onmessage=e=>{const m=e.data;if(tap!==x)return;if(m.err){x.err=m.err;return}
+  const a=new Uint8Array(m.d);x.got++;if(x.ts!==null&&((m.t-x.ts)|0)<=0){x.late++;return}x.ts=m.t;
+  let key=false;for(let i=0;i+3<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==1)continue;const t=(a[i+3]>>1)&63;key=t===32||t>=16&&t<=23;if(key||t<16)break;i+=3}
+  try{if(key){x.keys++;const s=hevcSize(a);if(s&&(!x.dec||x.size!==s.w+"x"+s.h)){drop();x.dec=new VideoDecoder({output:out,error:bad});
+     x.dec.configure({codec:"hev1.1.6.L153.B0",codedWidth:s.w,codedHeight:s.h,hardwareAcceleration:"prefer-hardware",optimizeForLatency:true});x.size=s.w+"x"+s.h}}
+   if(!x.dec)return;const us=Math.round(m.t*100/9);if(at.size>200)at.clear();at.set(us,performance.now());
+   x.dec.decode(new EncodedVideoChunk({type:key?"key":"delta",timestamp:us,data:a}))}catch(err){bad(err)}};
+ receiver.transform=new RTCRtpScriptTransform(x.w)}
+// the picture size in an H.265 key frame (as rtcHevcSize in voice-kit.js)
+function hevcSize(a){for(let i=0;i+5<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==1||((a[i+3]>>1)&63)!==33)continue;
+  const d=[];let z=0;for(let j=i+5;j<a.length&&d.length<96;j++){const c=a[j];if(z>=2&&c===3){z=0;continue}z=c?0:z+1;d.push(c)}
+  let p=0;const u=n=>{let v=0;while(n--){v=v*2+((d[p>>3]>>(7-(p&7)))&1);p++}return v},ue=()=>{let n=0;while(n<31&&!u(1))n++;return (2**n)-1+u(n)};
+  u(4);const sub=u(3);u(1);u(96);const has=[];for(let k=0;k<sub;k++)has.push([u(1),u(1)]);if(sub)for(let k=sub;k<8;k++)u(2);has.forEach(([pr,lv])=>{if(pr)u(88);if(lv)u(8)});
+  ue();const chroma=ue();if(chroma===3)u(1);let wd=ue(),ht=ue();
+  if(u(1)){const l=ue(),r=ue(),t=ue(),b=ue(),sx=chroma===1||chroma===2?2:1,sy=chroma===1?2:1;wd-=(l+r)*sx;ht-=(t+b)*sy}
+  return wd>0&&ht>0?{w:wd,h:ht}:null}
+ return null}
 // no video element is playing to keep the screen on, and a controller is not "activity" to the system
 let lock=null;
 async function stayAwake(){try{if(navigator.wakeLock&&!document.hidden&&ST.up&&(!lock||lock.released))lock=await navigator.wakeLock.request("screen")}catch(_){}}
@@ -508,7 +537,8 @@ function gathered(pc){return new Promise(res=>{let quiet=0;const go=()=>{clearTi
  const on=e=>{if(!e.candidate)return go();clearTimeout(quiet);quiet=setTimeout(go,/ typ host/.test(e.candidate.candidate)?1500:400)};
  pc.addEventListener("icecandidate",on);if(pc.iceGatheringState==="complete")go()})}
 async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;ST.last=null;clearTimeout(ST.discT);clearTimeout(ST.retryT);if(old)try{old.close()}catch(_){}
- stopView();cover(`<span class="spin"></span><span>Connecting to Host…</span>`);
+ if(window.ATTap265)await tapReady;
+ stopView();stopTap();cover(`<span class="spin"></span><span>Connecting to Host…</span>`);
  stopSound();const pc=new RTCPeerConnection({iceServers:ST.j.ice||[]});ST.pc=pc;
  const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onScreen;
  // the controller channel: unordered and never resent (lost = replaced by the next state)
@@ -518,12 +548,12 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
   else if(d[0]===82&&d.length>=4)rumble(d[1],d[2],d[3])};
  pad.onopen=()=>{for(const s of slots.values())s.last=""}; // everything goes out again
  try{const tr=pc.addTransceiver("video",{direction:"recvonly"});const caps=RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities("video");
-  if(caps&&tr.setCodecPreferences){const rank=c=>/h265/i.test(c.mimeType)?0:/h264/i.test(c.mimeType)?1:2;tr.setCodecPreferences([...caps.codecs].sort((a,b)=>rank(a)-rank(b)))}}catch(_){}
+  if(caps&&tr.setCodecPreferences){const rank=c=>/h265/i.test(c.mimeType)?0:/h264/i.test(c.mimeType)?1:2;tr.setCodecPreferences(caps.codecs.filter(c=>!window.ATTap265||TAP265&&!noHevc||!/h265/i.test(c.mimeType)).sort((a,b)=>rank(a)-rank(b)))}}catch(_){}
  try{pc.addTransceiver("audio",{direction:"recvonly"})}catch(_){}
  pc.ontrack=e=>{// as little waiting as the browser allows before showing a picture (a game, not a film)
   try{e.receiver.jitterBufferTarget=0}catch(_){}try{e.receiver.playoutDelayHint=0}catch(_){}
   if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);soundOut();a.play().catch(e=>{if(e.name!=="NotAllowedError")return;a.muted=true;$("#bmute").textContent="Unmute"});return}
-  ST.video=true;showTrack(e.track)};
+  ST.video=true;if(TAP265)tapPicture(e.receiver);showTrack(e.track)};
  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(pc!==ST.pc)return;
   if(s==="connected"){ST.up=true;setLow();ST.retry=0;clearTimeout(ST.giveUp);clearTimeout(ST.discT);clearTimeout(ST.retryT);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
   if(s==="failed"){report("the connection failed");clearTimeout(ST.discT);const n=(ST.retry||0)+1;ST.retry=n;
@@ -541,7 +571,7 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
 // H.265 encoder fail, see onScreen), connect again asking for H.264.
 let noHevc=false;
 function useH264(){if(noHevc)return;noHevc=true;report("H.265 gave no picture, asking for H.264");connect()}
-function watchHevc(pc){let waited=0,base=null;const count=async()=>{let n=0;(await pc.getStats()).forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video")n=r.framesDecoded||0});return n};
+function watchHevc(pc){let waited=0,base=null;const count=async()=>{if(tap)return tap.frames;let n=0;(await pc.getStats()).forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video")n=r.framesDecoded||0});return n};
  count().then(n=>base=n).catch(()=>base=0);const t=setInterval(async()=>{if(pc!==ST.pc||ST.codec!=="h265")return clearInterval(t);if(pc.connectionState!=="connected"||base===null)return;
  let n=0;try{n=await count()}catch(_){return}
  if(pc!==ST.pc||n>base)return clearInterval(t);if(++waited>=6){clearInterval(t);useH264()}},1000)}

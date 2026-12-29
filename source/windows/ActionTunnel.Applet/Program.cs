@@ -89,8 +89,10 @@ namespace ActionTunnel.Applet
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+#if !TEST265
             RegisterProtocol(Scheme, "URL:Action Tunnel Applet");
             RegisterProtocol(LegacyPlayScheme, "URL:Action Tunnel Play Together");
+#endif
 
             var url = ResolveStartUrl(args);
             if (url == null)
@@ -424,9 +426,20 @@ namespace ActionTunnel.Applet
             {
                 var dataDir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "ActionTunnelApplet", "WebView2");
+                    "ActionTunnelApplet",
+#if TEST265
+                    "WebView2-test265");
+#else
+                    playMode ? "WebView2-play" : "WebView2");
+#endif
                 Directory.CreateDirectory(dataDir);
-                var env = await CoreWebView2Environment.CreateAsync(null, dataDir);
+                // H.265 is on for Play Together only: its page takes the pictures before WebView2's own
+                // player, which crashes on them (picture-tap.js).
+                var browserArgs = playMode ? "--enable-features=WebRtcAllowH265Receive --force-fieldtrials=WebRTC-Video-H26xPacketBuffer/Enabled" : "";
+#if TEST265
+                browserArgs += " --remote-debugging-port=9333";
+#endif
+                var env = await CoreWebView2Environment.CreateAsync(null, dataDir, new CoreWebView2EnvironmentOptions(browserArgs));
                 await view.EnsureCoreWebView2Async(env);
                 var core = view.CoreWebView2;
                 core.Settings.IsStatusBarEnabled = false;
@@ -434,7 +447,7 @@ namespace ActionTunnel.Applet
 
                 var flags = $"window.ATApplet=true;window.ATAppletVersion=\"{appVer}\";";
                 if (playMode)
-                    flags += $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";window.ATNativeSound=true;";
+                    flags += $"window.ATNativePad=true;window.ATNativePadVersion=\"{appVer}\";window.ATNativeSound=true;window.ATTap265=true;";
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(flags);
                 core.ContainsFullScreenElementChanged += (s, e) =>
                 {
@@ -445,6 +458,24 @@ namespace ActionTunnel.Applet
                     }
                     catch { }
                 };
+
+#if TEST265
+                var testDir = AppDomain.CurrentDomain.BaseDirectory;
+                void Note(string t) { try { File.AppendAllText(Path.Combine(testDir, "test265.log"), DateTime.Now.ToString("HH:mm:ss.fff ") + t + "\r\n"); } catch { } }
+                Note("WebView2 " + env.BrowserVersionString);
+                core.ProcessFailed += (s, e) => Note($"PROCESS FAILED {e.ProcessFailedKind} {e.Reason} exit {e.ExitCode}");
+                foreach (var f in new[] { "*/guest/play*", "*/assets/picture-tap.js*" })
+                    core.AddWebResourceRequestedFilter(f, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+                core.WebResourceRequested += (s, e) =>
+                {
+                    var path = new Uri(e.Request.Uri).AbsolutePath;
+                    var file = path == "/guest/play" ? "play-guest.html" : path == "/assets/picture-tap.js" ? "picture-tap.js" : null;
+                    if (file == null) return;
+                    Note("served from disk: " + file);
+                    e.Response = env.CreateWebResourceResponse(new MemoryStream(File.ReadAllBytes(Path.Combine(testDir, file))), 200, "OK",
+                        "Content-Type: " + (file.EndsWith(".js") ? "text/javascript" : "text/html") + "; charset=utf-8\r\nCache-Control: no-store");
+                };
+#endif
 
                 core.WebMessageReceived += (s, e) =>
                 {
