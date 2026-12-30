@@ -29,21 +29,22 @@ const playoutDelayURI = "http://www.webrtc.org/experiments/rtp-hdrext/playout-de
 // swapTrack is one video track that can change codec: one stream (SSRC, sequence numbers and
 // clock carry on) whose packet type follows the codec in use.
 type swapTrack struct {
-	mu     sync.Mutex
-	cur    string // "h264" or "h265"
-	pt     map[string]uint8
-	offer  map[string]webrtc.RTPCodecParameters
-	ssrc   webrtc.SSRC
-	out    webrtc.TrackLocalWriter
-	pay    map[string]rtp.Payloader
-	seq    uint16
-	ts     uint32
-	bound  bool
-	stream string
-	atOnce bool   // the viewer is to show each picture as soon as it has it
-	delay  uint8  // the viewer's id for the playout delay header, 0 when it takes none
-	wrap   bool   // H.265 goes as VP8 (rtc_wrap265.go)
-	num    uint32 // the number of the next wrapped picture
+	mu      sync.Mutex
+	writeMu sync.Mutex // serializes paced RTP writes without blocking has/use/Unbind
+	cur     string     // "h264" or "h265"
+	pt      map[string]uint8
+	offer   map[string]webrtc.RTPCodecParameters
+	ssrc    webrtc.SSRC
+	out     webrtc.TrackLocalWriter
+	pay     map[string]rtp.Payloader
+	seq     uint16
+	ts      uint32
+	bound   bool
+	stream  string
+	atOnce  bool   // the viewer is to show each picture as soon as it has it
+	delay   uint8  // the viewer's id for the playout delay header, 0 when it takes none
+	wrap    bool   // H.265 goes as VP8 (rtc_wrap265.go)
+	num     uint32 // the number of the next wrapped picture
 }
 
 func newSwapTrack(codec, stream string) *swapTrack {
@@ -127,11 +128,14 @@ func (t *swapTrack) use(codec string) {
 // WriteSample works as TrackLocalStaticSample's does: the data is stamped with the clock as it
 // is, then the clock moves on by Duration (writeVideoFrame relies on that).
 func (t *swapTrack) WriteSample(s media.Sample) error {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	ts := t.ts
 	t.ts += uint32(s.Duration.Seconds() * 90000)
 	if !t.bound || len(s.Data) == 0 {
+		t.mu.Unlock()
 		return nil
 	}
 	data := s.Data
@@ -140,6 +144,15 @@ func (t *swapTrack) WriteSample(s media.Sample) error {
 		t.num++
 	}
 	parts := t.pay[t.cur].Payload(1188, data)
+	pt := t.pt[t.cur]
+	seq := t.seq
+	t.seq += uint16(len(parts))
+	ssrc := uint32(t.ssrc)
+	out := t.out
+	atOnce := t.atOnce
+	delay := t.delay
+	t.mu.Unlock()
+
 	// Smooth out large-frame RTP bursts (e.g. 2560x1440 keyframes) into at most 4 micro-bursts
 	// spaced by 1 ms so the UDP socket/router doesn't drop packets and trigger NACK freezes.
 	// Small P-frames (<= 24 packets) go out immediately with zero added latency.
@@ -149,15 +162,15 @@ func (t *swapTrack) WriteSample(s media.Sample) error {
 	}
 	var first error
 	for i, b := range parts {
-		h := &rtp.Header{Version: 2, PayloadType: t.pt[t.cur], SequenceNumber: t.seq, Timestamp: ts, SSRC: uint32(t.ssrc), Marker: i == len(parts)-1}
-		t.seq++
-		if t.atOnce && t.delay != 0 {
+		h := &rtp.Header{Version: 2, PayloadType: pt, SequenceNumber: seq, Timestamp: ts, SSRC: ssrc, Marker: i == len(parts)-1}
+		seq++
+		if atOnce && delay != 0 {
 			// minimum 0, maximum 0: shown as soon as it is whole
-			if err := h.SetExtension(t.delay, []byte{0, 0, 0}); err != nil && first == nil {
+			if err := h.SetExtension(delay, []byte{0, 0, 0}); err != nil && first == nil {
 				first = err
 			}
 		}
-		if _, err := t.out.WriteRTP(h, b); err != nil && first == nil {
+		if _, err := out.WriteRTP(h, b); err != nil && first == nil {
 			first = err
 		}
 		if paceEvery > 0 && i > 0 && i%paceEvery == 0 && i < len(parts)-1 {
