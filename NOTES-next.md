@@ -16,3 +16,10 @@
 - New `ActionTunnelRemote.exe` (Windows, runs without installing; also from the Portable tool button on the Remote Desktop page). It opens an Action Tunnel's remote screens (WebRTC) and VNC viewer from any computer.
 - Signing in from it needs an account with two-factor sign-in, and asks for the code every time. Such a sign-in reaches remote screens only, never stays signed in and lasts 12 hours at most.
 - It keeps a list of recent connections (address and user name only), with Delete, and a choice not to remember one. It also opens remote desktop links made in Action Tunnel.
+
+## Fixes
+- Remote screen: H.265 attaches reliably, a stalled or dropped connection reconnects by itself, and the logs say more (PR 339).
+- Android: alerts fall back to another cluster device when the gateway cannot be reached (PR 340), and connecting is quicker, including on IPv6 home networks (PR 344).
+- The Primary and Secondary Cluster Master keep their own outside ports (PR 341).
+- A PC announces itself to Windows network discovery when nothing else does it (PR 342).
+- Ctrl+Alt+Left switches a remote screen to the previous monitor (PR 345).
