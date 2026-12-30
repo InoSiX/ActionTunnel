@@ -14,10 +14,13 @@ ACT.rtcOpen=async a=>{await rtcDcProbe;const [id,m]=String(a).split("/"),n=nodeB
 VIEWS.screen=async V=>{await rtcDcProbe;const [id,m,solo]=(POP?POP.arg:S.sub).split("/"),n=nodeById(id);V.innerHTML="";
  if(!POP){ACT.rtcOpen(id+"/"+(+m||0));location.hash="#/remote";return}
  if(rtcInBrowser("screen/"+POP.arg)){WV.postMessage("win:close");return}
- if(!n){V.innerHTML='<p class="empty">This device is not in the cluster.</p>';return}
- let cfg;try{cfg=await api("/api/rtc/config",undefined,undefined,id)}catch(e){V.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
- if(!cfg.ok){V.innerHTML=`<p class="empty">${esc(cfg.why||"This PC cannot share its screen.")}</p>`;return}
+ const no=t=>{scCard("end");V.innerHTML=`<p class="empty">${t}</p>`};
+ if(!n){no("This device is not in the cluster.");return}
+ scNames(n.name);scCard("go:2:Asking "+n.name+" for its screen…");
+ let cfg;try{cfg=await api("/api/rtc/config",undefined,undefined,id)}catch(e){no(esc(e.message));return}
+ if(!cfg.ok){no(esc(cfg.why||"This PC cannot share its screen."));return}
  if(RTC[id+"/"+(+m||0)]||RTC_TABS[id])return;
+ scCard("go:3:Connecting to "+n.name+"…");
  // after 1.0.7: one window holds a tab per screen (and per window of the PC); "solo" is one screen apart
  if(cfg.tabs&&!solo)rtcTabs(n,cfg,+m||0);else rtcWindow(n,cfg,+m||0,true)};
 
@@ -33,10 +36,12 @@ ACT.phoneScreen=async dev=>{const d=(S.site.devices||[]).find(x=>x.id===dev);if(
 };
 VIEWS.phone=async V=>{await rtcDcProbe;const dev=POP?POP.arg:S.sub,d=(S.site.devices||[]).find(x=>x.id===dev);V.innerHTML="";
  if(POP&&rtcInBrowser("phone/"+dev)){WV.postMessage("win:close");return}
- if(!d){V.innerHTML='<p class="empty">This phone is not in the cluster.</p>';return}if(RTC["p:"+dev+"/x"])return;
+ if(!d){scCard("end");V.innerHTML='<p class="empty">This phone is not in the cluster.</p>';return}if(RTC["p:"+dev+"/x"])return;
+ const pn=d.name.split(" (")[0];scNames(pn);scCard("go:2:Getting ready…");
  let cfg={iceServers:[]};try{cfg=await api("/api/rtc/config")}catch(e){}
  try{cfg.phoneH265=(await api("/api/phonertc/caps?dev="+encodeURIComponent(dev))).h265}catch(e){}
- rtcWindow({id:"p:"+dev,name:d.name.split(" (")[0]},cfg,null,true,dev)};
+ scCard("go:3:Asking "+pn+" to share its screen…");
+ rtcWindow({id:"p:"+dev,name:pn},cfg,null,true,dev)};
 // after 1.0.7: codecs saved before are dropped once: a stale one (the hardware-decoding pop-out
 // could not save a new choice) kept H.265 Smooth from being the default. Choices made now stay.
 try{if(!localStorage.getItem("at_rtc265")){const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");if(v.codec){delete v.codec;localStorage.setItem("at_rtc",JSON.stringify(v))}
@@ -421,7 +426,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const say=(t,crit)=>{msg.style.display="";msg.innerHTML=`<p class="small ${crit?"crit":""}"${crit?' style="color:#ff8a80"':""}>${t}</p>`};
  // 0.7.4: a phone without its accessibility service can only be watched: say so when someone tries to control it
  // the PC's log gets when the picture first showed here, or that none did
- const sawPic=()=>{R.lastPic=Date.now();if(!R.sawTold&&!phone){R.sawTold=true;send({t:"viewer",saw:"first",ms:R.upAt?R.lastPic-R.upAt:0})}};
+ const sawPic=()=>{if(SPL.on&&!R.held&&(!R.video||vid.videoWidth))scCard("done");R.lastPic=Date.now();if(!R.sawTold&&!phone){R.sawTold=true;send({t:"viewer",saw:"first",ms:R.upAt?R.lastPic-R.upAt:0})}};
  let voTold=0;const send=o=>{if(phone&&R.viewOnly&&o&&o.t!=="q"&&o.t!=="bye"){if(o.t!=="m"&&Date.now()-voTold>8000){voTold=Date.now();toast("View only: taps and typing do not reach this phone. On the phone, turn on Action Tunnel in Settings › Accessibility to allow control.",8000)}return}
   try{if(R.inp&&R.inp.readyState==="open"){R.inp.send(JSON.stringify(o));return true}}catch(e){}return false};R.send=send;
  const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);send({t:"bye"});
@@ -439,7 +444,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const refresh=()=>{if(closed)return;if(!tabs){reopen();return}const k=Object.keys(tabs.map).find(x=>tabs.map[x]===R);R.unplace&&R.unplace();delete tabs.map[k];R.shut();tabs.to(k)};
  w.querySelector("[data-rw=re]").onclick=refresh;
  // the sharing ended or never came up: the words, with a Refresh button of their own
- const sayEnd=(t,alt)=>{say(t+` <button class="btn sm" type="button" data-rtcre="1">Refresh</button>`+(alt||""),true);msg.querySelector("[data-rtcre]").onclick=refresh};
+ const sayEnd=(t,alt)=>{scCard("end");say(t+` <button class="btn sm" type="button" data-rtcre="1">Refresh</button>`+(alt||""),true);msg.querySelector("[data-rtcre]").onclick=refresh};
  const save=()=>{if(sc)return;try{localStorage.setItem("at_rtc",JSON.stringify({q:qs.value,mon:+mon.value,fps:fp.value?+fp.value:0,direct:!!st.direct,codec:st.codec||""}))}catch(e){}};
  // moving and front-most, like the other windows
  w.querySelector(".awh").addEventListener("pointerdown",e=>{if(e.target.closest("button,select"))return;e.preventDefault();const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;
@@ -639,7 +644,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    try{pc.close()}catch(_){}stEl.textContent="Failed";sayEnd(why,phone?"":` <button class="btn sm" type="button" data-rtcalt="${esc(n.id)}">Use Remote Desktop or VNC instead</button>`);
    const b=w.querySelector("[data-rtcalt]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}};
   R.giveUp=setTimeout(()=>giveUp(`The screen of ${esc(n.name)} did not connect within 25 seconds.`),25000);
-  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"||s==="closed")R.dead=true;if(s==="connected"){R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);R.shareSync&&R.shareSync();if(tabs&&!R.held)tabs.up()}
+  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"||s==="closed")R.dead=true;if(s==="connected"){if(!R.up&&!R.held)scCard("go:4:Waiting for the picture…");R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);R.shareSync&&R.shareSync();if(tabs&&!R.held)tabs.up()}
    if(s==="failed"){clearTimeout(R.giveUp);giveUp(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`);return}
    if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
   // 1.0.2: the PC's sound in stereo (a browser decodes Opus to mono unless its own offer asks for two channels)

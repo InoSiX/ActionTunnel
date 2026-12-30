@@ -46,6 +46,7 @@ namespace ActionTunnel.Desktop
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref Margins m);
         [StructLayout(LayoutKind.Sequential)] public struct Margins { public int L, R, T, B; }
@@ -173,11 +174,12 @@ namespace ActionTunnel.Desktop
             TaskbarId.UseForApp(); // before any window
             if (args.Contains("--stamp-links")) { DeskShortcuts.StampAppLinks(); return; } // the installer
             var shortcut = DeskShortcuts.FromArgs(args); // a desktop icon: open that screen only
+            var from = Cursor.Position; // on the monitor whose icon was just clicked
             using (var m = new Mutex(true, @"Local\ActionTunnelDesktop", out bool first))
             {
                 if (!first)
                 {
-                    if (shortcut != null) { DeskShortcuts.Hand(shortcut); return; }
+                    if (shortcut != null) { DeskShortcuts.Hand(shortcut, from); return; }
                     // already running in this session: ask it to show its window, and let it come to the
                     // front; without this Windows leaves it behind the pop-outs that are open
                     Native.AllowSetForegroundWindow(-1);
@@ -208,7 +210,7 @@ namespace ActionTunnel.Desktop
                 {
                     using (var ctx = new TrayContext(shortcut != null || tray && Settings.Get("StartMinimised", true)))
                     {
-                        if (shortcut != null) ctx.OpenPop(DeskShortcuts.Route(shortcut));
+                        if (shortcut != null) ctx.OpenPop(DeskShortcuts.Route(shortcut), from);
                         Application.Run(ctx);
                     }
                 }
@@ -437,7 +439,7 @@ namespace ActionTunnel.Desktop
                         var which = WaitHandle.WaitAny(waits);
                         if (Quitting) break;
                         if (which == 0) Ui(ShowWindow);
-                        else foreach (var id in DeskShortcuts.Take()) OpenPop(DeskShortcuts.Route(id));
+                        else foreach (var x in DeskShortcuts.Take()) OpenPop(DeskShortcuts.Route(x.Key), x.Value);
                     }
                 }
                 catch { }
@@ -456,14 +458,14 @@ namespace ActionTunnel.Desktop
             Ui(() => { ShowWindow(); form?.OpenPage(page); });
         }
 
-        public void OpenPop(string route)
+        public void OpenPop(string route, Point? from = null)
         {
             route = (route ?? "").Trim();
             if (!System.Text.RegularExpressions.Regex.IsMatch(route, @"^[a-z]+(/[A-Za-z0-9_.\-]+){0,3}$")) return;
             Ui(() =>
             {
                 if (pops.TryGetValue(route, out var f) && !f.IsDisposed && !f.Ending) { f.Show(); if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); return; }
-                f = new PopForm(route);
+                f = new PopForm(route, from);
                 pops[route] = f;
                 f.Show();
                 SavePops();
@@ -1198,6 +1200,27 @@ namespace ActionTunnel.Desktop
             StartPosition = FormStartPosition.CenterScreen;
         }
 
+        /// <summary>Moves the window's starting place to that monitor, to the same part of it; it stays put if it is there already.</summary>
+        protected void PlaceOn(Screen to)
+        {
+            var wa = to.WorkingArea;
+            if (StartPosition != FormStartPosition.Manual)
+            {
+                int w = Math.Min(Width, wa.Width), h = Math.Min(Height, wa.Height);
+                StartPosition = FormStartPosition.Manual;
+                Bounds = new Rectangle(wa.Left + (wa.Width - w) / 2, wa.Top + (wa.Height - h) / 2, w, h);
+                return;
+            }
+            var at = Screen.FromRectangle(Bounds);
+            if (at.DeviceName == to.DeviceName) return;
+            var was = at.WorkingArea;
+            int ww = Math.Min(Width, wa.Width), hh = Math.Min(Height, wa.Height);
+            // how far along the free space it stood, 0 to 1
+            double Part(int off, int free) => free <= 0 ? 0.5 : Math.Max(0, Math.Min(1, off / (double)free));
+            double fx = Part(Left - was.Left, was.Width - Width), fy = Part(Top - was.Top, was.Height - Height);
+            Bounds = new Rectangle(wa.Left + (int)(fx * (wa.Width - ww)), wa.Top + (int)(fy * (wa.Height - hh)), ww, hh);
+        }
+
         /// <summary>A starting size is in page pixels: larger on a scaled display, never larger than the screen.</summary>
         Size Scaled(int w, int h, Rectangle screen)
         {
@@ -1349,7 +1372,7 @@ namespace ActionTunnel.Desktop
                     if (own && msg.StartsWith("win:dropwrite:")) { DropWrite(msg.Substring(14)); return; }
                     // 1.0.3: right-click in a saved website: the original address of the picture under it
                     if (own && msg.StartsWith("win:ctxsrc:")) { ctxSrc = msg.Substring(11); return; }
-                    OnPageMessage(msg);
+                    if (msg != null && msg.StartsWith("splash:")) CardMessage(msg.Substring(7)); else OnPageMessage(msg);
                 };
                 // clear LocalPlayer relay routes (which hold at_session) when the user signs out
                 web.CoreWebView2.WebResourceResponseReceived += (s, e) =>
@@ -1518,6 +1541,7 @@ namespace ActionTunnel.Desktop
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             base.OnFormClosing(e);
+            DropCard();
             // a window the person closes: hide it, blank its page, then close it for real.
             // Not when Windows or the app is ending (the app's own shutdown blanks every page first).
             if (e.Cancel || drained || web.CoreWebView2 == null || e.CloseReason != CloseReason.UserClosing || TrayContext.Quitting) return;
@@ -1529,6 +1553,8 @@ namespace ActionTunnel.Desktop
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             ShareLost();
+            DropCard();
+            cardWatch?.Dispose();
             ReleaseWeb();
             base.OnFormClosed(e);
         }
@@ -1765,6 +1791,77 @@ namespace ActionTunnel.Desktop
             });
         }
 
+        // The splash card of a remote screen (WebRTC or VNC). A window made for one screen opens
+        // unseen behind its card; a window that is there already gets one over it when the page
+        // asks ("splash:open:KEY\nTO"). The page says how far connecting is ("splash:go:STAGE:TEXT",
+        // "splash:names:FROM\nTO\nVERSION"), that the picture is there ("splash:done"), or that
+        // it has something to tell or ask ("splash:end").
+        protected SplashCard card;
+        protected bool unseen; // this window must not show yet
+        string heldGesture;
+        double pageOpacity = 1;
+        int cardHeard, cardLimit;
+        System.Windows.Forms.Timer cardWatch;
+        protected void StartCard(string key, string to)
+        {
+            Action cancel = () =>
+            {
+                try { BeginInvoke((Action)(() => { if (unseen) Close(); else { DropCard(); PostPage("splash:cancel"); } })); } catch { }
+            };
+            try { card = SplashCard.Open(key, to, Bounds, DeviceDpi > 0 ? DeviceDpi : 96, cancel); }
+            catch (Exception x) { WebViewDiag.Log("splash card: " + x.Message); }
+            CardHeard(30000);
+            if (card == null) { EndCard(); return; }
+            if (cardWatch == null)
+            {
+                cardWatch = new System.Windows.Forms.Timer { Interval = 250 };
+                cardWatch.Tick += (o, e) => { if (card != null && Environment.TickCount - cardHeard > cardLimit) EndCard(); }; // never left up
+            }
+            cardWatch.Start();
+        }
+        void CardHeard(int limit) { cardHeard = Environment.TickCount; cardLimit = limit; }
+        /// <summary>Takes the card away and nothing else.</summary>
+        protected void DropCard()
+        {
+            cardWatch?.Stop();
+            card?.End();
+            card = null;
+        }
+        /// <summary>The card goes, and a window that waited behind it shows.</summary>
+        protected void EndCard()
+        {
+            if (!unseen) { DropCard(); return; }
+            unseen = false;
+            // only when the person is still here, not when they went on in another program
+            bool front = card == null || ContainsFocus || Form.ActiveForm == this || Native.GetForegroundWindow() == Handle || Native.GetForegroundWindow() == card.Window;
+            Opacity = pageOpacity;
+            DropCard();
+            if (front) { Activate(); if (!web.IsDisposed && web.Visible) web.Focus(); }
+            var g = heldGesture; heldGesture = null;
+            if (g != null) Gesture(g);
+        }
+        void CardMessage(string m)
+        {
+            if (m.StartsWith("open:"))
+            {
+                var o = m.Substring(5).Split('\n');
+                if (card == null && !unseen && Visible && o.Length == 2 && System.Text.RegularExpressions.Regex.IsMatch(o[0], @"^[a-z]+-[A-Za-z0-9_.\-]{1,80}$")) StartCard(o[0], o[1]);
+                return;
+            }
+            var c = card;
+            if (c == null) return;
+            if (m == "end") { EndCard(); return; }
+            if (m == "done") { CardHeard(3000); c.Finish(() => { try { BeginInvoke((Action)(() => { if (card == c) EndCard(); })); } catch { } }); return; }
+            if (m.StartsWith("names:"))
+            {
+                var n = m.Substring(6).Split('\n');
+                if (n.Length == 3) c.Names(n[0], n[1], n[2]);
+                return;
+            }
+            var p = m.Split(new[] { ':' }, 3);
+            if (p.Length == 3 && p[0] == "go" && int.TryParse(p[1], out var stage)) { c.Go(stage, p[2]); CardHeard(stage == 4 ? 6000 : 30000); }
+        }
+
         protected virtual void OnPageMessage(string msg)
         {
             if (msg != null && msg.StartsWith("win:")) WindowCommand(msg);
@@ -1825,6 +1922,7 @@ namespace ActionTunnel.Desktop
                     // styles and place in the stack: setting TopMost (even to off) lifts the window
                     // over every other one, which the page did each time the pointer crossed it.
                     var v = Math.Max(0.25, Math.Min(1, o));
+                    if (unseen) { pageOpacity = v; return true; } // still behind its splash card
                     if (Math.Abs(Opacity - v) > 0.001) Opacity = v;
                 }
                 return true;
@@ -1843,7 +1941,7 @@ namespace ActionTunnel.Desktop
             if (msg.StartsWith("win:mini:")) { SetMini(msg.Substring(9)); return true; }
             if (msg.StartsWith("win:shortcut:")) { DeskShortcut(msg.Substring(13)); return true; }
             if (msg.StartsWith("win:gesture:")) { Gesture(msg.Substring(12)); return true; }
-            if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8)); return true; }
+            if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8), Cursor.Position); return true; }
             // the window now shows another computer (the title bar's list)
             if (msg.StartsWith("win:route:")) { if (this is PopForm moved) TrayContext.Current?.MovePop(moved, msg.Substring(10)); return true; }
             if (msg.StartsWith("win:main:")) { TrayContext.Current?.OpenMain(msg.Substring(9)); return true; }
@@ -1955,8 +2053,9 @@ namespace ActionTunnel.Desktop
         /// A shortcut that opens in full screen or game mode: both need a click, so the window's
         /// own button is pressed as the person ("f" full screen, "g" game mode).
         /// </summary>
-        async void Gesture(string what)
+        protected async void Gesture(string what)
         {
+            if (unseen) { heldGesture = what; return; } // its splash card is still up
             try
             {
                 foreach (var button in new[] { what.Contains("f") ? "full" : null, what.Contains("g") ? "game" : null })
@@ -2427,7 +2526,8 @@ namespace ActionTunnel.Desktop
         static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("shortcut/") || r.StartsWith("phone/") || r.StartsWith("media/") || r.StartsWith("watch/");
         protected override void ReopenSelf() => TrayContext.Current?.ReopenPop(route);
         protected override string PopKind => PopIcons.Kind(route);
-        public PopForm(string route) : base(true)
+        /// <param name="from">Where a shortcut was opened from: its window opens on that monitor.</param>
+        public PopForm(string route, Point? from = null) : base(true)
         {
             this.route = route;
             Text = "Action Tunnel";
@@ -2440,7 +2540,13 @@ namespace ActionTunnel.Desktop
             if (route.StartsWith("shortcut/"))
             {
                 shortcutId = route.Substring(9);
+                if (from != null) PlaceOn(Screen.FromPoint(from.Value));
                 TextChanged += (o, e) => OwnButton(); // the pin takes the shortcut's name
+            }
+            if (route.StartsWith("shortcut/") || route.StartsWith("screen/") || route.StartsWith("phone/"))
+            {
+                unseen = true;
+                Opacity = 0; // there, but not to be seen until the picture is: the splash card shows meanwhile
             }
             // Shown at once: starting the embedded browser can take seconds, and a blank window
             // looks like nothing happened.
@@ -2460,6 +2566,7 @@ namespace ActionTunnel.Desktop
             }
             Shown += async (o, e) =>
             {
+                if (unseen) StartCard(Key, route.StartsWith("phone/") ? "Phone" : "Remote PC");
                 Refresh(); // paint before the browser work starts
                 try
                 {
@@ -2469,12 +2576,13 @@ namespace ActionTunnel.Desktop
                     web.CoreWebView2.DocumentTitleChanged += (s, a) => { if (!IsDisposed) Text = web.CoreWebView2.DocumentTitle; };
                     // a page that loads again hears the pointer and focus again
                     web.CoreWebView2.NavigationCompleted += (s, a) => { lastHover = -1; lastFocus = -1; SetMini("0"); };
-                    web.CoreWebView2.NavigationCompleted += (s, a) => Reveal();
+                    web.CoreWebView2.NavigationCompleted += (s, a) => { Reveal(); if (!a.IsSuccess) EndCard(); };
+                    card?.Go(1, "Opening the window…");
                     web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/#/pop/{route}");
                     hover.Tick += (s, a) => SendHover();
                     hover.Start();
                 }
-                catch { Reveal(); }
+                catch { Reveal(); EndCard(); }
             };
         }
 
