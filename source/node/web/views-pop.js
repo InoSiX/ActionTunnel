@@ -80,7 +80,7 @@ function popPcGo(id){Object.values(RTC).forEach(R=>{try{R.end&&R.end()}catch(e){
  try{sessionStorage.removeItem("at_rtctabs")}catch(e){} // the screen and window tabs were the other PC's
  const route="screen/"+id+"/0";
  history.replaceState(null,"","#/pop/"+route);
- if(WV)WV.postMessage("win:route:"+route);else window.name="atpop_"+route.replace(/\W/g,"_");
+ if(WV){WV.postMessage("win:route:"+route);scStart("screen-"+id,(nodeById(id)||{}).name||"Remote PC")}else window.name="atpop_"+route.replace(/\W/g,"_");
  location.reload()}
 function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");if(POP&&(POP.kind==="monitor"||POP.kind==="tile"))document.body.classList.add("popmon");
  const t=popTitle();document.title=t+" · Action Tunnel";

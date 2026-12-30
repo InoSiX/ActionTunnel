@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -31,18 +32,18 @@ namespace ActionTunnel.Desktop
         public static string Route(string id) => "shortcut/" + id;
 
         /// <summary>Called by a second copy of the app: leaves the ID for the one that is running.</summary>
-        public static void Hand(string id)
+        public static void Hand(string id, Point from)
         {
             Directory.CreateDirectory(Inbox);
-            File.WriteAllText(Path.Combine(Inbox, Guid.NewGuid().ToString("N")), id);
+            File.WriteAllText(Path.Combine(Inbox, Guid.NewGuid().ToString("N")), id + " " + from.X + " " + from.Y);
             Native.AllowSetForegroundWindow(-1); // the person just double-clicked: the window may come to the front
             using (var ev = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, OpenEvent)) ev.Set();
         }
 
-        /// <summary>The IDs handed over since the last call; anything older than a minute is dropped.</summary>
-        public static List<string> Take()
+        /// <summary>The IDs handed over since the last call and where the pointer was; anything older than a minute is dropped.</summary>
+        public static List<KeyValuePair<string, Point>> Take()
         {
-            var ids = new List<string>();
+            var ids = new List<KeyValuePair<string, Point>>();
             try
             {
                 if (!Directory.Exists(Inbox)) return ids;
@@ -51,9 +52,12 @@ namespace ActionTunnel.Desktop
                     try
                     {
                         var fresh = DateTime.UtcNow - File.GetLastWriteTimeUtc(f) < TimeSpan.FromMinutes(1);
-                        var id = File.ReadAllText(f).Trim();
+                        var p = File.ReadAllText(f).Trim().Split(' ');
+                        var id = p[0];
                         File.Delete(f);
-                        if (fresh && Id.IsMatch(id)) ids.Add(id);
+                        if (!fresh || !Id.IsMatch(id)) continue;
+                        var at = p.Length == 3 && int.TryParse(p[1], out var x) && int.TryParse(p[2], out var y) ? new Point(x, y) : Cursor.Position;
+                        ids.Add(new KeyValuePair<string, Point>(id, at));
                     }
                     catch { }
                 }

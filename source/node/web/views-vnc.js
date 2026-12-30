@@ -5,7 +5,8 @@
 "use strict";
 let VNCW=null;
 const vncCanEmbed=()=>!window.AT_BASE&&!S.vncOwn&&"WebSocket" in window;
-function vncWebClose(){const v=VNCW;if(!v)return;VNCW=null;v.done=true;try{v.rfb&&v.rfb.disconnect()}catch(e){}
+const vncCard=n=>{scStart("vnc-"+n.id,n.name,vncWebClose);scCard("go:2:Getting ready…")};
+function vncWebClose(){const v=VNCW;if(!v)return;VNCW=null;v.done=true;scCard("end");try{v.rfb&&v.rfb.disconnect()}catch(e){}
  clearInterval(v.statT);v.clipBack&&v.clipBack();v.share&&v.share.end();v.usbEnd&&v.usbEnd();vncSoundStop(v);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});v.el.remove();removeEventListener("hashchange",vncWebClose);
  document.removeEventListener("fullscreenchange",v.onFs);removeEventListener("keydown",v.onKey,true)}
 // the same icon as the remote screen's full screen button (icons.js, where there is one)
@@ -44,7 +45,7 @@ async function vncWeb(n){vncWebClose();
  el.addEventListener("keydown",v.onPasteKey,true);
  box.checked=clipShareKept();share.set(box.checked);
  rtcFsDrawer(el,n,drawer,false,null,()=>v.rfb&&v.rfb.focus());v.clipBack=drawer.clipBack;
- await vncWebConnect(v)}
+ vncCard(n);await vncWebConnect(v)}
 // one monitor at a time (the built-in server on Windows, atvnc_screens.go): picked over the same
 // connection, and only the one shown is captured. -1 is every monitor.
 const vncPicks=n=>{const b=n.vnc&&n.vnc.builtin;return!!(b&&b.on&&b.screens)};
@@ -86,9 +87,11 @@ async function vncSoundStart(v){vncSoundStop(v);const n=v.n;
   await pc.setRemoteDescription({type:"answer",sdp:a.sdp})
  }catch(e){if(!v.done)toast("No sound from "+n.name+": "+e.message,6000)}}
 // the title bar's figures: the picture's size, pictures a second and how much arrives
-function vncStats(v,rfb,el){let bytes=0,frames=0,at=performance.now();const s=rfb._sock,ws=s&&s._websocket,d=rfb._display;
- if(ws&&ws.addEventListener)ws.addEventListener("message",e=>{bytes+=e.data.byteLength||e.data.size||0});
- if(d&&d.flip){const flip=d.flip.bind(d);d.flip=(...a)=>{frames++;return flip(...a)}}
+function vncStats(v,rfb,el){let bytes=0,frames=0,at=performance.now(),got=0,drawn=!(rfb._display&&rfb._display.flip);
+ // the splash card goes when a picture was drawn, not at the server's first few words
+ const seen=()=>{if(drawn&&got>1000)scCard("done")};const s=rfb._sock,ws=s&&s._websocket,d=rfb._display;
+ if(ws&&ws.addEventListener)ws.addEventListener("message",e=>{const k=e.data.byteLength||e.data.size||0;bytes+=k;got+=k;seen()});
+ if(d&&d.flip){const flip=d.flip.bind(d);d.flip=(...a)=>{frames++;const x=flip(...a);drawn=true;seen();return x}}
  clearInterval(v.statT);v.statT=setInterval(()=>{if(v.done||v.rfb!==rfb){clearInterval(v.statT);return}
   const now=performance.now(),sec=(now-at)/1000,mb=bytes*8/sec/1e6,size=d&&d.width?d.width+"×"+d.height+" · ":"";
   el.textContent=size+(d&&d.flip?Math.round(frames/sec)+" fps · ":"")+mb.toFixed(mb<10?1:0)+" Mbit/s";bytes=0;frames=0;at=now},1000)}
@@ -112,22 +115,22 @@ function vncWebKeys(v,box,btn){const reset=()=>{box.value="____";box.setSelectio
  box.addEventListener("compositionend",()=>box.oninput({}))}
 async function vncWebConnect(v){const gen=++v.gen,n=v.n,scr=v.el.querySelector(".vncscr"),msg=v.el.querySelector(".vncmsg");
  const stale=()=>v.done||gen!==v.gen;
- const say=(html,retry)=>{msg.hidden=!html;msg.innerHTML=html+(retry?` <button class="btn sm pri" type="button">Try again</button>`:"");const b=msg.querySelector("button");if(b)b.onclick=()=>vncWebConnect(v)};
+ const say=(html,retry)=>{if(retry)scCard("end");msg.hidden=!html;msg.innerHTML=html+(retry?` <button class="btn sm pri" type="button">Try again</button>`:"");const b=msg.querySelector("button");if(b)b.onclick=()=>{vncCard(n);vncWebConnect(v)}};
  if(v.rfb){const old=v.rfb;v.rfb=null;try{old.disconnect()}catch(e){}}
  clearInterval(v.statT);const stat=v.el.querySelector(".vncstat");stat.textContent="";
  vncScreens(v,null);scr.textContent="";say('<span class="spin"></span> Connecting…');
  const path="/api/vnc/ws?to="+encodeURIComponent(n.id)+(n.vnc&&n.vnc.builtin?"&mode="+vncMode(n):"");
- let RFB;try{RFB=(await import("/assets/novnc.js")).default}catch(e){say("This browser is too old for the built-in viewer: "+esc(e.message));return}
+ let RFB;try{RFB=(await import("/assets/novnc.js")).default}catch(e){scCard("end");say("This browser is too old for the built-in viewer: "+esc(e.message));return}
  if(stale())return;
- let up=false,refused="";
+ let up=false,refused="";scCard("go:3:Connecting to "+n.name+"…");
  const rfb=v.rfb=new RFB(scr,(location.protocol==="https:"?"wss://":"ws://")+location.host+path,{shared:true});
  rfb.scaleViewport=true;rfb.background="#000";
  rfb.showDotCursor=true; // a server with no mouse pointer of its own (or an empty one) still shows where you are
  rfb.addEventListener("desktopname",e=>{const t=(e.detail&&e.detail.name)||"";if(!stale()&&t.startsWith("AT-SCREENS:"))try{vncScreens(v,JSON.parse(t.slice(11)))}catch(x){}});
  v.up=false;rfb.addEventListener("clipboard",e=>{if(!stale()&&v.cutText)v.cutText((e.detail&&e.detail.text)||"")});
- rfb.addEventListener("connect",()=>{if(stale())return;up=true;v.up=true;v.share&&v.share.push();say("");vncStats(v,rfb,stat);if(vncPicks(n))vncPick(v,vncScreen(n));rfb.focus()});
+ rfb.addEventListener("connect",()=>{if(stale())return;up=true;v.up=true;v.share&&v.share.push();say("");scCard("go:4:Waiting for the picture…");vncStats(v,rfb,stat);if(vncPicks(n))vncPick(v,vncScreen(n));rfb.focus()});
  rfb.addEventListener("securityfailure",e=>{refused=(e.detail&&e.detail.reason)||"the password was not accepted"});
- rfb.addEventListener("credentialsrequired",async e=>{const want=(e.detail&&e.detail.types)||["password"];
+ rfb.addEventListener("credentialsrequired",async e=>{const want=(e.detail&&e.detail.types)||["password"];scCard("end");
   const r=await dialog({title:"Sign in to VNC on "+n.name,ok:"Connect",fields:(want.includes("username")?[{key:"username",label:"User name"}]:[]).concat([{key:"password",label:"Password",type:"password"}])});
   if(stale())return;if(!r){vncWebClose();return}rfb.sendCredentials(r)});
  rfb.addEventListener("serververification",()=>rfb.approveServer()); // the tunnel has already proved which device this is

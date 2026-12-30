@@ -106,9 +106,15 @@ ACT.scMenu=(a,b)=>{document.querySelectorAll(".scmenu").forEach(m=>m.remove());i
  addEventListener("pointerdown",off,true);addEventListener("keydown",off,true);addEventListener("hashchange",off);
  m.addEventListener("click",()=>setTimeout(()=>m.remove(),0))};
 
-// The Windows app shows a card while a shortcut opens (SplashCard.cs). It hears how far opening
-// is, that the picture is there, or that this page has something to say and must be seen.
-function scCard(what){if(WV&&POP&&POP.kind==="shortcut")WV.postMessage("splash:"+what)}
+// The Windows app shows a card while a remote screen connects, WebRTC or VNC (SplashCard.cs). It
+// hears how far connecting is, that the picture is there, or that this page has something to say
+// and must be seen. A window made for one screen opens with its card; scStart asks for one over a
+// window that is there already, and cancel is what its X does.
+const SPL={on:!!(WV&&POP&&/^(shortcut|screen|phone)$/.test(POP.kind)),cancel:null};
+function scCard(what){if(!SPL.on)return;if(what==="done"||what==="end")SPL.on=false;WV.postMessage("splash:"+what)}
+function scNames(to){const me=S.site.nodes.find(x=>x.self)||{},one=t=>String(t||"").replace(/\s+/g," ");scCard("names:"+one(me.name||location.hostname)+"\n"+one(to)+"\n"+one(me.version))}
+function scStart(key,to,cancel){if(!WV)return;SPL.on=true;SPL.cancel=cancel||null;WV.postMessage("splash:open:"+key+"\n"+String(to).replace(/\s+/g," "));scNames(to)}
+if(WV)WV.addEventListener("message",e=>{if(e.data!=="splash:cancel")return;SPL.on=false;if(SPL.cancel)SPL.cancel();else if(POP)WV.postMessage("win:close")});
 
 // ---------- opening one: "#/pop/shortcut/<id>" ----------
 VIEWS.shortcut=async V=>{const id=POP?POP.arg:S.sub;if(!POP){scOpen(id);location.hash="#/shortcuts";return}
@@ -124,7 +130,7 @@ VIEWS.shortcut=async V=>{const id=POP?POP.arg:S.sub;if(!POP){scOpen(id);location
  POP.title=s.name;popShell();
  let n=nodeById(s.node);if(!n){stop("The PC this shortcut opens is no longer in the cluster.");return}
  if(!can("remote.desktop",n.id)){stop("You may not see this PC's screen.");return}
- {const me=S.site.nodes.find(x=>x.self)||{},one=t=>String(t||"").replace(/\s+/g," ");scCard("names:"+one(me.name||location.hostname)+"\n"+one(n.name)+"\n"+one(me.version))}
+ scNames(n.name);
  scCard("go:2:Getting ready…");
  if(!n.online){
   if(!s.wake||!can("power.wake",n.id)){again(`${esc(n.name)} is not online.`);return}
