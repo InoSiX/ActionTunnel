@@ -4,3 +4,8 @@
 - A guest who connects to voice shows under the name they typed, not a string of random characters (the PC's id was being passed to voice as the name). This also lets their seat show "In voice" and "Talking".
 - A guest's controller is no longer player 1, or "You (P1)", when the PC has no controller of its own. An idle controller holds the first place, and the room window counts only the PC's own controllers as yours. Turn your own controller on before a guest takes a seat.
 - New Quality choice in the room window: Automatic (the default), Best, Normal, Low data, Lowest data. Automatic is judged for each guest, and only lasting loss or delay lowers it.
+
+## Portable Remote Desktop tool
+- New `ActionTunnelRemote.exe` (Windows, runs without installing; also from the Portable tool button on the Remote Desktop page). It opens an Action Tunnel's remote screens (WebRTC) and VNC viewer from any computer.
+- Signing in from it needs an account with two-factor sign-in, and asks for the code every time. Such a sign-in reaches remote screens only, never stays signed in and lasts 12 hours at most.
+- It keeps a list of recent connections (address and user name only), with Delete, and a choice not to remember one. It also opens remote desktop links made in Action Tunnel.

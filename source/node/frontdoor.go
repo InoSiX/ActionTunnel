@@ -747,6 +747,9 @@ func (a *App) fdSignedIn(r *http.Request, p *FDPath) (string, int, string) {
 	if s == nil || time.Now().After(s.Exp) || s.Epoch != a.node.Epoch {
 		return "", 401, "sign in first"
 	}
+	if s.Kind == portableKind {
+		return "", 403, "this sign-in is for remote screens only"
+	}
 	if s.DCert != "" && s.Priv == nil {
 		if _, err := a.verifyDelegation(s.DCert, s.User); err != nil {
 			return "", 401, "sign in first"

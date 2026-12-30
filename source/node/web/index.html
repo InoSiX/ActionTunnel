@@ -1020,6 +1020,8 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
 .hh-list-row.sel{background:var(--raised);border-radius:8px}
 @media (max-width:980px){.hh-grid{grid-template-columns:1fr}}
 @media (max-width:600px){.hh-acts{grid-template-columns:1fr}.hh-kbd{display:none}}
+/* the portable tool has no devices of its own to plug in */
+html.portable #skinfab,html.portable [data-rw=usb],html.portable [data-v=usb],html.portable [data-v=pad],html.portable [data-rw=pad]{display:none!important}
 </style>
 </head>
 <body>
@@ -1130,6 +1132,7 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/views-drop.js"></script>
 <script src="/assets/views-dropsend.js"></script>
 <script src="/assets/views-search.js"></script>
+<script src="/assets/views-portable.js"></script>
 <script src="/assets/skins.js"></script>
 <script>boot()</script>
 </body>
