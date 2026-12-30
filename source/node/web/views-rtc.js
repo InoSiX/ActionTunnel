@@ -305,9 +305,12 @@ document.addEventListener("fullscreenchange",()=>{const f=document.fullscreenEle
 const rtcHeld=k=>[...RTC_MODS].some(c=>c.startsWith(k));
 const rtcCombo=e=>[(e.ctrlKey||rtcHeld("Control"))&&"Ctrl",(e.altKey||rtcHeld("Alt"))&&"Alt",(e.shiftKey||rtcHeld("Shift"))&&"Shift",(e.metaKey||rtcHeld("Meta"))&&"Win",e.code].filter(Boolean).join("+");
 const rtcNextKey=()=>{let v=null;try{v=localStorage.getItem("at_rtcnext")}catch(e){}return v==null?"Ctrl+Alt+ArrowRight":v};
+const rtcPrevKey=()=>{let v=null;try{v=localStorage.getItem("at_rtcprev")}catch(e){}return v==null?"Ctrl+Alt+ArrowLeft":v};
 const rtcKeyName=v=>v?v.replace(/Arrow|Key(?=.$)|Digit/,""):"Off";
-// "Ctrl+Alt+Right switches to the next screen", for the full screen roll-up tabs
-const rtcKeyHint=works=>{const k=rtcNextKey();return !works?"":k?`Keyboard: ${rtcKeyName(k)} switches to the next screen.`:"The next screen shortcut is off (turn it on in the gear menu)."};
+// "Ctrl+Alt+Right switches to the next screen, Ctrl+Alt+Left to the previous", for the full screen roll-up tabs
+const rtcKeyHint=works=>{if(!works)return "";const n=rtcNextKey(),p=rtcPrevKey(),parts=[];
+ if(n)parts.push(`${rtcKeyName(n)} next`);if(p)parts.push(`${rtcKeyName(p)} previous`);
+ return parts.length?`Keyboard: ${parts.join(", ")} screen.`:"Screen shortcuts are off (turn them on in the gear menu)."};
 function rtcTabs(n,cfg,first,sc){let kept={};try{kept=JSON.parse(sessionStorage.getItem("at_rtctabs")||"{}")}catch(e){}
  const T=RTC_TABS[n.id]={map:{},wins:kept.wins||[],mons:cfg.monitors||1,cur:kept.cur!=null?kept.cur:String(first),warmed:false};
  const keep=()=>{try{sessionStorage.setItem("at_rtctabs",JSON.stringify({cur:T.cur,wins:T.wins}))}catch(e){}};
@@ -433,14 +436,17 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   R.shareGet=()=>share.isOn();R.shareSet=shareSet;R.shareSync=shareSync;R.shareEnd=share.end}
  if(WV&&!RTC_DC265&&(phone?cfg.phoneH265!==false:(cfg.codecs||[]).includes("h265"))){const sel=phone?pcap:cdc;if(sel&&sel.parentNode){const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.textContent="(?) Why is H.265 greyed out?";b.title="What H.265 gains and how to turn it on";
   b.onclick=()=>{drop.hidden=true;rtcHevcHelp(()=>{const c=drop.querySelector('input[type=checkbox][data-hwdec]');if(c){c.checked=true;c.onchange({target:c})}})};sel.parentNode.insertAdjacentElement("afterend",b)}}
- if(tabs&&!phone){const l=document.createElement("div");l.className="row small";l.style.gap="8px";l.innerHTML=`<span class="grow">Next screen shortcut</span><button type="button" class="btn sm" data-nk title="Change it: click, then press the keys"></button><button type="button" class="btn sm ghost" data-nkoff title="No shortcut">Off</button>`;
-  const b=l.querySelector("[data-nk]"),show=()=>{b.textContent=rtcKeyName(rtcNextKey())};show();let grab=null;
-  const stop=()=>{if(grab)removeEventListener("keydown",grab,true);grab=null;show()};
-  const set=v=>{try{localStorage.setItem("at_rtcnext",v)}catch(e){}stop()};
-  b.onclick=()=>{stop();b.textContent="Press keys…";grab=e=>{if(!l.isConnected||drop.hidden){stop();return}e.preventDefault();e.stopImmediatePropagation();
-    if(e.code==="Escape"){stop();return}if(/^(Control|Alt|Shift|Meta)/.test(e.code))return;
-    if(!e.ctrlKey&&!e.altKey&&!e.metaKey&&!/^F\d+$/.test(e.code)){b.textContent="Use Ctrl, Alt or Win…";return}set(rtcCombo(e))};addEventListener("keydown",grab,true)};
-  b.onblur=stop;l.querySelector("[data-nkoff]").onclick=()=>set("");drop.appendChild(l)}
+ if(tabs&&!phone){
+  const addKeyRow=(label,get,storeKey)=>{const l=document.createElement("div");l.className="row small";l.style.gap="8px";l.innerHTML=`<span class="grow">${label}</span><button type="button" class="btn sm" data-nk title="Change it: click, then press the keys"></button><button type="button" class="btn sm ghost" data-nkoff title="No shortcut">Off</button>`;
+   const b=l.querySelector("[data-nk]"),show=()=>{b.textContent=rtcKeyName(get())};show();let grab=null;
+   const stop=()=>{if(grab)removeEventListener("keydown",grab,true);grab=null;show()};
+   const set=v=>{try{localStorage.setItem(storeKey,v)}catch(e){}stop()};
+   b.onclick=()=>{stop();b.textContent="Press keys…";grab=e=>{if(!l.isConnected||drop.hidden){stop();return}e.preventDefault();e.stopImmediatePropagation();
+     if(e.code==="Escape"){stop();return}if(/^(Control|Alt|Shift|Meta)/.test(e.code))return;
+     if(!e.ctrlKey&&!e.altKey&&!e.metaKey&&!/^F\d+$/.test(e.code)){b.textContent="Use Ctrl, Alt or Win…";return}set(rtcCombo(e))};addEventListener("keydown",grab,true)};
+   b.onblur=stop;l.querySelector("[data-nkoff]").onclick=()=>set("");drop.appendChild(l)};
+  addKeyRow("Next screen shortcut",rtcNextKey,"at_rtcnext");
+  addKeyRow("Previous screen shortcut",rtcPrevKey,"at_rtcprev")}
  // Save as shortcut; in a shortcut's own window, "Save changes" once something here changed
  if(!phone){fitSel.value=fitGet();
   const now=()=>({mon:tabs&&/^-?\d+$/.test(tabs.cur)?+tabs.cur:fixed!=null?fixed:+mon.value,q:qs.value,fps:fp.value?+fp.value:0,codec:kept265||(cdc?cdc.value:st.codec||""),fit:fitGet(),direct:pth?pth.value==="d":!!st.direct,sound:!SND.off,noClip:!share.isOn()});R.now=now;
@@ -607,12 +613,13 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const key=down=>e=>{if(closed||!R.active)return;
 if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))return;
   const t=e.target,typing=t&&t.closest&&t.closest("input,textarea,select,[contenteditable=true]")&&!w.querySelector(".rtcb").contains(t);
-  // the next screen's shortcut stays here: it changes tabs (not to "All"). It also works with the
+  // the next/previous screen shortcuts stay here: they change tabs (not to "All"). They also work with the
   // focus left on the title bar's volume slider or a list
-  const next=down&&tabs&&tabs.mons>1&&rtcCombo(e)===rtcNextKey();
-  if(typing&&!(next&&t.closest("#popbar")))return;
-  if(next){e.preventDefault();e.stopImmediatePropagation();
-   if(!e.repeat){releaseAll();const c=/^\d+$/.test(tabs.cur)?+tabs.cur:-1;tabs.to(String((c+1)%tabs.mons))}return}
+  const combo=down&&tabs&&tabs.mons>1?rtcCombo(e):"";
+  const next=combo&&combo===rtcNextKey(),prev=combo&&!next&&combo===rtcPrevKey();
+  if(typing&&!((next||prev)&&t.closest("#popbar")))return;
+  if(next||prev){e.preventDefault();e.stopImmediatePropagation();
+   if(!e.repeat){releaseAll();const c=/^\d+$/.test(tabs.cur)?+tabs.cur:-1;tabs.to(String(next?(c+1)%tabs.mons:(c<=0?tabs.mons-1:c-1)))}return}
   if(!R.up)return; // 0.7.8: only once the screen is connected (keys were swallowed app-wide while it tried)
   const k={t:"k",code:e.code,key:e.key,down};
   if(down&&share&&share.pasteKey(e,()=>send(k))){held.add(e.code);return}
