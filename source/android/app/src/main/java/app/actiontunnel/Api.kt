@@ -195,12 +195,13 @@ class SiteConn(val site: SiteEntry, private val remember: Boolean = true) {
         val probe = client.newBuilder().connectTimeout(2500, TimeUnit.MILLISECONDS).readTimeout(4, TimeUnit.SECONDS).build()
         val distinct = cands.distinctBy { it.first }.sortedBy { if (isBad(it.first)) 1 else 0 }
         val errors = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val calls = java.util.concurrent.ConcurrentLinkedQueue<okhttp3.Call>()
         val found = if (distinct.isEmpty()) null else coroutineScope {
             val ch = kotlinx.coroutines.channels.Channel<Triple<String, String, Int>?>(distinct.size)
             val jobs = distinct.mapIndexed { idx, (a, _) ->
                 async {
                     val res = try {
-                        probe.newCall(Request.Builder().url("https://$a/api/status").build()).execute().use { r ->
+                        probe.newCall(Request.Builder().url("https://$a/api/status").build()).also { calls.add(it) }.execute().use { r ->
                             val o = JSONObject(r.body?.string() ?: "{}")
                             // a device cut off from the cluster (1.0.9) is taken only when no other answers
                             if (o.s("siteId") == site.id) Triple(a, o.s("node"), idx + if (o.b("cutOff")) 1000 else 0)
@@ -226,6 +227,7 @@ class SiteConn(val site: SiteEntry, private val remember: Boolean = true) {
                 if (best != null && (0 until minOf(best.third, distinct.size)).all { jobs[it].isCompleted }) break
             }
             jobs.forEach { it.cancel() }
+            calls.forEach { it.cancel() } // a blocking probe ignores coroutine cancel: the scope would wait it out
             best
         }
         if (found == null) {

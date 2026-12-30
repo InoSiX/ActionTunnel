@@ -1032,7 +1032,10 @@ func (a *App) clusterOutsidePortsLocked() map[int]bool {
 		if n == nil {
 			continue
 		}
-		roleNode := rr.ID == holder || (primary != "" && rr.ID == primary) || (secondary != "" && rr.ID == secondary)
+		// the acting master and the Primary never give way to a standby's ports: theirs are
+		// often the same numbers, and the router forwards them to the master
+		roleNode := rr.ID == holder || (holder != self && self != primary &&
+			((primary != "" && rr.ID == primary) || (secondary != "" && rr.ID == secondary)))
 		if roleNode || n.PubPort > 0 {
 			out[n.outsidePort()] = true
 		}

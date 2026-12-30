@@ -171,4 +171,13 @@ func TestClusterMasterPortPriority(t *testing.T) {
 		t.Fatalf("expected Primary and Secondary base/service ports in avoid set, got 47110=%v 47130=%v 47131=%v 47138=%v",
 			avoid[47110], avoid[47130], avoid[47131], avoid[47138])
 	}
+	// the Primary itself keeps its port when a standby listens on the same number
+	putNode("m2", NodeRec{Name: "Secondary", Port: 47110, Kind: "node"})
+	a.mu.Lock()
+	a.node.NodeID = "m1"
+	mine := a.clusterOutsidePortsLocked()
+	a.mu.Unlock()
+	if mine[47110] {
+		t.Fatal("the Primary gave up its own port for the Secondary")
+	}
 }
