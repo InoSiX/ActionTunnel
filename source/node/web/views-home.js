@@ -218,7 +218,7 @@ function hhSpotlightHTML(items){
   if(can("power.sleep",n.id)||can("power.restart",n.id)||can("power.wake",n.id))acts.push(`<button class="hh-act" data-act="powerHistory" data-arg="${esc(n.id)}">${svg("power",15)}<span><span class="hh-act-t">Power History</span><span class="hh-act-s">Last seen ${ago(n.lastSeen)}</span></span></button>`);
  }
  const strip=n.online&&can("metrics.view",n.id)?`<button class="hh-strip" data-act="homeGoNode" data-arg="${esc(n.id)}" data-v="monitor" title="Open ${esc(n.name)} in Monitor">
-   <div class="row between small"><span class="muted">${esc((n.nets[0]||{}).ip||"Online")}${m&&m.uptime?" · Up "+dur(m.uptime):""}</span><span class="acc" style="font-weight:600">Monitor →</span></div>
+   <div class="row between small"><span class="muted">${esc(((n.nets||[])[0]||{}).ip||"Online")}${m&&m.uptime?" · Up "+dur(m.uptime):""}</span><span class="acc" style="font-weight:600">Monitor →</span></div>
    ${sparkSVG(m&&m.cpuHist&&m.cpuHist.length>1?m.cpuHist:h.map(x=>x.cpu),100,"hspark")}
    <div class="hh-metrics"><span>CPU <b>${tileVal("cpu",m)}</b></span><span>RAM <b>${tileVal("mem",m)}</b></span><span>Temp <b>${tileVal("temp",m)}</b></span><span>Disk <b>${diskPct}</b></span></div></button>`
   :`<div class="banner small"><span class="grow">${n.online?"Online":n.waking&&n.waking.state==="waking"?"Waking up…":notAnswering(n)?"Seen, but not answering":offLabel(n)+" · seen "+ago(n.lastSeen)}</span></div>`;

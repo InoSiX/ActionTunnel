@@ -30,3 +30,18 @@
 ## Phone alerts connection
 - When the phone's notification says "Not connected - Retrying", expanding it now says what failed: which step, which address and the error. It is in the app's diagnostics log too.
 - The alerts connection no longer replaces the phone's saved list of devices with just the one that sends alerts.
+
+## New Home page
+- Home is now a cluster hub: a jump box (Ctrl+K), shortcuts, a map of the devices with transfers on the links, a panel of actions for the chosen device, what is happening now, and a list of all devices. "Classic tiles" switches back to the old page; each browser remembers the choice.
+
+## Remote Desktop
+- The page has a filter box and an online/offline choice, monitor buttons with their numbers, and an "all screens" button.
+- In full screen the controls tab can be dragged to any edge, and a second tab switches to another computer (remote screen and VNC).
+
+## Files, backups and sync
+- File Drop pages fit phones better (smaller upload pieces, the screen stays awake, pause per file, folders can be dropped); the File Drop tab shows free space and has a table view of jobs.
+- Phone Backup keeps its message and call index on the Cluster Master's disk, so large histories open faster.
+- Folder sync looks through all places at once, counts errors, and keeps the old file until the new one is in place.
+
+## Skins
+- Skins can style the app shell, the shortcuts bar, Guest links and the title bar's history and tunnel buttons.
