@@ -25,9 +25,11 @@ async function vncWeb(n){vncWebClose();
  // full screen: no title bar, but the remote screen's drop-down under a tab with an arrow
  vncFsIcon(q('[data-v="full"]'),false);
  v.onFs=()=>{const on=document.fullscreenElement===el;vncFsIcon(q('[data-v="full"]'),on);el.classList.toggle("full",on)};
- // the next screen's shortcut, as in the remote screen
- v.onKey=e=>{const m=v.mons;if(!m||!(m.count>1)||rtcCombo(e)!==rtcNextKey()||document.querySelector("dialog[open]"))return;
-  e.preventDefault();e.stopImmediatePropagation();if(!e.repeat){const b=el.querySelector(`.vncmons [data-scr="${(Math.max(-1,m.shown)+1)%m.count}"]`);if(b)b.click()}};
+ // the next/previous screen shortcuts, as in the remote screen
+ v.onKey=e=>{const m=v.mons;if(!m||!(m.count>1)||document.querySelector("dialog[open]"))return;
+  const combo=rtcCombo(e),next=combo===rtcNextKey(),prev=!next&&combo===rtcPrevKey();
+  if(!next&&!prev)return;
+  e.preventDefault();e.stopImmediatePropagation();if(!e.repeat){const idx=next?(Math.max(-1,m.shown)+1)%m.count:(m.shown<=0?m.count-1:m.shown-1);const b=el.querySelector(`.vncmons [data-scr="${idx}"]`);if(b)b.click()}};
  document.addEventListener("fullscreenchange",v.onFs);addEventListener("keydown",v.onKey,true);
  const own=q('[data-v="own"]');if(own)own.onclick=async()=>{vncWebClose();S.vncOwn=true;try{await ACT.rdp(n.id,"5900")}finally{S.vncOwn=false}};
  vncUsb(v,q('[data-v="usb"]'));
