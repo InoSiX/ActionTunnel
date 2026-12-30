@@ -402,6 +402,8 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			playHub.Unlock()
 		}()
 		have := r.URL.Query().Get("v")
+		ch := l.Voice // set when the room is made, never changed
+		_, was := a.voiceHere(ch)
 		for end := time.Now().Add(8 * time.Second); ; {
 			// at most about 15 answers a second while buttons move
 			select {
@@ -409,14 +411,16 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				return
 			case <-time.After(65 * time.Millisecond):
 			}
+			here, now := a.voiceHere(ch)
 			playHub.Lock()
 			if mine() == nil {
 				playHub.Unlock()
 				fail(w, 410, ended)
 				return
 			}
-			if have == "" || itoa(int(l.ver)) != have || time.Now().After(end) {
+			if have == "" || itoa(int(l.ver)) != have || now != was || time.Now().After(end) {
 				st := playStateLocked(l, r.URL.Query().Get("sv"))
+				st["here"] = here
 				playHub.Unlock()
 				writeJSON(w, 200, st)
 				return
