@@ -947,6 +947,57 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
 .vncmsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;max-width:90vw;text-align:center}
 .vncmsg[hidden]{display:none}
 .vnckb{position:absolute;left:0;bottom:0;width:1px!important;height:1px!important;min-height:0!important;opacity:0;padding:0;border:0;resize:none}
+/* Reimagined Home hub */
+.hh-wrap{display:flex;flex-direction:column;gap:12px;min-width:0}
+.hh-top{display:flex;flex-direction:column;gap:8px;min-width:0}
+.hh-search-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hh-omni{position:relative;flex:1 1 260px;min-width:0}
+.hh-omni-box{display:flex;align-items:center;gap:8px;padding:0 10px;min-height:36px;border-radius:10px;border:1px solid var(--line);background:var(--surface)}
+.hh-omni-box:focus-within{border-color:var(--accent)}
+.hh-omni-box input{border:0;background:transparent;min-height:34px;padding:0;outline:none;font-size:13px;width:100%;min-width:0}
+.hh-omni-box input:focus-visible{outline:none}
+.hh-kbd{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);background:var(--raised);color:var(--muted);flex:none}
+.hh-omni-res{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:25;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 36px rgba(0,0,0,.35);padding:5px;display:flex;flex-direction:column;gap:2px;max-height:280px;overflow:auto}
+.hh-omni-res button{border:0;background:none;text-align:left;padding:7px 10px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--text);font-size:13px}
+.hh-omni-res button:hover,.hh-omni-res button:focus-visible{background:var(--raised);outline:none}
+.hh-dock{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+.hh-dock .btn{flex:none}
+.hh-grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:12px;align-items:stretch}
+.hh-col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.hh-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.hh-card.grow{flex:1}
+.hh-sec-h{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.hh-sec-h .lbl{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.hh-map-wrap{width:100%;overflow-x:auto}
+.hh-map{display:block;width:100%;min-width:460px;height:auto;user-select:none}
+@keyframes hhFlow{to{stroke-dashoffset:-24}}
+.hh-flow{stroke-dasharray:5 7;animation:hhFlow 1.1s linear infinite}
+@keyframes hhPulse{0%,100%{opacity:1}50%{opacity:.4}}
+.hh-pulse{animation:hhPulse 1.8s ease-in-out infinite}
+.hh-feed{display:flex;flex-direction:column;gap:8px}
+.hh-item{display:flex;align-items:flex-start;gap:10px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);min-width:0}
+.hh-item-ico{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--surface);display:flex;align-items:center;justify-content:center;flex:none}
+.hh-item-b{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.hh-strip{width:100%;text-align:left;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:9px 11px;display:flex;flex-direction:column;gap:6px;cursor:pointer;color:inherit;font:inherit}
+.hh-strip:hover{border-color:var(--accent)}
+.hh-strip .hspark{width:100%;height:26px}
+.hh-metrics{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.hh-metrics b{color:var(--text)}
+.hh-acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.hh-act{border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:9px 10px;display:flex;align-items:flex-start;gap:8px;text-align:left;color:inherit;font:inherit;cursor:pointer;min-width:0}
+.hh-act:hover:not(:disabled){border-color:var(--accent)}
+.hh-act:disabled{opacity:.5;cursor:default}
+.hh-act.pri{background:var(--accent);color:var(--on);border-color:transparent}
+.hh-act.pri .hh-act-s{color:var(--on);opacity:.85}
+.hh-act-t{display:block;font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hh-act-s{display:block;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hh-list{display:flex;flex-direction:column}
+.hh-list-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 4px;border-top:1px solid var(--line);background:none;border-left:0;border-right:0;border-bottom:0;color:inherit;font:inherit;text-align:left;width:100%;cursor:pointer}
+.hh-list-row:first-child{border-top:0}
+.hh-list-row:hover{background:var(--rowglow)}
+.hh-list-row.sel{background:var(--raised);border-radius:8px}
+@media (max-width:980px){.hh-grid{grid-template-columns:1fr}}
+@media (max-width:600px){.hh-acts{grid-template-columns:1fr}.hh-kbd{display:none}}
 </style>
 </head>
 <body>
