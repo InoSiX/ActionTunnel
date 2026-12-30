@@ -59,6 +59,7 @@ type fsyncStatus struct {
 	Bytes    int64    `json:"bytes"`
 	Deleted  int      `json:"deleted"`
 	Conflict int      `json:"conflicts"`
+	Errors   int      `json:"errors,omitempty"`
 	Files    int      `json:"files"`
 	Error    string   `json:"error,omitempty"`
 	Log      []string `json:"log,omitempty"`
@@ -280,6 +281,8 @@ func (a *App) hFolderSyncRun(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	select {
 	case fsync.kick <- id:
 	default:
+		fail(w, 429, "sync queue is busy; try again in a moment")
+		return
 	}
 	okJSON(w)
 }
@@ -410,16 +413,34 @@ func (a *App) folderSyncRound(id string, s FolderSyncRec) {
 			err = fmt.Errorf("%s: %v", a.locName(x), e)
 			return
 		}
-		p := &fsyncPlace{loc: x, st: st, files: map[string]Entry{}, name: a.locName(x)}
-		places = append(places, p)
-		depth := 0
-		if s.Flat {
-			depth = fsyncFlat
-		}
-		if e := fsyncWalk(st, l.Path, "", p.files, depth); e != nil {
-			err = fmt.Errorf("%s: %v", p.name, e)
-			return
-		}
+		places = append(places, &fsyncPlace{loc: x, st: st, files: map[string]Entry{}, name: a.locName(x)})
+	}
+	depth := 0
+	if s.Flat {
+		depth = fsyncFlat
+	}
+	var walkWg sync.WaitGroup
+	var walkErrMu sync.Mutex
+	var walkErr error
+	for _, p := range places {
+		p := p
+		walkWg.Add(1)
+		go func() {
+			defer walkWg.Done()
+			l, _ := parseLoc(p.loc)
+			if e := fsyncWalk(p.st, l.Path, "", p.files, depth); e != nil {
+				walkErrMu.Lock()
+				if walkErr == nil {
+					walkErr = fmt.Errorf("%s: %v", p.name, e)
+				}
+				walkErrMu.Unlock()
+			}
+		}()
+	}
+	walkWg.Wait()
+	if walkErr != nil {
+		err = walkErr
+		return
 	}
 	// what was seen last time, per file and place
 	prev := map[string]map[string]fsyncSeen{}
@@ -528,12 +549,14 @@ func fsyncReconcile(places []*fsyncPlace, prev map[string]map[string]fsyncSeen, 
 				progress("Copying " + rel + " to " + p.name)
 				if _, ok := p.files[rel]; ok && differ {
 					if e2 := fsyncTrashMove(p, rel, day); e2 != nil { // the version that lost: kept
+						res.Errors++
 						logf("could not keep the older %s on %s: %v", rel, p.name, e2)
 						continue
 					}
 				}
 				n, e2 := fsyncCopy(win, p, rel)
 				if e2 != nil {
+					res.Errors++
 					logf("could not copy %s to %s: %v", rel, p.name, e2)
 					if w, had := was[p.loc]; had {
 						seen[p.loc] = w
@@ -568,6 +591,7 @@ func fsyncReconcile(places []*fsyncPlace, prev map[string]map[string]fsyncSeen, 
 			for _, p := range present {
 				progress("Removing " + rel + " from " + p.name)
 				if e2 := fsyncTrashMove(p, rel, day); e2 != nil {
+					res.Errors++
 					logf("could not remove %s from %s: %v", rel, p.name, e2)
 					e := p.files[rel]
 					seen[p.loc] = fsyncSeen{e.Size, e.Mod}
@@ -611,7 +635,7 @@ func fsyncWalk(st Store, base, rel string, out map[string]Entry, depth int) erro
 		return err
 	}
 	for _, e := range l {
-		if e.Name == fsyncTrash || strings.HasSuffix(e.Name, ".at-sync.part") || isThumbFile(e.Name) || isMarksFile(e.Name) || e.Name == "desktop.ini" || e.Name == ".DS_Store" || e.Name == "Thumbs.db" {
+		if e.Name == fsyncTrash || strings.HasSuffix(e.Name, ".at-sync.part") || strings.HasSuffix(e.Name, ".at-sync.old") || isThumbFile(e.Name) || isMarksFile(e.Name) || e.Name == "desktop.ini" || e.Name == ".DS_Store" || e.Name == "Thumbs.db" {
 			continue
 		}
 		r := strings.TrimPrefix(path.Join(rel, e.Name), "/")
@@ -655,10 +679,20 @@ func fsyncCopy(src, dst *fsyncPlace, rel string) (int64, error) {
 		return n, fmt.Errorf("copied %d of %d bytes (the file changed while it was copied)", n, want)
 	}
 	if _, e := dst.st.Stat(to); e == nil {
-		if e := dst.st.Remove(to); e != nil {
+		// Move the existing file aside so a failed rename cannot lose it.
+		bak := to + ".at-sync.old"
+		dst.st.Remove(bak)
+		if e := dst.st.Rename(to, bak); e != nil {
 			dst.st.Remove(part)
 			return n, e
 		}
+		if err := dst.st.Rename(part, to); err != nil {
+			dst.st.Rename(bak, to)
+			dst.st.Remove(part)
+			return n, err
+		}
+		dst.st.Remove(bak)
+		return n, nil
 	}
 	if err := dst.st.Rename(part, to); err != nil {
 		dst.st.Remove(part)
