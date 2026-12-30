@@ -232,6 +232,7 @@ namespace ActionTunnel.Desktop
         int zcTail;    // H.264 Eco: repeats still owed after the last change
         readonly RemotePads pads = new RemotePads();
         bool play; // after 1.0.2: a Play Together guest (screen and controllers only)
+        bool main264; // the viewer's offer takes H.264 Main
         long window; // Play Together: one window is shared instead of a screen (0 = a screen)
         long snd; // Play Together, the host's choice: 0 automatic, -1 the whole PC, -2 none, else a window's program
         bool padsOnly; // Play Together: the room's controller helper (no viewer)
@@ -266,6 +267,7 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("audio", out var auv) && auv is bool aub) sound = aub;
             if (o.TryGetValue("soundOnly", out var sov) && sov is bool sob) soundOnly = sob;
             if (o.TryGetValue("play", out var plv) && plv is bool plb) play = plb;
+            if (o.TryGetValue("main264", out var mpv) && mpv is bool mpb) main264 = mpb;
             if (o.TryGetValue("padsOnly", out var pov) && pov is bool pob) padsOnly = pob;
             if (o.TryGetValue("window", out var wv) && long.TryParse(wv?.ToString(), out var wh)) window = wh;
             if (window == 0 && I("mon2", -1) >= 0) { pairA = monitor; pairB = I("mon2", -1); monitor = -1; }
@@ -980,13 +982,15 @@ namespace ActionTunnel.Desktop
                 string why = "";
                 ZeroCopyH264 nz = null;
                 var ot = System.Diagnostics.Stopwatch.StartNew();
+                int keySecs = play ? 10 : 2; // Play Together relies on PLI/FIR recovery instead of 2 s IDR bursts
+                bool mainProf = main264 && !hevc; // set for Play Together only
                 if (window != 0 && window != noOwnPicture)
                 {
                     long win = window; int max = width;
-                    nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, max, h, fp, rate, dm, out why, qual, hevc, b, win));
+                    nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, max, h, fp, rate, dm, out why, qual, hevc, b, win, keySecs, mainProf));
                     if (nz == null) noOwnPicture = win; // an older Windows, or a window that refuses: its part of the screen
                 }
-                if (nz == null) nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, w, h, fp, rate, dm, out why, qual, hevc, b));
+                if (nz == null) nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, w, h, fp, rate, dm, out why, qual, hevc, b, 0, keySecs, mainProf));
                 Mark((nz == null ? "graphics card capture failed (" + why + ")" : "graphics card capture and encoder opened") + " after " + Secs(ot.Elapsed.TotalMilliseconds));
                 if (nz == null)
                 {

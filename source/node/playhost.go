@@ -43,6 +43,8 @@ type playSeat struct {
 	benched bool // moved out by the host: a button press does not place them again
 	state   [12]byte
 	padAt   time.Time
+	shown   [12]byte  // state as of the last bump of l.ver
+	shownAt time.Time // when that was
 	ping    int
 }
 
@@ -188,14 +190,20 @@ func playPad(sid string, d []byte) {
 		copy(st[:], d[4:16])
 	}
 	pressed := binary.LittleEndian.Uint16(st[0:]) != 0 || st[2] > 40 || st[3] > 40
-	changed := st != g.state
-	g.state, g.padAt = st, time.Now()
+	buttonsChanged := st[0] != g.state[0] || st[1] != g.state[1]
+	now := time.Now()
+	g.state, g.padAt = st, now
+	slotChanged := false
 	if g.slot == 0 && pressed && !g.benched {
 		if g.slot = playNextSlotLocked(l.ID); g.slot != 0 {
-			changed = true
+			slotChanged = true
 		}
 	}
-	if changed {
+	// The room window hears of buttons and slots at once, of sticks and triggers at most every
+	// 65 ms (how often hPlayHost looks). Compared with what it was last told, not with the
+	// last packet, so that the page's resends deliver a change that was held back.
+	if buttonsChanged || slotChanged || st != g.shown && now.Sub(g.shownAt) >= 65*time.Millisecond {
+		g.shown, g.shownAt = st, now
 		l.ver++
 	}
 	if g.slot != 0 {

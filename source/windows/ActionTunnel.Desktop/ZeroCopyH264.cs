@@ -51,6 +51,8 @@ namespace ActionTunnel.Desktop
         public bool HasFrame { get; private set; }
         /// <summary>After 1.0.3: H.265 (HEVC) from the graphics card's HEVC encoder instead of H.264.</summary>
         public bool Hevc { get; private set; }
+        /// <summary>H.264 Main profile (77) with CABAC instead of Baseline (66) + CAVLC when accepted by the encoder.</summary>
+        public bool MainProfile { get; private set; }
         public double CapMs { get; private set; }
         public double EncMs { get; private set; }
         public bool IsBusy { get { lock (poolLock) return inFlightSlots.Count > 0 || pendingSlots.Count > 0; } }
@@ -317,7 +319,7 @@ namespace ActionTunnel.Desktop
         /// adapter showing <paramref name="bounds"/>. Must be called on DeskThread.
         /// Returns null (with <paramref name="why"/>) if hardware zero-copy isn't available here.
         /// </summary>
-        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false, Rectangle crop = default(Rectangle), long window = 0, int keySeconds = 2)
+        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false, Rectangle crop = default(Rectangle), long window = 0, int keySeconds = 2, bool mainProfile = false)
         {
             why = "";
             dstW = Math.Max(2, dstW & ~1);
@@ -327,7 +329,7 @@ namespace ActionTunnel.Desktop
             var zc = new ZeroCopyH264
             {
                 W = dstW, H = dstH, Monitor = monitor, Bounds = bounds, Crop = crop.IsEmpty ? bounds : crop,
-                DrawCursor = drawCursor && window == 0, Window = window, Quality = quality, fps = fps, bitrate = bitrate, Hevc = hevc, keySeconds = keySeconds
+                DrawCursor = drawCursor && window == 0, Window = window, Quality = quality, fps = fps, bitrate = bitrate, Hevc = hevc, keySeconds = keySeconds, MainProfile = mainProfile
             };
             try
             {
@@ -592,20 +594,25 @@ namespace ActionTunnel.Desktop
             // Bind our shared D3D11 device BEFORE negotiating media types
             Check(Fn<D_MftProcMsg>(mft, 23)(mft, MFT_MESSAGE_SET_D3D_MANAGER, devMgr), "MFT_MESSAGE_SET_D3D_MANAGER");
 
-            // Output type first (Baseline profile 66 for widest WebRTC decode support; retry without profile if rejected)
-            // HEVC: Main profile (eAVEncH265VProfile_Main_420_8 = 1), what WebRTC decoders take
-            IntPtr ot = CreateMediaType(outSub, bitrate, Hevc ? 1 : 66);
-            try
+            // Output type first: for H.264, try Main profile (77) + CABAC when requested (zero B-frames
+            // keeps latency identical while saving ~10-15% bitrate over Baseline/CAVLC), falling back
+            // to Baseline (66) and then unspecified.
+            // HEVC: Main profile (eAVEncH265VProfile_Main_420_8 = 1), what WebRTC decoders take.
+            int[] profiles = Hevc ? new[] { 1, 0 } : (MainProfile ? new[] { 77, 66, 0 } : new[] { 66, 0 });
+            int usedProfile = 0;
+            bool outOk = false;
+            int lastHr = 0;
+            foreach (int prof in profiles)
             {
-                int hr = Fn<D_MftSetType>(mft, 16)(mft, 0, ot, 0);
-                if (hr < 0)
+                IntPtr ot = CreateMediaType(outSub, bitrate, prof);
+                try
                 {
-                    Marshal.Release(ot);
-                    ot = CreateMediaType(outSub, bitrate, 0);
-                    Check(Fn<D_MftSetType>(mft, 16)(mft, 0, ot, 0), Hevc ? "SetOutputType(HEVC)" : "SetOutputType(H264)");
+                    lastHr = Fn<D_MftSetType>(mft, 16)(mft, 0, ot, 0);
+                    if (lastHr >= 0) { usedProfile = prof; outOk = true; break; }
                 }
+                finally { Marshal.Release(ot); }
             }
-            finally { Marshal.Release(ot); }
+            if (!outOk) Check(lastHr, Hevc ? "SetOutputType(HEVC)" : "SetOutputType(H264)");
 
             // Input type: NV12 progressive BT.709 limited range (matching VideoProcessor)
             IntPtr it = CreateMediaType(MFVideoFormat_NV12, 0, 0);
@@ -627,7 +634,7 @@ namespace ActionTunnel.Desktop
                 SetCodecU32(CODECAPI_AVEncCommonQualityVsSpeed, 50u);          // balanced quality/speed (was 0 fastest)
                 SetCodecU32(CODECAPI_AVEncMPVGOPSize, (uint)(fps * keySeconds)); // 2 s for a remote screen: fast clean recovery
                 SetCodecU32(CODECAPI_AVEncMPVDefaultBPictureCount, 0u);        // 0 B-frames for minimal latency
-                if (!Hevc) SetCodecBool(CODECAPI_AVEncH264CABACEnable, false); // Baseline disallows CABAC (HEVC always uses it)
+                if (!Hevc) SetCodecBool(CODECAPI_AVEncH264CABACEnable, usedProfile != 66); // Baseline disallows CABAC; Main/High uses it for better quality at the same bitrate
             }
 
             UpdateOutputInfo();
