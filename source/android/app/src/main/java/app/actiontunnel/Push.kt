@@ -35,6 +35,7 @@ class PushService : Service() {
         @Volatile private var running = false
         // the one notification's content: how the connection is, and the alerts still open
         @Volatile private var state = "Connecting…"
+        @Volatile private var why = "" // what the last failed try ran into
         @Volatile private var alerts = emptyList<org.json.JSONObject>()
 
         /** The app changed the alert list (read, dismissed, acknowledged): redraw the notification. */
@@ -75,9 +76,11 @@ class PushService : Service() {
                 .setContentTitle(title).setContentIntent(open).setOngoing(true).setShowWhen(false)
                 .setOnlyAlertOnce(!sound).setSilent(!sound)
                 .setPriority(if (issues.isEmpty()) NotificationCompat.PRIORITY_MIN else NotificationCompat.PRIORITY_HIGH)
-            issues.firstOrNull()?.let { b.setContentText(it.s("title") + ": " + it.s("body")) }
-            if (all.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText(
-                all.take(8).joinToString("\n") { line(it) } + if (all.size > 8) "\nand ${all.size - 8} more" else ""))
+            val trouble = if (state == LISTENING) "" else why
+            val listed = all.take(8).joinToString("\n") { line(it) } + if (all.size > 8) "\nand ${all.size - 8} more" else ""
+            val text = listOf(trouble, listed).filter { it.isNotEmpty() }.joinToString("\n")
+            (issues.firstOrNull()?.let { it.s("title") + ": " + it.s("body") } ?: trouble.ifEmpty { null })?.let { b.setContentText(it) }
+            if (text.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText(text))
             return b.build()
         }
 
@@ -157,6 +160,7 @@ class PushService : Service() {
                 this.site = null; alerts = emptyList(); setState("Signed out - Not listening")
                 delay(60_000); continue
             }
+            var step = "Asking for the alerts key"
             try {
                 val c = conn?.takeIf { it.site === site } ?: SiteConn(site).also { conn = it }
                 this.site = c
@@ -175,9 +179,10 @@ class PushService : Service() {
                     "node" -> {
                         val gw = site.nodes.find { it.id == t.s("node") } ?: throw Exception("gateway unknown")
                         val k = "${site.id}|${gw.id}"
+                        step = "Reaching ${gw.name}"
                         val probe = nodeProbe?.takeIf { nodeKey == k && it.site.token == site.token && it.site.nodes.firstOrNull() == gw }
-                            ?: SiteConn(site.copy(lastAddr = "", nodes = listOf(gw))).also { nodeKey = k; nodeProbe = it }
-                        if (probe.addr.isEmpty() && !probe.connect()) throw Exception("gateway not reachable")
+                            ?: SiteConn(site.copy(lastAddr = "", nodes = listOf(gw)), remember = false).also { nodeKey = k; nodeProbe = it }
+                        if (probe.addr.isEmpty() && !probe.connect()) throw Exception(probe.failure)
                         "https://${probe.addr}" to probe.longClient.newBuilder().readTimeout(keepAlive + 40L, TimeUnit.SECONDS).build()
                     }
                     else -> {
@@ -185,6 +190,7 @@ class PushService : Service() {
                         delay(10 * 60_000); continue
                     }
                 }
+                step = "Listening at $url"
                 val req = Request.Builder().url("$url/api/push/stream?token=${t.s("token")}&ka=$keepAlive").build()
                 val call = streamClient.newCall(req)
                 stream = call
@@ -193,7 +199,7 @@ class PushService : Service() {
                         if (t.s("mode") == "node") nodeProbe?.addr = ""
                         throw Exception("gateway answered ${r.code}")
                     }
-                    backoff = 5_000L; fails = 0
+                    backoff = 5_000L; fails = 0; why = ""
                     setState(LISTENING)
                     val src = r.body!!.source()
                     var event = ""
@@ -219,6 +225,8 @@ class PushService : Service() {
                 if (moved) { moved = false; backoff = 5_000L; delay(1_000); continue }
                 // silence for longer than the keep-alive: something on the way drops quiet connections
                 if (e is java.net.SocketTimeoutException && state == LISTENING) keepAlive = maxOf(25, keepAlive / 2)
+                why = "$step: ${e.message ?: e.javaClass.simpleName}"
+                Diag.log("push", why)
                 if (++fails >= 2) setState("Not connected - Retrying") // one dropped stream is normal
                 delay(backoff); backoff = minOf(backoff * 2, 5 * 60_000L)
             }
