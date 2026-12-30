@@ -133,8 +133,10 @@ object PhoneData {
      */
     fun messages(ctx: Context, f: File, have: Set<String>, added: MutableList<String>): Int {
         var n = 0
+        val xmlProlog = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<smses "
+        val countSlot = "count=\"0\"                       " // fixed 32-byte slot patched in place
         BufferedOutputStream(f.outputStream(), 1 shl 16).use { out ->
-            out.w("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<smses>\n")
+            out.w(xmlProlog + countSlot + ">\n")
             ctx.q(Telephony.Sms.CONTENT_URI, null, order = "date ASC")?.use { c ->
                 while (c.moveToNext()) {
                     val d = c.lng("date")
@@ -200,14 +202,12 @@ object PhoneData {
             }
             out.w("</smses>\n")
         }
-        // the restore app reads the count from the top element: put it there now that it is known
-        val tmp = File(f.path + ".c")
-        f.inputStream().use { inp -> tmp.outputStream().use { o ->
-            val head = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<smses>\n".toByteArray()
-            inp.skip(head.size.toLong())
-            o.w("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<smses count=\"$n\">\n"); inp.copyTo(o)
-        } }
-        tmp.renameTo(f)
+        // the restore app reads the count from the top element: patch it in place without copying the whole file
+        val patched = "count=\"$n\"".padEnd(countSlot.length, ' ')
+        java.io.RandomAccessFile(f, "rw").use { raf ->
+            raf.seek(xmlProlog.toByteArray(Charsets.UTF_8).size.toLong())
+            raf.write(patched.toByteArray(Charsets.UTF_8))
+        }
         return n
     }
 

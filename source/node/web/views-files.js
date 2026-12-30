@@ -95,9 +95,6 @@ async function watchPane(i){const P=F.panes[i];if(!P||!P.loc||P.cached||!P.stamp
 // a sleeping device's files come from the index the Cluster Master saved, which takes a moment
 function loadingLine(loc){const p=String(loc||"").split("/"),n=p[0]==="n"&&F.roots&&F.roots.nodes.find(x=>x.id===p[1]);
  return `<p class="empty" role="status"><span class="spin"></span> ${n&&!n.online?`${esc(n.name)} is asleep. Getting its saved file list from the Cluster Master…`:"Loading…"}</p>`}
-// a sleeping device's files come from the index the Cluster Master saved, which takes a moment
-function loadingLine(loc){const p=String(loc||"").split("/"),n=p[0]==="n"&&F.roots&&F.roots.nodes.find(x=>x.id===p[1]);
- return `<p class="empty" role="status"><span class="spin"></span> ${n&&!n.online?`${esc(n.name)} is asleep. Getting its saved file list from the Cluster Master…`:"Loading…"}</p>`}
 const isSysRoot=(n,f)=>((n&&n.sysRoots)||[]).includes(f);
 const pickFolder=n=>n.folders.find(f=>!isSysRoot(n,f))||n.folders[0];
 function rootOptions(cur){const o=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>o.push([`n/${n.id}/${f}`,`${n.name} / ${f}${n.online?"":" (asleep)"}`])));F.roots.storage.forEach(s=>o.push([`s/${s.id}`,`${s.name} (${s.type==="cloud"?"cloud":s.type.toUpperCase()})${s.free?" · "+bytes(s.free)+" free":""}`]));

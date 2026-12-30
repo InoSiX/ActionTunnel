@@ -9,6 +9,10 @@ VIEWS.drop = function (V) {
   let state = null;
   let tunnelsExpanded = false;
   const expandedShares = new Set();
+  const expandedJobs = new Set();
+  let jobFilter = "all";
+  let jobQuery = "";
+  let jobView = (() => { try { return localStorage.getItem("at_drop_view") === "tiles" ? "tiles" : "table"; } catch (e) { return "table"; } })();
 
   const TUNNEL_OPTS = [
     ["cloudflare", "Cloudflare Quick Tunnel (Recommended)"],
@@ -102,7 +106,60 @@ VIEWS.drop = function (V) {
     .droptile .dtbar{height:6px;background:var(--bg);border:1px solid var(--line);border-radius:999px;overflow:hidden}
     .droptile .dtbar>div{height:100%;background:var(--accent);border-radius:999px;transition:width .2s}
     .droptile.done .dtbar>div{background:var(--good,#22c55e)}
+    .droptbl{width:100%;border-collapse:collapse;font-size:13px}
+    .droptbl th{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
+    .droptbl td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+    .droptbl tr.droprow{cursor:pointer}
+    .droptbl tr.droprow:hover td{background:color-mix(in srgb,var(--text) 4%,transparent)}
+    .droptbl .dbar{height:5px;background:var(--bg);border:1px solid var(--line);border-radius:999px;overflow:hidden;min-width:80px}
+    .droptbl .dbar>div{height:100%;background:var(--accent);transition:width .2s}
+    .droptbl .dbar.done>div{background:var(--good,#22c55e)}
+    .droptbl tr.dropexp td{background:var(--bg);padding:10px 18px}
+    .dropfilterbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:18px 0 10px}
   </style>`;
+
+  function filterJobs(list) {
+    const q = jobQuery.trim().toLowerCase();
+    return list.filter(j => {
+      if (jobFilter === "active" && j.status === "completed") return false;
+      if (jobFilter === "completed" && j.status !== "completed") return false;
+      if (jobFilter === "receive" && isSend(j)) return false;
+      if (jobFilter === "send" && !isSend(j)) return false;
+      if (q) {
+        const hay = `${j.title || ""} ${j.linkLabel || ""} ${j.createdBy || ""} ${j.remoteIp || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function jobsTableHTML(list) {
+    if (!list.length) return `<div class="card"><p class="small muted" style="margin:0">No matching Send or Receive jobs.</p></div>`;
+    return `<div class="card tight"><div class="scroll"><table class="droptbl">
+      <thead><tr><th>Job</th><th>Direction</th><th>Status</th><th>Progress</th><th>IP</th><th class="r">Actions</th></tr></thead>
+      <tbody>${list.map(j => {
+        const p = jobPct(j), done = j.status === "completed", send = isSend(j), exp = expandedJobs.has(j.id);
+        const files = j.files || [];
+        return `<tr class="droprow" data-drop-row="${esc(j.id)}">
+          <td><b>${exp ? "▾" : "▸"} ${esc(j.title || "File Drop")}</b><div class="xs muted">by ${esc(j.createdBy || "unknown")}${j.linkLabel ? " · " + esc(j.linkLabel) : ""} · ${esc(ago(j.updatedAt))}</div></td>
+          <td style="white-space:nowrap">${kindPill(j)}</td>
+          <td style="white-space:nowrap">${statusPill(j.status, j.kind, j.proof)}</td>
+          <td style="min-width:140px">
+            <div class="row nowrap" style="gap:8px;align-items:center"><div class="dbar grow${done ? " done" : ""}"><div style="width:${p}%"></div></div><span class="xs mono">${p}%</span></div>
+            <div class="xs muted">${bytes(done ? j.totalBytes || 0 : jobGot(j))} / ${bytes(j.totalBytes || 0)}${!done && j.rateBps > 0 ? " · " + rate(j.rateBps) : ""}</div>
+          </td>
+          <td class="xs mono muted">${j.remoteIp ? esc(j.remoteIp) : "—"}</td>
+          <td class="r" style="white-space:nowrap">
+            ${!done && !send ? `<button class="btn sm" data-drop-regen="${esc(j.id)}" title="Generate a fresh link for this incomplete job">Regen</button> ` : ""}
+            ${done && j.openLoc ? `<button class="btn sm" data-drop-open="${esc(j.openLoc)}" title="Open folder">Open</button> ` : ""}
+            <button class="btn sm ghost" data-drop-detail="${esc(j.id)}" title="Full details">Details</button>
+          </td>
+        </tr>${exp ? `<tr class="dropexp"><td colspan="6">${files.length ? `<div class="col" style="gap:6px">${files.map(f => {
+          const fp = f.size > 0 ? Math.min(100, Math.round((fileGot(f) / f.size) * 100)) : (f.status === "completed" ? 100 : 0);
+          return `<div class="row xs" style="gap:10px;align-items:center"><span class="ell" style="width:220px;max-width:45vw">${esc(f.name)}</span><div class="dbar grow${f.status === "completed" ? " done" : ""}"><div style="width:${fp}%"></div></div><span class="mono muted">${fp}%</span><span class="muted">${bytes(fileGot(f))} / ${bytes(f.size || 0)}</span></div>`;
+        }).join("")}</div>` : `<span class="xs muted">No files yet.</span>`}</td></tr>` : ""}`;
+      }).join("")}</tbody></table></div></div>`;
+  }
 
   let detailId = null;
   function jobDetailBody(j) {
@@ -325,6 +382,7 @@ VIEWS.drop = function (V) {
               ${cfg.saveDirChosen && cfg.saveLoc
                 ? `<button type="button" class="btn sm ghost" id="dropOpenSave" title="${esc(cfg.saveDir || "")}: open in a window of its own" style="padding:5px 9px;background:var(--bg);border:1px solid var(--line);border-radius:7px">${svg("folder", 14)} <b>${esc(locNice(cfg.saveLoc))}</b></button><span class="xs muted mono">${esc(cfg.saveDir || "")}</span>`
                 : `<code class="mono small" style="padding:5px 9px;background:var(--bg);border:1px solid var(--line);border-radius:7px">${esc(cfg.saveDirChosen ? (cfg.saveDir || "") : "Not chosen yet")}</code>`}
+              ${cfg.saveDirChosen && cfg.saveDirFree > 0 ? `<span class="pill good">${bytes(cfg.saveDirFree)} free</span>` : ""}
               ${cfg.canEdit ? `<button class="btn sm" id="dropPickDir">${svg("folder", 14)} ${cfg.saveDirChosen ? "Change Folder" : "Choose Folder"}</button>` : ""}
             </div>
           </div>
@@ -355,21 +413,46 @@ VIEWS.drop = function (V) {
       </div>
 
       ${TILE_CSS}
-      <div class="row" style="gap:8px;margin:20px 0 10px;align-items:center">
-        <h3 style="margin:0">Incomplete Send &amp; Receive Jobs</h3>
-        <span class="pill">${inc.length}</span>
-        ${inc.length || comp.length ? `<span class="xs muted grow">Double-click a job for its details</span>` : `<span class="grow"></span>`}
-        ${inc.length ? `<button class="btn sm ghost" data-drop-clear="incomplete" title="Remove the incomplete jobs from the list">${svg("trash", 14)} Clear</button>` : ""}
-      </div>
-      ${inc.length ? `<div class="dropgrid">${inc.map(jobTileHTML).join("")}</div>` : `<div class="card"><p class="small muted" style="margin:0">No incomplete Send or Receive jobs.</p></div>`}
-
-      <div class="row" style="gap:8px;margin:22px 0 10px;align-items:center">
-        <h3 style="margin:0">Completed Send &amp; Receive Jobs</h3>
-        <span class="pill">${comp.length}</span>
-        <span class="grow"></span>
-        ${comp.length ? `<button class="btn sm ghost" data-drop-clear="completed" title="Remove the completed jobs from the list (files stay where they are)">${svg("trash", 14)} Clear</button>` : ""}
-      </div>
-      ${comp.length ? `<div class="dropgrid">${comp.map(jobTileHTML).join("")}</div>` : `<div class="card"><p class="small muted" style="margin:0">No completed Send or Receive jobs yet.</p></div>`}
+      ${(() => {
+        const allJobs = inc.concat(comp);
+        const fInc = filterJobs(inc), fComp = filterJobs(comp), fAll = filterJobs(allJobs);
+        const pills = [["all", `All (${allJobs.length})`], ["active", `Active (${inc.length})`], ["receive", "Receive"], ["send", "Send"], ["completed", `Completed (${comp.length})`]];
+        const bar = `<div class="dropfilterbar">
+          <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+            <input type="search" id="dropJobSearch" placeholder="Filter jobs (title, label, IP)…" value="${esc(jobQuery)}" style="width:220px;min-height:32px">
+            ${pills.map(([k, lbl]) => `<button type="button" class="btn sm ${jobFilter === k ? "on" : ""}" data-drop-filter="${k}" aria-pressed="${jobFilter === k}">${esc(lbl)}</button>`).join("")}
+          </div>
+          <div class="row" style="gap:6px;align-items:center">
+            <button type="button" class="btn sm ${jobView === "table" ? "on" : ""}" data-drop-view="table" aria-pressed="${jobView === "table"}">${svg("list", 14)} Table</button>
+            <button type="button" class="btn sm ${jobView === "tiles" ? "on" : ""}" data-drop-view="tiles" aria-pressed="${jobView === "tiles"}">${svg("grid", 14)} Tiles</button>
+          </div>
+        </div>`;
+        if (jobView === "table") {
+          return bar + `
+            <div class="row" style="gap:8px;margin:8px 0 10px;align-items:center">
+              <h3 style="margin:0">Send &amp; Receive Jobs</h3>
+              <span class="pill">${fAll.length}</span>
+              <span class="xs muted grow">Click a row to expand files</span>
+              ${inc.length ? `<button class="btn sm ghost" data-drop-clear="incomplete" title="Remove incomplete jobs from the list">${svg("trash", 14)} Clear Incomplete</button>` : ""}
+              ${comp.length ? `<button class="btn sm ghost" data-drop-clear="completed" title="Remove completed jobs from the list">${svg("trash", 14)} Clear Completed</button>` : ""}
+            </div>` + jobsTableHTML(fAll);
+        }
+        return bar + `
+          <div class="row" style="gap:8px;margin:8px 0 10px;align-items:center">
+            <h3 style="margin:0">Incomplete Send &amp; Receive Jobs</h3>
+            <span class="pill">${fInc.length}</span>
+            ${fInc.length || fComp.length ? `<span class="xs muted grow">Double-click a job for its details</span>` : `<span class="grow"></span>`}
+            ${inc.length ? `<button class="btn sm ghost" data-drop-clear="incomplete" title="Remove the incomplete jobs from the list">${svg("trash", 14)} Clear</button>` : ""}
+          </div>
+          ${fInc.length ? `<div class="dropgrid">${fInc.map(jobTileHTML).join("")}</div>` : `<div class="card"><p class="small muted" style="margin:0">No incomplete Send or Receive jobs.</p></div>`}
+          <div class="row" style="gap:8px;margin:22px 0 10px;align-items:center">
+            <h3 style="margin:0">Completed Send &amp; Receive Jobs</h3>
+            <span class="pill">${fComp.length}</span>
+            <span class="grow"></span>
+            ${comp.length ? `<button class="btn sm ghost" data-drop-clear="completed" title="Remove the completed jobs from the list (files stay where they are)">${svg("trash", 14)} Clear</button>` : ""}
+          </div>
+          ${fComp.length ? `<div class="dropgrid">${fComp.map(jobTileHTML).join("")}</div>` : `<div class="card"><p class="small muted" style="margin:0">No completed Send or Receive jobs yet.</p></div>`}`;
+      })()}
     `;
 
     const shareBtn = V.querySelector("#dropShareContent");
@@ -498,6 +581,30 @@ VIEWS.drop = function (V) {
       t.ondblclick = () => openJobDetails(t.dataset.dropTile);
       t.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openJobDetails(t.dataset.dropTile); } };
     });
+
+    const js = V.querySelector("#dropJobSearch");
+    if (js) js.oninput = e => {
+      const pos = e.target.selectionStart || 0;
+      jobQuery = e.target.value;
+      render();
+      const next = V.querySelector("#dropJobSearch");
+      if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch (_) {} }
+    };
+    V.querySelectorAll("[data-drop-filter]").forEach(b => b.onclick = () => { jobFilter = b.dataset.dropFilter; render(); });
+    V.querySelectorAll("[data-drop-view]").forEach(b => b.onclick = () => {
+      jobView = b.dataset.dropView;
+      try { localStorage.setItem("at_drop_view", jobView); } catch (_) {}
+      render();
+    });
+    V.querySelectorAll("[data-drop-row]").forEach(tr => tr.onclick = e => {
+      if (e.target.closest("button")) return;
+      const id = tr.dataset.dropRow;
+      if (expandedJobs.has(id)) expandedJobs.delete(id); else expandedJobs.add(id);
+      render();
+    });
+    V.querySelectorAll("[data-drop-regen]").forEach(b => b.onclick = e => { e.stopPropagation(); regenJob(cfg, b.dataset.dropRegen); });
+    V.querySelectorAll("[data-drop-open]").forEach(b => b.onclick = e => { e.stopPropagation(); dropOpenFolder(b.dataset.dropOpen); });
+    V.querySelectorAll("[data-drop-detail]").forEach(b => b.onclick = e => { e.stopPropagation(); openJobDetails(b.dataset.dropDetail); });
 
   }
 

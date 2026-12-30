@@ -19,6 +19,9 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -26,8 +29,9 @@ import (
 	"hash/fnv"
 	"io"
 	"net/http"
+	"os"
 	"path"
-	"regexp"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -357,7 +361,7 @@ func (a *App) hPhoneBackupSummary(w http.ResponseWriter, r *http.Request, c *Ctx
 			m["latest"], m["latestMod"] = nf.Name, nf.Mod
 			if (k == "sms" || k == "calls") && len(sc.snaps[k]) > 1 {
 				// several files hold it: counted once they have been read (the list does that)
-				if n, ok := pbMergedCount(l.String(), k, pbNames(st, l.Path, sc), sc.snaps[k]); ok {
+				if n, ok := pbMergedCount(l.String(), k, sc.snaps[k]); ok {
 					m["count"] = n
 				}
 			} else if n, err := pbCount(st, path.Join(l.Path, nf.Path), k); err == nil {
@@ -525,9 +529,9 @@ func (a *App) hPhoneBackupItems(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	case "contacts":
 		items, err = pbContacts(st, full)
 	case "calls":
-		items, err = pbCalls(st, l.String(), l.Path, snaps, pbNames(st, l.Path, sc))
+		items, err = pbCallsWithIndex(st, l.String(), l.Path, snaps, pbNames(st, l.Path, sc), a.pbIndexDir())
 	case "sms":
-		items, err = pbMessages(st, l.String(), l.Path, snaps, q.Get("thread"), pbNames(st, l.Path, sc))
+		items, err = pbMessagesWithIndex(st, l.String(), l.Path, snaps, q.Get("thread"), pbNames(st, l.Path, sc), a.pbIndexDir())
 		res["thread"] = q.Get("thread")
 	case "apps":
 		items, err = pbApps(st, full, sc)
@@ -688,15 +692,21 @@ func pbContacts(st Store, p string) ([]map[string]any, error) {
 
 // ---------- names for numbers, from the newest contacts file ----------
 
-var digitsRe = regexp.MustCompile(`\D`)
-
 // numKey compares phone numbers by their last 9 digits (+1 555… and 555… match).
 func numKey(s string) string {
-	d := digitsRe.ReplaceAllString(s, "")
-	if len(d) > 9 {
-		d = d[len(d)-9:]
+	var buf [9]byte
+	n := 0
+	for i := len(s) - 1; i >= 0 && n < 9; i-- {
+		ch := s[i]
+		if ch >= '0' && ch <= '9' {
+			n++
+			buf[9-n] = ch
+		}
 	}
-	return d
+	if n == 0 {
+		return ""
+	}
+	return string(buf[9-n:])
 }
 
 var pbNamesCache sync.Map
@@ -760,7 +770,7 @@ func xattrs(se xml.StartElement) map[string]string {
 type pbMerged struct {
 	mu    sync.Mutex
 	files map[string]bool // the files already read: path|mod|size
-	seen  map[string]bool // messages or calls already in
+	seen  map[uint64]bool // hashed message or call keys already in (avoids retaining full bodies)
 	convs map[string]*pbConv
 	msgs  map[string][]map[string]any // by conversation, oldest first
 	list  []map[string]any            // conversations or calls, newest first
@@ -768,13 +778,13 @@ type pbMerged struct {
 }
 
 type pbConv struct {
-	addr, name, last string
-	n                int
-	at               int64
-	out              bool
+	addr, given, last string
+	n                 int
+	at                int64
+	out               bool
 }
 
-const pbKept = 4 // backups' lists held in memory
+const pbKept = 16 // backups' lists held in memory
 
 var (
 	pbMergedMu    sync.Mutex
@@ -783,24 +793,22 @@ var (
 
 func pbSig(f pbFile) string { return fmt.Sprintf("%s|%d|%d", f.Path, f.Mod, f.Size) }
 
-func pbMergedKey(id, kind string, names map[string]string) string {
-	// the names are part of the key: a newer contacts file renames conversations
-	ks := make([]string, 0, len(names))
-	for k := range names {
-		ks = append(ks, k)
-	}
-	sort.Strings(ks)
+func pbHashKey(k string) uint64 {
 	h := fnv.New64a()
-	for _, k := range ks {
-		io.WriteString(h, k+"="+names[k]+";")
-	}
-	return fmt.Sprintf("%s|%s|%x", id, kind, h.Sum64())
+	io.WriteString(h, k)
+	return h.Sum64()
+}
+
+// pbMergedKey does not include contacts: renaming or adding a contact resolves at read time
+// instead of invalidating and re-parsing every historical SMS/MMS XML snapshot.
+func pbMergedKey(id, kind string) string {
+	return id + "|" + kind
 }
 
 // pbMergedCount: how many messages or calls the files hold together, when already read.
-func pbMergedCount(id, kind string, names map[string]string, files []pbFile) (int, bool) {
+func pbMergedCount(id, kind string, files []pbFile) (int, bool) {
 	pbMergedMu.Lock()
-	x := pbMergedCache[pbMergedKey(id, kind, names)]
+	x := pbMergedCache[pbMergedKey(id, kind)]
 	pbMergedMu.Unlock()
 	if x == nil || !x.mu.TryLock() {
 		return 0, false
@@ -814,14 +822,151 @@ func pbMergedCount(id, kind string, names map[string]string, files []pbFile) (in
 	return len(x.seen), len(x.files) == len(files)
 }
 
+func (a *App) pbIndexDir() string {
+	if a == nil || a.dir == "" {
+		return ""
+	}
+	return filepath.Join(a.dir, "phonebackup-index")
+}
+
+type pbDiskIndex struct {
+	V     int                         `json:"v"`
+	Files map[string]bool             `json:"files"`
+	Seen  []uint64                    `json:"seen"`
+	Convs map[string]*pbConvDisk      `json:"convs,omitempty"`
+	Msgs  map[string][]map[string]any `json:"msgs,omitempty"`
+	List  []map[string]any            `json:"list,omitempty"`
+}
+
+type pbConvDisk struct {
+	Addr  string `json:"addr"`
+	Given string `json:"given,omitempty"`
+	Last  string `json:"last,omitempty"`
+	N     int    `json:"n"`
+	At    int64  `json:"at"`
+	Out   bool   `json:"out,omitempty"`
+}
+
+func pbIndexPath(indexDir, key string) string {
+	if indexDir == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(key))
+	return filepath.Join(indexDir, hex.EncodeToString(sum[:16])+".json.gz")
+}
+
+func pbLoadIndex(indexDir, key string) *pbMerged {
+	p := pbIndexPath(indexDir, key)
+	if p == "" {
+		return nil
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	gr, err := gzip.NewReader(f)
+	if err != nil {
+		return nil
+	}
+	defer gr.Close()
+	var di pbDiskIndex
+	if err := json.NewDecoder(gr).Decode(&di); err != nil || di.V != 1 || di.Files == nil {
+		return nil
+	}
+	seen := make(map[uint64]bool, len(di.Seen))
+	for _, k := range di.Seen {
+		seen[k] = true
+	}
+	convs := make(map[string]*pbConv, len(di.Convs))
+	for k, v := range di.Convs {
+		if v == nil {
+			continue
+		}
+		convs[k] = &pbConv{addr: v.Addr, given: v.Given, last: v.Last, n: v.N, at: v.At, out: v.Out}
+	}
+	// JSON decodes numbers as float64; restore int64 dates so sorting & comparisons work identically.
+	fixDate := func(m map[string]any) {
+		if d, ok := m["date"].(float64); ok {
+			m["date"] = int64(d)
+		}
+	}
+	for _, l := range di.Msgs {
+		for _, m := range l {
+			fixDate(m)
+		}
+	}
+	for _, m := range di.List {
+		fixDate(m)
+	}
+	msgs := di.Msgs
+	if msgs == nil {
+		msgs = map[string][]map[string]any{}
+	}
+	list := di.List
+	if list == nil {
+		list = []map[string]any{}
+	}
+	return &pbMerged{files: di.Files, seen: seen, convs: convs, msgs: msgs, list: list, used: time.Now()}
+}
+
+func pbSaveIndex(indexDir, key string, x *pbMerged) {
+	p := pbIndexPath(indexDir, key)
+	if p == "" {
+		return
+	}
+	seen := make([]uint64, 0, len(x.seen))
+	for k := range x.seen {
+		seen = append(seen, k)
+	}
+	convs := make(map[string]*pbConvDisk, len(x.convs))
+	for k, v := range x.convs {
+		convs[k] = &pbConvDisk{Addr: v.addr, Given: v.given, Last: v.last, N: v.n, At: v.at, Out: v.out}
+	}
+	di := pbDiskIndex{V: 1, Files: x.files, Seen: seen, Convs: convs, Msgs: x.msgs, List: x.list}
+	if err := os.MkdirAll(indexDir, 0o700); err != nil {
+		return
+	}
+	tmp := p + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return
+	}
+	gw, _ := gzip.NewWriterLevel(f, gzip.BestSpeed)
+	err = json.NewEncoder(gw).Encode(&di)
+	if ce := gw.Close(); err == nil {
+		err = ce
+	}
+	if ce := f.Close(); err == nil {
+		err = ce
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return
+	}
+	os.Rename(tmp, p)
+}
+
 // pbMerge reads what is not read yet of a backup's files (newest first). The lists it
 // returns are not changed afterwards. A file that cannot be read (one still arriving) is
 // left out, unless none can.
-func pbMerge(st Store, id, kind, base string, files []pbFile, names map[string]string) (*pbMerged, []map[string]any, map[string][]map[string]any, error) {
-	key := pbMergedKey(id, kind, names)
+func pbMerge(st Store, id, kind, base string, files []pbFile, names map[string]string, indexDir ...string) (*pbMerged, []map[string]any, map[string][]map[string]any, error) {
+	idxDir := ""
+	if len(indexDir) > 0 {
+		idxDir = indexDir[0]
+	}
+	key := pbMergedKey(id, kind)
 	pbMergedMu.Lock()
 	x := pbMergedCache[key]
 	if x == nil {
+		if idxDir != "" {
+			if loaded := pbLoadIndex(idxDir, key); loaded != nil {
+				x = loaded
+			}
+		}
+		if x == nil {
+			x = &pbMerged{}
+		}
 		if len(pbMergedCache) >= pbKept {
 			oldest := ""
 			for k, v := range pbMergedCache {
@@ -831,7 +976,6 @@ func pbMerge(st Store, id, kind, base string, files []pbFile, names map[string]s
 			}
 			delete(pbMergedCache, oldest)
 		}
-		x = &pbMerged{}
 		pbMergedCache[key] = x
 	}
 	x.used = time.Now()
@@ -847,53 +991,117 @@ func pbMerge(st Store, id, kind, base string, files []pbFile, names map[string]s
 	for sig := range x.files {
 		gone = gone || !now[sig]
 	}
+	dirty := false
 	if gone { // the first time, or a file was removed or changed: start again
-		x.files, x.seen, x.convs, x.msgs, x.list = map[string]bool{}, map[string]bool{}, map[string]*pbConv{}, map[string][]map[string]any{}, []map[string]any{}
+		x.files, x.seen, x.convs, x.msgs, x.list = map[string]bool{}, map[uint64]bool{}, map[string]*pbConv{}, map[string][]map[string]any{}, []map[string]any{}
+		dirty = true
 	}
-	added := map[string]bool{} // conversations that got messages
-	calls := []map[string]any{}
+	toRead := []pbFile{}
 	read := 0
-	var last error
 	for _, f := range files {
-		sig := pbSig(f)
-		if x.files[sig] {
+		if x.files[pbSig(f)] {
 			read++
 			continue
 		}
-		var err error
+		toRead = append(toRead, f)
+	}
+	type parsedFile struct {
+		f     pbFile
+		err   error
+		calls []struct {
+			k uint64
+			c map[string]any
+		}
+		msgs []struct {
+			k                      uint64
+			addr, name, body       string
+			at                     int64
+			out                    bool
+			msg                    map[string]any
+		}
+	}
+	parsed := make([]parsedFile, len(toRead))
+	if len(toRead) > 0 {
+		workers := len(toRead)
+		if workers > 4 {
+			workers = 4
+		}
+		jobs := make(chan int, len(toRead))
+		for i := range toRead {
+			jobs <- i
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					f := toRead[i]
+					pf := parsedFile{f: f}
+					fullPath := path.Join(base, f.Path)
+					if kind == "calls" {
+						pf.err = pbReadCalls(st, fullPath, func(k string, c map[string]any) {
+							pf.calls = append(pf.calls, struct {
+								k uint64
+								c map[string]any
+							}{pbHashKey(k), c})
+						})
+					} else {
+						pf.err = pbReadMessages(st, fullPath, func(k, addr, name, body string, at int64, out bool, msg map[string]any) {
+							pf.msgs = append(pf.msgs, struct {
+								k                uint64
+								addr, name, body string
+								at               int64
+								out              bool
+								msg              map[string]any
+							}{pbHashKey(k), addr, name, body, at, out, msg})
+						})
+					}
+					parsed[i] = pf
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	added := map[string]bool{} // conversations that got messages
+	calls := []map[string]any{}
+	var last error
+	for _, pf := range parsed {
+		if pf.err != nil {
+			last = pf.err
+			continue
+		}
 		if kind == "calls" {
-			err = pbReadCalls(st, path.Join(base, f.Path), names, func(k string, c map[string]any) {
-				if !x.seen[k] {
-					x.seen[k] = true
-					calls = append(calls, c)
+			for _, it := range pf.calls {
+				if !x.seen[it.k] {
+					x.seen[it.k] = true
+					calls = append(calls, it.c)
 				}
-			})
+			}
 		} else {
-			err = pbReadMessages(st, path.Join(base, f.Path), func(k, addr, name, body string, at int64, out bool, msg map[string]any) {
-				if x.seen[k] {
-					return
+			for _, it := range pf.msgs {
+				if x.seen[it.k] {
+					continue
 				}
-				x.seen[k] = true
-				ck := convKey(addr)
-				x.msgs[ck] = append(x.msgs[ck], msg)
+				x.seen[it.k] = true
+				ck := convKey(it.addr)
+				x.msgs[ck] = append(x.msgs[ck], it.msg)
 				added[ck] = true
 				cv := x.convs[ck]
 				if cv == nil {
-					cv = &pbConv{addr: addr}
+					cv = &pbConv{addr: it.addr}
 					x.convs[ck] = cv
 				}
 				cv.n++
-				if at >= cv.at {
-					cv.at, cv.last, cv.out = at, body, out
-					cv.name = nameFor(names, addr, name)
+				if it.at >= cv.at {
+					cv.at, cv.last, cv.out = it.at, it.body, it.out
+					cv.given = it.name
 				}
-			})
+			}
 		}
-		if err != nil {
-			last = err
-			continue
-		}
-		x.files[sig] = true
+		x.files[pbSig(pf.f)] = true
+		dirty = true
 		read++
 	}
 	for k := range added {
@@ -907,7 +1115,7 @@ func pbMerge(st Store, id, kind, base string, files []pbFile, names map[string]s
 			out = append(append(out, x.list...), calls...)
 		} else {
 			for _, cv := range x.convs {
-				out = append(out, map[string]any{"address": cv.addr, "name": cv.name, "count": cv.n, "date": cv.at, "last": ackClip(cv.last, 140), "out": cv.out})
+				out = append(out, map[string]any{"address": cv.addr, "given": cv.given, "count": cv.n, "date": cv.at, "last": ackClip(cv.last, 140), "out": cv.out})
 			}
 		}
 		sort.SliceStable(out, func(i, k int) bool { return out[i]["date"].(int64) > out[k]["date"].(int64) })
@@ -916,23 +1124,54 @@ func pbMerge(st Store, id, kind, base string, files []pbFile, names map[string]s
 	if read == 0 && last != nil {
 		return nil, nil, nil, last
 	}
+	if dirty && idxDir != "" {
+		pbSaveIndex(idxDir, key, x)
+	}
+	// Resolve contact display names at read time so contact edits never invalidate the cache.
+	out := make([]map[string]any, len(x.list))
+	for i, item := range x.list {
+		cp := make(map[string]any, len(item)+1)
+		for k, v := range item {
+			cp[k] = v
+		}
+		if kind == "calls" {
+			num, _ := cp["number"].(string)
+			given, _ := cp["given"].(string)
+			delete(cp, "given")
+			cp["name"] = nameFor(names, num, given)
+		} else {
+			addr, _ := cp["address"].(string)
+			given, _ := cp["given"].(string)
+			delete(cp, "given")
+			cp["name"] = nameFor(names, addr, given)
+		}
+		out[i] = cp
+	}
 	msgs := make(map[string][]map[string]any, len(x.msgs))
 	for k, v := range x.msgs {
 		msgs[k] = v
 	}
-	return x, x.list, msgs, nil
+	return x, out, msgs, nil
 }
 
 // pbCalls: the call log, newest first.
 func pbCalls(st Store, id, base string, files []pbFile, names map[string]string) ([]map[string]any, error) {
-	_, l, _, err := pbMerge(st, id, "calls", base, files, names)
+	return pbCallsWithIndex(st, id, base, files, names, "")
+}
+
+func pbCallsWithIndex(st Store, id, base string, files []pbFile, names map[string]string, indexDir string) ([]map[string]any, error) {
+	_, l, _, err := pbMerge(st, id, "calls", base, files, names, indexDir)
 	return l, err
 }
 
 // pbMessages lists the conversations (thread == ""), or one conversation's messages,
 // oldest first. Pictures of MMS messages are not sent, only that there was one.
 func pbMessages(st Store, id, base string, files []pbFile, thread string, names map[string]string) ([]map[string]any, error) {
-	_, convs, msgs, err := pbMerge(st, id, "sms", base, files, names)
+	return pbMessagesWithIndex(st, id, base, files, thread, names, "")
+}
+
+func pbMessagesWithIndex(st Store, id, base string, files []pbFile, thread string, names map[string]string, indexDir string) ([]map[string]any, error) {
+	_, convs, msgs, err := pbMerge(st, id, "sms", base, files, names, indexDir)
 	if err != nil || thread == "" {
 		return convs, err
 	}
@@ -944,7 +1183,7 @@ func pbMessages(st Store, id, base string, files []pbFile, thread string, names 
 
 var callTypes = map[string]string{"1": "incoming", "2": "outgoing", "3": "missed", "4": "voicemail", "5": "rejected", "6": "blocked"}
 
-func pbReadCalls(st Store, p string, names map[string]string, add func(key string, c map[string]any)) error {
+func pbReadCalls(st Store, p string, add func(key string, c map[string]any)) error {
 	rc, err := st.Open(p, 0)
 	if err != nil {
 		return err
@@ -975,7 +1214,7 @@ func pbReadCalls(st Store, p string, names map[string]string, add func(key strin
 		if num == "null" {
 			num = ""
 		}
-		add(num+"|"+m["date"]+"|"+m["type"]+"|"+m["duration"], map[string]any{"number": num, "name": nameFor(names, num, m["contact_name"]), "date": dt / 1000, "duration": dur, "type": ty})
+		add(num+"|"+m["date"]+"|"+m["type"]+"|"+m["duration"], map[string]any{"number": num, "given": m["contact_name"], "date": dt / 1000, "duration": dur, "type": ty})
 	}
 }
 
@@ -1037,7 +1276,7 @@ func pbReadMessages(st Store, p string, add func(key, addr, name, body string, a
 		return err
 	}
 	defer rc.Close()
-	d := xml.NewDecoder(&pbNoData{r: bufio.NewReaderSize(rc, 64<<10)})
+	d := xml.NewDecoder(&pbNoData{r: bufio.NewReaderSize(rc, 512<<10)})
 	d.Strict = false
 	var mms map[string]any
 	var mmsAddr, mmsKey string

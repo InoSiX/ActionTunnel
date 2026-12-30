@@ -14,7 +14,7 @@ const SKIN_TOKENS={"color.bg":"bg","color.surface":"surface","color.raised":"rai
 const SKIN_VARIANTS={button:["filled","outline","flat","bevelled"],iconButton:["filled","outline","flat","bevelled"],card:["flat","raised","outlined","glass","bevelled"],tile:["flat","raised","outlined","glass","bevelled"],
  tabs:["underline","pills","segmented","sidebar"],field:["outline","filled","bevelled"],select:["outline","filled","bevelled"],toggle:["outline","filled","bevelled"],banner:["filled","outline"],chip:["filled","outline"],dialog:["flat","raised"],toast:["flat","raised"]};
 const SKIN_KINDS=["region","view","group","navItem","button","iconButton","field","select","toggle","tabs","tab","card","tile","ring","chart","table","list","listItem","banner","dialog","toast","chip","text"];
-const SKIN_TB=[["brand",".mark"],["site","div.col"],["search","#gsbox"],["fullgui","#fullgui"],["deploy","#deploybtn"],["update","#updbtn"],["clip","#clipbtn"],["map","#mapbtn"],["activity","#actbtn"],["bell","#bell"],["avatar","#avatar"]];
+const SKIN_TB=[["brand",".mark"],["site","div.col"],["history","#navbf"],["search","#gsbox"],["fullgui","#fullgui"],["deploy","#deploybtn"],["update","#updbtn"],["clip","#clipbtn"],["map","#mapbtn"],["tunnels","#tunbtn"],["activity","#actbtn"],["bell","#bell"],["avatar","#avatar"]];
 const SKIN_PANE_EXTRA=[["map","Map","Title bar button"],["xfer","File transfer","Files toolbar"],["usage","Disk usage","Files toolbar"],["clip","Universal clipboard","Title bar button"]];
 const SKIN_NO_PANE=["wol","vpn","deploy","admin","settings"];
 const SKIN_STATES=["disabled","selected","on","busy","warn","crit"];
@@ -29,6 +29,7 @@ function skinManifest(){
  NAV.forEach(([id,label])=>add("shell.nav."+id,"navItem","shell.nav",{action:"go",arg:id,label,icon:id,movable:"group"}));
  NAV_GROUPS.forEach(([g],i)=>add("shell.nav.group."+(i+1),"text","shell.nav",{label:g,movable:"group"}));
  add("shell.nav.more","navItem","shell.nav",{action:"go",arg:"more",label:"More",icon:"more",movable:"group"});
+ add("shell.nav.guests","navItem","shell.nav",{label:"Guest links",icon:"link",movable:"group"});
  add("shell.nav.sites","group","shell.nav",{movable:"group"});
  add("shell.nav.me","group","shell.nav",{protected:true,movable:"group",note:"holds Sign out"});
  add("board.pane","group","shell.view",{note:"drawn by the skin engine for each board pane"});
@@ -36,7 +37,7 @@ function skinManifest(){
  add("board.pane.tab","tab","board.pane",{});
  return {skinApi:"1.1",app:(S.status&&S.status.version)||"",
   tokens:Object.fromEntries(Object.entries(SKIN_TOKENS).map(([t,v])=>[t,{cssVar:"--"+v,dark:skinTokenDefault(v,true),light:skinTokenDefault(v,false)}])),
-  regions:["shell.titlebar","shell.nav","shell.view","shell.dialog","shell.toast","shell.critical"],
+  regions:["shell.app","shell.titlebar","shell.nav","shell.main","shell.view","shell.shortcuts","shell.dialog","shell.toast","shell.critical"],
   views,elements:el,kinds:SKIN_KINDS,states:SKIN_STATES,variants:SKIN_VARIANTS,icons:Object.keys(IC).sort(),protected:SKIN_PROTECTED,
   directives:{place:{at:["left","top","bottom","menu"],style:["bar","rail","dock"]},pin:{max:8},islands:{region:"shell.titlebar",children:SKIN_TB.map(([k])=>"shell.titlebar."+k),leftOver:"joins the last group"},board:{maxPanes:6,cols:12},density:["compact","normal","comfortable"],variant:{},order:{parents:["shell.nav"]},
    notYet:["move","group","collapse","grid"]},
@@ -274,10 +275,10 @@ function skinDensityCSS(d){const r=[],rule=(sel,k)=>k==="compact"?`${sel} [data-
 function skinTag(root){
  if(!SKIN.active)return;root=root||document;
  const tb=document.querySelector("header.tb");
- if(root===document){if(tb)tb.dataset.ui="shell.titlebar";const nv=$("#nav");if(nv!==NOWHERE)nv.dataset.ui="shell.nav";const v=$("#view");if(v!==NOWHERE)v.dataset.ui="shell.view";
+ if(root===document){const ap=$("#app");if(ap!==NOWHERE)ap.dataset.ui="shell.app";const mw=document.querySelector(".mainwrap");if(mw)mw.dataset.ui="shell.main";const sc=$("#shortcuts");if(sc!==NOWHERE)sc.dataset.ui="shell.shortcuts";if(tb)tb.dataset.ui="shell.titlebar";const nv=$("#nav");if(nv!==NOWHERE)nv.dataset.ui="shell.nav";const v=$("#view");if(v!==NOWHERE)v.dataset.ui="shell.view";
   const dl=$("#dlg");if(dl!==NOWHERE)dl.dataset.ui="shell.dialog";const t=$("#toast");if(t!==NOWHERE){t.dataset.ui="shell.toast";t.dataset.kind="toast"}const cp=$("#critpop");if(cp!==NOWHERE)cp.dataset.ui="shell.critical";
   if(tb)for(const [k,sel] of SKIN_TB){const e=tb.querySelector(sel);if(e)e.dataset.ui="shell.titlebar."+k}
-  let g=0;$$("#nav > *").forEach(e=>{if(e.classList.contains("navgrp"))e.dataset.ui="shell.nav.group."+(++g);else if(e.dataset.act==="go")e.dataset.ui="shell.nav."+e.dataset.arg;else if(e.classList.contains("sites"))e.dataset.ui="shell.nav.sites";else if(e.classList.contains("me"))e.dataset.ui="shell.nav.me"})}
+  let g=0;$$("#nav > *").forEach(e=>{if(e.classList.contains("navgrp"))e.dataset.ui="shell.nav.group."+(++g);else if(e.dataset.act==="go")e.dataset.ui="shell.nav."+e.dataset.arg;else if(e.classList.contains("sites"))e.dataset.ui="shell.nav.sites";else if(e.id==="navguestlinks"){e.dataset.ui="shell.nav.guests";if(!e.dataset.kind)e.dataset.kind="navItem"}else if(e.classList.contains("me"))e.dataset.ui="shell.nav.me"})}
  const q=s=>root.querySelectorAll?root.querySelectorAll(s):[];
  const set=(s,k)=>q(s).forEach(e=>{if(!e.dataset.kind)e.dataset.kind=k});
  set("#nav > button[data-act=go]","navItem");set(".btn.icon","iconButton");set(".btn","button");set(".card","card");set(".tile","tile");set(".tabs","tabs");set(".tabs > button,.tabs > a","tab");set(".pill,.chip","chip");set(".banner","banner");
