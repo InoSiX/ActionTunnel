@@ -46,6 +46,7 @@ namespace ActionTunnel.Desktop
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref Margins m);
         [StructLayout(LayoutKind.Sequential)] public struct Margins { public int L, R, T, B; }
@@ -1955,8 +1956,9 @@ namespace ActionTunnel.Desktop
         /// A shortcut that opens in full screen or game mode: both need a click, so the window's
         /// own button is pressed as the person ("f" full screen, "g" game mode).
         /// </summary>
-        async void Gesture(string what)
+        protected async void Gesture(string what)
         {
+            if (this is PopForm opening && opening.HoldGesture(what)) return; // its splash card is still up
             try
             {
                 foreach (var button in new[] { what.Contains("f") ? "full" : null, what.Contains("g") ? "game" : null })
@@ -2440,6 +2442,7 @@ namespace ActionTunnel.Desktop
             if (route.StartsWith("shortcut/"))
             {
                 shortcutId = route.Substring(9);
+                Opacity = 0; // there, but not to be seen until the picture is: the splash card shows meanwhile
                 TextChanged += (o, e) => OwnButton(); // the pin takes the shortcut's name
             }
             // Shown at once: starting the embedded browser can take seconds, and a blank window
@@ -2460,6 +2463,7 @@ namespace ActionTunnel.Desktop
             }
             Shown += async (o, e) =>
             {
+                if (Opacity == 0) StartCard();
                 Refresh(); // paint before the browser work starts
                 try
                 {
@@ -2469,13 +2473,62 @@ namespace ActionTunnel.Desktop
                     web.CoreWebView2.DocumentTitleChanged += (s, a) => { if (!IsDisposed) Text = web.CoreWebView2.DocumentTitle; };
                     // a page that loads again hears the pointer and focus again
                     web.CoreWebView2.NavigationCompleted += (s, a) => { lastHover = -1; lastFocus = -1; SetMini("0"); };
-                    web.CoreWebView2.NavigationCompleted += (s, a) => Reveal();
+                    web.CoreWebView2.NavigationCompleted += (s, a) => { Reveal(); if (!a.IsSuccess) EndCard(); };
+                    card?.Go(1, "Loading the shortcut…");
                     web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/#/pop/{route}");
                     hover.Tick += (s, a) => SendHover();
                     hover.Start();
                 }
-                catch { Reveal(); }
+                catch { Reveal(); EndCard(); }
             };
+        }
+
+        // The splash card of a shortcut. The page says how far opening is ("splash:go:STAGE:TEXT",
+        // "splash:names:FROM\nTO\nVERSION"), that the picture is there ("splash:done"), or that
+        // it has something to tell or ask ("splash:end"), which shows this window at once.
+        SplashCard card;
+        string heldGesture;
+        int cardHeard, cardLimit;
+        void StartCard()
+        {
+            try { card = SplashCard.Open(Key, "Remote PC", Bounds, DeviceDpi > 0 ? DeviceDpi : 96, () => { try { BeginInvoke((Action)Close); } catch { } }); }
+            catch (Exception x) { WebViewDiag.Log("splash card: " + x.Message); }
+            CardHeard(30000);
+            if (card == null) EndCard();
+        }
+        void CardHeard(int limit) { cardHeard = Environment.TickCount; cardLimit = limit; }
+        void EndCard()
+        {
+            if (Opacity > 0) return;
+            // only when the person is still here, not when they went on in another program
+            bool front = card == null || ContainsFocus || Form.ActiveForm == this || Native.GetForegroundWindow() == Handle || Native.GetForegroundWindow() == card.Window;
+            Opacity = 1;
+            card?.End();
+            card = null;
+            if (front) { Activate(); if (!web.IsDisposed && web.Visible) web.Focus(); }
+            var g = heldGesture; heldGesture = null;
+            if (g != null) OnPageMessage("splash:gesture:" + g);
+        }
+        public bool HoldGesture(string what)
+        {
+            if (Opacity > 0) return false;
+            heldGesture = what;
+            return true;
+        }
+        void CardMessage(string m)
+        {
+            if (m.StartsWith("gesture:")) { Gesture(m.Substring(8)); return; }
+            if (card == null) return;
+            if (m == "end") { EndCard(); return; }
+            if (m == "done") { CardHeard(3000); card.Finish(() => { try { BeginInvoke((Action)EndCard); } catch { } }); return; }
+            if (m.StartsWith("names:"))
+            {
+                var n = m.Substring(6).Split('\n');
+                if (n.Length == 3) card.Names(n[0], n[1], n[2]);
+                return;
+            }
+            var p = m.Split(new[] { ':' }, 3);
+            if (p.Length == 3 && p[0] == "go" && int.TryParse(p[1], out var stage)) { card.Go(stage, p[2]); CardHeard(stage == 4 ? 6000 : 30000); }
         }
 
         string shortcutId;
@@ -2558,6 +2611,7 @@ namespace ActionTunnel.Desktop
         int lastHover = -1, lastFocus = -1;
         void SendHover()
         {
+            if (card != null && Environment.TickCount - cardHeard > cardLimit) EndCard(); // never left unseen
             if (IsDisposed || web == null || web.IsDisposed || web.CoreWebView2 == null) return;
             int on = Bounds.Contains(Cursor.Position) && WindowState != FormWindowState.Minimized ? 1 : 0;
             // 0.9.3: and whether this is the active window: it turns solid only with both
@@ -2570,6 +2624,7 @@ namespace ActionTunnel.Desktop
 
         protected override void OnPageMessage(string msg)
         {
+            if (msg.StartsWith("splash:")) { CardMessage(msg.Substring(7)); return; }
             if (msg == "vsrc:identify") { ScreenNumbers.Show(); return; }
             if (msg == "vsrc:list")
             {
@@ -2601,6 +2656,8 @@ namespace ActionTunnel.Desktop
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             hover.Stop();
+            card?.End();
+            card = null;
             base.OnFormClosing(e);
         }
 

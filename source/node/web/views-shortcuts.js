@@ -106,29 +106,37 @@ ACT.scMenu=(a,b)=>{document.querySelectorAll(".scmenu").forEach(m=>m.remove());i
  addEventListener("pointerdown",off,true);addEventListener("keydown",off,true);addEventListener("hashchange",off);
  m.addEventListener("click",()=>setTimeout(()=>m.remove(),0))};
 
+// The Windows app shows a card while a shortcut opens (SplashCard.cs). It hears how far opening
+// is, that the picture is there, or that this page has something to say and must be seen.
+function scCard(what){if(WV&&POP&&POP.kind==="shortcut")WV.postMessage("splash:"+what)}
+
 // ---------- opening one: "#/pop/shortcut/<id>" ----------
 VIEWS.shortcut=async V=>{const id=POP?POP.arg:S.sub;if(!POP){scOpen(id);location.hash="#/shortcuts";return}
  if(V._sc===id)return;V._sc=id;
  if(rtcInBrowser("shortcut/"+id)){WV.postMessage("win:close");return}
  const say=(t,more)=>{V.innerHTML=`<div class="col" style="align-items:center;text-align:center;padding:32px;gap:12px"><p class="empty">${t}</p>${more||""}</div>`};
- const again=t=>{V._sc=null;say(t,'<button class="btn pri" type="button" id="scagain">Try again</button>');const b=V.querySelector("#scagain");if(b)b.onclick=()=>location.reload()};
+ const stop=(t,more)=>{say(t,more);scCard("end")};
+ const again=t=>{V._sc=null;stop(t,'<button class="btn pri" type="button" id="scagain">Try again</button>');const b=V.querySelector("#scagain");if(b)b.onclick=()=>location.reload()};
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
  say('<span class="spin"></span> Opening…');
  try{await scLoad()}catch(e){again(esc(e.message));return}
- const s=scGet(id);if(!s){say("This shortcut was deleted. You can remove its icon.");return}
+ const s=scGet(id);if(!s){stop("This shortcut was deleted. You can remove its icon.");return}
  POP.title=s.name;popShell();
- let n=nodeById(s.node);if(!n){say("The PC this shortcut opens is no longer in the cluster.");return}
- if(!can("remote.desktop",n.id)){say("You may not see this PC's screen.");return}
+ let n=nodeById(s.node);if(!n){stop("The PC this shortcut opens is no longer in the cluster.");return}
+ if(!can("remote.desktop",n.id)){stop("You may not see this PC's screen.");return}
+ {const me=S.site.nodes.find(x=>x.self)||{},one=t=>String(t||"").replace(/\s+/g," ");scCard("names:"+one(me.name||location.hostname)+"\n"+one(n.name)+"\n"+one(me.version))}
+ scCard("go:2:Getting ready…");
  if(!n.online){
   if(!s.wake||!can("power.wake",n.id)){again(`${esc(n.name)} is not online.`);return}
   say(`<span class="spin"></span> Waking ${esc(n.name)}…`);
   try{await api("/api/wake","POST",{id:n.id})}catch(e){again(esc(e.message));return}
-  for(let i=0;i<36&&!(n=nodeById(s.node)||n).online;i++){await wait(5000);await refreshSite()}
+  for(let i=0;i<36&&!(n=nodeById(s.node)||n).online;i++){scCard("go:2:Waking "+n.name+"…");await wait(5000);await refreshSite()}
   if(!n.online){again(`${esc(n.name)} did not wake within three minutes.`);return}}
  await rtcDcProbe;let cfg,why="";
  // a PC that has only just woken takes a moment before it can share its screen
- for(let i=0;i<20;i++){try{cfg=await api("/api/rtc/config",undefined,undefined,n.id);why=cfg.ok?"":cfg.why||"This PC cannot share its screen."}catch(e){cfg=null;why=e.message}if(cfg&&cfg.ok)break;await wait(3000)}
+ for(let i=0;i<20;i++){try{cfg=await api("/api/rtc/config",undefined,undefined,n.id);why=cfg.ok?"":cfg.why||"This PC cannot share its screen."}catch(e){cfg=null;why=e.message}if(cfg&&cfg.ok)break;if(i)scCard("go:2:Waiting for "+n.name+" to share its screen…");await wait(3000)}
  if(!cfg||!cfg.ok){again(esc(why));return}
+ scCard("go:3:Connecting to "+n.name+"…");
  // changes made in this window before it reloaded to reconnect (not saved to the shortcut yet)
  let now=null;try{const k="at_scnow:"+id;now=JSON.parse(sessionStorage.getItem(k)||"null");sessionStorage.removeItem(k)}catch(e){}
  const use=Object.assign({},s,now,now?{changed:true}:null);

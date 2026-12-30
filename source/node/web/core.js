@@ -330,7 +330,7 @@ async function eventsStart(){if(S.events||!S.me)return;const me=S.events={stop:f
   clearInterval(watch);S.live=false;if(gone||me.stop)break;
   await new Promise(f=>setTimeout(f,5000))}}
 let booting=null;
-function bootError(msg){stopBg();const app=$("#app");if(app!==NOWHERE)app.classList.add("hide");
+function bootError(msg){if(WV&&POP)WV.postMessage("splash:end");stopBg();const app=$("#app");if(app!==NOWHERE)app.classList.add("hide");
  const a=$("#auth");
  if(a!==NOWHERE){a.classList.remove("hide");a.innerHTML=`<div class="card" style="max-width:420px"><div class="row">${MARK}<div><h2>Could not start</h2><p class="small crit">${esc(msg||"Something went wrong while loading.")}</p></div></div><div class="row"><button class="btn pri" type="button" id="bootreload">Reload</button></div></div>`;const b=a.querySelector("#bootreload");if(b)b.onclick=()=>location.reload();return}
  document.body.innerHTML=`<div style="padding:24px;max-width:420px"><p>${esc(msg||"Cannot reach this device.")}</p><button class="btn pri" type="button" onclick="location.reload()">Reload</button></div>`}
@@ -371,7 +371,7 @@ async function boot1(again){
  if(st.setup)return setupScreen(a,st);
  if(st.lockdown)return lockdownScreen(a,st);
  loginScreen(a,st)}
-function loginScreen(a,st,msg){
+function loginScreen(a,st,msg){if(WV&&POP)WV.postMessage("splash:end");
  a.innerHTML=`<form class="card" id="flogin"><div class="row">${MARK}<div><h2>Sign in</h2><p class="muted small">${esc(st.site||"")} · ${esc(st.name)}</p></div></div>
  ${msg?`<div class="banner">${esc(msg)}</div>`:""}
  <label class="f">User name<input type="text" name="user" autocomplete="username" required></label>
