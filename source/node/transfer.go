@@ -1987,8 +1987,65 @@ func (a *App) hSavedJobDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			fail(w, 400, err.Error())
 			return
 		}
+		if err := a.pruneDeletedSavedJobLocked(c, rr.ID); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
 	}
 	okJSON(w)
+}
+
+// pruneDeletedSavedJobLocked removes references to a deleted saved job from schedules,
+// deleting any schedule that has no remaining work steps (such as PC backup schedules).
+func (a *App) pruneDeletedSavedJobLocked(c *Ctx, jobID string) error {
+	for _, sr := range a.recList("schedule") {
+		sc := decode[SchedRec](sr)
+		if sc == nil || (sc.Owner != c.Name && !c.U.Master) {
+			continue
+		}
+		kept := make([]Step, 0, len(sc.Steps))
+		changed := false
+		hasWork := false
+		hasJob := false
+		for _, st := range sc.Steps {
+			if st.Type == "job" && st.SavedJob == jobID {
+				changed = true
+				continue
+			}
+			kept = append(kept, st)
+			switch st.Type {
+			case "job":
+				hasJob = true
+				hasWork = true
+			case "script", "notify", "connector":
+				hasWork = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		if !hasWork {
+			if err := a.sput(c, "schedule", sr.ID, struct{}{}, true); err != nil {
+				return err
+			}
+			clearWakeTimer(sr.ID)
+			continue
+		}
+		if !hasJob {
+			filtered := kept[:0]
+			for _, st := range kept {
+				if st.Type != "waitjobs" {
+					filtered = append(filtered, st)
+				}
+			}
+			kept = filtered
+		}
+		sc.Steps = kept
+		if err := a.sput(c, "schedule", sr.ID, sc, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *App) runSaved(id, source string) (*Job, error) {
