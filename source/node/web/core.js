@@ -1331,7 +1331,7 @@ ACT.dsmCert=async a=>{const n=nodeById(a);if(!n)return;const on=dsmAnyCert(a);
  const r=await dialog({title:(isNas(n)?"DSM":"Web interface")+" window · "+n.name,ok:"Save",fields:[{key:"any",label:"Accept its certificate when it is self-signed or expired",type:"check",value:on,help:"The connection stays encrypted, but Action Tunnel no longer checks that it really is "+n.name+". Use it for a device on your own network that has no certificate from a public authority (a Synology does not, by default). Otherwise the Windows app asks each time."}]});
  if(!r)return;S.prefs.dsmAnyCert=Object.assign({},S.prefs.dsmAnyCert||{},{[a]:!!r.any});if(!r.any)delete S.prefs.dsmAnyCert[a];await savePrefs();toast(r.any?"Its certificate is accepted from now on":"Its certificate is checked again")};
 ACT.dsmWindow=async id=>{const n=nodeById(id);if(!n||!n.webUi)return;
- if(WV){WV.postMessage("win:dsm:"+JSON.stringify({url:await webUiUrl(n),title:(isNas(n)?"DSM":"Web interface")+" · "+n.name,node:n.id,key:"dsm:"+n.id,insecure:dsmAnyCert(n.id)}));return}
+ if(WV){WV.postMessage("win:dsm:"+JSON.stringify({url:await webUiUrl(n),title:(isNas(n)?"DSM":"Web interface")+" · "+n.name,node:n.id,key:"dsm:"+n.id,icon:isNas(n)?"dsm":"web",insecure:dsmAnyCert(n.id)}));return}
  openDsmFrame(n)};
 // the address of a device's web interface from here: at home its own; away the site's
 // internet name if that answers, else a one-time link through the relay
