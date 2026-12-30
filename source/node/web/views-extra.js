@@ -343,7 +343,8 @@ VIEWS.remote=async V=>{
      ?`<span class="rdmons">${Array.from({length:m},(_,i)=>`<button class="btn sm pri rdmon" data-act="rtcOpen" data-arg="${esc(n.id)}/${i}" title="Screen ${i+1}: opens in a window of its own (or brings it to the front), nothing to install" aria-label="Screen ${i+1}">${rtcMonIcon(i+1)}</button>`).join("")}<button class="btn sm rdmon" data-act="rtcOpen" data-arg="${esc(n.id)}/-1" title="Every screen at once" aria-label="All screens">${rtcAllIcon}</button></span>`
      :`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${esc(n.id)}/0" title="Opens in a window of its own (or brings it to the front), nothing to install">Open</button>`;
     rows.push(rr("WebRTC","pc",btns,"The screen inside Action Tunnel (WebRTC): nothing to install",
-     m>1?`<button type="button" class="btn sm ghost icon" data-act="rtcIdentify" data-arg="${esc(n.id)}" title="${RTC_IDENT}" aria-label="Identify screens of ${esc(n.name)}">${rtcIdentIcon}</button>`:""));}
+     (n.os==="windows"&&can("guests.invite")?`<button type="button" class="btn sm ghost icon" data-act="deskInvite" data-arg="${esc(n.id)}" title="Invite: a link with a one-time password, for someone without an account" aria-label="Invite someone to ${esc(n.name)}">${svg("link",16)}</button>`:"")
+     +(m>1?`<button type="button" class="btn sm ghost icon" data-act="rtcIdentify" data-arg="${esc(n.id)}" title="${RTC_IDENT}" aria-label="Identify screens of ${esc(n.name)}">${rtcIdentIcon}</button>`:"")));}
    if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="3389">Connect</button>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
    // after 1.0.3: Action Tunnel VNC (the device's own, built in); the capture rate is in the viewer's bar
    const vb=n.vnc&&n.vnc.builtin;
@@ -372,7 +373,7 @@ VIEWS.remote=async V=>{
     :'<section class="card"><p class="empty">No devices match the current filter.</p></section>')
    :'<section class="card"><p class="empty">No device offers remote desktop yet. Turn it on in Settings › General on a PC.</p></section>';sig=rdSig()};
  const rdSig=()=>JSON.stringify([S.site.nodes.map(n=>[n.id,n.online,n.webUi,n.os,screens(n),n.vnc||null]),(S.site.devices||[]).map(d=>[d.id,d.online])]);
- V.innerHTML=head("Remote Desktop","Each device with every way in: WebRTC (its screen inside Action Tunnel, nothing to install), Windows Remote Desktop, VNC, its web page and its shell.",`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)
+ V.innerHTML=head("Remote Desktop","Each device with every way in: WebRTC (its screen inside Action Tunnel, nothing to install), Windows Remote Desktop, VNC, its web page and its shell.",(window.AT_BASE?"":`<a class="btn" href="/portable/ActionTunnelRemote.exe" download title="A Windows program that runs without installing: this cluster's remote screens from another computer. It needs an account with two-factor sign-in.">${svg("download",16)}Portable tool</a> `)+`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)
   +`<div class="rdtools"><input type="search" id="rdq" placeholder="Filter devices…" value="${esc(rdFilter.q)}" aria-label="Filter devices"><select id="rdst" aria-label="Filter by state"><option value="all"${rdFilter.state==="all"?" selected":""}>All states</option><option value="online"${rdFilter.state==="online"?" selected":""}>Online</option><option value="offline"${rdFilter.state==="offline"?" selected":""}>Offline</option></select></div><div id="rdv"></div>`;
  $("#rdq").oninput=e=>{rdFilter.q=e.target.value;draw()};
  $("#rdst").onchange=e=>{rdFilter.state=e.target.value;draw()};

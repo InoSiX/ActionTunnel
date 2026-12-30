@@ -305,9 +305,12 @@ document.addEventListener("fullscreenchange",()=>{const f=document.fullscreenEle
 const rtcHeld=k=>[...RTC_MODS].some(c=>c.startsWith(k));
 const rtcCombo=e=>[(e.ctrlKey||rtcHeld("Control"))&&"Ctrl",(e.altKey||rtcHeld("Alt"))&&"Alt",(e.shiftKey||rtcHeld("Shift"))&&"Shift",(e.metaKey||rtcHeld("Meta"))&&"Win",e.code].filter(Boolean).join("+");
 const rtcNextKey=()=>{let v=null;try{v=localStorage.getItem("at_rtcnext")}catch(e){}return v==null?"Ctrl+Alt+ArrowRight":v};
+const rtcPrevKey=()=>{let v=null;try{v=localStorage.getItem("at_rtcprev")}catch(e){}return v==null?"Ctrl+Alt+ArrowLeft":v};
 const rtcKeyName=v=>v?v.replace(/Arrow|Key(?=.$)|Digit/,""):"Off";
-// "Ctrl+Alt+Right switches to the next screen", for the full screen roll-up tabs
-const rtcKeyHint=works=>{const k=rtcNextKey();return !works?"":k?`Keyboard: ${rtcKeyName(k)} switches to the next screen.`:"The next screen shortcut is off (turn it on in the gear menu)."};
+// "Ctrl+Alt+Right switches to the next screen, Ctrl+Alt+Left to the previous", for the full screen roll-up tabs
+const rtcKeyHint=works=>{if(!works)return "";const n=rtcNextKey(),p=rtcPrevKey(),parts=[];
+ if(n)parts.push(`${rtcKeyName(n)} next`);if(p)parts.push(`${rtcKeyName(p)} previous`);
+ return parts.length?`Keyboard: ${parts.join(", ")} screen.`:"Screen shortcuts are off (turn them on in the gear menu)."};
 function rtcTabs(n,cfg,first,sc){let kept={};try{kept=JSON.parse(sessionStorage.getItem("at_rtctabs")||"{}")}catch(e){}
  const T=RTC_TABS[n.id]={map:{},wins:kept.wins||[],mons:cfg.monitors||1,cur:kept.cur!=null?kept.cur:String(first),warmed:false};
  const keep=()=>{try{sessionStorage.setItem("at_rtctabs",JSON.stringify({cur:T.cur,wins:T.wins}))}catch(e){}};
@@ -433,14 +436,17 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   R.shareGet=()=>share.isOn();R.shareSet=shareSet;R.shareSync=shareSync;R.shareEnd=share.end}
  if(WV&&!RTC_DC265&&(phone?cfg.phoneH265!==false:(cfg.codecs||[]).includes("h265"))){const sel=phone?pcap:cdc;if(sel&&sel.parentNode){const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.textContent="(?) Why is H.265 greyed out?";b.title="What H.265 gains and how to turn it on";
   b.onclick=()=>{drop.hidden=true;rtcHevcHelp(()=>{const c=drop.querySelector('input[type=checkbox][data-hwdec]');if(c){c.checked=true;c.onchange({target:c})}})};sel.parentNode.insertAdjacentElement("afterend",b)}}
- if(tabs&&!phone){const l=document.createElement("div");l.className="row small";l.style.gap="8px";l.innerHTML=`<span class="grow">Next screen shortcut</span><button type="button" class="btn sm" data-nk title="Change it: click, then press the keys"></button><button type="button" class="btn sm ghost" data-nkoff title="No shortcut">Off</button>`;
-  const b=l.querySelector("[data-nk]"),show=()=>{b.textContent=rtcKeyName(rtcNextKey())};show();let grab=null;
-  const stop=()=>{if(grab)removeEventListener("keydown",grab,true);grab=null;show()};
-  const set=v=>{try{localStorage.setItem("at_rtcnext",v)}catch(e){}stop()};
-  b.onclick=()=>{stop();b.textContent="Press keys…";grab=e=>{if(!l.isConnected||drop.hidden){stop();return}e.preventDefault();e.stopImmediatePropagation();
-    if(e.code==="Escape"){stop();return}if(/^(Control|Alt|Shift|Meta)/.test(e.code))return;
-    if(!e.ctrlKey&&!e.altKey&&!e.metaKey&&!/^F\d+$/.test(e.code)){b.textContent="Use Ctrl, Alt or Win…";return}set(rtcCombo(e))};addEventListener("keydown",grab,true)};
-  b.onblur=stop;l.querySelector("[data-nkoff]").onclick=()=>set("");drop.appendChild(l)}
+ if(tabs&&!phone){
+  const addKeyRow=(label,get,storeKey)=>{const l=document.createElement("div");l.className="row small";l.style.gap="8px";l.innerHTML=`<span class="grow">${label}</span><button type="button" class="btn sm" data-nk title="Change it: click, then press the keys"></button><button type="button" class="btn sm ghost" data-nkoff title="No shortcut">Off</button>`;
+   const b=l.querySelector("[data-nk]"),show=()=>{b.textContent=rtcKeyName(get())};show();let grab=null;
+   const stop=()=>{if(grab)removeEventListener("keydown",grab,true);grab=null;show()};
+   const set=v=>{try{localStorage.setItem(storeKey,v)}catch(e){}stop()};
+   b.onclick=()=>{stop();b.textContent="Press keys…";grab=e=>{if(!l.isConnected||drop.hidden){stop();return}e.preventDefault();e.stopImmediatePropagation();
+     if(e.code==="Escape"){stop();return}if(/^(Control|Alt|Shift|Meta)/.test(e.code))return;
+     if(!e.ctrlKey&&!e.altKey&&!e.metaKey&&!/^F\d+$/.test(e.code)){b.textContent="Use Ctrl, Alt or Win…";return}set(rtcCombo(e))};addEventListener("keydown",grab,true)};
+   b.onblur=stop;l.querySelector("[data-nkoff]").onclick=()=>set("");drop.appendChild(l)};
+  addKeyRow("Next screen shortcut",rtcNextKey,"at_rtcnext");
+  addKeyRow("Previous screen shortcut",rtcPrevKey,"at_rtcprev")}
  // Save as shortcut; in a shortcut's own window, "Save changes" once something here changed
  if(!phone){fitSel.value=fitGet();
   const now=()=>({mon:tabs&&/^-?\d+$/.test(tabs.cur)?+tabs.cur:fixed!=null?fixed:+mon.value,q:qs.value,fps:fp.value?+fp.value:0,codec:kept265||(cdc?cdc.value:st.codec||""),fit:fitGet(),direct:pth?pth.value==="d":!!st.direct,sound:!SND.off,noClip:!share.isOn()});R.now=now;
@@ -478,7 +484,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const sawPic=()=>{if(SPL.on&&!R.held&&(!R.video||vid.videoWidth))scCard("done");R.lastPic=Date.now();if(!R.sawTold&&!phone){R.sawTold=true;send({t:"viewer",saw:"first",ms:R.upAt?R.lastPic-R.upAt:0})}};
  let voTold=0;const send=o=>{if(phone&&R.viewOnly&&o&&o.t!=="q"&&o.t!=="bye"){if(o.t!=="m"&&Date.now()-voTold>8000){voTold=Date.now();toast("View only: taps and typing do not reach this phone. On the phone, turn on Action Tunnel in Settings › Accessibility to allow control.",8000)}return}
   try{if(R.inp&&R.inp.readyState==="open"){R.inp.send(JSON.stringify(o));return true}}catch(e){}return false};R.send=send;
- const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);send({t:"bye"});
+ const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);clearTimeout(R.discT);send({t:"bye"});
   if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
   const pc=R.pc;if(pc){const open=R.inp&&R.inp.readyState==="open";if(open)setTimeout(()=>{try{pc.close()}catch(e){}},200);else{try{pc.close()}catch(e){}}}
   clearInterval(R.t);R.dc&&R.dc.close();dd&&dd.close();try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();R.shareEnd&&R.shareEnd();R.clipBack&&R.clipBack();drop.remove();usbD.remove();if(R.usbOff)document.removeEventListener("pointerdown",R.usbOff,true);if(!R.reopening)usbWinClose(R.usb);R.sndEnd&&R.sndEnd();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
@@ -581,7 +587,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
   if(j.asking){R.asking=true;say(`<span class="spin"></span> Waiting for someone on ${esc(j.phone||n.name)} to allow it. The phone shows a request; Android then asks to start sharing the screen. The Action Tunnel app must be open on the phone.`);stEl.textContent="Asking the phone…";return}
   if(j.screen&&j.screen.phone){if(R.asking){R.asking=false;R.upAt=Date.now()}R.viewOnly=!j.screen.control;stEl.textContent=j.screen.control?"Sharing · control on":"Sharing · view only (turn on the Action Tunnel accessibility service on the phone to control it)";if(!j.screen.control)toast("View only: the phone's Action Tunnel accessibility service is off",7000)}
   if(j.perf){R.perf=j.perf;return}
-  if(j.display){if(j.display==="off"){R.dark=true;say(`<b>The picture has stopped.</b> ${esc(n.name)}'s display turned off. It returns when the PC is used.`,true)}else if(R.dark){R.dark=false;msg.style.display="none"}return}
+  if(j.display){if(j.display==="off"){R.dark=true;say(`<b>The picture has stopped.</b> ${esc(n.name)}'s display turned off. It returns when the PC is used.`,true)}else if(R.dark){R.dark=false;R.lastPic=Date.now();msg.style.display="none"}return}
   if(j.screen&&!phone)drawScreens(j.screen.monitors||1);
   if(j.screen){const m=j.screen.monitors||1;if(fixed==null&&mon.options.length!==m+(m>1?1:0)){mon.innerHTML=Array.from({length:m},(_,i)=>`<option value="${i}">Screen ${i+1}</option>`).join("")+(m>1?'<option value="-1">All screens</option>':"");mon.value=String(j.screen.monitor||0)}if(fixed==null)mon.style.display=m>1?"":"none"}};
  // input: positions are 0…1 across the picture (the canvas for pictures, the video for H.264)
@@ -607,12 +613,13 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const key=down=>e=>{if(closed||!R.active)return;
 if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))return;
   const t=e.target,typing=t&&t.closest&&t.closest("input,textarea,select,[contenteditable=true]")&&!w.querySelector(".rtcb").contains(t);
-  // the next screen's shortcut stays here: it changes tabs (not to "All"). It also works with the
+  // the next/previous screen shortcuts stay here: they change tabs (not to "All"). They also work with the
   // focus left on the title bar's volume slider or a list
-  const next=down&&tabs&&tabs.mons>1&&rtcCombo(e)===rtcNextKey();
-  if(typing&&!(next&&t.closest("#popbar")))return;
-  if(next){e.preventDefault();e.stopImmediatePropagation();
-   if(!e.repeat){releaseAll();const c=/^\d+$/.test(tabs.cur)?+tabs.cur:-1;tabs.to(String((c+1)%tabs.mons))}return}
+  const combo=down&&tabs&&tabs.mons>1?rtcCombo(e):"";
+  const next=combo&&combo===rtcNextKey(),prev=combo&&!next&&combo===rtcPrevKey();
+  if(typing&&!((next||prev)&&t.closest("#popbar")))return;
+  if(next||prev){e.preventDefault();e.stopImmediatePropagation();
+   if(!e.repeat){releaseAll();const c=/^\d+$/.test(tabs.cur)?+tabs.cur:-1;tabs.to(String(next?(c+1)%tabs.mons:(c<=0?tabs.mons-1:c-1)))}return}
   if(!R.up)return; // 0.7.8: only once the screen is connected (keys were swallowed app-wide while it tried)
   const k={t:"k",code:e.code,key:e.key,down};
   if(down&&share&&share.pasteKey(e,()=>send(k))){held.add(e.code);return}
@@ -693,9 +700,9 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    try{pc.close()}catch(_){}stEl.textContent="Failed";sayEnd(why,phone?"":` <button class="btn sm" type="button" data-rtcalt="${esc(n.id)}">Use Remote Desktop or VNC instead</button>`);
    const b=w.querySelector("[data-rtcalt]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}};
   R.giveUp=setTimeout(()=>giveUp(`The screen of ${esc(n.name)} did not connect within 25 seconds.`),25000);
-  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"||s==="closed")R.dead=true;if(s==="connected"){if(!R.up&&!R.held)scCard("go:4:Waiting for the picture…");R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);R.shareSync&&R.shareSync();if(tabs&&!R.held)tabs.up()}
+  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"||s==="closed"){R.dead=true;clearTimeout(R.discT);R.discT=0}if(s==="connected"){clearTimeout(R.discT);R.discT=0;if(!R.up&&!R.held)scCard("go:4:Waiting for the picture…");R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);R.shareSync&&R.shareSync();if(tabs&&!R.held)tabs.up()}
    if(s==="failed"){clearTimeout(R.giveUp);giveUp(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`);return}
-   if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
+   if(s==="disconnected"){stEl.textContent="Reconnecting…";if(!R.discT&&!closed)R.discT=setTimeout(()=>{R.discT=0;if(!closed&&!R.held&&pc.connectionState==="disconnected")refresh()},12000)}else if(s==="closed")stEl.textContent="Closed"};
   // 1.0.2: the PC's sound in stereo (a browser decodes Opus to mono unless its own offer asks for two channels)
   const gathered=rtcGathered(pc);
   {const o=await pc.createOffer();if(sndOn&&o.sdp)o.sdp=rtcStereo(o.sdp);await pc.setLocalDescription(o)}
@@ -705,14 +712,18 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   const h264Mode=vwant==="h265"?(cap==="he"?"eco":"smooth"):vwant==="h264"?(cap==="vs"?"smooth":cap==="v"?"eco":""):""; // Auto: steady at the asked fps
   const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp,codec:pcap?pcap[0]:"jpeg",mode:pcap?pcap[1]:"",audio:sndOn,dc265:useDc}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,held:!!R.held,window:tab&&tab.win||0,monitor:+q.mon,direct,codec:R.vcodec||"h264",h264Mode,audio:sndOn,dc265:useDc,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
   const a=await Promise.race([offer,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${n.name} did not answer the screen request within 20 seconds.`)),20000))]);R.id=a.id;R.dcOn=!!a.dc265;
+  if(R.dcOn&&R.dcMs&&vid.srcObject!==R.dcMs){vid.srcObject=R.dcMs;vid.play().catch(()=>{})}
   if(closed){try{pc.close()}catch(_){}if(!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});return}
   if(phone)setTimeout(()=>{if(!closed)send(Object.assign({t:"q"},QF()))},1500);
   await pc.setRemoteDescription({type:"answer",sdp:a.sdp});
   if(closed){try{pc.close()}catch(_){}return}
+  let lastTick=Date.now();
   R.t=setInterval(async()=>{if(closed){clearInterval(R.t);return}if(R.place)R.place();
-   if(R.held){R.lastPic=Date.now();bytesIn=0;frames=0;return}
+   const now=Date.now(),slept=now-lastTick>10000;lastTick=now;
+   if(slept){R.lastPic=now;if(R.up&&!R.held&&!R.dead&&pc.connectionState!=="connected"){refresh();return}}
+   if(R.held){R.lastPic=now;bytesIn=0;frames=0;return}
    // 0.7.9: connected but no picture: say so and offer pictures instead of video
-   if(R.up&&!R.dead&&!R.stallTold&&!R.asking&&Date.now()-(R.lastPic||R.upAt||Date.now())>12000){R.stallTold=true;if(!phone)send({t:"viewer",saw:"none"});
+   if(R.up&&!R.dead&&!R.dark&&!R.stallTold&&!R.asking&&pc.connectionState==="connected"&&now-(R.lastPic||R.upAt||now)>12000){R.stallTold=true;if(!phone)send({t:"viewer",saw:"none"});
     say(`No picture from ${esc(n.name)} for 12 seconds. ${R.video?`<button class="btn sm" type="button" data-rtcjpeg="1">Retry with pictures (JPEG)</button>`:""} <button class="btn sm" type="button" data-rtcalt3="1">Use Remote Desktop or VNC</button>`,true);
     const bj=w.querySelector("[data-rtcjpeg]");if(bj)bj.onclick=()=>{if(phone){try{localStorage.setItem("at_rtcphone","p")}catch(e){}reopen();return}try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec="p";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}reopen()};
     const ba=w.querySelector("[data-rtcalt3]");if(ba)ba.onclick=()=>{close();ACT.rdp(n.id)}}
@@ -747,3 +758,28 @@ function rtcPadPacket(i,seq,g){const b=new ArrayBuffer(20),d=new DataView(b);d.s
 // a game made the controller rumble on the PC: [R][index][large][small]
 function rtcRumble(i,large,small){const g=navigator.getGamepads&&navigator.getGamepads()[i],v=g&&g.vibrationActuator;if(!v)return;
  try{if(!large&&!small){v.reset&&v.reset();return}v.playEffect("dual-rumble",{startDelay:0,duration:1000,strongMagnitude:large/255,weakMagnitude:small/255}).catch(()=>{})}catch(_){}}
+
+// Remote desktop links (guestdesk.go): someone without an account controls this PC for a while,
+// with a one-time password. The password is shown once, when the link is made.
+ACT.deskInvite=id=>{const n=nodeById(id);if(!n)return;dialog({title:"Invite to "+n.name,cancel:"Close",wide:true,body:'<div id="deskv"><p class="small muted"><span class="spin"></span> Loading…</p></div>',
+ init:d=>{d.querySelector("#dform").addEventListener("submit",e=>e.preventDefault(),true);deskList(d.querySelector("#deskv"),id)}})};
+async function deskList(box,id,err){let r;try{r=await api("/api/desk",undefined,undefined,id)}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
+ const links=r.links||[],hrs=[[1,"1 hour"],[2,"2 hours"],[4,"4 hours"],[8,"8 hours"],[12,"12 hours"],[24,"24 hours"]];
+ box.innerHTML=`<p class="small muted">Whoever opens the link and types the password sees this PC's screen and uses its mouse and keyboard, but not Action Tunnel. Send it only to someone you trust: they can do on the PC what you can without administrator rights.</p>
+  ${r.ok&&!r.desktop?'<p class="small warn">Nobody is signed in to the PC, or its Action Tunnel app is not running: the link works once it is.</p>':""}
+  <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:8px"><label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
+  <label class="f">Lasts<select name="hours">${hrs.map(h=>`<option value="${h[0]}">${h[1]}</option>`).join("")}</select></label>
+  <label class="chk small" title="A free Cloudflare address for this link: no router port needed for the page"><input type="checkbox" name="tunnel"> Zero-account tunnel</label></div>
+  <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="deskmk">${svg("link",16)}Make a link</button></div><p class="small crit${err?"":" hide"}" id="deskerr">${esc(err||"")}</p>
+  ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:6px">${links.map(g=>`<div class="row nowrap trow" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label)}</span><span class="xs muted">${g.connected?esc(g.guest)+" is connected":g.used?"Used by "+esc(g.guest):"Not used yet"} · ends ${esc(when(g.exp))}</span></div>${g.url&&!g.used?`<button class="btn sm ghost" type="button" data-act="copy" data-arg="${esc(g.url)}">Copy link</button>`:""}<button class="btn sm ghost danger" type="button" data-deskend="${esc(g.id)}">End</button></div>`).join("")}</div>`:""}`;
+ box.querySelectorAll("[data-deskend]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api("/api/desk?link="+encodeURIComponent(b.dataset.deskend),"DELETE",undefined,id);deskList(box,id)}catch(e){deskList(box,id,e.message)}});
+ box.querySelector("#deskmk").onclick=async e=>{const b=e.currentTarget,er=box.querySelector("#deskerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
+  try{const tunnel=box.querySelector('[name="tunnel"]').checked,m=await api("/api/desk","POST",{label:box.querySelector('[name="label"]').value.trim(),hours:+box.querySelector('[name="hours"]').value,tunnel},id);
+   if(!m.url&&qrOrigin())m.url=qrOrigin()+"/guest/desk?n="+encodeURIComponent(id)+"#"+m.token; // no internet address: this page's own (works at home)
+   let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
+   box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="200" height="200" alt="QR code of the link"></button>`:""}
+    <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>Link ready</h4>${copyField("Link",m.url,m.url)}${copyField("One-time password",m.password,m.password)}
+    <p class="small">The password is shown only now and works once. The link ends ${esc(when(m.exp))}.</p>${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p></div></div>
+    <div class="row" style="margin-top:12px"><button class="btn sm ghost" type="button" id="deskback">All links</button></div>`;
+   box.querySelector("#deskback").onclick=()=>deskList(box,id)}
+  catch(x){er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a link"}}}

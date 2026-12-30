@@ -394,7 +394,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	sess := []map[string]any{}
 	for k, s := range a.sessions {
-		if s.Kind == "web" && (s.User == c.Name || c.U.can("devices.pair", a.node.NodeID)) {
+		if (s.Kind == "web" || s.Kind == portableKind) && (s.User == c.Name || c.U.can("devices.pair", a.node.NodeID)) {
 			sess = append(sess, map[string]any{"id": sessID(k), "user": s.User, "ip": s.IP, "agent": s.Agent, "created": s.Created.Unix(), "expires": s.Exp.Unix(), "current": c.Sess == s})
 		}
 	}
@@ -1022,6 +1022,8 @@ func (a *App) clusterOutsidePortsLocked() map[int]bool {
 	}
 	self := a.node.NodeID
 	holder := a.relayHolder()
+	primary := a.primaryLocked()
+	secondary := a.secondaryLocked()
 	for _, rr := range a.recList("node") {
 		if rr.ID == self {
 			continue
@@ -1030,8 +1032,26 @@ func (a *App) clusterOutsidePortsLocked() map[int]bool {
 		if n == nil {
 			continue
 		}
-		if rr.ID == holder || n.PubPort > 0 {
+		// the acting master and the Primary never give way to a standby's ports: theirs are
+		// often the same numbers, and the router forwards them to the master
+		roleNode := rr.ID == holder || (holder != self && self != primary &&
+			((primary != "" && rr.ID == primary) || (secondary != "" && rr.ID == secondary)))
+		if roleNode || n.PubPort > 0 {
 			out[n.outsidePort()] = true
+		}
+		if roleNode {
+			base := n.Port
+			if base <= 0 {
+				base = 47110
+			}
+			out[base] = true
+			if holder != self {
+				for i := 1; i <= 8; i++ {
+					if base+i < 65536 {
+						out[base+i] = true
+					}
+				}
+			}
 		}
 	}
 	if holder != self {

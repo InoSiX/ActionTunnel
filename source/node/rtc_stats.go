@@ -33,8 +33,34 @@ func rtcTrouble(what string, pc *webrtc.PeerConnection, port *rtcUPNPMapping, st
 	logf("webrtc: %s", line)
 }
 
+// rtcNominatedPath returns the active nominated ICE candidate pair summary, or "".
+func rtcNominatedPath(pc *webrtc.PeerConnection) string {
+	if pc == nil {
+		return ""
+	}
+	stats := pc.GetStats()
+	kind := func(id string) string {
+		if c, ok := stats[id].(webrtc.ICECandidateStats); ok {
+			return c.CandidateType.String() + "/" + c.Protocol
+		}
+		return "?"
+	}
+	for _, s := range stats {
+		if p, ok := s.(webrtc.ICECandidatePairStats); ok && p.Nominated {
+			return fmt.Sprintf("path %s to %s, round trip %s", kind(p.LocalCandidateID), kind(p.RemoteCandidateID),
+				time.Duration(p.CurrentRoundTripTime*float64(time.Second)).Round(time.Millisecond))
+		}
+	}
+	return ""
+}
+
 // rtcPath: the router port, and the path in use or what each side had to offer.
 func rtcPath(pc *webrtc.PeerConnection, port *rtcUPNPMapping) string {
+	return rtcPathWithFallback(pc, port, "")
+}
+
+// rtcPathWithFallback is rtcPath, using a path snapshotted while connected if none is nominated at close.
+func rtcPathWithFallback(pc *webrtc.PeerConnection, port *rtcUPNPMapping, saved string) string {
 	var out string
 	switch {
 	case port == nil:
@@ -46,18 +72,11 @@ func rtcPath(pc *webrtc.PeerConnection, port *rtcUPNPMapping) string {
 	default:
 		out = "UDP " + strconv.Itoa(port.port) + " mapped on the router"
 	}
-	stats := pc.GetStats()
-	kind := func(id string) string {
-		if c, ok := stats[id].(webrtc.ICECandidateStats); ok {
-			return c.CandidateType.String() + "/" + c.Protocol
-		}
-		return "?"
+	if p := rtcNominatedPath(pc); p != "" {
+		return out + "; " + p
 	}
-	for _, s := range stats {
-		if p, ok := s.(webrtc.ICECandidatePairStats); ok && p.Nominated {
-			return out + fmt.Sprintf("; path %s to %s, round trip %s", kind(p.LocalCandidateID), kind(p.RemoteCandidateID),
-				time.Duration(p.CurrentRoundTripTime*float64(time.Second)).Round(time.Millisecond))
-		}
+	if saved != "" {
+		return out + "; " + saved
 	}
 	return out + "; no path found (this PC offered " + rtcCandidates(pc.LocalDescription()) +
 		", the other side " + rtcCandidates(pc.RemoteDescription()) + ")"
@@ -97,6 +116,13 @@ func (s *rtcSession) noteLoss(fraction uint8, total uint32) {
 }
 
 func (s *rtcSession) viewerReports() string {
+	s.mu.Lock()
+	dc265 := s.vdc != nil && s.codec == "h265"
+	s.mu.Unlock()
+	if dc265 {
+		return fmt.Sprintf("H.265 on video channel (no RTCP stats); %d pictures sent, %d skipped",
+			s.frames.Load(), s.skipped.Load())
+	}
 	return fmt.Sprintf("picture loss now %d %%, worst %d %%, %d packets in all, %d full pictures asked for; %d pictures sent, %d skipped",
 		s.lossNow.Load(), s.lossWorst.Load(), s.lossTotal.Load(), s.keyAsks.Load(), s.frames.Load(), s.skipped.Load())
 }

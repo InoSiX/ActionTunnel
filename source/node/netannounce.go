@@ -513,10 +513,16 @@ func annUpdate(prefs map[string]AnnPref) {
 	due := !at.Equal(announcer.tableAt) || time.Since(announcer.probedAt) > 10*time.Minute || sig != announcer.prefsSig
 	announcer.Unlock()
 	if due && !at.IsZero() {
+		own := map[string]bool{}
+		announcer.Lock()
+		for id := range announcer.devs {
+			own[id] = true
+		}
+		announcer.Unlock()
 		var wsdIPs, ssdpIPs map[string]bool
 		var wg sync.WaitGroup
 		wg.Add(2)
-		go func() { defer wg.Done(); wsdIPs = wsdProbe(3 * time.Second) }()
+		go func() { defer wg.Done(); wsdIPs = wsdProbeExcluding(3*time.Second, own) }()
 		go func() {
 			defer wg.Done()
 			ssdpIPs = map[string]bool{}
@@ -527,13 +533,10 @@ func annUpdate(prefs map[string]AnnPref) {
 		}()
 		wg.Wait()
 		names, _ := nameTable()
-		self := map[string]bool{}
-		for _, n := range localNets() {
-			self[n.IP] = true
-		}
 		announcer.Lock()
 		noWSD := announcer.noWSD
 		announcer.Unlock()
+		self := annSelfIPs(names, localNets(), wsdIPs, noWSD)
 		nets := annNets()
 		facts := devFacts(namedDevices(names, self, nets))
 		rows := annRows(names, self, wsdIPs, ssdpIPs, nets, noWSD, facts, prefs)
@@ -866,6 +869,43 @@ func wsdHandle(b []byte, from *net.UDPAddr) {
 
 // wsdProbe: the addresses that answer a WS-Discovery probe by themselves.
 func wsdProbe(timeout time.Duration) map[string]bool {
+	return wsdProbeExcluding(timeout, nil)
+}
+
+// annSelfIPs returns this device's addresses to exclude from announcements. When
+// Action Tunnel holds the WS-Discovery port, a local SMB/NetBIOS host is only
+// skipped if a native WS-Discovery responder (wsdd / FDResPub) answered for it.
+func annSelfIPs(names []netName, nets []ifInfo, wsdIPs map[string]bool, noWSD bool) map[string]bool {
+	netbiosByIP := map[string]bool{}
+	for _, e := range names {
+		if strings.TrimSpace(e.NetBIOS) != "" {
+			netbiosByIP[e.IP] = true
+		}
+	}
+	self := map[string]bool{}
+	for _, n := range nets {
+		if noWSD || wsdIPs[n.IP] || !netbiosByIP[n.IP] {
+			self[n.IP] = true
+		}
+	}
+	return self
+}
+
+func wsdIsOwnProbeMatch(m wsdMsg, own map[string]bool) bool {
+	if len(own) == 0 || len(m.Addresses) == 0 {
+		return false
+	}
+	for _, a := range m.Addresses {
+		if !own[strings.TrimPrefix(a, "urn:uuid:")] {
+			return false
+		}
+	}
+	return true
+}
+
+// wsdProbeExcluding is like wsdProbe, ignoring ProbeMatches whose endpoint
+// references all belong to own (this announcer's own announced devices).
+func wsdProbeExcluding(timeout time.Duration, own map[string]bool) map[string]bool {
 	out := map[string]bool{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -892,7 +932,7 @@ func wsdProbe(timeout time.Duration) map[string]bool {
 				if err != nil {
 					return
 				}
-				if m, ok := parseWSD(buf[:k]); ok && m.BodyKind == "ProbeMatches" {
+				if m, ok := parseWSD(buf[:k]); ok && m.BodyKind == "ProbeMatches" && !wsdIsOwnProbeMatch(m, own) {
 					mu.Lock()
 					out[from.IP.String()] = true
 					mu.Unlock()

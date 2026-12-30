@@ -45,6 +45,14 @@ dotnet build "$SRC/windows/ActionTunnel.Applet" -c Release -p:Version="$VERSION"
 cp "$APPLET/ActionTunnelApplet.exe" "$APP/ActionTunnelApplet.exe"
 cp "$APPLET/ActionTunnelApplet.exe" "$OUT/windows/ActionTunnelApplet.exe"
 
+echo "== Portable Remote Desktop tool"
+REMOTE="$SRC/windows/bin/remote"
+rm -rf "$REMOTE" "$OUT/windows/ActionTunnelRemote.exe"
+mkdir -p "$REMOTE"
+dotnet build "$SRC/windows/ActionTunnel.Remote" -c Release -p:Version="$VERSION" -o "$REMOTE" -nologo -v q
+cp "$REMOTE/ActionTunnelRemote.exe" "$APP/ActionTunnelRemote.exe"
+cp "$REMOTE/ActionTunnelRemote.exe" "$OUT/windows/ActionTunnelRemote.exe"
+
 echo "== Windows tray app and sensor helper"
 dotnet build "$SRC/windows/ActionTunnel.Desktop" -c Release -p:Version="$VERSION" -o "$APP" -nologo -v q
 dotnet build "$SRC/windows/ActionTunnel.Sensors" -c Release -p:Version="$VERSION" -o "$APP" -nologo -v q
@@ -73,6 +81,7 @@ T="$(mktemp -d)"
 mkdir -p "$T/pkg/bin" "$T/pkg/ui/images" "$T/pkg/app" "$T/spk/scripts" "$T/spk/conf"
 cp "$OUT/linux-x64/actiontunnel" "$T/pkg/bin/"
 cp "$APPLET/ActionTunnelApplet.exe" "$T/pkg/bin/ActionTunnelApplet.exe"
+cp "$REMOTE/ActionTunnelRemote.exe" "$T/pkg/bin/ActionTunnelRemote.exe"
 cp "$SRC/packaging/synology/ui-config" "$T/pkg/ui/config"
 cp "$SRC/packaging/synology/ActionTunnel.sc" "$T/pkg/app/"
 cp "$SRC/packaging/synology/index.cgi" "$T/pkg/ui/" && chmod 755 "$T/pkg/ui/index.cgi"
@@ -98,6 +107,7 @@ for arch in arm64 amd64; do
   mkdir -p "$T/DEBIAN" "$T/usr/bin" "$T/lib/systemd/system"
   cp "$bin" "$T/usr/bin/actiontunnel"
   install -m 644 "$APPLET/ActionTunnelApplet.exe" "$T/usr/bin/ActionTunnelApplet.exe"
+  install -m 644 "$REMOTE/ActionTunnelRemote.exe" "$T/usr/bin/ActionTunnelRemote.exe"
   cp "$SRC/packaging/debian/actiontunnel.service" "$T/lib/systemd/system/"
   cp "$SRC/packaging/debian/postinst" "$SRC/packaging/debian/prerm" "$T/DEBIAN/"
   # 0.7.4: tells the cluster "going to sleep" before the machine suspends

@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Remote desktop</title>
+<link rel="icon" href="/assets/icon-64.png">
+<style>
+/* The page a remote desktop link opens: a one-time password, then that PC's screen. Nothing of Action Tunnel is reachable from here. */
+:root{color-scheme:dark light;--bg:#0f1115;--card:#171a21;--raised:#1f232c;--line:#2a2f3a;--text:#e6e8ee;--muted:#9aa3b2;--accent:#5b8cff;--crit:#f05252}
+@media (prefers-color-scheme:light){:root{--bg:#f4f6fa;--card:#fff;--raised:#eef1f6;--line:#dde2ea;--text:#1b1f27;--muted:#5f6b7c}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.muted{color:var(--muted)}.small{font-size:13px}.crit{color:var(--crit)}
+#gate{min-height:100%;display:flex;align-items:center;justify-content:center;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;width:100%;max-width:380px}
+h1{font-size:19px;margin:0 0 6px}
+input,textarea{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:9px;padding:0 11px;height:40px;width:100%}
+textarea{height:96px;padding:8px 11px;resize:vertical}
+#pw{font:600 20px/1 ui-monospace,Consolas,monospace;letter-spacing:2px;text-align:center;height:46px}
+label{display:block;margin:12px 0 4px;font-size:13px;color:var(--muted)}
+button,select{font:inherit;font-size:13px;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:8px;height:32px;padding:0 10px;cursor:pointer}
+button.pri{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+#go{width:100%;height:42px;margin-top:14px;font-size:15px}
+#view{display:flex;flex-direction:column;height:100%;background:var(--bg)}
+#bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--card)}
+#bar .grow{flex:1;min-width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}
+#stage{position:relative;flex:1;min-height:0;background:#000;overflow:hidden}
+#stage video,#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;touch-action:none;outline:0;-webkit-user-select:none;user-select:none}
+#stage.pinging video,#stage.pinging canvas{cursor:crosshair}
+#msg{position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;text-align:center;padding:20px;color:#fff;background:rgba(0,0,0,.75)}
+#toast{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);max-width:92%;background:rgba(0,0,0,.85);color:#fff;border-radius:8px;padding:7px 12px;font-size:13px}
+.pop{position:absolute;right:8px;top:8px;z-index:3;width:min(340px,calc(100% - 16px));background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px}
+#typer{position:absolute;left:-200px;top:0;width:10px;height:10px;opacity:0}
+</style>
+</head>
+<body>
+<div id="gate"><div class="card">
+ <h1>Remote desktop</h1>
+ <p id="intro" class="small muted">Checking the link…</p>
+ <form id="form" hidden>
+  <label for="pw">One-time password</label>
+  <input id="pw" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="14" placeholder="•••• •••• ••••">
+  <label for="nm">Your name (the person at the PC sees it)</label>
+  <input id="nm" autocomplete="name" maxlength="30">
+  <button id="go" class="pri">Connect</button>
+ </form>
+ <p id="err" class="small crit" role="alert"></p>
+</div></div>
+<div id="view" hidden>
+ <div id="bar">
+  <span class="grow" id="host"></span>
+  <span class="small muted" id="left" title="Time left on this link"></span>
+  <select id="mon" hidden aria-label="Screen"></select>
+  <button id="ping" title="Then click a spot: it is highlighted on the PC's screen">Ping screen</button>
+  <select id="keys" aria-label="Send keys">
+   <option value="">Keys…</option><option value="MetaLeft">Windows key</option><option value="AltLeft+Tab">Alt+Tab</option>
+   <option value="ControlLeft+ShiftLeft+Escape">Task Manager</option><option value="MetaLeft+KeyD">Show desktop</option><option value="AltLeft+F4">Alt+F4</option>
+  </select>
+  <button id="type" title="Show this device's keyboard">Keyboard</button>
+  <button id="clip">Clipboard</button>
+  <button id="snd">Sound on</button>
+  <button id="full">Full screen</button>
+  <button id="bye">Disconnect</button>
+ </div>
+ <div id="stage">
+  <video autoplay playsinline muted tabindex="0"></video>
+  <canvas tabindex="0" hidden></canvas>
+  <audio autoplay></audio>
+  <input id="typer" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <div id="msg"><span id="msgt">Connecting…</span><button id="again" class="pri" hidden>Connect again</button></div>
+  <div id="clipbox" class="pop" hidden>
+   <textarea id="cliptext" placeholder="Text for the PC's clipboard"></textarea>
+   <div style="display:flex;gap:6px;justify-content:flex-end"><button id="clipget">Get the PC's</button><button id="clipput" class="pri">Send to PC</button></div>
+  </div>
+  <div id="toast" hidden></div>
+ </div>
+</div>
+<script>
+(()=>{
+const $=s=>document.querySelector(s);
+const Q=new URLSearchParams(location.search),NODE=Q.get("n")||"",TOKEN=location.hash.slice(1),KEY="desk:"+TOKEN.slice(0,16);
+const S={sid:"",ice:[],pc:null,inp:null,exp:0,skew:0,ended:false,up:false};
+try{S.sid=sessionStorage.getItem(KEY)||""}catch(e){}
+const vid=$("video"),cv=$("canvas"),aud=$("audio"),stage=$("#stage");
+
+async function api(op,body){
+  const r=await fetch("/api/guest/desk/"+op+"?n="+encodeURIComponent(NODE),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({token:TOKEN,sid:S.sid},body||{}))});
+  let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok){const e=new Error(j.error||("The PC could not be reached ("+r.status+")"));e.status=r.status;throw e}
+  return j}
+
+function setExp(j){S.exp=j.exp;S.skew=j.now?j.now-Date.now()/1000:S.skew}
+function tick(){if(!S.exp||S.ended)return;const n=Math.max(0,Math.round(S.exp-Date.now()/1000-S.skew));
+  $("#left").textContent=(n>=3600?Math.floor(n/3600)+" h ":"")+(n>=60?Math.floor(n%3600/60)+" min":n+" s")+" left";
+  if(!n)end("This link has expired.")}
+setInterval(tick,1000);
+
+function end(text){S.ended=true;S.up=false;const pc=S.pc;S.pc=null;if(pc)pc.close();
+  try{sessionStorage.removeItem(KEY)}catch(e){}
+  $("#gate").hidden=false;$("#view").hidden=true;$("#form").hidden=true;$("#intro").textContent=text;$("#err").textContent="";
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})}
+function say(text,retry){$("#msg").hidden=false;$("#msgt").textContent=text;$("#again").hidden=!retry}
+let toastT=0;function toast(text){const t=$("#toast");t.textContent=text;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,4000)}
+
+// ---------- password ----------
+$("#pw").addEventListener("input",e=>{const i=e.target,v=i.value.replace(/[^0-9!@#$%*]/g,"").slice(0,12);i.value=v.replace(/(.{4})(?=.)/g,"$1 ")});
+$("#form").addEventListener("submit",async e=>{e.preventDefault();$("#err").textContent="";$("#go").disabled=true;
+  try{const j=await api("login",{password:$("#pw").value,name:$("#nm").value});S.sid=j.sid;S.ice=j.ice||[];setExp(j);
+    try{sessionStorage.setItem(KEY,S.sid)}catch(_){}
+    start(j.host)}
+  catch(x){if(x.status===410)end(x.message);else $("#err").textContent=x.message}
+  $("#go").disabled=false});
+
+async function open(){
+  if(!TOKEN){end("This is not a complete link.");return}
+  try{const j=await api("info");setExp(j);
+    if(j.mine){S.ice=j.ice||[];start(j.host);return}
+    if(j.used){end("This link's password has already been used. Ask for a new link.");return}
+    $("#intro").textContent="Enter the password you were given to control "+j.host+".";$("#form").hidden=false;$("#pw").focus()}
+  catch(x){end(x.message)}}
+
+// ---------- the connection ----------
+const gathered=pc=>new Promise(res=>{let quiet=0;const go=()=>{clearTimeout(quiet);clearTimeout(cap);pc.removeEventListener("icecandidate",on);res()},cap=setTimeout(go,3000);
+  const on=e=>{if(!e.candidate)go();else if(!/ typ host /.test(e.candidate.candidate)){clearTimeout(quiet);quiet=setTimeout(go,250)}};pc.addEventListener("icecandidate",on);if(pc.iceGatheringState==="complete")go()});
+
+function start(host){$("#gate").hidden=true;$("#view").hidden=false;$("#host").textContent=host;document.title=host+" · Remote desktop";tick();connect()}
+
+async function connect(){
+  if(S.ended)return;
+  const old=S.pc;S.pc=null;S.up=false;if(old)old.close();say("Connecting…");
+  const pc=new RTCPeerConnection({iceServers:S.ice});S.pc=pc;
+  const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onScreen;
+  S.inp=pc.createDataChannel("input",{ordered:true});
+  const tr=pc.addTransceiver("video",{direction:"recvonly"});
+  try{const c=RTCRtpReceiver.getCapabilities("video").codecs;tr.setCodecPreferences([...c.filter(x=>/h264/i.test(x.mimeType)),...c.filter(x=>!/h264/i.test(x.mimeType))])}catch(e){}
+  pc.addTransceiver("audio",{direction:"recvonly"});
+  pc.ontrack=e=>{const el=e.track.kind==="audio"?aud:vid;el.srcObject=new MediaStream([e.track]);el.play().catch(()=>{})};
+  pc.onconnectionstatechange=()=>{if(pc!==S.pc)return;const st=pc.connectionState;
+    if(st==="connected"){S.up=true;say("Waiting for the picture…")}
+    else if(st==="failed"||st==="closed"){S.up=false;say("The connection was lost.",true)}};
+  try{
+    await pc.setLocalDescription(await pc.createOffer());await gathered(pc);
+    const a=await api("offer",{sdp:pc.localDescription.sdp.replace(/a=setup:actpass/g,"a=setup:active")});
+    if(pc===S.pc)await pc.setRemoteDescription({type:"answer",sdp:a.sdp})}
+  catch(x){if(pc!==S.pc)return;if(x.status===410||x.status===403)end(x.message);else say(x.message,true)}}
+$("#again").onclick=async()=>{try{const j=await api("info");if(!j.mine){end("This link can no longer be used.");return}S.ice=j.ice||S.ice;setExp(j);connect()}
+  catch(x){if(x.status===410)end(x.message);else say(x.message,true)}};
+vid.addEventListener("loadeddata",()=>{vid.hidden=false;cv.hidden=true;$("#msg").hidden=true;vid.focus()});
+
+// notes from the PC, and pictures where it cannot make video
+let parts=[],drawing=false,next=null;
+async function draw(b){if(drawing){next=b;return}drawing=true;
+  try{const bmp=await createImageBitmap(new Blob([b],{type:"image/jpeg"}));if(cv.width!==bmp.width||cv.height!==bmp.height){cv.width=bmp.width;cv.height=bmp.height}
+    cv.getContext("2d").drawImage(bmp,0,0);bmp.close();if(cv.hidden){cv.hidden=false;vid.hidden=true;$("#msg").hidden=true;cv.focus()}}catch(e){}
+  drawing=false;if(next){const n=next;next=null;draw(n)}}
+function onScreen(e){
+  if(typeof e.data==="string"){note(e.data);return}
+  const a=new Uint8Array(e.data);parts.push(a.subarray(1));if(a[0]===1)return;
+  const all=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let o=0;parts.forEach(p=>{all.set(p,o);o+=p.length});parts=[];
+  if(all[0]===123)note(new TextDecoder().decode(all));else draw(all)}
+function note(t){let j;try{j=JSON.parse(t)}catch(e){return}
+  if(j.error){S.up=false;if(/expired|was ended|destroyed|locked down/.test(j.error))end(j.error);else say(j.error,true);return}
+  if(j.blocked){toast(j.blocked);return}
+  if(j.clip!==undefined){$("#clipbox").hidden=false;$("#cliptext").value=j.clip;$("#cliptext").select();if(!j.clip)toast("The PC's clipboard holds no text");return}
+  if(j.screen){const m=j.screen.monitors||1,s=$("#mon");s.hidden=m<2;
+    if(s.options.length!==m+1){s.textContent="";for(let i=0;i<m;i++)s.add(new Option("Screen "+(i+1),i));s.add(new Option("All screens",-1))}
+    s.value=String(j.screen.monitor||0)}}
+
+// ---------- input ----------
+const send=o=>{const c=S.inp;if(S.up&&c&&c.readyState==="open")c.send(JSON.stringify(o))};
+// where on the picture (0…1), allowing for the black bars around it
+function pos(e){const el=e.currentTarget,r=el.getBoundingClientRect(),pw=el.videoWidth||el.width||r.width,ph=el.videoHeight||el.height||r.height,
+  k=Math.min(r.width/pw,r.height/ph),w=pw*k,h=ph*k;
+  return{x:Math.max(0,Math.min(1,(e.clientX-r.left-(r.width-w)/2)/w)),y:Math.max(0,Math.min(1,(e.clientY-r.top-(r.height-h)/2)/h))}}
+let pinging=false,lastMove=0;const downs=new Set();
+function setPing(on){pinging=on;$("#ping").classList.toggle("on",on);stage.classList.toggle("pinging",on)}
+for(const el of [vid,cv]){
+  el.addEventListener("pointermove",e=>{const t=Date.now();if(pinging||t-lastMove<16)return;lastMove=t;send(Object.assign({t:"m"},pos(e)))});
+  el.addEventListener("pointerdown",e=>{e.preventDefault();el.focus();if(aud.paused)aud.play().catch(()=>{});
+    if(pinging){send(Object.assign({t:"ping"},pos(e)));setPing(false);return}
+    try{el.setPointerCapture(e.pointerId)}catch(x){}downs.add(e.button);send(Object.assign({t:"d",b:e.button},pos(e)))});
+  const up=e=>{e.preventDefault();const b=Math.max(0,e.button);if(downs.delete(b))send(Object.assign({t:"u",b},pos(e)))};
+  el.addEventListener("pointerup",up);el.addEventListener("pointercancel",up);
+  el.addEventListener("contextmenu",e=>e.preventDefault());
+  el.addEventListener("wheel",e=>{e.preventDefault();send({t:"w",dy:Math.sign(e.deltaY)*120,dx:Math.sign(e.deltaX)*120})},{passive:false})}
+const held=new Set();
+function key(down,e){const a=document.activeElement;if(a!==vid&&a!==cv)return;e.preventDefault();if(down)held.add(e.code);else held.delete(e.code);send({t:"k",code:e.code,key:e.key,down})}
+addEventListener("keydown",e=>key(true,e),true);addEventListener("keyup",e=>key(false,e),true);
+addEventListener("blur",()=>{held.forEach(c=>send({t:"k",code:c,key:"",down:false}));held.clear()});
+const tap=(code,k)=>{send({t:"k",code,key:k||"",down:true});send({t:"k",code,key:k||"",down:false})};
+$("#keys").onchange=e=>{const c=e.target.value.split("+");e.target.value="";if(!c[0])return;
+  c.forEach(k=>send({t:"k",code:k,key:"",down:true}));c.reverse().forEach(k=>send({t:"k",code:k,key:"",down:false}));(cv.hidden?vid:cv).focus()};
+// a phone's keyboard: what is typed goes as characters
+const typer=$("#typer");
+$("#type").onclick=()=>{typer.value=" ";typer.focus()};
+typer.addEventListener("input",e=>{if(e.inputType==="deleteContentBackward")tap("Backspace");else if(e.inputType==="insertLineBreak")tap("Enter");else for(const ch of typer.value.slice(1))tap("",ch);typer.value=" "});
+typer.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();tap("Enter")}});
+
+// ---------- tools ----------
+$("#ping").onclick=()=>setPing(!pinging);
+$("#mon").onchange=e=>send({t:"mon",i:+e.target.value});
+$("#clip").onclick=()=>{$("#clipbox").hidden=!$("#clipbox").hidden};
+$("#clipput").onclick=()=>{send({t:"clip",text:$("#cliptext").value.slice(0,60000)});$("#clipbox").hidden=true;toast("Sent: press Ctrl+V on the PC")};
+$("#clipget").onclick=()=>send({t:"clipget"});
+$("#snd").onclick=()=>{aud.muted=!aud.muted;$("#snd").textContent=aud.muted?"Sound off":"Sound on";if(!aud.muted)aud.play().catch(()=>{})};
+$("#full").onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else if($("#view").requestFullscreen)$("#view").requestFullscreen().then(()=>{navigator.keyboard&&navigator.keyboard.lock&&navigator.keyboard.lock().catch(()=>{})}).catch(()=>{})};
+if(!$("#view").requestFullscreen)$("#full").hidden=true;
+$("#bye").onclick=()=>{api("leave").catch(()=>{});S.up=false;const pc=S.pc;S.pc=null;if(pc)pc.close();say("Disconnected. You can connect again from this tab while the link lasts.",true)};
+addEventListener("pagehide",()=>{if(S.pc&&navigator.sendBeacon)navigator.sendBeacon("/api/guest/desk/leave?n="+encodeURIComponent(NODE),new Blob([JSON.stringify({token:TOKEN,sid:S.sid})],{type:"application/json"}))});
+open();
+})();
+</script>
+</body>
+</html>
