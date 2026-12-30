@@ -140,9 +140,38 @@ function rtcFitApply(box,el,pw,ph,fit){const mode=fit!=null?fit:rtcFitGet(),st=e
  if(!mode||!pw||!ph||!bw||!bh){st.width=st.height=st.flex=st.objectFit="";st.maxWidth=st.maxHeight="100%";return}
  const k=(mode==="fill"?Math.max:Math.min)(bw/pw,bh/ph),w=mode==="stretch"?bw:pw*k,h=mode==="stretch"?bh:ph*k;
  st.maxWidth=st.maxHeight="none";st.flex="none";st.objectFit="fill";st.width=Math.round(w)+"px";st.height=Math.round(h)+"px"}
-// full screen: a small tab at the top centre opens a drawer to leave full screen, size the picture
-// and unplug the USB over IP devices in use on the PC. It replaces the faint side button.
-// also the VNC viewer's drawer (views-vnc.js): no picture size there, Ctrl+Alt+Del instead
+// full screen: small tabs at the edges (draggable along any of the 4 edges, remembered between visits)
+// open drawers to leave full screen, size the picture, unplug USB devices, or switch computers.
+// also the VNC viewer's drawers (views-vnc.js): no picture size there, Ctrl+Alt+Del instead
+const RTC_FS_EDGES=["top","bottom","left","right"];
+function rtcFsPosLoad(key,def){try{const p=JSON.parse(localStorage.getItem(key)||"");if(p&&RTC_FS_EDGES.includes(p.edge)&&typeof p.pos==="number"&&isFinite(p.pos))return{edge:p.edge,pos:Math.max(0.04,Math.min(0.96,p.pos))}}catch(e){}return def}
+function rtcFsPosSave(key,p){try{localStorage.setItem(key,JSON.stringify({edge:p.edge,pos:Math.round(p.pos*1000)/1000}))}catch(e){}}
+function rtcFsApplyPos(el,p){
+ el.dataset.edge=p.edge;
+ const s=el.style;s.left=s.right=s.top=s.bottom=s.transform="";
+ const pct=(Math.max(0.04,Math.min(0.96,p.pos))*100).toFixed(2)+"%";
+ if(p.edge==="top"){s.top="0";s.left=pct;s.transform="translateX(-50%)"}
+ else if(p.edge==="bottom"){s.bottom="0";s.left=pct;s.transform="translateX(-50%)"}
+ else if(p.edge==="left"){s.left="0";s.top=pct;s.transform="translateY(-50%)"}
+ else{s.right="0";s.top=pct;s.transform="translateY(-50%)"}}
+// lets a fullscreen pull-out tab be dragged along the window edges; click still toggles the drawer
+function rtcFsBindDrag(el,tab,w,key,def,onClose){
+ let pos=rtcFsPosLoad(key,def);rtcFsApplyPos(el,pos);
+ let down=null,dragged=false,suppress=false;
+ tab.addEventListener("pointerdown",e=>{if(e.button!==0)return;down={id:e.pointerId,sx:e.clientX,sy:e.clientY};dragged=false;try{tab.setPointerCapture(e.pointerId)}catch(_){}});
+ tab.addEventListener("pointermove",e=>{if(!down||e.pointerId!==down.id)return;
+  if(!dragged){if(Math.hypot(e.clientX-down.sx,e.clientY-down.sy)<6)return;dragged=true;el.classList.add("dragging");onClose&&onClose()}
+  const r=w.getBoundingClientRect(),x=e.clientX,y=e.clientY;
+  const dists=[["top",Math.abs(y-r.top)],["bottom",Math.abs(r.bottom-y)],["left",Math.abs(x-r.left)],["right",Math.abs(r.right-x)]];
+  dists.sort((a,b)=>a[1]-b[1]);
+  const edge=dists[0][0];
+  const raw=(edge==="top"||edge==="bottom")?(x-r.left)/Math.max(1,r.width):(y-r.top)/Math.max(1,r.height);
+  pos={edge,pos:Math.max(0.04,Math.min(0.96,raw))};
+  rtcFsApplyPos(el,pos)});
+ const end=e=>{if(!down||e.pointerId!==down.id)return;down=null;try{tab.releasePointerCapture(e.pointerId)}catch(_){}
+  if(dragged){dragged=false;el.classList.remove("dragging");rtcFsPosSave(key,pos);suppress=true;setTimeout(()=>{suppress=false},0)}};
+ tab.addEventListener("pointerup",end);tab.addEventListener("pointercancel",end);
+ return{wasDragged:()=>suppress,refresh:()=>{pos=rtcFsPosLoad(key,def);rtcFsApplyPos(el,pos)}}}
 function rtcFsDrawer(w,n,R,phone,onFit,focus){
  const el=document.createElement("div");el.className="rtcfs";
  el.innerHTML=`<div class="rtcfsd" hidden role="dialog" aria-label="Full screen controls"><button type="button" class="btn sm pri" data-fs="exit">Exit full screen</button>
@@ -152,7 +181,7 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
   ${onFit?`<label class="f">Picture size<select data-fs="fit">${rtcFitOptions()}</select></label>`:`<button type="button" class="btn sm" data-fs="cad">Ctrl+Alt+Del</button>`}
   ${phone?"":`<div><b class="small">USB devices in use here</b><div data-fs="usb"></div></div>
   <button type="button" class="btn sm" data-fs="add" aria-expanded="false">${svg("usb",14)} Connect a device</button><div data-fs="pick" class="rtcusb" hidden></div>`}</div>
-  <button type="button" class="rtcfstab" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="28" height="18" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button>`;
+  <button type="button" class="rtcfstab" aria-label="Full screen controls (drag to reposition)" title="Full screen controls (drag to move along edges)" aria-expanded="false"><svg class="rtcfschev" width="24" height="16" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button>`;
  const d=el.querySelector(".rtcfsd"),tab=el.querySelector(".rtcfstab"),box=el.querySelector("[data-fs=usb]"),sel=el.querySelector("[data-fs=fit]");let t=0;
  // the same screen buttons as the title bar (out of sight in full screen), and the key that steps through them
  const screens=()=>{const sec=el.querySelector("[data-fs=screens]"),to=sec.firstElementChild,from=R.scr?[...R.scr.querySelectorAll(R.monSel||".mons button")]:[];sec.hidden=from.length<2;
@@ -174,7 +203,8 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
  if(add)add.onclick=()=>picking(pick.hidden);
  const open=on=>{if(!on)picking(false);d.hidden=!on;el.classList.toggle("open",on);tab.setAttribute("aria-expanded",on);clearInterval(t);
   if(on){const sh=el.querySelector("[data-fs=share]");if(sh&&R.shareGet)sh.checked=R.shareGet();screens();if(sel)sel.value=R.fitGet?R.fitGet():rtcFitGet();if(box){box.innerHTML='<p class="xs muted"><span class="spin"></span> Looking…</p>';draw();t=setInterval(()=>{el.isConnected?draw():clearInterval(t)},5000)}}else focus()};
- tab.onclick=()=>open(d.hidden);if(sel)sel.onchange=()=>onFit(sel.value);
+ const dragCtl=rtcFsBindDrag(el,tab,w,"at_fspos_ctl",{edge:"top",pos:0.5},()=>{if(!d.hidden)open(false)});
+ tab.onclick=()=>{if(dragCtl.wasDragged())return;open(d.hidden)};if(sel)sel.onchange=()=>onFit(sel.value);
  const sh=el.querySelector("[data-fs=share]");if(sh)sh.onchange=()=>{if(R.shareSet)R.shareSet(sh.checked)};
  const cad=el.querySelector("[data-fs=cad]");if(cad)cad.onclick=()=>{open(false);R.send({t:"cad"})};
  // this device's own clipboard window: only what is inside the full screen element shows, so it
@@ -187,9 +217,27 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
  el.querySelector("[data-fs=exit]").onclick=()=>{open(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})};
  el.addEventListener("pointerdown",e=>e.stopPropagation());
  w.addEventListener("pointerdown",e=>{if(!d.hidden&&!el.contains(e.target))open(false)},true);
- document.addEventListener("fullscreenchange",()=>{if(document.fullscreenElement!==w){clipBack();if(!d.hidden)open(false)}});
+ document.addEventListener("fullscreenchange",()=>{dragCtl.refresh();if(document.fullscreenElement!==w){clipBack();if(!d.hidden)open(false)}});
  R.clipBack=clipBack;
- w.appendChild(el)}
+ w.appendChild(el);
+ // second draggable pull-out: device selector listing all available machines (like the titlebar picker)
+ if(!phone){
+  const devEl=document.createElement("div");devEl.className="rtcfs rtcfs-dev";
+  devEl.innerHTML=`<div class="rtcfsd" hidden role="dialog" aria-label="Switch device"><b class="small">Devices</b><div class="rtcfsdevs" role="menu"></div></div>
+   <button type="button" class="rtcfstab rtcfstab-dev" aria-label="Switch device (drag to reposition)" title="Switch device (drag to move along edges)" aria-expanded="false">${svg("pc",15)}<svg class="rtcfschev" width="14" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button>`;
+  const dd=devEl.querySelector(".rtcfsd"),dtab=devEl.querySelector(".rtcfstab"),dlist=devEl.querySelector(".rtcfsdevs");
+  const devNodes=()=>((S.site||{}).nodes||[]).filter(x=>(R.onPickPc?canRemote(x):hasRtc(x)&&canRemote(x))&&can("remote.desktop",x.id)).sort((a,b)=>b.online-a.online||a.name.localeCompare(b.name));
+  const drawDevs=()=>{const list=devNodes();
+   dlist.innerHTML=list.length?list.map(x=>`<button type="button" class="btn sm rtcfsdev${x.id===n.id?" pri":""}" role="menuitemradio" aria-checked="${x.id===n.id}" data-dev="${esc(x.id)}" ${x.online||x.id===n.id?"":"disabled"}><span class="dot ${x.online?"on":""}"></span><span class="ell grow" style="text-align:left">${esc(x.name)}</span>${x.online?"":`<span class="xs muted">offline</span>`}</button>`).join(""):'<p class="xs muted">No available devices.</p>';
+   dlist.querySelectorAll("[data-dev]").forEach(b=>b.onclick=()=>{const id=b.dataset.dev;devOpen(false);if(id===n.id)return;const target=nodeById(id);if(!target)return;
+    if(R.onPickPc)R.onPickPc(target);else if(typeof popPcGo==="function"&&POP&&(POP.kind==="screen"||POP.kind==="shortcut"))popPcGo(id);else ACT.rtcOpen(id+"/0")})};
+  const devOpen=on=>{dd.hidden=!on;devEl.classList.toggle("open",on);dtab.setAttribute("aria-expanded",on);if(on){if(!d.hidden)open(false);drawDevs()}else focus()};
+  const dragDev=rtcFsBindDrag(devEl,dtab,w,"at_fspos_dev",{edge:"top",pos:0.32},()=>{if(!dd.hidden)devOpen(false)});
+  dtab.onclick=()=>{if(dragDev.wasDragged())return;devOpen(dd.hidden)};
+  devEl.addEventListener("pointerdown",e=>e.stopPropagation());
+  w.addEventListener("pointerdown",e=>{if(!dd.hidden&&!devEl.contains(e.target))devOpen(false)},true);
+  document.addEventListener("fullscreenchange",()=>{dragDev.refresh();if(document.fullscreenElement!==w&&!dd.hidden)devOpen(false)});
+  w.appendChild(devEl)}}
 function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
  const noFF=[],noEnc=[],noApp=[];
  [["hs","H.265"],["av1","AV1"],["vp9","VP9"],["vp8","VP8"],["vs","H.264"]].forEach(([k,l])=>{if(ok.includes(k))return;

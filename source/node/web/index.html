@@ -566,7 +566,11 @@ body.popwin .awin.popfill .awh{cursor:default}
 .fsexit{display:none;position:absolute;left:8px;top:50%;transform:translateY(-50%);z-index:30;width:32px;height:32px;padding:0;border:0;border-radius:8px;background:rgba(0,0,0,.6);color:#fff;opacity:.35;transition:opacity .15s;cursor:pointer;place-items:center}.fsexit:hover,.fsexit:focus-visible{opacity:1}
 .wtg.wtfs>.fsexit{display:grid}
 /* remote screen in full screen: the drawer and its tab at the top centre */
-.rtcfs{display:none;position:absolute;left:50%;top:0;transform:translateX(-50%);z-index:46;flex-direction:column;align-items:center}
+.rtcfs{display:none;position:absolute;z-index:46;flex-direction:column;align-items:center;touch-action:none}
+.rtcfs.dragging,.rtcfs.dragging>.rtcfstab{transition:none!important;cursor:grabbing}
+.rtcfs[data-edge=bottom]{flex-direction:column-reverse}
+.rtcfs[data-edge=left]{flex-direction:row-reverse}
+.rtcfs[data-edge=right]{flex-direction:row}
 .awin.rtcfull>.rtcfs{display:flex}.awin.rtcfull .rtclock{top:30px!important}
 body.popwin .awin.rtcw>#clipwin{display:flex!important}
 .rtcw>#clipwin [data-aw=min],.rtcw>#clipwin [data-aw=pop]{display:none}
@@ -575,9 +579,25 @@ body.popwin .awin.rtcw>#clipwin{display:flex!important}
 body.popwin .awin.popfill.rtchide,.awin.rtchide{display:none!important}.vncstat{white-space:nowrap}.rtcdrop.vncusb{z-index:75}
 .rtcpw{position:relative;overflow:hidden;touch-action:none;user-select:none}
 .rtcpw::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:0;background:var(--crit)}.rtcpw.holding::after{width:100%;transition:width 1s linear}
-.rtcfstab{width:96px;height:32px;padding:0;border:0;border-radius:0 0 16px 16px;background:rgba(0,0,0,.55);color:#fff;opacity:.45;cursor:pointer;display:grid;place-items:center;transition:opacity .15s}
-.rtcfstab:hover,.rtcfstab:focus-visible,.rtcfs.open>.rtcfstab{opacity:.95}.rtcfs.open>.rtcfstab svg{transform:rotate(180deg)}
+.rtcfstab{width:96px;height:32px;padding:0;border:0;border-radius:0 0 16px 16px;background:rgba(0,0,0,.55);color:#fff;opacity:.45;cursor:grab;display:flex;align-items:center;justify-content:center;gap:6px;transition:opacity .15s;user-select:none;touch-action:none}
+.rtcfs[data-edge=bottom]>.rtcfstab{border-radius:16px 16px 0 0}
+.rtcfs[data-edge=left]>.rtcfstab,.rtcfs[data-edge=right]>.rtcfstab{width:32px;height:96px;flex-direction:column}
+.rtcfs[data-edge=left]>.rtcfstab{border-radius:0 16px 16px 0}
+.rtcfs[data-edge=right]>.rtcfstab{border-radius:16px 0 0 16px}
+.rtcfs[data-edge=top]>.rtcfstab .rtcfschev{transform:rotate(0deg)}
+.rtcfs[data-edge=bottom]>.rtcfstab .rtcfschev{transform:rotate(180deg)}
+.rtcfs[data-edge=left]>.rtcfstab .rtcfschev{transform:rotate(-90deg)}
+.rtcfs[data-edge=right]>.rtcfstab .rtcfschev{transform:rotate(90deg)}
+.rtcfs[data-edge=top].open>.rtcfstab .rtcfschev{transform:rotate(180deg)}
+.rtcfs[data-edge=bottom].open>.rtcfstab .rtcfschev{transform:rotate(0deg)}
+.rtcfs[data-edge=left].open>.rtcfstab .rtcfschev{transform:rotate(90deg)}
+.rtcfs[data-edge=right].open>.rtcfstab .rtcfschev{transform:rotate(-90deg)}
+.rtcfstab:hover,.rtcfstab:focus-visible,.rtcfs.open>.rtcfstab,.rtcfs.dragging>.rtcfstab{opacity:.95}
 .rtcfsd{display:flex;flex-direction:column;gap:10px;width:min(320px,90vw);max-height:80vh;overflow:auto;padding:12px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;box-shadow:0 10px 30px rgba(0,0,0,.45)}.rtcfsd[hidden]{display:none}.rtcfsd>*,.rtcfsd>label.f{flex:none}
+.rtcfs[data-edge=bottom]>.rtcfsd{border-top:1px solid var(--line);border-bottom:0;border-radius:12px 12px 0 0}
+.rtcfs[data-edge=left]>.rtcfsd{border-left:0;border-top:1px solid var(--line);border-radius:0 12px 12px 0}
+.rtcfs[data-edge=right]>.rtcfsd{border-right:0;border-top:1px solid var(--line);border-radius:12px 0 0 12px}
+.rtcfsdevs{display:flex;flex-direction:column;gap:6px}.rtcfsdev{justify-content:flex-start;width:100%}
 /* 0.9.4: the connection status sits in a fixed middle column, so a longer status never moves the title or the buttons */
 .awin.rtcw{container:rtcw/inline-size}
 .awin.rtcw>.awh{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
