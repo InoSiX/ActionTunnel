@@ -60,6 +60,7 @@ type playGuest struct {
 	rtc                 string    // the screen session while connected
 	playSeat                      // the slot and controller (playhost.go)
 	reported            time.Time // the last "report" from this guest's page
+	rate                playRate  // automatic picture quality (playrate.go)
 	voiceEnd            func()    // set once the guest was let into voice: takes them out again
 }
 
@@ -445,6 +446,8 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			return
 		}
 		old := g.rtc
+		g.rate = playRate{}
+		pct := playPct(l, g)
 		g.rtc, g.seen = "", time.Now().Unix()
 		name, lk := g.name, *l
 		playHub.Unlock()
@@ -460,7 +463,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			codec = "h264"
 		}
 		res, code, msg := a.rtcOpen(rtcOfferIn{Room: lk.ID, SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
-			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true, AtOnce: !in.Smoother, Wrap265: in.Wrap265 && !in.NoHEVC}, name, in.SID)
+			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true, AtOnce: !in.Smoother, Wrap265: in.Wrap265 && !in.NoHEVC, Pct: pct}, name, in.SID)
 		if code != 0 {
 			fail(w, code, msg)
 			return

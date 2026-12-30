@@ -89,6 +89,7 @@ func rtcCandidates(d *webrtc.SessionDescription) string {
 func (s *rtcSession) noteLoss(fraction uint8, total uint32) {
 	now := int64(fraction) * 100 / 256
 	s.lossNow.Store(now)
+	s.lossAt.Store(time.Now().UnixNano())
 	if now > s.lossWorst.Load() {
 		s.lossWorst.Store(now)
 	}

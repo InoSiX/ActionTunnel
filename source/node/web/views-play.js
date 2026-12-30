@@ -104,6 +104,7 @@ const PLAY_CSS=`#plr{gap:8px}
 const playSmall=()=>screen.availHeight<1200;
 // the room's window in the compact vertical layout: narrow enough to sit beside a game, as tall as it needs
 // (Windows and Linux apps; a browser popup is opened at PLAY_POP)
+const PLAY_QUALITY=[[0,"Automatic"],[150,"Best (most data)"],[100,"Normal"],[60,"Low data"],[35,"Lowest data"]],playQualityName=p=>p?(PLAY_QUALITY.find(q=>q[0]===p)||[0,p+"%"])[1]:"Automatic quality";
 const PLAY_W=500,PLAY_WIDE=940,PLAY_POP=()=>{let h=0;try{h=+localStorage.getItem("at_playh")||0}catch(e){}return "popup,width="+PLAY_W+",height="+(h>300?h:760)};
 // the window is as tall as what is in it: asked again whenever that changes (the list of windows, the
 // video options rolled open, a new row of voices, the Voice settings dialog). Too tall for the screen
@@ -137,7 +138,10 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
  const q=s=>V.querySelector(s),root=q("#plr");
  root.classList.toggle("small",playSmall());
  const post=async body=>{try{await api("/api/play/host","POST",{link,...body},node)}catch(e){toast(e.message,6000)}};
- const locals=()=>navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[];
+ // The controllers this PC makes for the guests are in the browser's list too. On the sharing PC
+ // only its own count as "You": they were there first, and the pad host says how many they are.
+ const locals=()=>{const l=navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[];
+  return S.me&&node===S.me.node&&R.st&&R.st.ownPads!=null?l.slice(0,R.st.ownPads):l};
  const guest=sid=>(R.st.guests||[]).find(g=>g.sid===sid);
  const url=()=>{if(!R.st)return "";const u=liveUrl(R.st,"/guest/play?n="+encodeURIComponent(node));return u||(R.st.token?location.origin+"/guest/play?n="+encodeURIComponent(node)+"#"+R.st.token:"")};
  function drawLink(){const u=url();q("#pllink").innerHTML=u?`<span class="mono sel" tabindex="0" title="${esc(u)}">${esc(u)}</span><button class="btn sm" type="button" data-act="copy" data-arg="${esc(u)}" title="Copy guest link">${svg("copy",14)}Copy</button>`:'<span class="small crit">No internet address is known for the cluster.</span>';
@@ -178,16 +182,17 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
  const srcSel=()=>({mon:R.st.monitor,mon2:R.st.window?-1:R.st.monitor2,win:R.st.window||0});
  function drawSources(){const el=q("#plsrc");if(!picker)picker=VK.picker(el,{sel:srcSel(),identify:()=>rtcIdentify(node),pick:s=>post(s.win?{op:"source",window:s.win}:{op:"source",monitor:s.mon,monitor2:s.mon2})});
   picker.set(R.src,srcSel())}
- function drawVideo(){const el=q("#plvid"),st=R.st,v={codec:st.h264?"h264":"h265",mode:st.eco?"eco":"smooth",fps:st.fps||60,q:st.width||3840};
+ function drawVideo(){const el=q("#plvid"),st=R.st,v={codec:st.h264?"h264":"h265",mode:st.eco?"eco":"smooth",fps:st.fps||60,q:st.width||3840,pct:st.pct||0};
+  const quality=`<label class="vkfld"><span>Quality</span><select name="pct" data-v="pct" title="How much data the picture may use. Automatic lowers it for a guest whose connection keeps falling behind, and raises it again when there is room.">${PLAY_QUALITY.map(([n,t])=>`<option value="${n}"${n===v.pct?" selected":""}>${t}</option>`).join("")}</select></label>`;
   if(el.contains(document.activeElement))return;
   const note=st.mixed?"Each guest gets the best codec their browser plays, so your PC may make H.265 and H.264 at the same time.":"H.265 while every guest can play it. When a guest who cannot joins or leaves, everyone's picture pauses for a moment while it changes.";
-  el.innerHTML=VK.vidHTML(v,[[1280,"1280 wide"],[1920,"1920 wide"],[2560,"2560 wide"],[3840,"Full (up to 4K)"]]).replace(/<option value="(45|20|15|10|0)"[^>]*>[^<]*<\/option>/g,"")
+  el.innerHTML=VK.vidHTML(v,[[1280,"1280 wide"],[1920,"1920 wide"],[2560,"2560 wide"],[3840,"Full (up to 4K)"]]).replace(/<option value="(45|20|15|10|0)"[^>]*>[^<]*<\/option>/g,"").replace(/<\/div>$/,quality+"</div>")
    +`<div class="row between" style="margin-top:8px;gap:8px"><label class="row small" style="gap:6px"><input type="checkbox" data-one${st.mixed?"":" checked"}> Use one video codec for everyone</label><span class="muted" style="flex:none;cursor:help" title="${esc(note+" Changes here reach guests without reconnecting; two screens together are sent as H.264.")}">${svg("info",14)}</span></div>`;
-  const one=el.querySelector("[data-one]");one.onchange=()=>{one.blur();post({op:"video",width:v.q,fps:v.fps,eco:v.mode==="eco",h264:v.codec==="h264",mixed:!one.checked})};
-  el.querySelectorAll("[data-v]").forEach(i=>i.onchange=()=>{const g=k=>el.querySelector(`[data-v="${k}"]`).value;i.blur();post({op:"video",width:+g("q"),fps:+g("fps"),eco:g("mode")==="eco",h264:g("codec")==="h264"})})}
+  const one=el.querySelector("[data-one]");one.onchange=()=>{one.blur();post({op:"video",width:v.q,fps:v.fps,eco:v.mode==="eco",h264:v.codec==="h264",mixed:!one.checked,pct:v.pct})};
+  el.querySelectorAll("[data-v]").forEach(i=>i.onchange=()=>{const g=k=>el.querySelector(`[data-v="${k}"]`).value;i.blur();post({op:"video",width:+g("q"),fps:+g("fps"),eco:g("mode")==="eco",h264:g("codec")==="h264",pct:+g("pct")})})}
 // what is chosen, shown while the video options are rolled up
  function drawSum(){const st=R.st,w=st.width||3840,s=st.sound||0,app=((st.sources||{}).windows||[]).find(x=>x.h===s);
-  q("#plvidsum").textContent=[st.h264?"H.264":"H.265",st.eco?"Eco":"Smooth",(st.fps||60)+" fps",w>=3840?"Full size":w+" wide",s===0?"sound automatic":s===-1?"all PC sound":s===-2?"no sound":"sound: "+(app?app.name||app.app:"closed program"),st.mixed?"codec per guest":""].filter(Boolean).join(" · ")}
+  q("#plvidsum").textContent=[st.h264?"H.264":"H.265",st.eco?"Eco":"Smooth",(st.fps||60)+" fps",playQualityName(st.pct||0),w>=3840?"Full size":w+" wide",s===0?"sound automatic":s===-1?"all PC sound":s===-2?"no sound":"sound: "+(app?app.name||app.app:"closed program"),st.mixed?"codec per guest":""].filter(Boolean).join(" · ")}
 // what the guests hear. Action Tunnel's own sound (the voice chat) is never part of it
  function drawSound(){const el=q("#plsnd"),s=R.st.sources;if(!el||!s)return;const cur=R.st.sound||0;
   const apps=new Map();for(const x of s.windows){if(!x.app||/^(ApplicationFrameHost|ActionTunnel\.Desktop)$/i.test(x.app))continue;if(!apps.has(x.app)||x.h===cur)apps.set(x.app,x)}
@@ -224,7 +229,7 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
  function lights(){if(!R.st)return;
   for(const g of R.st.guests||[]){const el=V.querySelector(`#plcard [data-sid="${g.sid}"]`);if(!el)continue;
    playLight(el.querySelector("svg"),playDown(g),(g.axes||[]).map((v,i)=>(i%2?-v:v)/32767));
-   el.querySelector("[data-ping]").textContent=!g.connected?"connecting…":g.ping?g.ping+" ms":""}
+   el.querySelector("[data-ping]").textContent=!g.connected?"connecting…":g.ping?g.ping+" ms"+(!R.st.pct&&g.pct<100?" · "+g.pct+"% quality":""):""}
   const me=locals().find(g=>g.index===R.me),el=q("#plme");
   if(me&&el){const s=new Set();me.buttons.forEach((b,i)=>{if(b.pressed||b.value>0.5)s.add(i)});playLight(el.querySelector("svg"),s,me.axes)}}
  function apply(st){R.st=st;R.v=String(st.v);
@@ -233,8 +238,8 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
   const lk=[url(),st.voice].join();if(lk!==R.lk){R.lk=lk;drawLink()}
   if(st.sources!==undefined){R.src=st.sources;R.sv=String(st.sv)}
   st.sources=R.src; // sent only when the list is new
-  const sk=JSON.stringify([R.sv,st.monitor,st.monitor2,st.window,st.sound]);if(sk!==R.srcKey){R.srcKey=sk;drawSources();drawSound();drawSum()}
-  const vk=[st.width,st.fps,st.eco,st.h264,st.mixed].join();if(vk!==R.vidKey){R.vidKey=vk;drawVideo();drawSum()}
+  const sk=JSON.stringify([R.sv,st.pct,st.monitor,st.monitor2,st.window,st.sound]);if(sk!==R.srcKey){R.srcKey=sk;drawSources();drawSound();drawSum()}
+  const vk=[st.width,st.fps,st.eco,st.h264,st.mixed,st.pct].join();if(vk!==R.vidKey){R.vidKey=vk;drawVideo();drawSum()}
   people();lights()
   if(!R.fitted&&R.src){R.fitted=true;playFit(root)}}
  function people(){if(!R.st||R.over)return;

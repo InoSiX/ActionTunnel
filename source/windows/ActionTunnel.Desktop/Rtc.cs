@@ -236,6 +236,8 @@ namespace ActionTunnel.Desktop
         long window; // Play Together: one window is shared instead of a screen (0 = a screen)
         long snd; // Play Together, the host's choice: 0 automatic, -1 the whole PC, -2 none, else a window's program
         bool padsOnly; // Play Together: the room's controller helper (no viewer)
+        int pct = 100; // Play Together: picture data as a percent of the usual (the host's choice, or automatic)
+        int Scaled(int rate) => (int)Math.Max(300_000, Math.Min(40_000_000, (long)rate * pct / 100));
         long noOwnPicture; // a window Windows would not capture by itself
         int winAway; // turns of the loop with the shared window not on screen
         int winResizes; // "changed size" in a row with no picture in between
@@ -269,6 +271,8 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("play", out var plv) && plv is bool plb) play = plb;
             if (o.TryGetValue("main264", out var mpv) && mpv is bool mpb) main264 = mpb;
             if (o.TryGetValue("padsOnly", out var pov) && pov is bool pob) padsOnly = pob;
+            pads.Reserve = padsOnly;
+            pct = Math.Max(25, Math.Min(200, I("pct", 100)));
             if (o.TryGetValue("window", out var wv) && long.TryParse(wv?.ToString(), out var wh)) window = wh;
             if (window == 0 && I("mon2", -1) >= 0) { pairA = monitor; pairB = I("mon2", -1); monitor = -1; }
             if (o.TryGetValue("snd", out var snv) && long.TryParse(snv?.ToString(), out var sn)) snd = sn;
@@ -305,6 +309,21 @@ namespace ActionTunnel.Desktop
         readonly TaskCompletionSource<bool> ended = new TaskCompletionSource<bool>();
         public void Stop() { try { stop.Cancel(); } catch { } }
 
+        /// <summary>Play Together's pad host: tells the service how many controllers are this PC's own, and any trouble.</summary>
+        async Task PadLoop()
+        {
+            int last = -1, seen = -1;
+            while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open)
+            {
+                var pn = Interlocked.Exchange(ref padNote, null);
+                if (pn != null) await Note(new Dictionary<string, object> { { "padError", pn } });
+                var n = pads.OwnPads(); // the same twice: a controller just added takes a moment to show
+                if (n == seen && n != last) { last = n; await Note(new Dictionary<string, object> { { "ownPads", n } }); }
+                seen = n;
+                await Task.Delay(500, stop.Token);
+            }
+        }
+
         public async Task RunAsync(TrayContext tray)
         {
             string why = null;
@@ -319,7 +338,8 @@ namespace ActionTunnel.Desktop
                 if (sound) StartSound();
                 if (!play && !soundOnly && !held) desk.Post(WakeDisplay);
                 if (!soundOnly) _ = Task.Run(KeepDisplayOn);
-                if (soundOnly) while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open) await Task.Delay(500, stop.Token);
+                if (soundOnly && padsOnly) await PadLoop();
+                else if (soundOnly) while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open) await Task.Delay(500, stop.Token);
                 else await CaptureLoop();
             }
             catch (Exception e)
@@ -582,6 +602,7 @@ namespace ActionTunnel.Desktop
                                 // 0.03-0.15, which left text soft on High; the encoder here reaches about 22 Mbit/s)
                                 double bpp = 0.04 + quality / 100.0 * 0.20;
                                 int rate = (int)Math.Max(300_000, Math.Min(40_000_000, bmp.Width * bmp.Height * (double)fps * bpp));
+                                rate = Scaled(rate);
                                 // 0.8.2: made (and used, and ended) on the thread pool: made on this thread (the UI
                                 // thread, a single-threaded apartment) every call from the pool failed with E_NOINTERFACE
                                 int bw = bmp.Width, bh = bmp.Height, bf = fps;
@@ -771,6 +792,7 @@ namespace ActionTunnel.Desktop
                 double bpp = 0.04 + quality / 100.0 * 0.20;
                 int rate = (int)Math.Max(300_000, Math.Min(40_000_000, w * h * (double)fps * bpp));
                 if (vcodec != "vp8") rate = rate * 2 / 3;
+                rate = Scaled(rate);
                 // JPEG pictures still waiting go first; the duplication here and the piped encoder let go
                 while (encq.Count > 0) { var prev = await encq.Dequeue(); if (prev != null) await SendFrame(prev); }
                 reinit = false; // a change of settings from here on starts it again
@@ -854,6 +876,7 @@ namespace ActionTunnel.Desktop
                 double bpp = 0.04 + quality / 100.0 * 0.20;
                 int rate = (int)Math.Max(300_000, Math.Min(40_000_000, w * h * (double)fps * bpp));
                 if (vcodec != "vp8") rate = rate * 2 / 3;
+                rate = Scaled(rate);
                 string why = ""; int fp = fps, mon = monitor; bool dm = drawCursor;
                 var nz = await desk.Run(() => ZeroCopyH264.OpenRaw(b, mon, w, h, fp, dm, out why));
                 Mark(nz == null ? "own capture failed (" + why + ")" : "own capture opened");
@@ -978,6 +1001,7 @@ namespace ActionTunnel.Desktop
                 await desk.Run(() => { dx.Dispose(); return 0; });
                 double bpp = 0.02 + quality / 100.0 * 0.08;
                 int rate = (int)Math.Max(300_000, Math.Min(monitor < 0 && allMax > 0 ? 40_000_000 : w > 2560 ? 18_000_000 : 12_000_000, w * h * (double)effFps * bpp));
+                rate = Scaled(rate);
                 int fp = effFps, mon = monitor, qual = quality; bool dm = drawCursor;
                 string why = "";
                 ZeroCopyH264 nz = null;
@@ -1370,6 +1394,7 @@ namespace ActionTunnel.Desktop
                     if (D(m, "fps") > 0) fps = Math.Max(1, Math.Min(60, (int)D(m, "fps")));
                     if (D(m, "width") > 0) width = Math.Max(640, Math.Min(3840, (int)D(m, "width")));
                     if (D(m, "quality") > 0) quality = Math.Max(20, Math.Min(95, (int)D(m, "quality")));
+                    if (D(m, "pct") > 0) pct = Math.Max(25, Math.Min(200, (int)D(m, "pct")));
                     // after 1.0.3: the frame rate mode can change without reconnecting (steady or on change)
                     if (m.ContainsKey("h264Mode")) { zcEco = string.Equals(Str(m, "h264Mode"), "eco", StringComparison.OrdinalIgnoreCase); zcSmooth = !zcEco; }
                     force = true; reinit = true; break;
