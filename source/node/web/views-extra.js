@@ -343,7 +343,8 @@ VIEWS.remote=async V=>{
      ?`<span class="rdmons">${Array.from({length:m},(_,i)=>`<button class="btn sm pri rdmon" data-act="rtcOpen" data-arg="${esc(n.id)}/${i}" title="Screen ${i+1}: opens in a window of its own (or brings it to the front), nothing to install" aria-label="Screen ${i+1}">${rtcMonIcon(i+1)}</button>`).join("")}<button class="btn sm rdmon" data-act="rtcOpen" data-arg="${esc(n.id)}/-1" title="Every screen at once" aria-label="All screens">${rtcAllIcon}</button></span>`
      :`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${esc(n.id)}/0" title="Opens in a window of its own (or brings it to the front), nothing to install">Open</button>`;
     rows.push(rr("WebRTC","pc",btns,"The screen inside Action Tunnel (WebRTC): nothing to install",
-     m>1?`<button type="button" class="btn sm ghost icon" data-act="rtcIdentify" data-arg="${esc(n.id)}" title="${RTC_IDENT}" aria-label="Identify screens of ${esc(n.name)}">${rtcIdentIcon}</button>`:""));}
+     (n.os==="windows"&&can("guests.invite")?`<button type="button" class="btn sm ghost icon" data-act="deskInvite" data-arg="${esc(n.id)}" title="Invite: a link with a one-time password, for someone without an account" aria-label="Invite someone to ${esc(n.name)}">${svg("link",16)}</button>`:"")
+     +(m>1?`<button type="button" class="btn sm ghost icon" data-act="rtcIdentify" data-arg="${esc(n.id)}" title="${RTC_IDENT}" aria-label="Identify screens of ${esc(n.name)}">${rtcIdentIcon}</button>`:"")));}
    if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="3389">Connect</button>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
    // after 1.0.3: Action Tunnel VNC (the device's own, built in); the capture rate is in the viewer's bar
    const vb=n.vnc&&n.vnc.builtin;

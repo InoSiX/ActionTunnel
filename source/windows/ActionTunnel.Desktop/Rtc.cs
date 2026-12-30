@@ -232,6 +232,10 @@ namespace ActionTunnel.Desktop
         int zcTail;    // H.264 Eco: repeats still owed after the last change
         readonly RemotePads pads = new RemotePads();
         bool play; // after 1.0.2: a Play Together guest (screen and controllers only)
+        bool guest; // a remote desktop link's guest: the whole PC, but not Action Tunnel on it
+        readonly HashSet<int> guestButtons = new HashSet<int>(); // pressed by the guest and passed on
+        readonly HashSet<string> guestKeys = new HashSet<string>();
+        string blockedNote; DateTime blockedAt;
         bool main264; // the viewer's offer takes H.264 Main
         long window; // Play Together: one window is shared instead of a screen (0 = a screen)
         long snd; // Play Together, the host's choice: 0 automatic, -1 the whole PC, -2 none, else a window's program
@@ -269,6 +273,7 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("audio", out var auv) && auv is bool aub) sound = aub;
             if (o.TryGetValue("soundOnly", out var sov) && sov is bool sob) soundOnly = sob;
             if (o.TryGetValue("play", out var plv) && plv is bool plb) play = plb;
+            if (o.TryGetValue("guest", out var gv) && gv is bool gb) guest = gb;
             if (o.TryGetValue("main264", out var mpv) && mpv is bool mpb) main264 = mpb;
             if (o.TryGetValue("padsOnly", out var pov) && pov is bool pob) padsOnly = pob;
             pads.Reserve = padsOnly;
@@ -297,7 +302,19 @@ namespace ActionTunnel.Desktop
         /// <summary>Who can control this screen now (Play Together guests only watch and play).</summary>
         public static string Controllers() => string.Join(", ", Active.Values.Where(s => !s.play).Select(s => s.viewer)
             .Concat(AgentSessions.Values.Where(n => !n.EndsWith(" (Play Together)"))).Distinct());
-        public static void StopAll() { foreach (var s in Active.Values.ToList()) s.Stop(); }
+        /// <summary>The person at the PC said stop: a link guest's link ends with it, so they cannot come back.</summary>
+        public static void StopAll()
+        {
+            foreach (var s in Active.Values.ToList())
+            {
+                if (!s.guest) { s.Stop(); continue; }
+                Task.Run(async () =>
+                {
+                    try { await Task.WhenAny(s.Note(new Dictionary<string, object> { { "guestStop", true } }), Task.Delay(1000)); } catch { }
+                    s.Stop();
+                });
+            }
+        }
         /// <summary>0.8.8: stops screen sharing served by this app and waits (at most ms) until each has let go of its capture device.</summary>
         public static async Task StopAllAsync(int ms)
         {
@@ -330,10 +347,19 @@ namespace ActionTunnel.Desktop
             Active[sid] = this;
             tray?.RtcChanged();
             Task recv = null;
+            bool guarded = false;
             try
             {
                 await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{port}/api/local/rtc?sid={Uri.EscapeDataString(sid)}"), stop.Token);
                 if (window != 0 && !play && !held) PlaySources.Raise(window);
+                if (guest)
+                {
+                    GuestGuard.Begin();
+                    guarded = true;
+                    // the service passes nothing to or from the guest until it hears this
+                    await Note(new Dictionary<string, object> { { "guestReady", true } });
+                    tray?.Toast("Action Tunnel", viewer + " is controlling this PC through a link. Stop it from the tray icon.", ToolTipIcon.Warning);
+                }
                 recv = Task.Run(ReceiveLoop);
                 if (sound) StartSound();
                 if (!play && !soundOnly && !held) desk.Post(WakeDisplay);
@@ -354,6 +380,12 @@ namespace ActionTunnel.Desktop
                 try { if (ws.State == WebSocketState.Open) await Task.WhenAny(ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None), Task.Delay(2000)); } catch { }
                 Stop();
                 if (recv != null) try { await Task.WhenAny(recv, Task.Delay(1000)); } catch { }
+                if (guest)
+                {
+                    foreach (var b in guestButtons.ToList()) Mouse(ButtonUp(b), 0);
+                    foreach (var k in guestKeys.ToList()) Key(k, null, false);
+                }
+                if (guarded) GuestGuard.End();
                 try { ws.Dispose(); } catch { }
                 { var a0 = audio; audio = null; if (a0 != null) try { await Task.Run(() => a0.Dispose()); } catch { } }
                 Active.TryRemove(sid, out _);
@@ -525,6 +557,8 @@ namespace ActionTunnel.Desktop
                     if (co != null) await Note(new Dictionary<string, object> { { "clip", co.Length > 60000 ? co.Substring(0, 60000) : co } });
                     var pn = Interlocked.Exchange(ref padNote, null);
                     if (pn != null) await Note(new Dictionary<string, object> { { "padError", pn } });
+                    var bn = Interlocked.Exchange(ref blockedNote, null);
+                    if (bn != null) await Note(new Dictionary<string, object> { { "blocked", bn } });
                     var nc = Interlocked.Exchange(ref nextCodec, null);
                     if (nc != null)
                     {
@@ -1333,6 +1367,7 @@ namespace ActionTunnel.Desktop
             // Play Together guests send a controller only: never a mouse, keys or the clipboard
             // ("src" and "sources" come from the host window through the service, which passes no guest input on)
             if (play && kind != "pad" && kind != "kf" && kind != "src" && kind != "snd" && kind != "pq" && kind != "sources" && kind != "codec" && kind != "novideo") return;
+            if (guest && !GuestMay(m, kind)) return;
             switch (kind)
             {
                 case "m": Move(D(m, "x"), D(m, "y")); break;
@@ -1414,6 +1449,51 @@ namespace ActionTunnel.Desktop
                     if (Agent) try { SendSAS(false); } catch { }
                     break;
             }
+        }
+
+        static uint ButtonUp(int b) => b == 2 ? 0x0010u : b == 1 ? 0x0040u : 0x0004u;
+
+        Point PointAt(double x, double y) => new Point(
+            (int)Math.Round(bounds.X + Math.Max(0, Math.Min(1, x)) * (bounds.Width - 1)),
+            (int)Math.Round(bounds.Y + Math.Max(0, Math.Min(1, y)) * (bounds.Height - 1)));
+
+        /// <summary>A link guest's input: dropped on Action Tunnel's own windows. What they already
+        /// hold down may always be released.</summary>
+        bool GuestMay(Dictionary<string, object> m, string kind)
+        {
+            switch (kind)
+            {
+                case "ping":
+                    GuestGuard.Ping(PointAt(D(m, "x"), D(m, "y")), viewer);
+                    return false;
+                case "d":
+                    if (GuestGuard.BlockedAt(PointAt(D(m, "x"), D(m, "y")))) return Refused();
+                    guestButtons.Add((int)D(m, "b"));
+                    return true;
+                case "u":
+                    if (!guestButtons.Remove((int)D(m, "b"))) return false;
+                    // something dragged must not be dropped into Action Tunnel: the drag is cancelled
+                    if (GuestGuard.BlockedAt(PointAt(D(m, "x"), D(m, "y")))) { Key("Escape", null, true); Key("Escape", null, false); }
+                    return true;
+                case "w":
+                    return !GuestGuard.BlockedAt(Cursor.Position) || Refused();
+                case "k":
+                    var code = Str(m, "code");
+                    if (Str(m, "down") != "True") return guestKeys.Remove(code);
+                    if (GuestGuard.BlockedKeys()) return Refused();
+                    guestKeys.Add(code);
+                    return true;
+                case "m": case "mon": case "kf": case "clip": case "clipget": case "codec": case "novideo":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        bool Refused()
+        {
+            if ((DateTime.UtcNow - blockedAt).TotalSeconds >= 3) { blockedAt = DateTime.UtcNow; blockedNote = "Action Tunnel on this PC cannot be used through this link."; }
+            return false;
         }
 
         // ---------- SendInput ----------
