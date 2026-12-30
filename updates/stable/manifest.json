@@ -1,66 +1,66 @@
 {
   "channel": "stable",
-  "expires": 1861646327,
+  "expires": 1861681620,
   "files": {
     "linux-amd64": {
-      "sha256": "ae77d48f6643af07751a0b4917b0c21bd052eeea1fba73a42449e3bf5622ce3a",
-      "size": "35999904",
+      "sha256": "597d901f794a04669e7b357a74530fda2458017d6eb8c77e307e8ecc6f3116c1",
+      "size": "36114592",
       "url": "linux-x64/actiontunnel"
     },
     "linux-amd64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "ff8148c802fbcf3504e62ad9a073824d0c3cec55757c1cfc9a97fe96a74db88b",
+      "sha256": "95356c854be232ab3003293da36a18ac7042f196e9c73879566033e9ac78251d",
       "size": "1060864",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "linux-arm64": {
-      "sha256": "613cb5a9c7fc70f66f1322674ff96a5c32791459de077a10fbbb8da68e364f14",
-      "size": "33816736",
+      "sha256": "2f169007a2b38e204d5c7e0caad29d39afb57cb430a2abfbea14471abc75a4b8",
+      "size": "33947808",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "linux-arm64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "ff8148c802fbcf3504e62ad9a073824d0c3cec55757c1cfc9a97fe96a74db88b",
+      "sha256": "95356c854be232ab3003293da36a18ac7042f196e9c73879566033e9ac78251d",
       "size": "1060864",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "3303b4e3f2a4893a204b7a41f24e8a72c5c501b0827dc8ae3611ac3a684ac623",
+      "sha256": "87a1bdd2d0288bf08dfeaa7b2356f473b6885e7742532bc4466d76880ac47a13",
       "size": "34904853",
-      "url": "android/ActionTunnel-1.0.20.apk"
+      "url": "android/ActionTunnel-1.0.21.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "cb4700dc25e66c1f2d72f8742626caa208a7e4caa4dbf8f3ca7f617f334c55fd",
-      "size": "12488496",
-      "url": "linux-x64/actiontunnel_1.0.20_amd64.deb"
+      "sha256": "27d01127649a2c0254195a9a76946adb66ca031a5197ae6f0f8feb3af280ed81",
+      "size": "12520570",
+      "url": "linux-x64/actiontunnel_1.0.21_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "4a33ff06554bfc05c8f03e19bddc9097a2e4c50defa9ca630e7b8b753e4735fd",
-      "size": "11407220",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.20_arm64.deb"
+      "sha256": "aee1b3d0ce2326248e2cd2592297ba6fe6e0f27d5d53267db1598b9838c2c90c",
+      "size": "11429580",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.21_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "f802aeb377f9a6a3a42e4c09bba98b142cd9ca438c92fdf158faeaecc1ae4c52",
-      "size": "15114240",
-      "url": "synology/ActionTunnel-1.0.20-x86_64.spk"
+      "sha256": "4091c76eddbcb9d831b2c7f01eac0d46bf2646d210d6283df3641176bbb1dc7b",
+      "size": "15144960",
+      "url": "synology/ActionTunnel-1.0.21-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "e3d9dc741442cad84d344b4eed74484d23b99954200ad12b0235879bd92b2223",
-      "size": "18433502",
-      "url": "windows/ActionTunnel-1.0.20-Setup.exe"
+      "sha256": "bd1aefc8bdaa9adbc7dc12384facdccab8df21efa47a2d999dfd9f920f76cb85",
+      "size": "19580571",
+      "url": "windows/ActionTunnel-1.0.21-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "e3d9dc741442cad84d344b4eed74484d23b99954200ad12b0235879bd92b2223",
-      "size": "18433502",
-      "url": "windows/ActionTunnel-1.0.20-Setup.exe"
+      "sha256": "bd1aefc8bdaa9adbc7dc12384facdccab8df21efa47a2d999dfd9f920f76cb85",
+      "size": "19580571",
+      "url": "windows/ActionTunnel-1.0.21-Setup.exe"
     }
   },
-  "notes": "Play Together: low-delay sound, guests connect at once, no echo of the game in voice chat. Remote screens connect faster and have a Refresh button. Much less work in the background. The Moonlight activity is removed.",
-  "sig": "Jgy/TGto+IdgWo/Zx9MfZ2yg1zV+cODztbGEzxtw0wv9iuVi+HjjMa1h/+rvKPSbIb7SU4NGT9XzZoop6Jy8Aw==",
-  "version": "1.0.20"
+  "notes": "New Home page, Remote Desktop and full screen controls, File Drop on phones, faster backups and sync, smoother Play Together, splash card for remote screens",
+  "sig": "xphEKfTv8pFWXWynPEI7SnNBxO1NALVvYIDkXPTXtOpFTD5PIRpjPzId86FedfuXU6bndHWzGpHk+5HIn/vFAw==",
+  "version": "1.0.21"
 }
