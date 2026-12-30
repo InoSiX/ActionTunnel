@@ -513,6 +513,9 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		a.sessionsChanged()
 		return nil, 401, "your account is disabled"
 	}
+	if s.Kind == portableKind && !portableAllowed(r) {
+		return nil, 403, "this sign-in is for remote screens only"
+	}
 	now := time.Now()
 	s.LastUsed = now
 	if v := r.Header.Get("X-AT-App"); v != "" && s.Kind == "app" && v != s.App && len(v) <= 40 {
@@ -638,6 +641,8 @@ func (a *App) newSessionStay(u *UserRec, kind, dev string, key ed25519.PrivateKe
 		} else if life > 14*24*time.Hour {
 			life = 14 * 24 * time.Hour
 		}
+	} else if kind == portableKind {
+		stay, life = false, min(life, portableLife)
 	} else {
 		stay = true
 	}
@@ -894,6 +899,11 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "this account is disabled")
 		return
 	}
+	// the portable Remote Desktop tool is only for accounts with two-factor sign-in
+	if ok && in.Kind == portableKind && u.TOTP == "" {
+		fail(w, 403, "turn on two-factor sign-in for this account first (Settings › You), then sign in here again")
+		return
+	}
 	if ok && u.TOTP != "" {
 		if in.Totp == "" {
 			writeJSON(w, 401, map[string]any{"error": "enter the six-digit code from your authenticator app", "totp": true})
@@ -922,15 +932,19 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 	delete(a.fails, ip)
 	delete(a.webFails, ip)
 	kind := "web"
-	if in.Kind == "app" {
+	stay := in.Stay == nil || *in.Stay
+	switch in.Kind {
+	case "app":
 		kind = "app"
+	case portableKind:
+		kind, stay = portableKind, false
 	}
-	s := a.newSessionStay(u, kind, devID, key, r, in.Stay == nil || *in.Stay)
+	s := a.newSessionStay(u, kind, devID, key, r, stay)
 	if kind == "app" {
 		a.signedInAgain(devID, u.Name, key)
 	}
 	a.mu.Unlock()
-	if kind == "web" {
+	if kind != "app" {
 		setCookie(w, s)
 	}
 	go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip, Dev: devID}, "login", kind, true)
@@ -938,6 +952,9 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 		a.helper.add(HelperCmd{Type: "toast", Text: u.Name + " signed in from " + ip})
 	}
 	out := map[string]any{"ok": true, "token": s.Token, "expires": s.Exp.Unix()}
+	if kind == portableKind {
+		out["portable"] = true // the tool refuses an answer without it (an older version)
+	}
 	if kind == "app" && key != nil {
 		// a paired phone keeps the account key (in its hardware-backed store) so it can
 		// sign in on any device of the site when this one is asleep or unreachable
@@ -1221,7 +1238,7 @@ func (a *App) hMe(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	perms := c.U.shownPerms()
-	writeJSON(w, 200, map[string]any{"user": c.U.Name, "master": c.U.Master, "role": c.U.Role, "perms": perms, "totp": c.U.TOTP != "",
+	writeJSON(w, 200, map[string]any{"portable": c.Sess != nil && c.Sess.Kind == portableKind, "user": c.U.Name, "master": c.U.Master, "role": c.U.Role, "perms": perms, "totp": c.U.TOTP != "",
 		"theme": c.U.Theme, "layout": c.U.Layout, "node": a.node.NodeID, "nodeName": a.node.Name, "site": a.node.SiteName, "siteId": a.node.SiteID,
 		"device": c.Dev, "roles2": true, "canSign": c.Sess != nil && c.Sess.Priv != nil, "folders": c.U.Folders, "storage": c.U.Storage, "avatar": avatarTag(c.U)})
 }

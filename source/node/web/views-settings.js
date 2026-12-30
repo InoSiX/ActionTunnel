@@ -522,6 +522,7 @@ function sessWhat(s){const ua=s.agent||"";
  if(s.kind==="app")return (s.device||"Phone").replace(/\s+\(\d+\)$/,"")+" · Android app"+((s.apps||[]).length?" "+(s.apps.join(", ")):s.app?" "+s.app:"")+(s.how==="qr"?" (QR code)":"");
  const b=/Edg\//.test(ua)?"Edge":/Chrome\//.test(ua)?"Chrome":/Firefox\//.test(ua)?"Firefox":/Safari\//.test(ua)?"Safari":"Browser";
  const os=/Windows/.test(ua)?"Windows":/Android/.test(ua)?"Android":/iPhone|iPad/.test(ua)?"iOS":/Mac OS/.test(ua)?"macOS":/Linux/.test(ua)?"Linux":"";
+ if(s.kind==="portable")return "Portable Remote Desktop tool";
  return (/WebView2|ActionTunnel/i.test(ua)?"Windows app":b+(os?" on "+os:""))+(s.how==="qr"?" (QR code)":"")}
 async function mySessions(){const el=$("#mysess");if(el===NOWHERE)return;let r;
  try{r=await api("/api/me/sessions")}catch(e){el.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}

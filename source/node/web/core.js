@@ -24,7 +24,9 @@ const MARK='<span class="mark img" aria-hidden="true"><img src="/assets/icon-64.
 // popup. Each pop-out keeps its own theme and settings (the gear in its title bar).
 const POP=(()=>{const h=(location.hash||"").slice(2).split("/");if(h[0]!=="pop"||!h[1])return null;const key=h.slice(1).join("/");
  let cfg={};try{cfg=JSON.parse(localStorage.getItem("at_pop_"+key)||"{}")}catch(e){}return {kind:h[1],arg:h.slice(2).join("/"),key,cfg}})();
-const WV=window.chrome&&window.chrome.webview;
+// the portable Remote Desktop tool (views-portable.js): a WebView2 window, but not the Windows app
+const PORTABLE=window.AT_PORTABLE||null;if(PORTABLE)document.documentElement.classList.add("portable");
+const WV=PORTABLE?null:window.chrome&&window.chrome.webview;
 // 0.7.5: in the Windows app the clipboard is read and written by the app itself. WebView2's own
 // permission prompt takes the focus from the page, and the read that asked for it then fails
 // ("Document is not focused"), leaving only Ctrl+V.
@@ -362,7 +364,10 @@ async function boot1(again){
   if(S.me.theme&&S.me.theme.pal&&S.me.theme.sync!==false&&!(POP&&POP.cfg.pal)){theme=Object.assign(theme,S.me.theme);applyTheme()}
   try{S.prefs=Object.assign({units:"bits",units_temp:"C",hidden:{}},S.me.layout||{})}catch(e){}
   if(!S.node||!S.site.nodes.some(n=>n.id===S.node))S.node=S.me.node;
+  // the portable tool: only the computers and their screens (a screen window is a pop-out)
+  if(PORTABLE&&!POP){$("#app").classList.add("hide");$("#auth").classList.remove("hide");portableHome($("#auth"));return}
   $("#auth").classList.add("hide");$("#app").classList.remove("hide");shell();route();
+  if(PORTABLE)return;
   bgStart(pollTunnels);pollNotes();pollActivity();pollTunnels();return}
  // signed out: the background polls stop, so their 401 answers no longer redraw the sign-in
  // screen every few seconds (which cleared what was being typed, 0.6.2)
@@ -370,6 +375,7 @@ async function boot1(again){
  $("#app").classList.add("hide");const a=$("#auth");a.classList.remove("hide");
  if(st.setup)return setupScreen(a,st);
  if(st.lockdown)return lockdownScreen(a,st);
+ if(PORTABLE)return portableLogin(a,st);
  loginScreen(a,st)}
 function loginScreen(a,st,msg){if(WV&&POP)WV.postMessage("splash:end");
  a.innerHTML=`<form class="card" id="flogin"><div class="row">${MARK}<div><h2>Sign in</h2><p class="muted small">${esc(st.site||"")} · ${esc(st.name)}</p></div></div>

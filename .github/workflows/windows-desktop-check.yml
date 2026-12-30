@@ -21,3 +21,5 @@ jobs:
         run: dotnet build source/windows/ActionTunnel.Desktop -c Release -o out -nologo -warnaserror:CS4014
       - name: Build ActionTunnel.Applet
         run: dotnet build source/windows/ActionTunnel.Applet -c Release -o out-applet -nologo -warnaserror:CS4014
+      - name: Build ActionTunnel.Remote
+        run: dotnet build source/windows/ActionTunnel.Remote -c Release -o out-remote -nologo -warnaserror:CS4014
