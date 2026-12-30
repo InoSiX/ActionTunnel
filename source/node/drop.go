@@ -191,10 +191,100 @@ func (a *App) dropSaveConfigLocked(cfg DropConfig) error {
 	return os.Rename(tmp, a.dropCfgFile())
 }
 
+type dropJobsCacheEntry struct {
+	jobs     []DropJob
+	modTime  time.Time
+	size     int64
+	lastSave time.Time
+	dirty    bool
+}
+
+type dropDirProbeEntry struct {
+	err error
+	at  time.Time
+}
+
+var (
+	dropJobsCache     = map[string]*dropJobsCacheEntry{}
+	dropDirProbeCache = map[string]dropDirProbeEntry{}
+)
+
+const (
+	dropJobsFlushInterval = 1500 * time.Millisecond
+	dropDirProbeTTL       = 30 * time.Second
+)
+
+func cloneDropJobs(src []DropJob) []DropJob {
+	out := make([]DropJob, len(src))
+	for i := range src {
+		out[i] = src[i]
+		if src[i].Files != nil {
+			files := make([]DropFile, len(src[i].Files))
+			copy(files, src[i].Files)
+			out[i].Files = files
+		}
+	}
+	return out
+}
+
+func dropDirWritableCached(dir string) error {
+	now := time.Now()
+	dropMu.Lock()
+	ent, ok := dropDirProbeCache[dir]
+	dropMu.Unlock()
+	if ok && now.Sub(ent.at) < dropDirProbeTTL {
+		return ent.err
+	}
+	err := dropDirWritable(dir)
+	dropMu.Lock()
+	dropDirProbeCache[dir] = dropDirProbeEntry{err: err, at: now}
+	dropMu.Unlock()
+	return err
+}
+
+func dropDirProbeInvalidate(dir string) {
+	dropMu.Lock()
+	if dir == "" {
+		clear(dropDirProbeCache)
+	} else {
+		delete(dropDirProbeCache, dir)
+	}
+	dropMu.Unlock()
+}
+
 func (a *App) dropJobsLocked() []DropJob {
+	path := a.dropJobsFile()
 	var jobs []DropJob
-	if b, err := os.ReadFile(a.dropJobsFile()); err == nil {
-		_ = json.Unmarshal(b, &jobs)
+	loadedFromDisk := false
+	if ent, ok := dropJobsCache[path]; ok {
+		if ent.dirty {
+			jobs = cloneDropJobs(ent.jobs)
+		} else if fi, err := os.Stat(path); err == nil && fi.ModTime().Equal(ent.modTime) && fi.Size() == ent.size {
+			jobs = cloneDropJobs(ent.jobs)
+		} else if err != nil && len(ent.jobs) == 0 && ent.modTime.IsZero() {
+			jobs = cloneDropJobs(ent.jobs)
+		}
+	}
+	if jobs == nil {
+		if b, err := os.ReadFile(path); err == nil {
+			_ = json.Unmarshal(b, &jobs)
+			loadedFromDisk = true
+		} else {
+			jobs = []DropJob{}
+		}
+		if fi, err := os.Stat(path); err == nil {
+			dropJobsCache[path] = &dropJobsCacheEntry{
+				jobs:     cloneDropJobs(jobs),
+				modTime:  fi.ModTime(),
+				size:     fi.Size(),
+				lastSave: time.Now(),
+			}
+		} else if !loadedFromDisk {
+			dropJobsCache[path] = &dropJobsCacheEntry{
+				jobs:     []DropJob{},
+				lastSave: time.Now(),
+			}
+		}
 	}
 	now := time.Now().Unix()
 	changed := false
@@ -223,16 +313,41 @@ func (a *App) dropJobsLocked() []DropJob {
 }
 
 func (a *App) dropSaveJobsLocked(jobs []DropJob) error {
+	return a.dropSaveJobsThrottledLocked(jobs, true)
+}
+
+func (a *App) dropSaveJobsThrottledLocked(jobs []DropJob, force bool) error {
 	if len(jobs) > dropMaxJobs {
 		sort.Slice(jobs, func(i, j int) bool { return jobs[i].UpdatedAt > jobs[j].UpdatedAt })
 		jobs = jobs[:dropMaxJobs]
 	}
+	path := a.dropJobsFile()
+	now := time.Now()
+	ent, ok := dropJobsCache[path]
+	if !ok {
+		ent = &dropJobsCacheEntry{}
+		dropJobsCache[path] = ent
+	}
+	ent.jobs = cloneDropJobs(jobs)
+	ent.dirty = true
+	if !force && !ent.lastSave.IsZero() && now.Sub(ent.lastSave) < dropJobsFlushInterval {
+		return nil
+	}
 	b, _ := json.Marshal(jobs)
-	tmp := a.dropJobsFile() + ".tmp"
+	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, a.dropJobsFile())
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	ent.dirty = false
+	ent.lastSave = now
+	if fi, err := os.Stat(path); err == nil {
+		ent.modTime = fi.ModTime()
+		ent.size = fi.Size()
+	}
+	return nil
 }
 
 func sanitizeDropProxyName(s string) string {
@@ -1043,7 +1158,7 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 		} else {
 			j.Status = "transferring"
 		}
-		_ = a.dropSaveJobsLocked(jobs)
+		_ = a.dropSaveJobsThrottledLocked(jobs, fileCompleted || jobCompleted)
 	}
 	dropMu.Unlock()
 	// the reply goes out first: closing a tunnel before it lost the last chunk's answer
@@ -1218,9 +1333,13 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Unlock()
 
 	saveDirErr := ""
+	var saveDirFree uint64
 	if cfg.SaveDirChosen {
-		if err := dropDirWritable(cfg.SaveDir); err != nil {
+		if err := dropDirWritableCached(cfg.SaveDir); err != nil {
 			saveDirErr = dropSaveDirHint(cfg.SaveDir, err)
+		}
+		if free, ok := diskFree(cfg.SaveDir); ok {
+			saveDirFree = free
 		}
 	}
 
@@ -1230,6 +1349,7 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			"saveDirChosen":   cfg.SaveDirChosen,
 			"saveLoc":         saveLoc,
 			"saveDirError":    saveDirErr,
+			"saveDirFree":     saveDirFree,
 			"port":            cfg.Port,
 			"proxyName":       cfg.ProxyName,
 			"defaultTunnel":   cfg.DefaultTunnel,
@@ -1332,6 +1452,9 @@ func (a *App) hDropConfigSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	dropMu.Unlock()
+	if newDir != "" {
+		dropDirProbeInvalidate(newDir)
+	}
 	saveLoc, published := "", false
 	if newDir != "" {
 		saveLoc, published = a.dropEnsurePublished(newDir, c)
