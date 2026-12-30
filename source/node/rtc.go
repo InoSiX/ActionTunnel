@@ -76,6 +76,10 @@ type rtcSession struct {
 	// ("pad"), passed to the helper ahead of anything else; play: a guest (screen and
 	// controllers only, no mouse, keys or clipboard)
 	play string // the Play Together guest's session id ("" for a signed-in viewer)
+	// a remote desktop link's guest (guestdesk.go): nothing is passed either way until the
+	// tray app has said it keeps Action Tunnel's own windows away from them
+	guest      bool
+	guestReady atomic.Bool
 
 	activity                                        string       // what this connection is for, in the log
 	lossNow, lossWorst, lossTotal, keyAsks, skipped atomic.Int64 // from the viewer's own reports (rtc_stats.go)
@@ -324,6 +328,7 @@ type rtcOfferIn struct {
 	// after 1.0.7: a signed-in viewer's tab of one window (Window is what counts; Play
 	// Together sets it itself and never from what a guest sends)
 	ViewWindow int64 `json:"window"`
+	GuestDesk  string `json:"-"` // a remote desktop link's id: its guest (guestdesk.go)
 }
 
 func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -346,16 +351,19 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 // On failure it gives the HTTP status and the reason.
 func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, string) {
 	pi, piWhy := a.rtcPiReady()
-	if play != "" {
-		pi = false // Play Together is hosted by Windows PCs
+	guest := in.GuestDesk != ""
+	if play != "" || guest {
+		pi = false // Play Together and remote desktop links are hosted by Windows PCs
 	}
-	if piWhy != "" && play == "" {
+	if piWhy != "" && play == "" && !guest {
 		return nil, 409, piWhy
 	}
 	if !rtcOS && !pi {
 		return nil, 400, "screen sharing over WebRTC needs a Windows PC"
 	}
-	if !pi && !a.helper.connected() && a.rtcAgentSession() < 0 {
+	// a link's guest is served only by the tray app (the signed-in person's rights): the SYSTEM
+	// agent would let them answer administrator prompts and so switch Action Tunnel off
+	if !pi && !a.helper.connected() && (guest || a.rtcAgentSession() < 0) {
 		return nil, 409, "nobody is signed in to the desktop, or the Action Tunnel tray app is not running there"
 	}
 	// hidden tabs cost next to nothing: four pictures at once, twelve connections in all
@@ -383,6 +391,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			room, desc, activity = sfuShareMapName, sfuShareMapName, "voice screen share"
 		}
 		upnp = rtcUPNPOpen(&se, desc, room)
+	} else if guest {
+		activity = "guest remote desktop"
+		upnp = rtcUPNPOpen(&se, "Action Tunnel remote desktop link", in.Room)
 	}
 	resendPlain := &atomic.Bool{} // set below for a track that can change codec
 	api, err := rtcSwitchAPI(se, resendPlain)
@@ -400,7 +411,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		return nil, 500, err.Error()
 	}
 	s := &rtcSession{id: randHex(8), user: who, pc: pc, upnp: upnp, input: make(chan string, 256), ready: make(chan struct{}), started: time.Now(),
-		play: play, activity: activity, pad: make(chan []byte, 64), monitor: in.Monitor, window: in.Window, soundOnly: in.SoundOnly}
+		play: play, guest: guest, activity: activity, pad: make(chan []byte, 64), monitor: in.Monitor, window: in.Window, soundOnly: in.SoundOnly}
 	s.held.Store(in.Held && play == "")
 	wrap := offerTakesWrap(in.SDP, in.Wrap265)
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
@@ -418,6 +429,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 				s.vdc.open(dc, askKeyFrame(s.input))
 			}
 		case "pad":
+			if guest {
+				return
+			}
 			s.mu.Lock()
 			s.padDC = dc
 			s.mu.Unlock()
@@ -441,6 +455,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 				}
 				if string(m.Data) == `{"t":"bye"}` {
 					go s.close("the viewer closed it")
+					return
+				}
+				if guest && (!s.guestReady.Load() || !deskInputAllowed(m.Data)) {
 					return
 				}
 				if strings.HasPrefix(string(m.Data), `{"t":"codec"`) {
@@ -581,6 +598,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	if play != "" {
 		ov["play"] = true
 	}
+	if guest {
+		ov["guest"] = true
+	}
 	if in.Second > 0 {
 		ov["mon2"] = in.Second - 1
 	}
@@ -641,7 +661,7 @@ func (a *App) rtcStartCapture(s *rtcSession, ov map[string]any, who, play string
 	// Play Together takes the tray app first: Windows captures a single window only for the
 	// signed-in user, and the voices to leave out of the sound play in that app.
 	// A viewer's tab of one window goes the same way, for the same reason.
-	if as := a.rtcAgentSession(); as >= 0 && (play == "" && ov["window"] == nil || !a.helper.connected()) {
+	if as := a.rtcAgentSession(); as >= 0 && !s.guest && (play == "" && ov["window"] == nil || !a.helper.connected()) {
 		s.mu.Lock()
 		s.session = as // 0.7.9: before the agent starts, so a quick agent is not refused
 		s.mu.Unlock()
@@ -973,6 +993,13 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		logf("remote screen: session %s: the capture helper connected after %s", s.id, s.age())
 		close(s.ready)
+		if s.guest {
+			time.AfterFunc(10*time.Second, func() {
+				if !s.guestReady.Load() {
+					s.close("the Action Tunnel app on the PC needs an update before it can take link guests")
+				}
+			})
+		}
 		done := make(chan struct{})
 		go func() { // input from the viewer to the helper (controllers first, as binary)
 			var slotWake <-chan struct{}
@@ -1036,6 +1063,13 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			}
 			if bytes.HasPrefix(msg, []byte(`{"error":`)) {
 				s.noteHelperError(msg) // and on to the viewer below
+			} else if s.guest && !s.guestReady.Load() {
+				if bytes.HasPrefix(msg, []byte(`{"guestReady":`)) {
+					s.guestReady.Store(true)
+				}
+				if !bytes.HasPrefix(msg, []byte(`{"log":`)) {
+					continue // no picture, sound or note reaches a guest before that
+				}
 			}
 			// after 1.0.4: H.265 for a viewer that decodes it itself
 			s.mu.Lock()
@@ -1101,6 +1135,11 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			}
 			if s.onNote != nil && len(msg) > 0 && msg[0] == '{' {
 				s.onNote(msg)
+				continue
+			}
+			// the person at the PC stopped a link guest: the link ends with it
+			if s.guest && bytes.HasPrefix(msg, []byte(`{"guestStop":`)) {
+				deskStopped(s.id)
 				continue
 			}
 			// 1.0.2: the PC's sound, one Opus packet after an "A" (10 ms; 20 from an older helper)

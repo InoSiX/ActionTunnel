@@ -758,3 +758,28 @@ function rtcPadPacket(i,seq,g){const b=new ArrayBuffer(20),d=new DataView(b);d.s
 // a game made the controller rumble on the PC: [R][index][large][small]
 function rtcRumble(i,large,small){const g=navigator.getGamepads&&navigator.getGamepads()[i],v=g&&g.vibrationActuator;if(!v)return;
  try{if(!large&&!small){v.reset&&v.reset();return}v.playEffect("dual-rumble",{startDelay:0,duration:1000,strongMagnitude:large/255,weakMagnitude:small/255}).catch(()=>{})}catch(_){}}
+
+// Remote desktop links (guestdesk.go): someone without an account controls this PC for a while,
+// with a one-time password. The password is shown once, when the link is made.
+ACT.deskInvite=id=>{const n=nodeById(id);if(!n)return;dialog({title:"Invite to "+n.name,cancel:"Close",wide:true,body:'<div id="deskv"><p class="small muted"><span class="spin"></span> Loading…</p></div>',
+ init:d=>{d.querySelector("#dform").addEventListener("submit",e=>e.preventDefault(),true);deskList(d.querySelector("#deskv"),id)}})};
+async function deskList(box,id,err){let r;try{r=await api("/api/desk",undefined,undefined,id)}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
+ const links=r.links||[],hrs=[[1,"1 hour"],[2,"2 hours"],[4,"4 hours"],[8,"8 hours"],[12,"12 hours"],[24,"24 hours"]];
+ box.innerHTML=`<p class="small muted">Whoever opens the link and types the password sees this PC's screen and uses its mouse and keyboard, but not Action Tunnel. Send it only to someone you trust: they can do on the PC what you can without administrator rights.</p>
+  ${r.ok&&!r.desktop?'<p class="small warn">Nobody is signed in to the PC, or its Action Tunnel app is not running: the link works once it is.</p>':""}
+  <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:8px"><label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
+  <label class="f">Lasts<select name="hours">${hrs.map(h=>`<option value="${h[0]}">${h[1]}</option>`).join("")}</select></label>
+  <label class="chk small" title="A free Cloudflare address for this link: no router port needed for the page"><input type="checkbox" name="tunnel"> Zero-account tunnel</label></div>
+  <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="deskmk">${svg("link",16)}Make a link</button></div><p class="small crit${err?"":" hide"}" id="deskerr">${esc(err||"")}</p>
+  ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:6px">${links.map(g=>`<div class="row nowrap trow" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label)}</span><span class="xs muted">${g.connected?esc(g.guest)+" is connected":g.used?"Used by "+esc(g.guest):"Not used yet"} · ends ${esc(when(g.exp))}</span></div>${g.url&&!g.used?`<button class="btn sm ghost" type="button" data-act="copy" data-arg="${esc(g.url)}">Copy link</button>`:""}<button class="btn sm ghost danger" type="button" data-deskend="${esc(g.id)}">End</button></div>`).join("")}</div>`:""}`;
+ box.querySelectorAll("[data-deskend]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api("/api/desk?link="+encodeURIComponent(b.dataset.deskend),"DELETE",undefined,id);deskList(box,id)}catch(e){deskList(box,id,e.message)}});
+ box.querySelector("#deskmk").onclick=async e=>{const b=e.currentTarget,er=box.querySelector("#deskerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
+  try{const tunnel=box.querySelector('[name="tunnel"]').checked,m=await api("/api/desk","POST",{label:box.querySelector('[name="label"]').value.trim(),hours:+box.querySelector('[name="hours"]').value,tunnel},id);
+   if(!m.url&&qrOrigin())m.url=qrOrigin()+"/guest/desk?n="+encodeURIComponent(id)+"#"+m.token; // no internet address: this page's own (works at home)
+   let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
+   box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="200" height="200" alt="QR code of the link"></button>`:""}
+    <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>Link ready</h4>${copyField("Link",m.url,m.url)}${copyField("One-time password",m.password,m.password)}
+    <p class="small">The password is shown only now and works once. The link ends ${esc(when(m.exp))}.</p>${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p></div></div>
+    <div class="row" style="margin-top:12px"><button class="btn sm ghost" type="button" id="deskback">All links</button></div>`;
+   box.querySelector("#deskback").onclick=()=>deskList(box,id)}
+  catch(x){er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a link"}}}
