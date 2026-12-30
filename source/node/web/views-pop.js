@@ -84,6 +84,8 @@ function popPcGo(id){Object.values(RTC).forEach(R=>{try{R.end&&R.end()}catch(e){
  location.reload()}
 function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");if(POP&&(POP.kind==="monitor"||POP.kind==="tile"))document.body.classList.add("popmon");
  const t=popTitle();document.title=t+" · Action Tunnel";
+ // the Windows app gives each kind of addon its own window and taskbar icon
+ if(WV&&POP.kind==="addon"&&!POP.icon){const c=((S.conns2||{}).connectors||[]).find(x=>x.id===POP.arg);if(c){POP.icon=c.type;WV.postMessage("win:icon:"+c.type)}}
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
  popUnroll(b);
  // a viewed file: previous, its number and next sit in the middle of the bar; Watch together and

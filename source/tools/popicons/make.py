@@ -65,6 +65,18 @@ ICONS = {
     + solid("M104 106V30a88 88 0 0 0-76 76z") + line("M116 118V18M116 118H16", 12),
     "site": f'<circle cx="116" cy="118" r="100" fill="{D}" stroke="{S}" stroke-width="14"/>'
     + line("M18 90h196M18 150h90M116 18c-66 62-66 138 0 200M116 18c42 40 52 80 46 108", 12),
+    "sharepick": PANEL + line("M44 62h140M44 108h140", 14) + dot(150, 62, 22) + dot(76, 108, 22),
+    "web": PANEL + line("M18 70h204", 14) + dot(46, 46, 10) + dot(78, 46, 10) + dot(110, 46, 10)
+    + line("M46 108h70M46 144h40", 14),
+    "qbittorrent": f'<circle cx="116" cy="118" r="102" fill="{D}" stroke="{S}" stroke-width="14"/>'
+    + line("M92 58v106M92 76a27 27 0 1 0 0 38", 17) + line("M128 40v88M128 92a26 26 0 1 1 0 36", 17),
+    "octoprint": box(20, 14, 200, 216, 16) + line("M24 58h192", 14) + solid("M62 60h60v34l-30 30-30-30z")
+    + line("M44 186h70", 18),
+    "asus": line("M46 106L24 22M116 102V16M186 106l22-84", 15) + box(14, 104, 212, 92, 16)
+    + dot(48, 138, 10) + dot(80, 138, 10),
+    "pihole": shape("M118 62c-58 0-98 36-98 86s44 90 98 90 98-40 98-90-40-86-98-86z")
+    + line("M118 60C108 26 82 12 46 16c6 34 34 48 72 44M122 60c6-30 30-48 68-44-4 32-28 46-68 44", 13)
+    + dot(70, 122, 17) + dot(58, 172, 17),
     "clip": box(26, 32, 176, 200, 18) + box(72, 14, 84, 42, 10) + line("M62 92h100M62 128h50"),
 }
 
@@ -111,10 +123,12 @@ def main():
 def preview(made, path):
     names = {"screen": "Remote Desktop", "chat": "Chat", "voice": "Voice", "watch": "Watch Together",
              "playhost": "Play Together", "share": "Shared screen", "phone": "Phone screen", "shell": "Shell",
-             "monitor": "Monitor", "tile": "Monitor tile", "addon": "Addon", "dsm": "DSM / web page",
+             "monitor": "Monitor", "tile": "Monitor tile", "addon": "Addon", "dsm": "Synology DSM",
              "usbpad": "USB controller", "folder": "Files folder", "xfer": "File transfer",
              "transfers": "Transfers", "media": "Media viewer", "dupes": "Duplicate copies",
-             "usage": "Disk usage", "site": "Offline website", "clip": "Clipboard"}
+             "usage": "Disk usage", "site": "Offline website", "clip": "Clipboard",
+             "sharepick": "Share settings", "web": "Web page", "qbittorrent": "qBittorrent",
+             "octoprint": "OctoPrint", "asus": "ASUS router", "pihole": "Pi-hole"}
     made = {"screen": Image.open(SRC / "assets/shortcut-256.png").convert("RGBA"), **made}
     cols, cw, ch = 7, 200, 210
     sheet = Image.new("RGB", (cols * cw, ((len(made) + cols - 1) // cols) * ch), "#3b4252")

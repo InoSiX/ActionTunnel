@@ -13,12 +13,14 @@ namespace ActionTunnel.Desktop
     /// </summary>
     internal static class PopIcons
     {
-        // kind (the first part of a pop-out's route, or "dsm") and what its taskbar button is called
+        // kind (the first part of a pop-out's route, "dsm", "web", or an addon's type) and what its taskbar button is called
         static readonly Dictionary<string, string> Names = new Dictionary<string, string>
         {
             { "screen", "Remote Desktop" }, { "chat", "Chat" }, { "voice", "Voice" }, { "watch", "Watch Together" },
             { "playhost", "Play Together" }, { "share", "Shared screen" }, { "phone", "Phone screen" }, { "shell", "Shell" },
             { "monitor", "Monitor" }, { "tile", "Monitor tile" }, { "addon", "Addon" }, { "dsm", "Web interface" },
+            { "web", "Web page" }, { "sharepick", "Share settings" }, { "qbittorrent", "qBittorrent" },
+            { "octoprint", "OctoPrint" }, { "asus", "ASUS router" }, { "pihole", "Pi-hole" },
             { "usbpad", "Controller" }, { "folder", "Files" }, { "xfer", "File transfer" }, { "transfers", "Transfers" },
             { "media", "Viewer" }, { "dupes", "Duplicate copies" }, { "usage", "Disk usage" }, { "site", "Offline website" },
             { "clip", "Clipboard" },
@@ -31,6 +33,9 @@ namespace ActionTunnel.Desktop
             var k = route.Split('/')[0];
             return k == "shortcut" ? "screen" : k == "rooms" ? "watch" : k;
         }
+
+        /// <summary>The kind for an icon name a page asks for, or null. A Synology addon is its DSM.</summary>
+        public static string Named(string name) => name == "synology" ? "dsm" : name != null && Names.ContainsKey(name) ? name : null;
 
         static Stream Open(string kind) => typeof(PopIcons).Assembly.GetManifestResourceStream(
             "ActionTunnel.Desktop." + (kind == "screen" ? "shortcut.ico" : "popicons." + kind + ".ico"));

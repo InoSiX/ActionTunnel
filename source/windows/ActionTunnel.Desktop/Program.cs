@@ -554,18 +554,19 @@ namespace ActionTunnel.Desktop
                 // NAS had the NAS's key, so opening DSM brought the router's window to the front.
                 var key = d.TryGetValue("key", out var k) && !string.IsNullOrEmpty(k?.ToString()) ? k.ToString() : node + "|" + url;
                 var insecure = d.TryGetValue("insecure", out var ins) && ins is bool b && b;
-                OpenDsmUrl(url, title, key, insecure);
+                var icon = d.TryGetValue("icon", out var ic) ? PopIcons.Named(ic?.ToString()) : null;
+                OpenDsmUrl(url, title, key, insecure, icon);
             }
             catch { }
         }
 
-        public void OpenDsmUrl(string url, string title, string key, bool insecure = false)
+        public void OpenDsmUrl(string url, string title, string key, bool insecure = false, string icon = null)
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http")) return;
             Ui(() =>
             {
                 if (dsms.TryGetValue(key, out var f) && !f.IsDisposed && !f.Ending) { f.Show(); if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); return; }
-                f = new DsmForm(url, title, key, insecure);
+                f = new DsmForm(url, title, key, insecure, icon);
                 dsms[key] = f;
                 var mine = f;
                 f.FormClosed += (o, e) => { if (dsms.TryGetValue(key, out var cur) && cur == mine) dsms.Remove(key); };
@@ -1945,6 +1946,7 @@ namespace ActionTunnel.Desktop
             // the window now shows another computer (the title bar's list)
             if (msg.StartsWith("win:route:")) { if (this is PopForm moved) TrayContext.Current?.MovePop(moved, msg.Substring(10)); return true; }
             if (msg.StartsWith("win:main:")) { TrayContext.Current?.OpenMain(msg.Substring(9)); return true; }
+            if (msg.StartsWith("win:icon:")) { (this as PopForm)?.SetAddonIcon(msg.Substring(9)); return true; }
             if (msg.StartsWith("win:dsm:")) { TrayContext.Current?.OpenDsm(msg.Substring(8)); return true; }
             // 0.7.5: the page's clipboard, read and written here (see clipRead in core.js)
             if (msg.StartsWith("win:clipread:"))
@@ -2525,7 +2527,15 @@ namespace ActionTunnel.Desktop
         string route;
         static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("shortcut/") || r.StartsWith("phone/") || r.StartsWith("media/") || r.StartsWith("watch/");
         protected override void ReopenSelf() => TrayContext.Current?.ReopenPop(route);
-        protected override string PopKind => PopIcons.Kind(route);
+        string addonKind; // the addon's type, told by the page once it has it
+        protected override string PopKind => addonKind ?? PopIcons.Kind(route);
+        public void SetAddonIcon(string name)
+        {
+            var kind = route.StartsWith("addon/") ? PopIcons.Named(name) : null;
+            if (kind == null || kind == addonKind) return;
+            addonKind = kind;
+            if (IsHandleCreated) PopIcons.Apply(this, PopKind);
+        }
         /// <param name="from">Where a shortcut was opened from: its window opens on that monitor.</param>
         public PopForm(string route, Point? from = null) : base(true)
         {
@@ -2734,7 +2744,7 @@ namespace ActionTunnel.Desktop
     /// </summary>
     internal sealed class DsmForm : WebForm
     {
-        readonly string home, title, key;
+        readonly string home, title, key, icon;
         readonly bool insecure;
 
         protected override bool EnableBridge => false;
@@ -2757,16 +2767,16 @@ namespace ActionTunnel.Desktop
         protected override void OnNewWindow(string uri)
         {
             if (Uri.TryCreate(uri, UriKind.Absolute, out var u) && Uri.TryCreate(home, UriKind.Absolute, out var b0) && u.Host == b0.Host && u.Port == b0.Port)
-                TrayContext.Current?.OpenDsmUrl(uri, title, key + "-" + Guid.NewGuid().ToString("N").Substring(0, 6), insecure);
+                TrayContext.Current?.OpenDsmUrl(uri, title, key + "-" + Guid.NewGuid().ToString("N").Substring(0, 6), insecure, icon);
             else base.OnNewWindow(uri);
         }
 
         // "addon:<id>" for an addon's page, otherwise a device's DSM or web interface
-        protected override string PopKind => Key.StartsWith("dsm-addon:") ? "addon" : "dsm";
+        protected override string PopKind => icon ?? (Key.StartsWith("dsm-addon:") ? "addon" : "dsm");
 
-        public DsmForm(string url, string title, string key, bool insecure = false) : base(false)
+        public DsmForm(string url, string title, string key, bool insecure = false, string icon = null) : base(false)
         {
-            home = url; this.title = title; this.key = key; this.insecure = insecure;
+            home = url; this.title = title; this.key = key; this.insecure = insecure; this.icon = icon;
             Text = title;
             Key = "dsm-" + key;
             MinimumSize = new Size(640, 420);
