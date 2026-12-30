@@ -117,10 +117,16 @@ fun isIpLiteral(hostPort: String): Boolean {
     return h.isNotEmpty() && (h.all { it.isDigit() || it == '.' } || h.contains(':'))
 }
 
-fun isPrivate(host: String): Boolean = try {
-    val a = InetAddress.getByName(host.substringBeforeLast(":").trim('[', ']'))
-    a.isSiteLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress || (a.address.size == 4 && (a.address[0].toInt() and 0xff) == 100 && (a.address[1].toInt() and 0xc0) == 64)
-} catch (_: Exception) { false }
+fun isPrivate(host: String): Boolean {
+    if (!isIpLiteral(host)) return false
+    return try {
+        val a = InetAddress.getByName(host.substringBeforeLast(":").trim('[', ']'))
+        val b = a.address
+        a.isSiteLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress ||
+            (b.size == 4 && (b[0].toInt() and 0xff) == 100 && (b[1].toInt() and 0xc0) == 64) ||
+            (b.size == 16 && (b[0].toInt() and 0xfe) == 0xfc) // IPv6 ULA (fc00::/7)
+    } catch (_: Exception) { false }
+}
 
 private val JSON = "application/json".toMediaType()
 
@@ -189,19 +195,38 @@ class SiteConn(val site: SiteEntry, private val remember: Boolean = true) {
         val probe = client.newBuilder().connectTimeout(2500, TimeUnit.MILLISECONDS).readTimeout(4, TimeUnit.SECONDS).build()
         val distinct = cands.distinctBy { it.first }.sortedBy { if (isBad(it.first)) 1 else 0 }
         val errors = java.util.concurrent.ConcurrentHashMap<String, String>()
-        val found = coroutineScope {
-            distinct.map { (a, _) ->
+        val found = if (distinct.isEmpty()) null else coroutineScope {
+            val ch = kotlinx.coroutines.channels.Channel<Triple<String, String, Int>?>(distinct.size)
+            val jobs = distinct.mapIndexed { idx, (a, _) ->
                 async {
-                    try {
+                    val res = try {
                         probe.newCall(Request.Builder().url("https://$a/api/status").build()).execute().use { r ->
                             val o = JSONObject(r.body?.string() ?: "{}")
                             // a device cut off from the cluster (1.0.9) is taken only when no other answers
-                            if (o.s("siteId") == site.id) Triple(a, o.s("node"), distinct.indexOfFirst { it.first == a } + if (o.b("cutOff")) 1000 else 0)
+                            if (o.s("siteId") == site.id) Triple(a, o.s("node"), idx + if (o.b("cutOff")) 1000 else 0)
                             else { errors[a] = "something else answered (${r.code})"; null }
                         }
                     } catch (e: Exception) { errors[a] = e.message ?: e.javaClass.simpleName; null }
+                    ch.send(res)
                 }
-            }.awaitAll().filterNotNull().minByOrNull { it.third }
+            }
+            var best: Triple<String, String, Int>? = null
+            var remaining = distinct.size
+            var deadline = Long.MAX_VALUE
+            while (remaining > 0) {
+                val waitMs = if (best == null) Long.MAX_VALUE else (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+                val got = if (waitMs == Long.MAX_VALUE) ch.receive() else kotlinx.coroutines.withTimeoutOrNull(waitMs) { ch.receive() }
+                if (got == null && best != null && System.currentTimeMillis() >= deadline) break
+                if (got != null) {
+                    if (best == null || got.third < best.third) best = got
+                    if (best.third == 0) break
+                    if (deadline == Long.MAX_VALUE) deadline = System.currentTimeMillis() + 250L
+                }
+                remaining--
+                if (best != null && (0 until minOf(best.third, distinct.size)).all { jobs[it].isCompleted }) break
+            }
+            jobs.forEach { it.cancel() }
+            best
         }
         if (found == null) {
             failure = if (distinct.isEmpty()) "no address to try from this network"
