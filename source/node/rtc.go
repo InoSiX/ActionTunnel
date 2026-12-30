@@ -984,6 +984,31 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 		defer close(done)
+		// Pace video writes off the WebSocket receive goroutine so RTP micro-burst sleeps
+		// never stall incoming 10 ms Opus audio packets or controller rumble messages.
+		type queuedVideo struct {
+			data []byte
+			gap  time.Duration
+			size int
+		}
+		var videoCh chan queuedVideo
+		var videoDone chan struct{}
+		if s.video != nil {
+			videoCh = make(chan queuedVideo, 8)
+			videoDone = make(chan struct{})
+			go func() {
+				defer close(videoDone)
+				for q := range videoCh {
+					if writeVideoFrame(s.video, q.data, q.gap) == nil {
+						s.passed(q.size)
+					}
+				}
+			}()
+			defer func() {
+				close(videoCh)
+				<-videoDone
+			}()
+		}
 		var early [][]byte // codec changes said before the viewer's channel was up
 		for {              // frames (binary) and notes (text) from the helper to the viewer
 			var msg []byte
@@ -1017,16 +1042,14 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			// 0.7.6: H.264 (Annex B, one frame per message, after an "H") goes on the video track
-			if len(msg) > 1 && msg[0] == 'H' && s.video != nil {
+			if len(msg) > 1 && msg[0] == 'H' && videoCh != nil {
 				now := time.Now()
 				var gap time.Duration
 				if !s.lastV.IsZero() {
 					gap = now.Sub(s.lastV)
 				}
 				s.lastV = now
-				if writeVideoFrame(s.video, msg[1:], gap) == nil {
-					s.passed(len(msg))
-				}
+				videoCh <- queuedVideo{data: msg[1:], gap: gap, size: len(msg)}
 				continue
 			}
 			// after 1.0.2: a game made a controller rumble: [R][index][large][small] to the viewer

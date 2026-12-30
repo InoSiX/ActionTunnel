@@ -980,13 +980,15 @@ namespace ActionTunnel.Desktop
                 string why = "";
                 ZeroCopyH264 nz = null;
                 var ot = System.Diagnostics.Stopwatch.StartNew();
+                int keySecs = play ? 10 : 2; // Play Together relies on PLI/FIR recovery instead of 2 s IDR bursts
+                bool mainProf = play && !hevc;
                 if (window != 0 && window != noOwnPicture)
                 {
                     long win = window; int max = width;
-                    nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, max, h, fp, rate, dm, out why, qual, hevc, b, win));
+                    nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, max, h, fp, rate, dm, out why, qual, hevc, b, win, keySecs, mainProf));
                     if (nz == null) noOwnPicture = win; // an older Windows, or a window that refuses: its part of the screen
                 }
-                if (nz == null) nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, w, h, fp, rate, dm, out why, qual, hevc, b));
+                if (nz == null) nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, w, h, fp, rate, dm, out why, qual, hevc, b, 0, keySecs, mainProf));
                 Mark((nz == null ? "graphics card capture failed (" + why + ")" : "graphics card capture and encoder opened") + " after " + Secs(ot.Elapsed.TotalMilliseconds));
                 if (nz == null)
                 {
