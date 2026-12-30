@@ -478,7 +478,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const sawPic=()=>{if(SPL.on&&!R.held&&(!R.video||vid.videoWidth))scCard("done");R.lastPic=Date.now();if(!R.sawTold&&!phone){R.sawTold=true;send({t:"viewer",saw:"first",ms:R.upAt?R.lastPic-R.upAt:0})}};
  let voTold=0;const send=o=>{if(phone&&R.viewOnly&&o&&o.t!=="q"&&o.t!=="bye"){if(o.t!=="m"&&Date.now()-voTold>8000){voTold=Date.now();toast("View only: taps and typing do not reach this phone. On the phone, turn on Action Tunnel in Settings › Accessibility to allow control.",8000)}return}
   try{if(R.inp&&R.inp.readyState==="open"){R.inp.send(JSON.stringify(o));return true}}catch(e){}return false};R.send=send;
- const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);send({t:"bye"});
+ const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);clearTimeout(R.discT);send({t:"bye"});
   if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
   const pc=R.pc;if(pc){const open=R.inp&&R.inp.readyState==="open";if(open)setTimeout(()=>{try{pc.close()}catch(e){}},200);else{try{pc.close()}catch(e){}}}
   clearInterval(R.t);R.dc&&R.dc.close();dd&&dd.close();try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();R.shareEnd&&R.shareEnd();R.clipBack&&R.clipBack();drop.remove();usbD.remove();if(R.usbOff)document.removeEventListener("pointerdown",R.usbOff,true);if(!R.reopening)usbWinClose(R.usb);R.sndEnd&&R.sndEnd();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
@@ -693,9 +693,9 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    try{pc.close()}catch(_){}stEl.textContent="Failed";sayEnd(why,phone?"":` <button class="btn sm" type="button" data-rtcalt="${esc(n.id)}">Use Remote Desktop or VNC instead</button>`);
    const b=w.querySelector("[data-rtcalt]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}};
   R.giveUp=setTimeout(()=>giveUp(`The screen of ${esc(n.name)} did not connect within 25 seconds.`),25000);
-  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"||s==="closed")R.dead=true;if(s==="connected"){if(!R.up&&!R.held)scCard("go:4:Waiting for the picture…");R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);R.shareSync&&R.shareSync();if(tabs&&!R.held)tabs.up()}
+  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"||s==="closed"){R.dead=true;clearTimeout(R.discT);R.discT=0}if(s==="connected"){clearTimeout(R.discT);R.discT=0;if(!R.up&&!R.held)scCard("go:4:Waiting for the picture…");R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp);R.shareSync&&R.shareSync();if(tabs&&!R.held)tabs.up()}
    if(s==="failed"){clearTimeout(R.giveUp);giveUp(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`);return}
-   if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
+   if(s==="disconnected"){stEl.textContent="Reconnecting…";if(!R.discT&&!closed)R.discT=setTimeout(()=>{R.discT=0;if(!closed&&!R.held&&pc.connectionState==="disconnected")refresh()},12000)}else if(s==="closed")stEl.textContent="Closed"};
   // 1.0.2: the PC's sound in stereo (a browser decodes Opus to mono unless its own offer asks for two channels)
   const gathered=rtcGathered(pc);
   {const o=await pc.createOffer();if(sndOn&&o.sdp)o.sdp=rtcStereo(o.sdp);await pc.setLocalDescription(o)}
@@ -710,10 +710,13 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   if(phone)setTimeout(()=>{if(!closed)send(Object.assign({t:"q"},QF()))},1500);
   await pc.setRemoteDescription({type:"answer",sdp:a.sdp});
   if(closed){try{pc.close()}catch(_){}return}
+  let lastTick=Date.now();
   R.t=setInterval(async()=>{if(closed){clearInterval(R.t);return}if(R.place)R.place();
-   if(R.held){R.lastPic=Date.now();bytesIn=0;frames=0;return}
+   const now=Date.now(),slept=now-lastTick>10000;lastTick=now;
+   if(slept){R.lastPic=now;if(R.up&&!R.held&&!R.dead&&pc.connectionState!=="connected"){refresh();return}}
+   if(R.held){R.lastPic=now;bytesIn=0;frames=0;return}
    // 0.7.9: connected but no picture: say so and offer pictures instead of video
-   if(R.up&&!R.dead&&!R.dark&&!R.stallTold&&!R.asking&&Date.now()-(R.lastPic||R.upAt||Date.now())>12000){R.stallTold=true;if(!phone)send({t:"viewer",saw:"none"});
+   if(R.up&&!R.dead&&!R.dark&&!R.stallTold&&!R.asking&&pc.connectionState==="connected"&&now-(R.lastPic||R.upAt||now)>12000){R.stallTold=true;if(!phone)send({t:"viewer",saw:"none"});
     say(`No picture from ${esc(n.name)} for 12 seconds. ${R.video?`<button class="btn sm" type="button" data-rtcjpeg="1">Retry with pictures (JPEG)</button>`:""} <button class="btn sm" type="button" data-rtcalt3="1">Use Remote Desktop or VNC</button>`,true);
     const bj=w.querySelector("[data-rtcjpeg]");if(bj)bj.onclick=()=>{if(phone){try{localStorage.setItem("at_rtcphone","p")}catch(e){}reopen();return}try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec="p";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}reopen()};
     const ba=w.querySelector("[data-rtcalt3]");if(ba)ba.onclick=()=>{close();ACT.rdp(n.id)}}
