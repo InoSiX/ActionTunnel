@@ -341,18 +341,38 @@ object AppState {
         if (!onWifi()) return false
         val nodes = Store.site()?.nodes ?: return true
         val lan = nodes.flatMap { it.addrs }.mapNotNull { a -> try { java.net.InetAddress.getByName(a.substringBeforeLast(":").trim('[', ']')) } catch (_: Exception) { null } }
-            .filterIsInstance<java.net.Inet4Address>()
         if (lan.isEmpty()) return true
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
         val lp = cm.getLinkProperties(cm.activeNetwork) ?: return true
-        val mine = lp.linkAddresses.filter { it.address is java.net.Inet4Address }
+        val mine = lp.linkAddresses
         if (mine.isEmpty()) return true
-        fun toInt(a: java.net.InetAddress) = a.address.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xff) }
-        return mine.any { la ->
-            val bits = la.prefixLength.coerceIn(8, 32)
-            val mask = if (bits == 32) -1 else ((-1) shl (32 - bits))
-            lan.any { (toInt(it) and mask) == (toInt(la.address) and mask) }
+        val lan4 = lan.filterIsInstance<java.net.Inet4Address>()
+        val mine4 = mine.filter { it.address is java.net.Inet4Address }
+        if (lan4.isNotEmpty() && mine4.isNotEmpty()) {
+            fun toInt(a: java.net.InetAddress) = a.address.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xff) }
+            if (mine4.any { la ->
+                val bits = la.prefixLength.coerceIn(8, 32)
+                val mask = if (bits == 32) -1 else ((-1) shl (32 - bits))
+                lan4.any { (toInt(it) and mask) == (toInt(la.address) and mask) }
+            }) return true
         }
+        val lan6 = lan.filterIsInstance<java.net.Inet6Address>().filter { !it.isLinkLocalAddress }
+        val mine6 = mine.filter { it.address is java.net.Inet6Address && !it.address.isLinkLocalAddress }
+        if (lan6.isNotEmpty() && mine6.isNotEmpty()) {
+            fun samePrefix(a: ByteArray, b: ByteArray, bits: Int): Boolean {
+                val full = bits / 8
+                for (i in 0 until full) if (a[i] != b[i]) return false
+                val rem = bits % 8
+                if (rem == 0) return true
+                val mask = (0xff shl (8 - rem)) and 0xff
+                return (a[full].toInt() and mask) == (b[full].toInt() and mask)
+            }
+            return mine6.any { la ->
+                val bits = la.prefixLength.coerceIn(16, 128)
+                lan6.any { samePrefix(it.address, la.address.address, bits) }
+            }
+        }
+        return false
     }
 
     fun onWifi(): Boolean {
