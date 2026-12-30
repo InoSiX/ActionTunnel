@@ -141,3 +141,34 @@ func TestPortLeases(t *testing.T) {
 		t.Fatal("the higher id keeps a lease the lower one holds")
 	}
 }
+
+// Primary and Secondary Cluster Masters keep their leased ports over lower-id regular
+// nodes, and regular nodes reserve both Cluster Masters' base and service ports.
+func TestClusterMasterPortPriority(t *testing.T) {
+	a := newTestApp(t)
+	a.node.NodeID = "a0" // lower id than both masters
+	a.node.Port = 47110
+	a.node.LeasePort = 47124
+	putNode := func(id string, rec NodeRec) {
+		b, _ := json.Marshal(rec)
+		a.db.Recs[rkey("node", id)] = &Record{Kind: "node", ID: id, Data: b}
+	}
+	putNode("a0", NodeRec{Name: "PC", Port: 47110, Leases: []int{47124}})
+	putNode("m1", NodeRec{Name: "Primary", Port: 47110, Leases: []int{47124}, Kind: "node"})
+	putNode("m2", NodeRec{Name: "Secondary", Port: 47130, Leases: []int{47130}, Kind: "node"})
+	sb, _ := json.Marshal(SiteSettings{RelayOrder: []string{"m1", "m2"}})
+	a.db.Recs[rkey("settings", "site")] = &Record{Kind: "settings", ID: "site", Data: sb}
+	a.mu.Lock()
+	a.lastHolder = "m1"
+	a.online = map[string]time.Time{"a0": time.Now(), "m1": time.Now(), "m2": time.Now()}
+	leased := a.leasedByOthersLocked()
+	avoid := a.clusterOutsidePortsLocked()
+	a.mu.Unlock()
+	if !leased[47124] {
+		t.Fatal("regular node with lower id kept port leased by Primary Cluster Master")
+	}
+	if !avoid[47110] || !avoid[47130] || !avoid[47131] || !avoid[47138] {
+		t.Fatalf("expected Primary and Secondary base/service ports in avoid set, got 47110=%v 47130=%v 47131=%v 47138=%v",
+			avoid[47110], avoid[47130], avoid[47131], avoid[47138])
+	}
+}
