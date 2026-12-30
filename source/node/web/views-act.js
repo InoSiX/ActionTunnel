@@ -110,8 +110,10 @@ async function chgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/
 // shows the download rate and why items were skipped, and the saved copies can be opened
 // in a viewer window that works without the internet.
 async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.innerHTML='<p class="empty">Loading…</p>';el.dataset.wv="1";let r,jobs=[],copies=[];
- let flt=null,uscr=null;
- try{[r,jobs,copies,flt,uscr]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[]),api("/api/websites/filters").catch(()=>null),api("/api/websites/userscripts").catch(()=>null)])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;else websitesNext(el,true);return}
+ let flt=S.webFilters||null,uscr=S.userScripts||null;const needMeta=!again||el.dataset.wmeta==="1";if(needMeta)delete el.dataset.wmeta;
+ try{const reqs=[api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[])];
+  if(needMeta)reqs.push(api("/api/websites/filters").catch(()=>null),api("/api/websites/userscripts").catch(()=>null));
+  const res=await Promise.all(reqs);r=res[0];jobs=res[1];copies=res[2];if(needMeta){flt=res[3];uscr=res[4]}}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;else websitesNext(el,true);return}
  if(!el.isConnected)return;S.webcopies=copies;const scroll=document.querySelector(".mainwrap")?document.querySelector(".mainwrap").scrollTop:0;
  S.websites=r.websites;const mn=nodeName(r.master||roleId("websites"));
  const last=id=>jobs.filter(j=>j.mode==="website"&&j.website===id).sort((a,b)=>(b.created||0)-(a.created||0))[0];
@@ -140,7 +142,7 @@ async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.inn
       if(cur.dataset.sig!==sig){cur.dataset.sig=sig;const meta=cur.querySelector(".wcmeta");
        if(meta)meta.innerHTML=`<b class="ell" title="${esc(item.copy.title)}">${esc(item.copy.title)}</b><span class="xs muted ell">${esc(item.copy.url)}</span><span class="xs muted">${day(item.copy.saved)} · ${item.copy.files} files · ${bytes(item.copy.bytes)}${item.copy.videos?` · ${item.copy.videos} video${item.copy.videos>1?"s":""}`:""}</span>`}}})}
   }
-  gc.dataset.sig=galSig}
+  gc.dataset.sig=galSig;const gNow=gc.querySelector(".wcgal");if(gNow)fillThumbs(gNow)}
  const list=`<details class="card wsrc" ${busy||wasOpen||!copies.length?"open":""}><summary class="row between" style="cursor:pointer"><span><b>Websites to save</b> <span class="pill">${r.websites.length}</span>${busy?' <span class="pill acc">saving…</span>':""}</span><span class="xs muted">Addresses, where the copies go, Save now</span></summary><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p>
   ${r.websites.length?`<div class="col" style="gap:8px;margin-top:8px">${r.websites.map(w=>{const x=w.site,j=last(w.id),st=j?j.status:"";
    return `<div class="card" style="padding:12px"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0">${svg("globe",22)}<div style="min-width:0"><b class="ell" style="display:block">${esc(x.name)}</b><a class="xs ell" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer" style="display:block">${esc(x.url)}</a></div></div>
@@ -159,7 +161,7 @@ function webFiltersHTML(f){const edit=canAny("files.transfer"),on=f.on;
  return `<section class="card" style="padding:12px"><div class="row between"><div><b>Ad filters</b> <span class="pill${on?" acc":""}">${on?"On":"Off"}</span><div class="xs muted">${on?"Backups leave out ads and trackers.":"Backups keep ads and trackers."}</div></div>
   ${edit?`<div class="row" style="gap:6px"><button class="btn sm${on?"":" pri"}" data-act="webFilterOn" data-arg="${on?"off":"on"}" aria-pressed="${on}">${svg("power",14)}${on?"Turn filters off":"Turn filters on"}</button><button class="btn sm" data-act="webFilterUpdate">${svg("refresh",14)}Update lists</button><button class="btn sm" data-act="webFilterAdd">${svg("plus",14)}Add filter list</button></div>`:""}</div>
   <div class="col" style="gap:4px;margin-top:8px">${f.lists.map(l=>`<div class="row between nowrap" style="gap:8px"><span class="small ell" title="${esc(l.url||"")}">${esc(l.name)} <span class="xs muted">${l.url?(l.updated?"updated on this device "+esc(when(l.updated)):"downloads at the next backup"):"your own text"}${l.rules?" · "+l.rules+" rules":""}</span></span>${edit&&!l.builtin?`<button class="btn sm icon ghost danger" data-act="webFilterDel" data-arg="${esc(l.id)}" aria-label="Remove list" title="Remove list">${svg("trash",14)}</button>`:""}</div>`).join("")}</div></section>`}
-const webFilterPost=b=>api("/api/websites/filters","POST",b);
+const webFilterPost=b=>{const el=document.getElementById("wvl");if(el)el.dataset.wmeta="1";return api("/api/websites/filters","POST",b)};
 ACT.webFilterOn=async a=>{try{await webFilterPost({action:a})}catch(e){toast(e.message,6000)}route()};
 ACT.webFilterUpdate=async()=>{toast("Updating the lists…");try{const x=await webFilterPost({action:"update"});toast(x.failed&&x.failed.length?"Not updated: "+x.failed.join("; "):"Filter lists are up to date",x.failed&&x.failed.length?8000:3000)}catch(e){toast(e.message,6000)}route()};
 ACT.webFilterDel=async a=>{const l=((S.webFilters||{}).lists||[]).find(x=>x.id===a);if(!l||!await confirmDo(`Remove the filter list <b>${esc(l.name)}</b>?`,"Remove",true))return;try{await webFilterPost({action:"remove",id:a})}catch(e){toast(e.message,6000)}route()};
@@ -176,7 +178,7 @@ function userScriptsHTML(u){const edit=canAny("scripts.edit");
  return `<section class="card" style="padding:12px"><div class="row between"><div><b>Userscripts</b> <span class="pill">${u.scripts.length}</span><div class="xs muted">Tampermonkey-style scripts, run on matching pages while a backup downloads through a browser.</div></div>
   ${edit?`<button class="btn sm" data-act="userScriptEdit">${svg("plus",14)}Add userscript</button>`:""}</div>
   <div class="col" style="gap:4px;margin-top:8px">${u.scripts.map(s=>`<div class="row between nowrap" style="gap:8px"><span class="small ell" title="${esc(s.match.join("\n"))}">${esc(s.name)} <span class="xs muted">${s.version?esc(s.version)+" · ":""}${esc(s.match.join(", "))}${s.viewer?" · also in saved copies":""}${s.on?"":" · off"}</span></span>${edit?`<span class="row nowrap" style="gap:4px"><button class="btn sm icon ghost" data-act="userScriptOn" data-arg="${esc(s.id)}" aria-pressed="${s.on}" aria-label="${s.on?"Turn off":"Turn on"}" title="${s.on?"Turn off":"Turn on"}"${s.on?' style="color:var(--accent)"':""}>${svg("power",14)}</button><button class="btn sm icon ghost" data-act="userScriptEdit" data-arg="${esc(s.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="userScriptDel" data-arg="${esc(s.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button></span>`:""}</div>`).join("")}</div></section>`}
-const userScriptPost=b=>api("/api/websites/userscripts","POST",b);
+const userScriptPost=b=>{const el=document.getElementById("wvl");if(el)el.dataset.wmeta="1";return api("/api/websites/userscripts","POST",b)};
 const userScriptByID=id=>((S.userScripts||{}).scripts||[]).find(x=>x.id===id);
 ACT.userScriptOn=async a=>{const s=userScriptByID(a);if(!s)return;try{await userScriptPost({action:s.on?"off":"on",id:a})}catch(e){toast(e.message,6000)}route()};
 ACT.userScriptDel=async a=>{const s=userScriptByID(a);if(!s||!await confirmDo(`Remove the userscript <b>${esc(s.name)}</b>?`,"Remove",true))return;try{await userScriptPost({action:"remove",id:a})}catch(e){toast(e.message,6000)}route()};
@@ -372,7 +374,6 @@ async function wcTicket(id){const t=WC.tickets[id];if(t&&t.at>Date.now()-6*3600e
 function fillThumbs(root){root.querySelectorAll(".wc").forEach(async w=>{const b=w.querySelector(".wcthumb");if(b.dataset.done)return;b.dataset.done="1";
  try{const t=await wcTicket(w.dataset.wc);const f=document.createElement("iframe");f.setAttribute("sandbox","");f.setAttribute("loading","lazy");f.setAttribute("tabindex","-1");f.setAttribute("aria-hidden","true");f.src=t.url;f.onload=()=>b.classList.add("loaded");b.appendChild(f)}catch(e){}})}
 function keepThumbs(from,to){from.querySelectorAll(".wc").forEach(w=>{const n=to.querySelector(`.wc[data-wc="${CSS.escape(w.dataset.wc)}"] .wcthumb`),o=w.querySelector(".wcthumb");if(n&&o&&o.dataset.done)n.replaceWith(o)})}
-const _wvObs=new MutationObserver(()=>{if(S.view!=="backups"&&S.view!=="activities")return;const g=document.querySelector(".wcgal");if(g)fillThumbs(g)});_wvObs.observe(document.body,{childList:true,subtree:true});
 ACT.wcMode=async a=>{S.prefs.wcMode=a;const g=document.querySelector(".wcgal");if(g){g.classList.toggle("tiles",a==="tiles");g.classList.toggle("list",a==="list");document.querySelectorAll('[data-act="wcMode"]').forEach(b=>{const on=b.dataset.arg===a;b.className="btn sm "+(on?"pri":"ghost");b.setAttribute("aria-pressed",on)})}savePrefs()};
 ACT.wcOpen=a=>{ACT.wcClose();ACT.popOut("site/"+a)};
 // 0.9.3: the copy's list of videos (Videos.html, next to its first page)

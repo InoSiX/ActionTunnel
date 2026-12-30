@@ -324,18 +324,32 @@ var cssURL = regexp.MustCompile(`url\(\s*(['"]?)([^'")]+)(['"]?)\s*\)|@import\s+
 // rewriteCSS: url(...) and @import inside a style sheet point at saved files.
 func (m *mirror) rewriteCSS(css string, base *url.URL, self string, depth int, add func(*url.URL, int, bool)) string {
 	add = m.withRef(add, base)
-	return cssURL.ReplaceAllStringFunc(css, func(s string) string {
-		sm := cssURL.FindStringSubmatch(s)
-		ref, imp := sm[2], false
-		if ref == "" {
-			ref, imp = sm[5], true
+	idxs := cssURL.FindAllStringSubmatchIndex(css, -1)
+	if len(idxs) == 0 {
+		return css
+	}
+	var out strings.Builder
+	out.Grow(len(css))
+	pos := 0
+	for _, sm := range idxs {
+		out.WriteString(css[pos:sm[0]])
+		s := css[sm[0]:sm[1]]
+		ref, imp := "", false
+		if sm[4] >= 0 && sm[5] > sm[4] {
+			ref = css[sm[4]:sm[5]]
+		} else if sm[10] >= 0 && sm[11] > sm[10] {
+			ref, imp = css[sm[10]:sm[11]], true
 		}
-		if strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "#") {
-			return s
+		if ref == "" || strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "#") {
+			out.WriteString(s)
+			pos = sm[1]
+			continue
 		}
 		u, err := base.Parse(strings.TrimSpace(ref))
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-			return s
+			out.WriteString(s)
+			pos = sm[1]
+			continue
 		}
 		typ := abImage // url(…) is a picture or a font
 		if imp {
@@ -345,17 +359,24 @@ func (m *mirror) rewriteCSS(css string, base *url.URL, self string, depth int, a
 		}
 		if m.adBlocked(u, base, typ) {
 			if imp {
-				return `@import "data:text/css,"`
+				out.WriteString(`@import "data:text/css,"`)
+			} else {
+				out.WriteString(`url("data:,")`)
 			}
-			return `url("data:,")`
+			pos = sm[1]
+			continue
 		}
 		add(u, depth, false)
 		l := rel(self, m.localPath(u, map[bool]string{true: "text/css"}[imp]))
 		if imp {
-			return `@import "` + l + `"`
+			out.WriteString(`@import "` + l + `"`)
+		} else {
+			out.WriteString(`url("` + l + `")`)
 		}
-		return `url("` + l + `")`
-	})
+		pos = sm[1]
+	}
+	out.WriteString(css[pos:])
+	return out.String()
 }
 
 // links in HTML that point at what the page needs (not followed as pages)
