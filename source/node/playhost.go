@@ -43,7 +43,8 @@ type playSeat struct {
 	benched bool // moved out by the host: a button press does not place them again
 	state   [12]byte
 	padAt   time.Time
-	verAt   time.Time // last time an analog-only change bumped l.ver
+	shown   [12]byte  // state as of the last bump of l.ver
+	shownAt time.Time // when that was
 	ping    int
 }
 
@@ -190,7 +191,6 @@ func playPad(sid string, d []byte) {
 	}
 	pressed := binary.LittleEndian.Uint16(st[0:]) != 0 || st[2] > 40 || st[3] > 40
 	buttonsChanged := st[0] != g.state[0] || st[1] != g.state[1]
-	analogChanged := st != g.state && !buttonsChanged
 	now := time.Now()
 	g.state, g.padAt = st, now
 	slotChanged := false
@@ -199,10 +199,11 @@ func playPad(sid string, d []byte) {
 			slotChanged = true
 		}
 	}
-	// Always wake the host UI immediately on button/slot changes; throttle analog-only
-	// updates to ~15 Hz (matching hPlayHost's 65 ms poll interval) to avoid lock churn.
-	if buttonsChanged || slotChanged || (analogChanged && now.Sub(g.verAt) >= 65*time.Millisecond) {
-		g.verAt = now
+	// The room window hears of buttons and slots at once, of sticks and triggers at most every
+	// 65 ms (how often hPlayHost looks). Compared with what it was last told, not with the
+	// last packet, so that the page's resends deliver a change that was held back.
+	if buttonsChanged || slotChanged || st != g.shown && now.Sub(g.shownAt) >= 65*time.Millisecond {
+		g.shown, g.shownAt = st, now
 		l.ver++
 	}
 	if g.slot != 0 {

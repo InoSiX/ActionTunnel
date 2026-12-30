@@ -575,6 +575,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	if in.SoundOnly {
 		ov["soundOnly"] = true
 	}
+	// the viewer says it decodes a better H.264 profile than Baseline
+	if play != "" && offerTakesMain(in.SDP) {
+		ov["main264"] = true
+	}
 	// H.265 that gives no picture may change to H.264 on the track that is there
 	if s.switchable && s.video != nil && strings.Contains(strings.ToUpper(in.SDP), "H264/90000") {
 		ov["toH264"] = true
@@ -883,6 +887,12 @@ func writeVideoFrame(t videoOut, frame []byte, gap time.Duration) error {
 	return t.WriteSample(media.Sample{Data: frame})
 }
 
+// offerTakesMain: the offer names H.264 Main (4d) or High (64, which includes Main).
+func offerTakesMain(sdp string) bool {
+	l := strings.ToLower(sdp)
+	return strings.Contains(l, "profile-level-id=4d") || strings.Contains(l, "profile-level-id=64")
+}
+
 // iceDirectOnly drops the relay (TURN) servers: the picture goes straight between the two
 // devices or not at all (0.7.1).
 func iceDirectOnly(l []map[string]any) []map[string]any {
@@ -986,28 +996,10 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
 		// Pace video writes off the WebSocket receive goroutine so RTP micro-burst sleeps
 		// never stall incoming 10 ms Opus audio packets or controller rumble messages.
-		type queuedVideo struct {
-			data []byte
-			gap  time.Duration
-			size int
-		}
-		var videoCh chan queuedVideo
-		var videoDone chan struct{}
+		var video *videoQueue
 		if s.video != nil {
-			videoCh = make(chan queuedVideo, 8)
-			videoDone = make(chan struct{})
-			go func() {
-				defer close(videoDone)
-				for q := range videoCh {
-					if writeVideoFrame(s.video, q.data, q.gap) == nil {
-						s.passed(q.size)
-					}
-				}
-			}()
-			defer func() {
-				close(videoCh)
-				<-videoDone
-			}()
+			video = newVideoQueue(s.video, s.passed)
+			defer video.close()
 		}
 		var early [][]byte // codec changes said before the viewer's channel was up
 		for {              // frames (binary) and notes (text) from the helper to the viewer
@@ -1042,14 +1034,14 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			// 0.7.6: H.264 (Annex B, one frame per message, after an "H") goes on the video track
-			if len(msg) > 1 && msg[0] == 'H' && videoCh != nil {
+			if len(msg) > 1 && msg[0] == 'H' && video != nil {
 				now := time.Now()
 				var gap time.Duration
 				if !s.lastV.IsZero() {
 					gap = now.Sub(s.lastV)
 				}
 				s.lastV = now
-				videoCh <- queuedVideo{data: msg[1:], gap: gap, size: len(msg)}
+				video.write(msg[1:], gap, len(msg))
 				continue
 			}
 			// after 1.0.2: a game made a controller rumble: [R][index][large][small] to the viewer
@@ -1081,6 +1073,9 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				s.mu.Unlock()
 			}
 			if bytes.HasPrefix(msg, []byte(`{"switch":`)) {
+				if video != nil {
+					video.drain() // pictures still waiting are in the codec before
+				}
 				s.switched(msg) // and on to the viewer below
 			}
 			if s.onNote != nil && len(msg) > 0 && msg[0] == '{' {
