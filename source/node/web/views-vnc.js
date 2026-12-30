@@ -33,7 +33,7 @@ async function vncWeb(n){vncWebClose();
  usbPadButton(q('[data-v="pad"]'),n.id,()=>q('[data-v="usb"]').click());
  vncWebKeys(v,q(".vnckb"),q('[data-v="kb"]'));
  vncSoundBar(v);
- const drawer={scr:q(".vncmons"),monSel:"button",usb:v.usb,send:o=>{const r=v.rfb;if(!r)return;if(o.t==="clip")r.clipboardPasteFrom(n.vnc&&n.vnc.server==="Action Tunnel VNC"?String.fromCharCode(...new TextEncoder().encode(String(o.text).slice(0,60000))):o.text);else if(o.t==="cad")r.sendCtrlAltDel();return true}};
+ const drawer={scr:q(".vncmons"),monSel:"button",usb:v.usb,onPickPc:target=>vncWeb(target),send:o=>{const r=v.rfb;if(!r)return;if(o.t==="clip")r.clipboardPasteFrom(n.vnc&&n.vnc.server==="Action Tunnel VNC"?String.fromCharCode(...new TextEncoder().encode(String(o.text).slice(0,60000))):o.text);else if(o.t==="cad")r.sendCtrlAltDel();return true}};
  // share the clipboard (views-clip.js). Action Tunnel VNC takes and gives UTF-8 where VNC says Latin-1
  const own8=!!(n.vnc&&n.vnc.server==="Action Tunnel VNC");
  const share=v.share=clipShare({node:n.id,name:n.name,active:()=>!v.done&&!!v.up,send:t=>{if(!v.rfb||!v.up)return false;drawer.send({t:"clip",text:t});return true}});
