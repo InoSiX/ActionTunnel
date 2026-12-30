@@ -328,20 +328,27 @@ VIEWS.remote=async V=>{
  let {ns,phones}=list(),sig="";
  // the PC reports its monitor count with its record; an older version only says it in /api/rtc/config
  const screens=n=>n.monitors||S.rdMon[n.id]||1;
+ const rdFilter=S.rdFilter||(S.rdFilter={q:"",state:"all"});
  const draw=()=>{({ns,phones}=list());
+  const q=rdFilter.q.trim().toLowerCase(),st=rdFilter.state;
+  const fns=ns.filter(n=>(!q||n.name.toLowerCase().includes(q))&&(st==="all"||(st==="online"?n.online:!n.online)));
+  const fph=phones.filter(d=>(!q||d.name.toLowerCase().includes(q))&&(st==="all"||(st==="online"?d.online:!d.online)));
   const tile=n=>{const rd=canRemote(n)&&can("remote.desktop",n.id),rtc=rd&&hasRtc(n),m=screens(n),on=n.online;
    const rows=[];
    // 0.7.8: one row and one button per way in: WebRTC (the screen inside Action Tunnel, was
    // called "Screen"), Windows Remote Desktop, VNC. 0.8.8: the (i) or link sits on the left of
    // the buttons, and the buttons stretch over the rest of the row
    const rr=(k,ic,btns,hint,side)=>`<div class="rdrow"><span class="rdk" ${hint?`title="${esc(hint)}"`:""}>${svg(ic,15)} ${k}</span><span class="rdbs"><span class="rdside">${side||""}</span>${btns}</span></div>`;
-   if(rtc&&on)rows.push(rr("WebRTC","pc",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${esc(n.id)}/${i}" title="${m>1?"Screen "+(i+1)+": o":"O"}pens in a window of its own (or brings it to the front), nothing to install">${m>1?svg("pc",14)+" "+(i+1):"Open"}</button>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install",
-     m>1?`<button type="button" class="btn sm ghost icon" data-act="rtcIdentify" data-arg="${esc(n.id)}" title="${RTC_IDENT}" aria-label="Identify screens of ${esc(n.name)}">${rtcIdentIcon}</button>`:""));
+   if(rtc&&on){const btns=m>1
+     ?`<span class="rdmons">${Array.from({length:m},(_,i)=>`<button class="btn sm pri rdmon" data-act="rtcOpen" data-arg="${esc(n.id)}/${i}" title="Screen ${i+1}: opens in a window of its own (or brings it to the front), nothing to install" aria-label="Screen ${i+1}">${rtcMonIcon(i+1)}</button>`).join("")}<button class="btn sm rdmon" data-act="rtcOpen" data-arg="${esc(n.id)}/-1" title="Every screen at once" aria-label="All screens">${rtcAllIcon}</button></span>`
+     :`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${esc(n.id)}/0" title="Opens in a window of its own (or brings it to the front), nothing to install">Open</button>`;
+    rows.push(rr("WebRTC","pc",btns,"The screen inside Action Tunnel (WebRTC): nothing to install",
+     m>1?`<button type="button" class="btn sm ghost icon" data-act="rtcIdentify" data-arg="${esc(n.id)}" title="${RTC_IDENT}" aria-label="Identify screens of ${esc(n.name)}">${rtcIdentIcon}</button>`:""));}
    if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="3389">Connect</button>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
    // after 1.0.3: Action Tunnel VNC (the device's own, built in); the capture rate is in the viewer's bar
    const vb=n.vnc&&n.vnc.builtin;
    if(rd&&on&&vb&&vb.on&&vb.ready){const vs=vncNote(n);
-    rows.push(rr("VNC","window",`<button class="btn sm pri rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900" title="Opens the screen here, signed in already">Connect</button>`,"Action Tunnel VNC: built into "+n.name+", no password, any VNC viewer",
+    rows.push(rr(`VNC <span class="pill xs">Built-in</span>`,"window",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900" title="Opens the screen here, signed in already">Connect</button>`,"Action Tunnel VNC: built into "+n.name+", no password, any VNC viewer",
      `<button type="button" class="btn sm ghost icon" data-act="vncInfo" data-arg="${esc(n.id)}" title="${esc(vs.short)}" aria-label="${esc(vs.short)}">${svg("info",14)}</button>`));}
    else if(rd&&on){const vs=vncNote(n);rows.push(rr("VNC","window",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900">Connect</button>`,"A VNC viewer, through Action Tunnel",
     `<button type="button" class="btn sm ghost icon${vs.level==="warn"?" warnc":""}" data-act="vncInfo" data-arg="${esc(n.id)}" title="${esc(vs.short)}" aria-label="${esc(vs.short)}">${svg(vs.level==="warn"?"warn":"info",14)}</button>`))}
@@ -352,15 +359,20 @@ VIEWS.remote=async V=>{
    if(n.webUi&&on)rows.push(rr(isNas(n)?"DSM":"Web page","window",`<button class="btn sm rdb" data-act="dsmWindow" data-arg="${esc(n.id)}">Window</button>`,"",
     `<a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${esc(n.id)}" title="Open in a browser tab" aria-label="Browser tab">${svg("link",14)}</a>`));
    if(can("scripts.run",n.id)&&on)rows.push(rr("Shell","code",`<button class="btn sm rdb" data-act="rdShell" data-arg="${esc(n.id)}">Open</button>`));
-   if(!on)rows.push(`<div class="rdrow"><span class="rdk muted">${esc(offLabel(n))}${n.lastSeen?" · "+ago(n.lastSeen):""}</span>${can("power.wake",n.id)?`<span class="rdbs"><span class="rdside"></span><button class="btn sm pri rdb" data-act="wake" data-arg="${esc(n.id)}">${svg("bolt",14)} Wake</button></span>`:""}</div>`);
-   return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${on?"on":""}"></span>${svg(devIcon(n),18)}<b class="ell grow">${esc(n.name)}</b>${n.relay?`<span class="pill xs">Cluster Master</span>`:""}</div><div class="col" style="gap:6px;margin-top:8px">${rows.join("")}</div>${scTile(n)}</section>`};
-  const ptile=d=>{const nm=esc(d.name.split(" (")[0]);return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${d.online?"on":""}"></span>${svg("phone",18)}<b class="ell grow">${nm}</b></div><div class="col" style="gap:6px;margin-top:8px">
-   <div class="rdrow"><span class="rdk">${svg("pc",15)} Screen</span><span class="rdbs"><span class="rdside"></span><button class="btn sm pri rdb" data-act="phoneScreen" data-arg="${esc(d.id)}" title="Screen and control">Open</button></span></div>
-   <p class="xs muted">${d.online?"App open now":d.lastSeen?"App last open "+ago(d.lastSeen):"Not seen lately"} · the Action Tunnel app must be open on the phone, which confirms once.</p></div></section>`};
-  $("#rdv").innerHTML=ns.length||phones.length?`<div class="rdgrid2">${ns.map(tile).join("")}${phones.map(ptile).join("")}</div>`
+   if(!on&&can("power.wake",n.id))rows.push(`<div class="rdrow"><span class="xs muted grow">Send Wake-on-LAN to power on</span><span class="rdbs" style="flex:0 0 auto"><span class="rdside"></span><button class="btn sm pri" data-act="wake" data-arg="${esc(n.id)}">${svg("bolt",14)} Wake</button></span></div>`);
+   const offPill=!on?`<span class="pill xs warn">${esc(offLabel(n))}${n.lastSeen?" · "+ago(n.lastSeen):""}</span>`:"";
+   return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${on?"on":"off"}"></span>${svg(devIcon(n),18)}<b class="ell grow">${esc(n.name)}</b>${n.relay?`<span class="pill xs">Cluster Master</span>`:""}${offPill}</div><div class="col" style="gap:6px;margin-top:8px">${rows.join("")}</div>${scTile(n)}</section>`};
+  const ptile=d=>{const nm=esc(d.name.split(" (")[0]),phHint="The Action Tunnel app must be open on the phone, which confirms once.";return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${d.online?"on":""}"></span>${svg("phone",18)}<b class="ell grow">${nm}</b><span class="pill xs ${d.online?"good":""}">${d.online?"App open":d.lastSeen?"Last open "+ago(d.lastSeen):"Not seen"}</span></div><div class="col" style="gap:6px;margin-top:8px">
+   <div class="rdrow"><span class="rdk">${svg("pc",15)} Screen</span><span class="rdbs"><span class="rdside"><span class="rdinfo" title="${phHint}" aria-label="${phHint}">${svg("info",14)}</span></span><button class="btn sm pri rdb" data-act="phoneScreen" data-arg="${esc(d.id)}" title="Screen and control">Open</button></span></div></div></section>`};
+  const total=ns.length+phones.length;
+  $("#rdv").innerHTML=total?(fns.length||fph.length?`<div class="rdgrid2">${fns.map(tile).join("")}${fph.map(ptile).join("")}</div>`
+    :'<section class="card"><p class="empty">No devices match the current filter.</p></section>')
    :'<section class="card"><p class="empty">No device offers remote desktop yet. Turn it on in Settings › General on a PC.</p></section>';sig=rdSig()};
  const rdSig=()=>JSON.stringify([S.site.nodes.map(n=>[n.id,n.online,n.webUi,n.os,screens(n),n.vnc||null]),(S.site.devices||[]).map(d=>[d.id,d.online])]);
- V.innerHTML=head("Remote Desktop","Each device with every way in: WebRTC (its screen inside Action Tunnel, nothing to install), Windows Remote Desktop, VNC, its web page and its shell.",`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)+`<div id="rdv"></div>`;
+ V.innerHTML=head("Remote Desktop","Each device with every way in: WebRTC (its screen inside Action Tunnel, nothing to install), Windows Remote Desktop, VNC, its web page and its shell.",`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)
+  +`<div class="rdtools"><input type="search" id="rdq" placeholder="Filter devices…" value="${esc(rdFilter.q)}" aria-label="Filter devices"><select id="rdst" aria-label="Filter by state"><option value="all"${rdFilter.state==="all"?" selected":""}>All states</option><option value="online"${rdFilter.state==="online"?" selected":""}>Online</option><option value="offline"${rdFilter.state==="offline"?" selected":""}>Offline</option></select></div><div id="rdv"></div>`;
+ $("#rdq").oninput=e=>{rdFilter.q=e.target.value;draw()};
+ $("#rdst").onchange=e=>{rdFilter.state=e.target.value;draw()};
  draw();
  scLoad().then(()=>{if(S.view==="remote"){draw();scAsk("list")}}).catch(()=>{});
  // PCs still on an older version: how many screens they have (known once they have shared one)

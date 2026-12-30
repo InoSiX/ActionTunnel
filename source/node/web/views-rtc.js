@@ -209,6 +209,7 @@ const rtcIdentBtn=`<button class="btn sm ghost" type="button" data-ident title="
 const rtcIdentify=async node=>{try{await api("/api/rtc/identify","POST",{},node)}catch(e){toast(e.message,6000)}};
 ACT.rtcIdentify=rtcIdentify;
 const rtcMonIcon=i=>`<svg class="monic" width="22" height="20" viewBox="0 0 22 20" aria-hidden="true"><path d="M2 1.5h18v13H2zM7.5 18.5h7M11 14.5v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><text x="11" y="11.6" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">${+i}</text></svg>`;
+const rtcAllIcon=`<svg class="monic" width="24" height="20" viewBox="0 0 24 20" aria-hidden="true"><path d="M1.5 3.5h14v10h-14z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" opacity=".55"/><path d="M8.5 6.5h14v10h-14zM13 19h5M15.5 16.5V19" fill="var(--surface)" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M11.5 10h8M11.5 13h8M15.5 10v3" stroke="currentColor" stroke-width="1.2" opacity=".75"/></svg>`;
 // Sleep and Shut down in the title bar: held for a second, no other question
 function rtcHold(b,fire){let t=0;const stop=()=>{clearTimeout(t);t=0;b.classList.remove("holding")};
  b.addEventListener("pointerdown",e=>{if(e.button||t)return;b.classList.add("holding");t=setTimeout(()=>{stop();fire().catch(x=>toast(x.message,8000))},1000)});
