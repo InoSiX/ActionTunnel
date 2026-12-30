@@ -14,13 +14,30 @@ func (a *App) leasesLocked() []int {
 	return out
 }
 
+// nodeRoleRankLocked returns priority for port lease conflicts: Primary (2) > Secondary (1) > regular node (0).
+func (a *App) nodeRoleRankLocked(id string) int {
+	switch id {
+	case a.primaryLocked(), a.relayHolder():
+		if id != "" {
+			return 2
+		}
+	case a.secondaryLocked():
+		if id != "" {
+			return 1
+		}
+	}
+	return 0
+}
+
 // leasedByOthersLocked: the outside ports other devices hold. When two ended up with the
-// same one, the lower device id keeps it.
+// same one, Primary beats Secondary, Secondary beats regular nodes, and otherwise the
+// lower device id keeps it.
 func (a *App) leasedByOthersLocked() map[int]bool {
 	mine := map[int]bool{}
 	for _, p := range a.leasesLocked() {
 		mine[p] = true
 	}
+	myRank := a.nodeRoleRankLocked(a.node.NodeID)
 	out := map[int]bool{}
 	for _, r := range a.recList("node") {
 		if r.ID == a.node.NodeID {
@@ -30,8 +47,9 @@ func (a *App) leasedByOthersLocked() map[int]bool {
 		if n == nil || !a.atHomeLocked(n) {
 			continue // behind another router
 		}
+		otherRank := a.nodeRoleRankLocked(r.ID)
 		for _, p := range n.Leases {
-			if !mine[p] || r.ID < a.node.NodeID {
+			if !mine[p] || otherRank > myRank || (otherRank == myRank && r.ID < a.node.NodeID) {
 				out[p] = true
 			}
 		}

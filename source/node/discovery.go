@@ -1201,7 +1201,7 @@ func upnpMapFreeFrom(first, internal int, proto, desc string, prefer int, avoid 
 	taken := []string{}
 	cl := g.client(upnpRole(desc))
 	for _, ext := range cands {
-		if ext != prefer && avoid[ext] {
+		if avoid[ext] {
 			continue
 		}
 		if m, err := g.soap("GetSpecificPortMappingEntry", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto}}); err == nil && m["NewInternalClient"] != "" {
@@ -1607,6 +1607,9 @@ func (a *App) outsidePortGuards(port int) (map[int]bool, func(int) bool, func(in
 	avoid := map[int]bool{}
 	a.mu.Lock()
 	for p := range a.reservedServicePortsLocked() {
+		avoid[p] = true
+	}
+	for p := range a.leasedByOthersLocked() {
 		avoid[p] = true
 	}
 	me := a.node.NodeID

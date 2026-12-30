@@ -1022,6 +1022,8 @@ func (a *App) clusterOutsidePortsLocked() map[int]bool {
 	}
 	self := a.node.NodeID
 	holder := a.relayHolder()
+	primary := a.primaryLocked()
+	secondary := a.secondaryLocked()
 	for _, rr := range a.recList("node") {
 		if rr.ID == self {
 			continue
@@ -1030,8 +1032,23 @@ func (a *App) clusterOutsidePortsLocked() map[int]bool {
 		if n == nil {
 			continue
 		}
-		if rr.ID == holder || n.PubPort > 0 {
+		roleNode := rr.ID == holder || (primary != "" && rr.ID == primary) || (secondary != "" && rr.ID == secondary)
+		if roleNode || n.PubPort > 0 {
 			out[n.outsidePort()] = true
+		}
+		if roleNode {
+			base := n.Port
+			if base <= 0 {
+				base = 47110
+			}
+			out[base] = true
+			if holder != self {
+				for i := 1; i <= 8; i++ {
+					if base+i < 65536 {
+						out[base+i] = true
+					}
+				}
+			}
 		}
 	}
 	if holder != self {
