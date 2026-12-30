@@ -102,6 +102,7 @@ type rtcSession struct {
 	stopLocal   func()
 	lastPerfLog time.Time
 	helperErr   string // why the helper said it stopped, in its own words
+	lastPath    string // nominated ICE path captured while connected (rtc_stats.go)
 }
 
 var rtcSessions sync.Map // id -> *rtcSession
@@ -156,7 +157,10 @@ func (s *rtcSession) close(why string) {
 	}
 	if s.pc != nil {
 		if s.activity != "" {
-			logf("%s session %s: %s; %s", s.activity, s.id, rtcPath(s.pc, s.upnp), s.viewerReports())
+			s.mu.Lock()
+			savedPath := s.lastPath
+			s.mu.Unlock()
+			logf("%s session %s: %s; %s", s.activity, s.id, rtcPathWithFallback(s.pc, s.upnp, savedPath), s.viewerReports())
 		}
 		s.pc.Close()
 	}
@@ -444,7 +448,14 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 					return
 				}
 				if strings.HasPrefix(string(m.Data), `{"t":"hold"`) {
-					s.held.Store(strings.Contains(string(m.Data), `"on":1`))
+					on := strings.Contains(string(m.Data), `"on":1`)
+					if s.held.Swap(on) != on {
+						if on {
+							logf("remote screen: session %s: held (tab hidden)", s.id)
+						} else {
+							logf("remote screen: session %s: resumed (tab shown)", s.id)
+						}
+					}
 				}
 				select {
 				case s.input <- string(m.Data):
@@ -457,6 +468,11 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		rtcTrouble(s.activity+" session "+s.id+" ("+who+")", pc, upnp, st, s.viewerReports)
 		switch st {
 		case webrtc.PeerConnectionStateConnected:
+			if p := rtcNominatedPath(pc); p != "" {
+				s.mu.Lock()
+				s.lastPath = p
+				s.mu.Unlock()
+			}
 			logf("remote screen: session %s: the viewer connected after %s", s.id, s.age())
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			go s.close("connection " + st.String())

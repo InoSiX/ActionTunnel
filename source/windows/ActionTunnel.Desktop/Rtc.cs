@@ -1357,9 +1357,14 @@ namespace ActionTunnel.Desktop
                     break;
                 // after 1.0.7: this tab was hidden or shown; a window's tab brings its window to the front
                 case "hold":
-                    held = D(m, "on") != 0;
-                    if (!held && !play) WakeDisplay();
-                    if (!held) { force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; if (window != 0 && !play) PlaySources.Raise(window); }
+                    {
+                        bool nextHeld = D(m, "on") != 0;
+                        bool changed = nextHeld != held;
+                        held = nextHeld;
+                        if (changed) _ = Log(held ? "held (tab hidden)" : "resumed (tab shown)");
+                        if (!held && !play) WakeDisplay();
+                        if (!held) { force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; if (window != 0 && !play) PlaySources.Raise(window); }
+                    }
                     break;
                 case "allwide": allMax = Math.Max(0, Math.Min(8192, (int)D(m, "max"))); allTold = ""; force = true; break;
                 case "mon": pairB = -1; monitor = (int)D(m, "i"); allOff = false; allTold = ""; force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
