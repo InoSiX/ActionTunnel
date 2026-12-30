@@ -208,9 +208,9 @@ namespace ActionTunnel.Desktop
             Pc(g, 24, 1 - f * .75);
             Pc(g, 516, f >= 1 ? 1 : Math.Max(0, f - .82) * 1.6);
             if (f > 0) Box(g, 84, 189, (float)(492 * f), 4, Rgb(0x56d68f));
-            Write(g, From, 84, 214, 144, 14, 9.5f, bright);
-            Write(g, To, 576, 214, 144, 14, 9.5f, bright);
-            Write(g, Text, 330, 214, 324, 14, 9.5f, soft);
+            Write(g, From, 84, 214, 144, 14, 7f, bright);
+            Write(g, To, 576, 214, 144, 14, 7f, bright);
+            Write(g, Text, 330, 214, 324, 14, 6.5f, soft);
             bool drop = Pose == "drop";
             int cw = drop ? 373 : 200, ch = drop ? 231 : 220, cols = drop ? 5 : Pose == "still" ? 8 : 6;
             const float k = 112 / 330f;
