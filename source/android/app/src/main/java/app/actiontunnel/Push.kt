@@ -177,13 +177,27 @@ class PushService : Service() {
                         u to cl.newBuilder().readTimeout(keepAlive + 40L, TimeUnit.SECONDS).build()
                     }
                     "node" -> {
-                        val gw = site.nodes.find { it.id == t.s("node") } ?: throw Exception("gateway unknown")
-                        val k = "${site.id}|${gw.id}"
-                        step = "Reaching ${gw.name}"
-                        val probe = nodeProbe?.takeIf { nodeKey == k && it.site.token == site.token && it.site.nodes.firstOrNull() == gw }
-                            ?: SiteConn(site.copy(lastAddr = "", nodes = listOf(gw)), remember = false).also { nodeKey = k; nodeProbe = it }
-                        if (probe.addr.isEmpty() && !probe.connect()) throw Exception(probe.failure)
-                        "https://${probe.addr}" to probe.longClient.newBuilder().readTimeout(keepAlive + 40L, TimeUnit.SECONDS).build()
+                        val gw = site.nodes.find { it.id == t.s("node") }
+                        if (gw != null) {
+                            val k = "${site.id}|${gw.id}"
+                            step = "Reaching ${gw.name}"
+                            val probe = nodeProbe?.takeIf { nodeKey == k && it.site.token == site.token && it.site.nodes.firstOrNull() == gw }
+                                ?: SiteConn(site.copy(lastAddr = "", nodes = listOf(gw)), remember = false).also { nodeKey = k; nodeProbe = it }
+                            if (probe.addr.isNotEmpty() || probe.connect()) {
+                                "https://${probe.addr}" to probe.longClient.newBuilder().readTimeout(keepAlive + 40L, TimeUnit.SECONDS).build()
+                            } else {
+                                // The designated alerts gateway failed (e.g. colliding external port or non-cluster cert on :443).
+                                // Push tokens are signed with the cluster-wide key and /api/push/stream runs on every node,
+                                // so fall back to the already-connected, fingerprint-verified node `c`.
+                                if (c.addr.isEmpty() && !c.connect()) throw Exception(probe.failure)
+                                Diag.log("push", "Reaching ${gw.name}: ${probe.failure}; falling back to ${c.addr}")
+                                "https://${c.addr}" to c.longClient.newBuilder().readTimeout(keepAlive + 40L, TimeUnit.SECONDS).build()
+                            }
+                        } else {
+                            if (c.addr.isEmpty() && !c.connect()) throw Exception("gateway unknown")
+                            Diag.log("push", "Alerts gateway ${t.s("node")} unknown; falling back to ${c.addr}")
+                            "https://${c.addr}" to c.longClient.newBuilder().readTimeout(keepAlive + 40L, TimeUnit.SECONDS).build()
+                        }
                     }
                     else -> {
                         setState("Alerts are off on your site")
