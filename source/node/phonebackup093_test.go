@@ -129,3 +129,36 @@ func TestPhoneBackupFilesTogether(t *testing.T) {
 	os.Remove(filepath.Join(d, "bk", "Messages", "Messages 2026-12-01 100000.xml"))
 	read(1)
 }
+
+func TestPhoneBackupDiskIndex(t *testing.T) {
+	d := t.TempDir()
+	idxDir := filepath.Join(d, "idx")
+	os.MkdirAll(filepath.Join(d, "bk", "Messages"), 0o755)
+	msgPath := filepath.Join(d, "bk", "Messages", "Messages 2026-12-01 1000.xml")
+	if err := os.WriteFile(msgPath, []byte(`<smses count="1"><sms address="5551234567" date="1700000000000" type="1" body="saved" /></smses>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := &localStore{base: d}
+	sc, err := pbSnaps(st, "bk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, err := pbMessagesWithIndex(st, "disk-test", "bk", sc.snaps["sms"], "", nil, idxDir)
+	if err != nil || len(conv) != 1 || conv[0]["last"] != "saved" {
+		t.Fatalf("first read: %v %v", conv, err)
+	}
+	// Simulate process restart by dropping the in-memory cache.
+	pbMergedMu.Lock()
+	delete(pbMergedCache, pbMergedKey("disk-test", "sms"))
+	pbMergedMu.Unlock()
+	// Verify contact name resolves dynamically on the warm disk index without invalidating it.
+	names := map[string]string{numKey("5551234567"): "Alice"}
+	conv2, err := pbMessagesWithIndex(st, "disk-test", "bk", sc.snaps["sms"], "", names, idxDir)
+	if err != nil || len(conv2) != 1 || conv2[0]["name"] != "Alice" || conv2[0]["last"] != "saved" {
+		t.Fatalf("reload with names: %v %v", conv2, err)
+	}
+	msgs, err := pbMessagesWithIndex(st, "disk-test", "bk", sc.snaps["sms"], "5551234567", names, idxDir)
+	if err != nil || len(msgs) != 1 || msgs[0]["date"].(int64) != 1700000000 {
+		t.Fatalf("reload msgs: %v %v", msgs, err)
+	}
+}
