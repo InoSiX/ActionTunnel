@@ -125,7 +125,12 @@ fun isPrivate(host: String): Boolean = try {
 private val JSON = "application/json".toMediaType()
 
 /** One connection to a site: picks the first path that answers (LAN, then direct, then relay). */
-class SiteConn(val site: SiteEntry) {
+/** [remember] false: a throwaway connection over a cut-down [site], which must never replace the saved one. */
+class SiteConn(val site: SiteEntry, private val remember: Boolean = true) {
+    private fun keep() { if (remember) Store.upsert(site) }
+    /** Why the last [connect] found no address, for the alerts notification. */
+    var failure = ""
+        private set
     var addr = ""
     var nodeId = ""
     var path = ""
@@ -183,6 +188,7 @@ class SiteConn(val site: SiteEntry) {
         else { if (last != null) cands += last to site.lastNode; cands += pub; cands += lan }
         val probe = client.newBuilder().connectTimeout(2500, TimeUnit.MILLISECONDS).readTimeout(4, TimeUnit.SECONDS).build()
         val distinct = cands.distinctBy { it.first }.sortedBy { if (isBad(it.first)) 1 else 0 }
+        val errors = java.util.concurrent.ConcurrentHashMap<String, String>()
         val found = coroutineScope {
             distinct.map { (a, _) ->
                 async {
@@ -190,17 +196,24 @@ class SiteConn(val site: SiteEntry) {
                         probe.newCall(Request.Builder().url("https://$a/api/status").build()).execute().use { r ->
                             val o = JSONObject(r.body?.string() ?: "{}")
                             // a device cut off from the cluster (1.0.9) is taken only when no other answers
-                            if (o.s("siteId") == site.id) Triple(a, o.s("node"), distinct.indexOfFirst { it.first == a } + if (o.b("cutOff")) 1000 else 0) else null
+                            if (o.s("siteId") == site.id) Triple(a, o.s("node"), distinct.indexOfFirst { it.first == a } + if (o.b("cutOff")) 1000 else 0)
+                            else { errors[a] = "something else answered (${r.code})"; null }
                         }
-                    } catch (_: Exception) { null }
+                    } catch (e: Exception) { errors[a] = e.message ?: e.javaClass.simpleName; null }
                 }
             }.awaitAll().filterNotNull().minByOrNull { it.third }
-        } ?: return@withContext false
+        }
+        if (found == null) {
+            failure = if (distinct.isEmpty()) "no address to try from this network"
+                else distinct.joinToString("; ") { (a, _) -> "$a: ${errors[a] ?: "no answer"}" }
+            return@withContext false
+        }
+        failure = ""
         addr = found.first; nodeId = found.second
         val n = site.nodes.find { it.id == nodeId }
         path = when { isPrivate(addr) -> "LAN"; n?.relay == true && site.nodes.size > 1 -> "relay"; else -> "direct" }
         site.lastAddr = addr; site.lastNode = nodeId
-        Store.upsert(site)
+        keep()
         true
     }
 
@@ -233,7 +246,7 @@ class SiteConn(val site: SiteEntry) {
             addr = a; nodeId = holder.id
             path = if (isPrivate(a)) "LAN" else "relay"
             site.lastAddr = a; site.lastNode = holder.id
-            Store.upsert(site)
+            keep()
             return@withContext true
         }
         false
@@ -345,7 +358,7 @@ class SiteConn(val site: SiteEntry) {
     /** A revoked or removed phone keeps nothing it could sign in with. */
     fun forgetSignIn() {
         site.token = ""; site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0
-        Store.upsert(site)
+        keep()
     }
 
     /**
@@ -359,15 +372,15 @@ class SiteConn(val site: SiteEntry) {
     private fun deviceLogin(): Boolean {
         if (site.keySeed.isEmpty() || site.user.isEmpty()) return false
         // 0.8.5: a QR sign-in whose login length has ended does not sign in again
-        if (site.keyUntil > 0 && System.currentTimeMillis() / 1000 >= site.keyUntil) { site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0; Store.upsert(site); return false }
+        if (site.keyUntil > 0 && System.currentTimeMillis() / 1000 >= site.keyUntil) { site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0; keep(); return false }
         val body = jobj("user" to site.user, "seed" to site.keySeed, "cert" to site.keyCert, "until" to site.keyUntil).toString().toRequestBody(JSON)
         val req = Request.Builder().url("https://$addr/api/login/device").post(body).header("X-AT", "1")
             .header("X-AT-Device", "${site.deviceId}:${site.deviceSecret}").header("X-AT-App", BuildConfigVersion).build()
         return try {
             client.newCall(req).execute().use { r ->
                 val o = JSONObject(r.body?.string() ?: "{}")
-                if (!r.isSuccessful) { if (r.code == 401) { site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0; Store.upsert(site) }; return false }
-                site.token = o.s("token"); Store.upsert(site); true
+                if (!r.isSuccessful) { if (r.code == 401) { site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0; keep() }; return false }
+                site.token = o.s("token"); keep(); true
             }
         } catch (_: Exception) { false }
     }

@@ -26,3 +26,7 @@
 - The pictures of screens and windows are in one row, scrolling sideways.
 - The voice lobby shows four places whether or not you have joined: who is in it, and outlines for those who are not.
 - On a screen with little height (1080p, or a large Windows text scale) everything is smaller and the four players sit side by side.
+
+## Phone alerts connection
+- When the phone's notification says "Not connected - Retrying", expanding it now says what failed: which step, which address and the error. It is in the app's diagnostics log too.
+- The alerts connection no longer replaces the phone's saved list of devices with just the one that sends alerts.
