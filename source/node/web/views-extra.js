@@ -365,7 +365,10 @@ VIEWS.remote=async V=>{
   const ptile=d=>{const nm=esc(d.name.split(" (")[0]),phHint="The Action Tunnel app must be open on the phone, which confirms once.";return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${d.online?"on":""}"></span>${svg("phone",18)}<b class="ell grow">${nm}</b><span class="pill xs ${d.online?"good":""}">${d.online?"App open":d.lastSeen?"Last open "+ago(d.lastSeen):"Not seen"}</span></div><div class="col" style="gap:6px;margin-top:8px">
    <div class="rdrow"><span class="rdk">${svg("pc",15)} Screen</span><span class="rdbs"><span class="rdside"><span class="rdinfo" title="${phHint}" aria-label="${phHint}">${svg("info",14)}</span></span><button class="btn sm pri rdb" data-act="phoneScreen" data-arg="${esc(d.id)}" title="Screen and control">Open</button></span></div></div></section>`};
   const total=ns.length+phones.length;
-  $("#rdv").innerHTML=total?(fns.length||fph.length?`<div class="rdgrid2">${fns.map(tile).join("")}${fph.map(ptile).join("")}</div>`
+  // after 1.0.21: phones are listed in a section of their own, under the computers
+  const grid=h=>`<div class="rdgrid2">${h}</div>`,sec=(t,h)=>`<section class="rdsec" aria-label="${t}"><h3>${t}</h3>${grid(h)}</section>`;
+  const body=fph.length?(fns.length?sec("Computers",fns.map(tile).join("")):"")+sec("Phones",fph.map(ptile).join("")):grid(fns.map(tile).join(""));
+  $("#rdv").innerHTML=total?(fns.length||fph.length?body
     :'<section class="card"><p class="empty">No devices match the current filter.</p></section>')
    :'<section class="card"><p class="empty">No device offers remote desktop yet. Turn it on in Settings › General on a PC.</p></section>';sig=rdSig()};
  const rdSig=()=>JSON.stringify([S.site.nodes.map(n=>[n.id,n.online,n.webUi,n.os,screens(n),n.vnc||null]),(S.site.devices||[]).map(d=>[d.id,d.online])]);
