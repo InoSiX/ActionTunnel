@@ -19,6 +19,9 @@ namespace ActionTunnel.Desktop
     {
         public const int W = 660, H = 236;
         const double Stand = 100, Drop = 1100;
+        // the bar runs between the stands of the two PCs, and he between their screens: what he
+        // carries reaches 35 to his right and never covers the PC he arrives at
+        const float BarFrom = 150, BarTo = 510, ManFrom = 184, ManTo = 472;
         // the "not moving" step (0 to 9) closest to each step of the walk and the run
         static readonly int[] JoinWalk = { 0, 2, 3, 3, 9, 9, 9, 0, 0, 0, 0, 0, 3, 9, 3, 0, 2, 3, 3, 9, 9, 9, 0, 0, 0, 0, 3, 3, 9, 9 };
         static readonly int[] JoinRun = { 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0 };
@@ -117,6 +120,14 @@ namespace ActionTunnel.Desktop
 
         const float Rise = 1.135f; // the card's own font: its top to the line, for each pixel of size
         FontFamily regular, semi, plain;
+        FontFamily uiSemi;
+        FontFamily SystemFamily(bool bold)
+        {
+            Family("", false);
+            if (!bold) return plain;
+            if (uiSemi == null) { try { uiSemi = new FontFamily("Segoe UI Semibold"); } catch (ArgumentException) { uiSemi = plain; } }
+            return uiSemi;
+        }
         FontFamily Family(string text, bool bold)
         {
             if (plain == null)
@@ -130,12 +141,12 @@ namespace ActionTunnel.Desktop
         }
 
         /// <summary>Centred on x, standing on y; smaller until it fits, then cut short with "…". Returns the width.</summary>
-        float Write(Graphics g, string s, float x, float y, float room, float size, float least, Color color, bool bold = false)
+        float Write(Graphics g, string s, float x, float y, float room, float size, float least, Color color, bool bold = false, bool system = false)
         {
             if (string.IsNullOrEmpty(s)) return 0;
             using (var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip | StringFormatFlags.MeasureTrailingSpaces })
             {
-                var family = Family(s, bold);
+                var family = system ? SystemFamily(bold) : Family(s, bold);
                 var style = family.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular : FontStyle.Bold;
                 var f = new Font(family, size, style, GraphicsUnit.Pixel);
                 try
@@ -147,7 +158,7 @@ namespace ActionTunnel.Desktop
                         while (s.Length > 1 && Wide(s + "…") > room) s = s.Substring(0, s.Length - 1);
                         s = s.TrimEnd() + "…";
                     }
-                    float w = Wide(s), up = size * (family == plain ? family.GetCellAscent(style) / (float)family.GetEmHeight(style) : Rise);
+                    float w = Wide(s), up = size * (family == plain || system ? family.GetCellAscent(style) / (float)family.GetEmHeight(style) : Rise);
                     using (var b = new SolidBrush(color)) g.DrawString(s, f, b, x - w / 2, y - up, sf);
                     return w;
                 }
@@ -204,18 +215,21 @@ namespace ActionTunnel.Desktop
             float w = Write(g, "Action Tunnel", 330, 45, 400, 27, 27, bright, true);
             g.DrawImage(Pic("logo"), new RectangleF(330 - w / 2 - 14 - 45, 21, 45, 42.6f));
             Write(g, Version == "" ? "" : "Version " + Version, 330, 62, 300, 13, 10, soft);
-            Box(g, 84, 189, 492, 4, Rgb(0x2b4767));
+            using (var b = new LinearGradientBrush(new RectangleF(0, 185, W, H - 185 + 1), Rgb(0x050b16, 0), Rgb(0x050b16, .9), 90f)) g.FillRectangle(b, 0, 186, W, H - 186); // quiet ground for the names
+            Box(g, BarFrom, 188, BarTo - BarFrom, 4, Rgb(0x2b4767), 2);
             Pc(g, 24, 1 - f * .75);
             Pc(g, 516, f >= 1 ? 1 : Math.Max(0, f - .82) * 1.6);
-            if (f > 0) Box(g, 84, 189, (float)(492 * f), 4, Rgb(0x56d68f));
-            Write(g, From, 84, 214, 144, 14, 7f, bright);
-            Write(g, To, 576, 214, 144, 14, 7f, bright);
-            Write(g, Text, 330, 214, 324, 14, 6.5f, soft);
+            if (f > 0) Box(g, BarFrom, 188, Math.Max(4, (float)((BarTo - BarFrom) * f)), 4, Rgb(0x56d68f), 2);
+            // small text in Windows' own font, fitted to the pixels: the clearest at this size
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            Write(g, From, 84, 217, 156, 16, 8, Color.White, true, true);
+            Write(g, To, 576, 217, 156, 16, 8, Color.White, true, true);
+            Write(g, Text, 330, 217, 312, 16, 8, bright, false, true);
             bool drop = Pose == "drop";
             int cw = drop ? 373 : 200, ch = drop ? 231 : 220, cols = drop ? 5 : Pose == "still" ? 8 : 6;
             const float k = 112 / 330f;
             // his body is 175 into the 300-wide steps and 255 into the 560-wide ones
-            g.DrawImage(Pic(Pose), new RectangleF((float)(190 + 278 * f) - (drop ? 255 : 175) * k, 191 - 323 * k, (drop ? 560 : 300) * k, (drop ? 346 : 330) * k),
+            g.DrawImage(Pic(Pose), new RectangleF((float)(ManFrom + (ManTo - ManFrom) * f) - (drop ? 255 : 175) * k, 191 - 323 * k, (drop ? 560 : 300) * k, (drop ? 346 : 330) * k),
                 new RectangleF(Frame % cols * cw, Frame / cols * ch, cw, ch), GraphicsUnit.Pixel);
             g.Restore(state);
         }

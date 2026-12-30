@@ -421,7 +421,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const say=(t,crit)=>{msg.style.display="";msg.innerHTML=`<p class="small ${crit?"crit":""}"${crit?' style="color:#ff8a80"':""}>${t}</p>`};
  // 0.7.4: a phone without its accessibility service can only be watched: say so when someone tries to control it
  // the PC's log gets when the picture first showed here, or that none did
- const sawPic=()=>{if(!R.lastPic&&sc)scCard("done");R.lastPic=Date.now();if(!R.sawTold&&!phone){R.sawTold=true;send({t:"viewer",saw:"first",ms:R.upAt?R.lastPic-R.upAt:0})}};
+ const sawPic=()=>{if(sc&&!R.scDone&&(!R.video||R.vid&&R.vid.videoWidth)){R.scDone=true;scCard("done")}R.lastPic=Date.now();if(!R.sawTold&&!phone){R.sawTold=true;send({t:"viewer",saw:"first",ms:R.upAt?R.lastPic-R.upAt:0})}};
  let voTold=0;const send=o=>{if(phone&&R.viewOnly&&o&&o.t!=="q"&&o.t!=="bye"){if(o.t!=="m"&&Date.now()-voTold>8000){voTold=Date.now();toast("View only: taps and typing do not reach this phone. On the phone, turn on Action Tunnel in Settings › Accessibility to allow control.",8000)}return}
   try{if(R.inp&&R.inp.readyState==="open"){R.inp.send(JSON.stringify(o));return true}}catch(e){}return false};R.send=send;
  const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);send({t:"bye"});

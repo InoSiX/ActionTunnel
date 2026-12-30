@@ -1826,6 +1826,7 @@ namespace ActionTunnel.Desktop
                     // styles and place in the stack: setting TopMost (even to off) lifts the window
                     // over every other one, which the page did each time the pointer crossed it.
                     var v = Math.Max(0.25, Math.Min(1, o));
+                    if (this is PopForm opening && opening.HoldOpacity(v)) return true; // still behind its splash card
                     if (Math.Abs(Opacity - v) > 0.001) Opacity = v;
                 }
                 return true;
@@ -2442,6 +2443,7 @@ namespace ActionTunnel.Desktop
             if (route.StartsWith("shortcut/"))
             {
                 shortcutId = route.Substring(9);
+                unseen = true;
                 Opacity = 0; // there, but not to be seen until the picture is: the splash card shows meanwhile
                 TextChanged += (o, e) => OwnButton(); // the pin takes the shortcut's name
             }
@@ -2463,7 +2465,7 @@ namespace ActionTunnel.Desktop
             }
             Shown += async (o, e) =>
             {
-                if (Opacity == 0) StartCard();
+                if (unseen) StartCard();
                 Refresh(); // paint before the browser work starts
                 try
                 {
@@ -2488,6 +2490,8 @@ namespace ActionTunnel.Desktop
         // it has something to tell or ask ("splash:end"), which shows this window at once.
         SplashCard card;
         string heldGesture;
+        bool unseen; // the splash card is up and this window must not show yet
+        double pageOpacity = 1;
         int cardHeard, cardLimit;
         void StartCard()
         {
@@ -2499,10 +2503,11 @@ namespace ActionTunnel.Desktop
         void CardHeard(int limit) { cardHeard = Environment.TickCount; cardLimit = limit; }
         void EndCard()
         {
-            if (Opacity > 0) return;
+            if (!unseen) return;
+            unseen = false;
             // only when the person is still here, not when they went on in another program
             bool front = card == null || ContainsFocus || Form.ActiveForm == this || Native.GetForegroundWindow() == Handle || Native.GetForegroundWindow() == card.Window;
-            Opacity = 1;
+            Opacity = pageOpacity;
             card?.End();
             card = null;
             if (front) { Activate(); if (!web.IsDisposed && web.Visible) web.Focus(); }
@@ -2511,8 +2516,15 @@ namespace ActionTunnel.Desktop
         }
         public bool HoldGesture(string what)
         {
-            if (Opacity > 0) return false;
+            if (!unseen) return false;
             heldGesture = what;
+            return true;
+        }
+        /// <summary>The page sets its window's see-through level as it starts: kept for when the window shows.</summary>
+        public bool HoldOpacity(double v)
+        {
+            if (!unseen) return false;
+            pageOpacity = v;
             return true;
         }
         void CardMessage(string m)

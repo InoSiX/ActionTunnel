@@ -21,7 +21,7 @@ namespace ActionTunnel.Desktop
         readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 15 };
         Action done;
         readonly Action closedByPerson;
-        double fullAt = -1;
+        double fullAt = -1, raised;
         bool overClose, over;
 
         SplashCard(string key, string to, Rectangle over, float dpi, Action closedByPerson)
@@ -83,7 +83,7 @@ namespace ActionTunnel.Desktop
             get
             {
                 var c = base.CreateParams;
-                c.ExStyle |= 0x80;         // WS_EX_TOOLWINDOW: not in Alt+Tab, its window is
+                c.ExStyle |= 0x80 | 0x8;   // WS_EX_TOOLWINDOW: not in Alt+Tab, its window is; WS_EX_TOPMOST
                 c.ClassStyle |= 0x20000;   // CS_DROPSHADOW
                 return c;
             }
@@ -104,7 +104,11 @@ namespace ActionTunnel.Desktop
         void Post(Action a) { try { if (!IsDisposed && IsHandleCreated) BeginInvoke(a); } catch { } }
 
         /// <summary>Opening has come to this stage (0 to 4, see SplashPace); text says what is happening.</summary>
-        public void Go(int stage, string text) => Post(() => { pace.To(Math.Min(stage, 4), clock.Elapsed.TotalMilliseconds); if (text != "") art.Text = text; });
+        public void Go(int stage, string text) => Post(() =>
+        {
+            if (done != null || pace.Stage > 4) return; // the picture came first
+            pace.To(Math.Min(stage, 4), clock.Elapsed.TotalMilliseconds); if (text != "") art.Text = text;
+        });
 
         public void Names(string from, string to, string version) => Post(() =>
         {
@@ -128,6 +132,8 @@ namespace ActionTunnel.Desktop
             double now = clock.Elapsed.TotalMilliseconds, p = pace.At(now);
             art.Step(p, now);
             Invalidate();
+            // back above other windows that are kept on top and came up since
+            if (now - raised > 400) { raised = now; Native.SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); } // TOPMOST; NOSIZE|NOMOVE|NOACTIVATE
             if (p < 100 || done == null) return;
             if (fullAt < 0) fullAt = now;
             if (now - fullAt < 160) return; // long enough to see the other screen light up
