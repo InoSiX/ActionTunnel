@@ -79,6 +79,7 @@ type rtcSession struct {
 
 	activity                                        string       // what this connection is for, in the log
 	lossNow, lossWorst, lossTotal, keyAsks, skipped atomic.Int64 // from the viewer's own reports (rtc_stats.go)
+	lossAt                                          atomic.Int64 // when the last of them came (UnixNano)
 	// the Play Together room's controller helper (playhost.go): no viewer, only pads and notes
 	onNote, onRumble func([]byte)
 	pad              chan []byte
@@ -311,6 +312,7 @@ type rtcOfferIn struct {
 	Audio    bool   `json:"audio"`    // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
 	DC265    bool   `json:"dc265"`    // after 1.0.4: the viewer decodes H.265 from a data channel (the Windows app)
 	Wrap265  bool   `json:"-"`        // the page takes H.265 labelled VP8 (rtc_wrap265.go)
+	Pct      int    `json:"-"`        // Play Together: picture data as a percent of the usual
 	// after 1.0.6: no picture, only the PC's sound (the VNC viewer, whose protocol has none)
 	SoundOnly bool `json:"soundOnly"`
 	// after 1.0.7: opened as a hidden tab (capture starts when it is shown)
@@ -556,6 +558,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor, "cursor": in.Cursor == nil || *in.Cursor}
 	if s.audio != nil {
 		ov["audio"] = true
+	}
+	if in.Pct > 0 {
+		ov["pct"] = in.Pct
 	}
 	if play != "" {
 		ov["play"] = true

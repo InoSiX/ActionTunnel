@@ -34,6 +34,8 @@ type playRoom struct {
 	plugged    [3]bool // the virtual controllers already there, in slot order
 	padSeq     uint16
 	padErr     string
+	ownPads    *int // controllers of the PC's own, as the pad host counts them (nil: not said yet)
+	Pct        int  // picture data as a percent of the usual; 0 = automatic, for each guest
 	sources    json.RawMessage
 	banned     map[string]bool
 }
@@ -79,6 +81,7 @@ func (a *App) playWatch(id string) {
 	// the room's router port: opened with the room, closed with it (guests share it)
 	room := rtcUPNPOpen(nil, "Action Tunnel Play Together", id)
 	defer room.close()
+	var rated time.Time
 	for {
 		time.Sleep(200 * time.Millisecond)
 		playHub.Lock()
@@ -93,6 +96,10 @@ func (a *App) playWatch(id string) {
 			playEndLocked(l, "the host closed the room")
 			playHub.Unlock()
 			return
+		}
+		if now.Sub(rated) >= time.Second {
+			rated = now
+			playRateLocked(l, now)
 		}
 		for _, g := range playPlayersLocked(id) {
 			if g.state != ([12]byte{}) && now.Sub(g.padAt) > 500*time.Millisecond {
@@ -255,6 +262,7 @@ func playNote(id string, msg []byte) {
 	var n struct {
 		Sources  json.RawMessage `json:"sources"`
 		PadError string          `json:"padError"`
+		OwnPads  *int            `json:"ownPads"`
 	}
 	if json.Unmarshal(msg, &n) != nil {
 		return
@@ -265,6 +273,10 @@ func playNote(id string, msg []byte) {
 		if n.Sources != nil {
 			l.sources = n.Sources
 			l.srcVer++
+			l.ver++
+		}
+		if n.OwnPads != nil {
+			l.ownPads = n.OwnPads
 			l.ver++
 		}
 		if n.PadError != "" {
@@ -328,13 +340,18 @@ func playMoveLocked(l *playLink, g *playGuest, slot int) {
 
 // playTellLocked passes a change of what is shared to each guest's capture helper.
 func playTellLocked(l *playLink, m map[string]any) {
-	msg, _ := json.Marshal(m)
 	for _, g := range playPlayersLocked(l.ID) {
-		if v, ok := rtcSessions.Load(g.rtc); ok && g.rtc != "" {
-			select {
-			case v.(*rtcSession).input <- string(msg):
-			default:
-			}
+		playTellGuest(g, m)
+	}
+}
+
+// playTellGuest: a setting for one guest's screen session, when they have one.
+func playTellGuest(g *playGuest, m map[string]any) {
+	msg, _ := json.Marshal(m)
+	if v, ok := rtcSessions.Load(g.rtc); ok && g.rtc != "" {
+		select {
+		case v.(*rtcSession).input <- string(msg):
+		default:
 		}
 	}
 }
@@ -349,11 +366,11 @@ func playStateLocked(l *playLink, sv string) map[string]any {
 		st := g.state
 		ax := func(i int) int { return int(int16(binary.LittleEndian.Uint16(st[i:]))) }
 		gs = append(gs, map[string]any{"sid": g.sid, "name": strings.TrimSuffix(g.name, " (guest)"), "slot": g.slot,
-			"connected": live && g.rtc != "", "ping": g.ping, "buttons": int(binary.LittleEndian.Uint16(st[0:])),
+			"connected": live && g.rtc != "", "ping": g.ping, "pct": playPct(l, g), "buttons": int(binary.LittleEndian.Uint16(st[0:])),
 			"lt": int(st[2]), "rt": int(st[3]), "axes": []int{ax(4), ax(6), ax(8), ax(10)}})
 	}
 	st := map[string]any{"v": l.ver, "sv": l.srcVer, "monitor2": l.Second - 1, "width": l.Width, "fps": l.FPS, "eco": l.Eco, "h264": l.H264, "mixed": l.Mixed, "id": l.ID, "url": l.URL, "token": l.token, "label": l.Label, "exp": l.Exp,
-		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "sound": l.Sound, "by": l.By, "padError": l.padErr, "guests": gs}
+		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "sound": l.Sound, "by": l.By, "padError": l.padErr, "guests": gs, "pct": l.Pct, "ownPads": l.ownPads}
 	if sv != itoa(int(l.srcVer)) {
 		st["sources"] = l.sources
 	}
@@ -371,6 +388,7 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Slot, Monitor   int
 		Window, Sound   int64
 		Monitor2        *int
+		Pct             *int `json:"pct"`
 		Width, FPS      int
 		Eco, H264       bool
 		Mixed           *bool
@@ -458,6 +476,19 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	case "video": // picture settings: size, rate and mode reach those connected at once
 		l.Width, l.FPS = clampInt(in.Width, 640, 3840, l.Width), clampInt(in.FPS, 1, 60, l.FPS)
 		l.Eco, l.H264 = in.Eco, in.H264
+		pct := l.Pct
+		if in.Pct != nil {
+			pct = 0
+			if *in.Pct > 0 {
+				pct = min(max(*in.Pct, 25), 200)
+			}
+		}
+		if pct != l.Pct { // automatic starts again from the usual
+			l.Pct = pct
+			for _, g := range playPlayersLocked(l.ID) {
+				g.rate = playRate{}
+			}
+		}
 		if in.Mixed != nil {
 			l.Mixed = *in.Mixed
 		}
@@ -466,7 +497,9 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if l.Eco {
 			mode = "eco"
 		}
-		playTellLocked(l, map[string]any{"t": "pq", "width": l.Width, "fps": l.FPS, "h264Mode": mode})
+		for _, g := range playPlayersLocked(l.ID) {
+			playTellGuest(g, map[string]any{"t": "pq", "width": l.Width, "fps": l.FPS, "h264Mode": mode, "pct": playPct(l, g)})
+		}
 		l.ver++
 	case "sound":
 		l.Sound = max(in.Sound, -2)

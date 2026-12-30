@@ -513,7 +513,7 @@ const voiceShow=on=>{const v=$("#voice");if(v){v.classList.toggle("open",on&&VS.
 function voiceDraw(err){const el=$("#voice");if(!el)return;VC.on=false;Object.assign(VS,{on:false,users:[],muted:false,open:false,held:false,ms:0,err:err||"",blocked:false});el.classList.remove("open");el.innerHTML="";drawSeats()}
 async function voiceJoin(){const el=$("#voice");if(!el||VC.on)return;VC.on=true;
  try{const t=await API("voice",{sid:ST.sid});
-  el.innerHTML=`<div class="hd row"><b class="grow">Voice</b><button class="btn sm" id="vclose" type="button">Close</button></div><iframe id="vframe" allow="microphone; autoplay" title="Voice" src="/guest#${encodeURIComponent(t.ticket).replace(/%3A/gi,":")}&n=${encodeURIComponent(NODE)}&embed=1&own=1"></iframe>`;
+  el.innerHTML=`<div class="hd row"><b class="grow">Voice</b><button class="btn sm" id="vclose" type="button">Close</button></div><iframe id="vframe" allow="microphone; autoplay" title="Voice" src="/guest#${encodeURIComponent(t.ticket).replace(/%3A/gi,":")}&n=${encodeURIComponent(t.name)}&embed=1&own=1"></iframe>`;
   VS.on=true;VS.err="";$("#vclose").onclick=()=>voiceShow(false);drawSeats()}
  catch(e){voiceDraw(e.message)}}
 function wireVoiceControls(){

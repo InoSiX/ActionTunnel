@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Threading;
 using Nefarius.ViGEm.Client;
 using Nefarius.ViGEm.Client.Targets;
 using Nefarius.ViGEm.Client.Targets.Xbox360;
@@ -17,6 +19,44 @@ namespace ActionTunnel.Desktop
         ViGEmClient client;
         readonly Dictionary<int, IXbox360Controller> pads = new Dictionary<int, IXbox360Controller>();
         public string Error = "";
+
+        // Play Together: Windows numbers controllers as they arrive, so with none of the PC's own a
+        // guest's would become the first one, the player at the PC. An idle one is put there first.
+        public bool Reserve;
+        IXbox360Controller spare;
+        static int made; // virtual controllers plugged in by this program
+
+        [StructLayout(LayoutKind.Sequential, Size = 16)] struct XState { public uint Packet; }
+        [DllImport("xinput1_4.dll")] static extern uint XInputGetState(uint index, out XState state);
+
+        /// <summary>How many controllers are this PC's own (not made here).</summary>
+        public int OwnPads()
+        {
+            int n = 0;
+            try { for (uint i = 0; i < 4; i++) if (XInputGetState(i, out _) == 0) n++; } catch { }
+            return Math.Max(0, n - Volatile.Read(ref made));
+        }
+
+        IXbox360Controller Plug()
+        {
+            var p = client.CreateXbox360Controller();
+            p.Connect();
+            Interlocked.Increment(ref made);
+            return p;
+        }
+
+        static void Unplug(IXbox360Controller p)
+        {
+            try { p.Disconnect(); } catch { }
+            Interlocked.Decrement(ref made);
+        }
+
+        void UnplugAll()
+        {
+            foreach (var p in pads.Values) Unplug(p);
+            pads.Clear();
+            if (spare != null) { Unplug(spare); spare = null; }
+        }
         // after 1.0.2 (Play Together): the fast path (binary state from its own data channel) is
         // applied on the socket's receive thread, not the desktop thread, so the two can meet
         readonly object gate = new object();
@@ -63,11 +103,13 @@ namespace ActionTunnel.Desktop
                 Error = "All 4 Xbox controller slots are already in use on this PC.";
                 return null;
             }
+            if (Reserve && spare == null && pads.Count == 0 && OwnPads() == 0) spare = Plug();
             p = client.CreateXbox360Controller();
             p.AutoSubmitReport = false;
             var at = index;
             p.FeedbackReceived += (s, e) => { try { Rumble?.Invoke(at, e.LargeMotor, e.SmallMotor); } catch { } };
             p.Connect();
+            Interlocked.Increment(ref made);
             pads[index] = p;
             return p;
         }
@@ -104,14 +146,13 @@ namespace ActionTunnel.Desktop
             Error = DescribeError(e);
             if (e.GetType().Name.Contains("Bus"))
             {
-                foreach (var broken in pads.Values) try { broken.Disconnect(); } catch { }
-                pads.Clear();
+                UnplugAll();
                 try { client?.Dispose(); } catch { }
                 client = null;
             }
             else if (pads.TryGetValue(index, out var broken))
             {
-                try { broken.Disconnect(); } catch { }
+                Unplug(broken);
                 pads.Remove(index);
             }
         }
@@ -141,7 +182,7 @@ namespace ActionTunnel.Desktop
 
         public void Remove(int index)
         {
-            lock (gate) if (pads.TryGetValue(index, out var p)) { try { p.Disconnect(); } catch { } pads.Remove(index); }
+            lock (gate) if (pads.TryGetValue(index, out var p)) { Unplug(p); pads.Remove(index); }
         }
 
         static double Clamp(double v, double lo, double hi)
@@ -157,8 +198,7 @@ namespace ActionTunnel.Desktop
 
         void DisposeLocked()
         {
-            foreach (var p in pads.Values) try { p.Disconnect(); } catch { }
-            pads.Clear();
+            UnplugAll();
             try { client?.Dispose(); } catch { }
             client = null;
         }
