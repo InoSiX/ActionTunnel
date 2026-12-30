@@ -769,6 +769,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/wguest/{op}", a.peer(a.hPeerWatchGuest))
 	m.HandleFunc("GET /api/peer/wmedia", a.peer(a.hPeerWatchMedia))
 	m.HandleFunc("POST /api/peer/wguestend", a.peer(a.hPeerWatchGuestEnd))
+	m.HandleFunc("GET /api/peer/voicehere", a.peer(a.hPeerVoiceHere))
 	watchGuestGone = a.wgVoiceEnd
 	m.HandleFunc("GET /api/status", a.hStatus)
 	m.HandleFunc("GET /api/peer/hop", a.hPeerHop) // checks the peer, its epoch and Lockdown itself

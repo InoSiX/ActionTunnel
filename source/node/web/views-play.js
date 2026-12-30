@@ -30,6 +30,7 @@ const PLAY_CSS=`#plr{gap:8px}
 #plr .plvstrip{display:flex;align-items:stretch;gap:6px;padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--bg,rgba(0,0,0,.18))}
 #plr .plvgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;flex:1;min-width:0}
 #plr .plvpill{display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;background:var(--card,var(--surface));min-width:0;font-size:11.5px}
+#plr .plvpill.out{border-style:dashed;background:none;color:var(--muted)}#plr .plvpill.out .plvorb{background:none;border:1px solid var(--muted)}
 #plr .plvpill.on{border-color:color-mix(in srgb,#34d399 50%,var(--line));background:color-mix(in srgb,#34d399 8%,var(--card,var(--surface)))}
 #plr .plvorb{width:8px;height:8px;border-radius:50%;background:var(--muted);opacity:.45;flex:none;transition:background .12s,box-shadow .12s,opacity .12s}
 #plr .plvorb.on{background:#34d399;opacity:1;box-shadow:0 0 0 2px rgba(52,211,153,.22),0 0 7px rgba(52,211,153,.8)}
@@ -41,9 +42,11 @@ const PLAY_CSS=`#plr{gap:8px}
 #plr .plvacts .btn{padding:3px 8px;font-size:11.5px}
 #plr .vksrc .vktabs button{padding:5px 8px;font-size:12px}
 #plr .vksrc .vkhint{margin:4px 0;font-size:11px}
+#plr .vksrc>.vkhint{height:2.8em;line-height:1.4;overflow:hidden}
 #plsrc{container-type:inline-size}
-/* always two rows high and three choices wide, the rest by scrolling sideways; the bar's place is kept while there is none */
-#plr .vksrc .vkgrid{--c:calc((100cqw - 16px)/3);grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:var(--c);grid-template-rows:repeat(2,minmax(calc((var(--c) - 12px)*9/16 + 45px),auto));gap:6px;max-height:none;overflow-x:scroll;overflow-y:hidden;align-content:start;padding:2px}
+/* one row, three choices wide, the rest by scrolling sideways; the bar's place is kept while there is none,
+   and the row is as high with nothing in it, so the window stays put from one tab to the other */
+#plr .vksrc .vkgrid{--c:calc((100cqw - 16px)/3);--row:calc((var(--c) - 12px)*9/16 + 45px);grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:var(--c);grid-template-rows:minmax(var(--row),auto);gap:6px;max-height:none;overflow-x:scroll;overflow-y:hidden;align-content:start;padding:2px}
 #plr .vksrc .vkgrid::-webkit-scrollbar{height:12px}#plr .vksrc .vkgrid::-webkit-scrollbar-track,#plr .vksrc .vkgrid::-webkit-scrollbar-corner{background:transparent}
 #plr .vksrc .vkgrid::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px;border:3px solid transparent;background-clip:content-box}#plr .vksrc .vkgrid::-webkit-scrollbar-thumb:hover{background-color:var(--muted)}
 #plr .vksrc .vkgrid>.vkhint{width:100cqw}
@@ -51,7 +54,7 @@ const PLAY_CSS=`#plr{gap:8px}
 #plr .vksrc .vkthumb{aspect-ratio:16/9;border-radius:5px}
 #plr .vksrc .vkname{font-size:11px}
 #plr .vksrc .vkextra{font-size:10px}
-#plr .vksrc [data-ident]{margin-top:6px}#plr .vksrc [data-ident][hidden]{display:none}
+#plr .vksrc [data-ident]{margin-top:6px}#plr .vksrc [data-ident][hidden]{display:inline-flex;visibility:hidden}
 #plr.two{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto 1fr;align-items:start}
 #plr.two>.plclose{grid-column:1/-1}#plr.two>.plshare{grid-column:1;grid-row:2/span 2}#plr.two>.pltop{grid-column:2;grid-row:2}#plr.two>#plcard{grid-column:2;grid-row:3}
 #plr.two .plc{width:76px;height:76px;padding:7px}
@@ -76,7 +79,29 @@ const PLAY_CSS=`#plr{gap:8px}
 .plslot.sel,.plchip.sel{outline:2px solid var(--acc,#5b8cff)}.plslot.over,.plun.over{outline:2px dashed var(--acc,#5b8cff)}
 .plslot select{width:100%;max-width:100%;font-size:11.5px}
 .plun{flex:1;min-width:0;border:1px dashed var(--line);border-radius:10px;padding:3px 8px;display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-.plchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:1px 8px 1px 6px}.plchip svg{width:24px}`;
+.plchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:1px 8px 1px 6px}.plchip svg{width:24px}
+/* a screen with little height (1080p and below, or a large Windows text scale): everything smaller, players side by side */
+#plr.small{gap:5px;font-size:12px}
+#plr.small>.card{padding:7px 9px;margin:0}
+#plr.small .plclose{padding:2px 8px;font-size:10px}
+#plr.small .btn{padding:3px 8px;font-size:11px;min-height:0}#plr.small .btn svg{width:12px;height:12px}
+#plr.small h3{font-size:12px}
+#plr.small .pltop{gap:5px}#plr.small .pllink .mono{padding:3px 7px;font-size:10.5px}
+#plr.small .plvstrip{padding:3px}#plr.small .plvgrid{gap:3px}#plr.small .plvpill{padding:2px 7px;font-size:10.5px}
+#plr.small .vksrc .vktabs button{padding:3px 6px;font-size:11px}
+#plr.small .vksrc .vkhint{margin:2px 0;font-size:10px}
+#plr.small .vksrc .vkname{font-size:10px}#plr.small .vksrc .vkextra{font-size:9px}
+#plr.small .vksrc .vkgrid{--c:calc((100cqw - 22px)/4);--row:calc((var(--c) - 12px)*9/16 + 38px)}
+#plr.small .vksrc [data-ident]{margin-top:2px}
+#plr.small .plvidbox{margin-top:5px;padding-top:5px}
+#plr.small .plslots{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:5px}
+#plr.small .plslot{padding:4px;gap:2px;font-size:11px}
+#plr.small .plslot-hd{font-size:10.5px;gap:3px}
+#plr.small .plslot .xs{font-size:10px}
+#plr.small .plslot select{font-size:10px}
+#plr.small .plc{width:58px;height:58px;padding:5px}#plr.small .plc.empty{font-size:20px}
+#plr.small .plchip svg{width:18px}`;
+const playSmall=()=>screen.availHeight<1200;
 // the room's window in the compact vertical layout: narrow enough to sit beside a game, as tall as it needs
 // (Windows and Linux apps; a browser popup is opened at PLAY_POP)
 const PLAY_W=500,PLAY_WIDE=940,PLAY_POP=()=>{let h=0;try{h=+localStorage.getItem("at_playh")||0}catch(e){}return "popup,width="+PLAY_W+",height="+(h>300?h:760)};
@@ -84,7 +109,7 @@ const PLAY_W=500,PLAY_WIDE=940,PLAY_POP=()=>{let h=0;try{h=+localStorage.getItem
 // video options rolled open, a new row of voices, the Voice settings dialog). Too tall for the screen
 // as one column, it goes to two side by side.
 function playFit(root){const m=root.closest("main"),dlg=$("#dlg");if(!POP||!m||(!WV&&!window.opener))return;let lastW=PLAY_W,lastH=0,timer=0;
- const ask=()=>{timer=0;if(!root.isConnected)return;const bar=$("#popbar"),cs=getComputedStyle(m);
+ const ask=()=>{timer=0;if(!root.isConnected)return;root.classList.toggle("small",playSmall());const bar=$("#popbar"),cs=getComputedStyle(m);
   const around=parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom)+(bar!==NOWHERE?bar.offsetHeight:40)+4;
   // the height the page would have in a window that wide
   const tall=(w,two)=>{root.classList.toggle("two",two);root.style.cssText=`display:flex;flex-direction:column;width:${w-26}px`;const h=Math.ceil(root.offsetHeight+around);root.style.cssText="";return h};
@@ -97,6 +122,7 @@ function playFit(root){const m=root.closest("main"),dlg=$("#dlg");if(!POP||!m||(
   else resizeTo(wider?w+outerWidth-innerWidth:outerWidth,Math.min(screen.availHeight,h+outerHeight-innerHeight))};
  const soon=()=>{if(!timer)timer=setTimeout(ask,60)};
  new ResizeObserver(soon).observe(root);
+ let small=playSmall();const moved=setInterval(()=>{if(!root.isConnected)return clearInterval(moved);if(playSmall()!==small){small=!small;root.classList.toggle("small",small);soon()}},1000);
  if(dlg!==NOWHERE)new MutationObserver(soon).observe(dlg,{attributes:true,childList:true,subtree:true});
  soon()}
 VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node);
@@ -109,6 +135,7 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
    <details class="plvidbox"><summary><b>Video &amp; sound</b><span class="plvidsum" id="plvidsum"></span></summary><div id="plvid"></div><label class="plsndrow"><span class="xs muted" style="flex:none">Sound</span><select id="plsnd" title="What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer)."></select></label></details></section>
   <section class="card" id="plcard"><div class="plhead"><h3 class="small" title="Friends take the next open place with their first button press. Right-click a person to remove them.">Players</h3><div class="plun hide" data-slot="0" id="plun"></div><button class="btn sm" type="button" id="pledit" title="Move people between places">Edit</button></div><div id="plpeople"></div></section></div>`;
  const q=s=>V.querySelector(s),root=q("#plr");
+ root.classList.toggle("small",playSmall());
  const post=async body=>{try{await api("/api/play/host","POST",{link,...body},node)}catch(e){toast(e.message,6000)}};
  const locals=()=>navigator.getGamepads?[...navigator.getGamepads()].filter(g=>g&&g.connected):[];
  const guest=sid=>(R.st.guests||[]).find(g=>g.sid===sid);
@@ -119,20 +146,27 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
 function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.voice;if(!el||!top||!ch||!canAny("voice.use"))return;
   const failed=MB.wantChan===ch&&!MB.me&&!MB.resume?MB.err:""; // could not join: say why, offer Join again
   const on=!failed&&MB.wantChan===ch&&MB.ws&&MB.ws.readyState<2,me=on&&MB.me?MB.users[MB.me]||{}:null,talking=MB.open?!!MB.vadOn||MB.held:MB.tx;
-  const there=me?Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)&&u.session!==MB.me):[];
+  // the others in the room's voice: live from our own connection, else as the sharing PC tells it
+  const there=me?Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)&&u.session!==MB.me).map(u=>({name:u.name,talk:mbTalking(u),ms:+u.latency||0})):(R.st.here||[]).map(u=>({name:u.name,ms:+u.ms||0}));
   const myMs=VK.myLat();
-  const k=JSON.stringify([R.anyway,R.st.window,failed,on,!!me,MB.open,MB.muted,talking,myMs,there.slice(0,3).map(u=>[u.session,u.name,mbTalking(u),+u.latency||0])]);if(k===R.vk&&top.firstChild)return; // a rebuilt button loses the click on it
+  const k=JSON.stringify([R.anyway,R.st.window,failed,on,!!me,MB.open,MB.muted,talking,myMs,there.map(u=>[u.name,u.talk,u.ms]),(R.st.guests||[]).map(g=>[g.name,g.slot])]);if(k===R.vk&&top.firstChild)return; // a rebuilt button loses the click on it
   if(R.talk)return; R.vk=k; // never rebuilt under a held talk button
   const echo=!WV&&S.me&&node===S.me.node&&!R.st.window&&!R.anyway;
+  // the four players' places: "You", then whoever has seat 2, 3 and 4; others in voice take the free ones
+  const plain=n=>String(n).replace(/ \(guest\)$/,"").toLowerCase(),rest=there.slice();
+  const take=n=>{const i=rest.findIndex(u=>plain(u.name)===plain(n));return i<0?null:rest.splice(i,1)[0]};
+  const seats=[2,3,4].map(n=>{const g=(R.st.guests||[]).find(x=>x.slot===n);return{n,g,u:g&&take(g.name)}});
+  const roster=[me?{name:"You",talk:talking&&!MB.muted,ms:myMs,self:true}:{name:"You",out:on?"connecting…":"not in voice"},
+   ...seats.map(x=>x.u||(!x.g&&rest.shift())||{name:x.g?x.g.name:"Player "+x.n,out:x.g?"not in voice":"empty"}),...rest];
+  const pill=u=>`<div class="plvpill${u.out?" out":u.talk?" on":""}" title="${esc(u.name)}${u.out?" · "+u.out:u.ms?" · "+u.ms+" ms":""}"><span class="plvorb${u.talk?" on":""}"></span><span class="plvname">${esc(u.name)}</span><span class="plvlat ${u.self||!u.ms?"":VK.latCls(u.ms)}">${u.ms?u.ms+" ms":u.self?"host":""}</span></div>`;
+  const strip=gear=>`<div class="plvstrip"${on?"":' style="margin-top:6px"'}><div class="plvgrid">${roster.map(pill).join("")}</div>${gear}</div>`;
   if(!on){
     top.innerHTML=`<button class="btn sm pri" type="button" data-pv="join" title="Talk with the people in this room">${svg("mic",14)}Join voice</button><button class="btn sm ghost plvgear" type="button" data-pv="set" title="Voice settings" aria-label="Voice settings">${svg("settings",14)}</button>`;
-    el.innerHTML=echo?`<p class="xs warn" style="margin:6px 0 0">To talk, open this room in the Action Tunnel app: from a browser on ${esc(pc)} the guests would hear themselves. <button class="btn sm ghost" type="button" data-pv="anyway">I am not at ${esc(pc)}</button></p>`:"";
+    el.innerHTML=strip("")+(echo?`<p class="xs warn" style="margin:6px 0 0">To talk, open this room in the Action Tunnel app: from a browser on ${esc(pc)} the guests would hear themselves. <button class="btn sm ghost" type="button" data-pv="anyway">I am not at ${esc(pc)}</button></p>`:"");
     if(failed)el.insertAdjacentHTML("beforeend",`<p class="xs crit" style="margin:6px 0 0">${esc(failed)}</p>`);
   }else{
     top.innerHTML=`<button class="btn sm ghost" type="button" data-pv="leave" title="Leave voice">Leave</button>`;
-    const roster=[...(me?[{name:"You",talk:talking&&!MB.muted,ms:myMs,self:true}]:[]),...there.slice(0,me?3:4).map(u=>({name:u.name,talk:mbTalking(u),ms:+u.latency||0,self:false}))];
-    const pill=u=>`<div class="plvpill${u.talk?" on":""}" title="${esc(u.name)}${u.ms?" · "+u.ms+" ms":""}"><span class="plvorb${u.talk?" on":""}"></span><span class="plvname">${esc(u.name)}</span><span class="plvlat ${u.self?"":u.ms?VK.latCls(u.ms):""}">${u.self?(u.ms?u.ms+" ms":"host"):(u.ms?u.ms+" ms":"")}</span></div>`;
-    el.innerHTML=`<div class="plvstrip"><div class="plvgrid">${roster.length?roster.map(pill).join(""):`<div class="xs muted" style="grid-column:1/span 2;padding:3px 6px">Connecting…</div>`}</div><button class="btn sm ghost plvgear" type="button" data-pv="set" title="Voice settings" aria-label="Voice settings">${svg("settings",14)}</button></div>`
+    el.innerHTML=strip(`<button class="btn sm ghost plvgear" type="button" data-pv="set" title="Voice settings" aria-label="Voice settings">${svg("settings",14)}</button>`)
       +`<div class="plvacts" style="margin-top:6px">${MB.open?`<span class="xs ${talking?"good":"muted"}" style="align-self:center;margin-right:4px">● ${talking?"Speaking…":"Mic is live"}</span>`:`<button class="btn sm${talking?" pri":""}" type="button" data-pv="talk">${svg("mic",14)}${talking?"Talking…":"Hold to talk"}</button>`}<button class="btn sm${MB.open?" pri":""}" type="button" data-pv="open">Open mic</button><button class="btn sm${MB.muted?" pri":""}" type="button" data-pv="mute">${MB.muted?"Unmute":"Mute"}</button></div>`;
     if(!WV&&!R.st.window)el.insertAdjacentHTML("beforeend",'<p class="xs warn" style="margin:4px 0 0">In a browser on the sharing PC, voices are part of the PC\'s sound and the guests hear themselves. Use the Windows app to keep them out.</p>');
   }
