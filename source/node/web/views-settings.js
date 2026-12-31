@@ -224,12 +224,13 @@ async function setClusterConn(el){const st=S.site.settings||{},holder=(S.site.no
 
 // ---------- 0.9.3: Settings › Cluster › Cluster Masters ----------
 async function setClusterMasters(el){const st=S.site.settings||{};
- FORMS.fmast=async v=>{const ss={relayOrder:[v.relayOrder,v.relayFallback].filter((x,i,l)=>x&&l.indexOf(x)===i)};if(v.laptopMaster!==undefined)ss.laptopMaster=!!v.laptopMaster;
+ FORMS.fmast=async v=>{const ss={relayOrder:[v.relayOrder,v.relayFallback].filter((x,i,l)=>x&&l.indexOf(x)===i),allowOtherMaster:!!v.allowOtherMaster};if(v.laptopMaster!==undefined)ss.laptopMaster=!!v.laptopMaster;
   if((S.site.svcRoles||[]).length){const r={};S.site.svcRoles.forEach(x=>{if(v["role_"+x.role]==="secondary")r[x.role]="secondary"});ss.svcRoles=r}
   await api("/api/site/settings","POST",ss);await refreshSite();toast("Saved for the whole cluster");route()};
  el.innerHTML=`<section class="card"><h3>Cluster Masters</h3><p class="small muted">The Cluster Master relays connections from away from home, runs the VPN and voice chat and keeps the internet name and certificate. The preferred one holds the role while it is on; the fallback (the Secondary) takes over while it is off.</p><form class="col" id="fmast">
  <div class="row end">${[{key:"relayOrder",label:"Preferred Cluster Master",type:"select",value:(st.relayOrder||[])[0]||"",options:[["","Automatic (always-on agent first)"]].concat(S.site.nodes.map(x=>[x.id,x.name+devTypeLabel(x)]))},
   {key:"relayFallback",label:"Fallback Cluster Master (when the preferred one is off)",type:"select",value:(st.relayOrder||[])[1]||"",options:[["","Automatic"]].concat(S.site.nodes.map(x=>[x.id,x.name+devTypeLabel(x)]))}].map(fieldHTML).join("")}</div>
+ ${fieldHTML({key:"allowOtherMaster",label:"Allow other devices to become Cluster Master if all listed Cluster Masters are offline for 5 minutes (off: only the listed Cluster Masters hold the role and open router ports; devices on your local network can still connect directly)",type:"check",value:!!st.allowOtherMaster})}
  ${S.me.master&&S.site.nodes.some(x=>(x.type||(x.laptop||x.portable?"laptop":""))==="laptop")?fieldHTML({key:"laptopMaster",label:"Let laptops be the Cluster Master (off: a laptop takes over only when no other device is on, because laptops are the devices most often stolen)",type:"check",value:!!st.laptopMaster}):""}
  ${secReadyBox()}
  ${S.site.holdBack?`<p class="small warn">${svg("warn",14)} <b>${esc(S.site.holdBack.holderName)} holds the role, not ${esc(S.site.holdBack.primaryName)}</b>: ${esc(S.site.holdBack.why)}.${S.site.holdBack.fix?" "+esc(S.site.holdBack.fix):""}</p>`:""}

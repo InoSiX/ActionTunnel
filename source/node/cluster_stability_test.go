@@ -186,3 +186,87 @@ func TestNotAnsweringExpiresAfter45Seconds(t *testing.T) {
 	}
 	a.mu.Unlock()
 }
+
+func TestDefinedMastersOnlyAndOptionalFallback(t *testing.T) {
+	a := newTestApp(t)
+	a.online = map[string]time.Time{}
+	a.unreach = map[string]time.Time{}
+	putStabilityTestRec(t, a, "node", "n1", &NodeRec{Name: "SiX-PC", Kind: "pc", Port: 47110})
+	putStabilityTestRec(t, a, "node", "n2", &NodeRec{Name: "SiX-NAS", Kind: "nas", Port: 47110})
+	putStabilityTestRec(t, a, "node", "n3", &NodeRec{Name: "SiX-Pi", Kind: "pc", Port: 47110})
+	putStabilityTestRec(t, a, "settings", "site", &SiteSettings{RelayOrder: []string{"n2", "n3"}})
+
+	a.mu.Lock()
+	// Both defined masters offline; default AllowOtherMaster=false must NOT elect n1.
+	if got := a.relayHolder(); got != "" {
+		a.mu.Unlock()
+		t.Fatalf("expected no holder when defined masters offline and AllowOtherMaster=false, got %q", got)
+	}
+	if a.allMastersDownSince.IsZero() {
+		a.mu.Unlock()
+		t.Fatal("expected allMastersDownSince to be recorded")
+	}
+
+	// Enable AllowOtherMaster: still waits 5 minutes before electing an unlisted device.
+	putStabilityTestRec(t, a, "settings", "site", &SiteSettings{RelayOrder: []string{"n2", "n3"}, AllowOtherMaster: true})
+	if got := a.relayHolder(); got != "" {
+		a.mu.Unlock()
+		t.Fatalf("expected no fallback before 5m outage, got %q", got)
+	}
+	a.allMastersDownSince = time.Now().Add(-6 * time.Minute)
+	if got := a.relayHolder(); got != a.node.NodeID {
+		a.mu.Unlock()
+		t.Fatalf("expected fallback to self after 5m outage, got %q", got)
+	}
+
+	// When a defined master comes back online, allMastersDownSince clears.
+	a.online["n2"] = time.Now()
+	if got := a.relayHolder(); got != "n2" {
+		a.mu.Unlock()
+		t.Fatalf("expected n2 when back online, got %q", got)
+	}
+	if !a.allMastersDownSince.IsZero() {
+		a.mu.Unlock()
+		t.Fatal("expected allMastersDownSince cleared when defined master is online")
+	}
+
+	// Empty RelayOrder keeps automatic selection.
+	a.online = map[string]time.Time{}
+	putStabilityTestRec(t, a, "settings", "site", &SiteSettings{RelayOrder: nil})
+	if got := a.relayHolder(); got != a.node.NodeID {
+		a.mu.Unlock()
+		t.Fatalf("expected automatic election when RelayOrder empty, got %q", got)
+	}
+	a.mu.Unlock()
+}
+
+func TestHPeerMastersReportsVisibility(t *testing.T) {
+	a := newTestApp(t)
+	a.online = map[string]time.Time{"n2": time.Now()}
+	a.addrs = map[string]string{"n2": "192.168.24.101:47110"}
+	putStabilityTestRec(t, a, "node", "n2", &NodeRec{Name: "SiX-NAS", Kind: "nas", Port: 47110})
+	putStabilityTestRec(t, a, "node", "n3", &NodeRec{Name: "SiX-Pi", Kind: "pc", Port: 47110})
+	putStabilityTestRec(t, a, "settings", "site", &SiteSettings{RelayOrder: []string{"n2", "n3"}})
+
+	req := httptest.NewRequest("GET", "/api/peer/masters", nil)
+	rec := httptest.NewRecorder()
+	a.hPeerMasters(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Masters []masterVis `json:"masters"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(out.Masters) != 2 {
+		t.Fatalf("want 2 masters, got %d", len(out.Masters))
+	}
+	if out.Masters[0].ID != "n2" || !out.Masters[0].Online || out.Masters[0].Addr != "192.168.24.101:47110" {
+		t.Fatalf("unexpected n2 entry: %+v", out.Masters[0])
+	}
+	if out.Masters[1].ID != "n3" || out.Masters[1].Online || out.Masters[1].SeenAgoSec != -1 {
+		t.Fatalf("unexpected n3 entry: %+v", out.Masters[1])
+	}
+}

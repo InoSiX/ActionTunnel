@@ -73,11 +73,29 @@ func (a *App) markReach(id string, ok bool) {
 // network and port mapping are still starting. Caller holds a.mu.
 func (a *App) relayHolder() string { return a.ownRole(a.electRelay()) }
 
+const fallbackMasterAfter = 5 * time.Minute
+
+// definedMastersLocked returns the existing devices explicitly listed in RelayOrder.
+// Caller holds a.mu.
+func (a *App) definedMastersLocked() []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, id := range a.settings().RelayOrder {
+		if id == "" || seen[id] || a.recGet("node", id) == nil {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
 // electRelay is the election itself; relayHolder leaves out a cut-off self (cutoff.go).
 func (a *App) electRelay() string {
 	if a.upSince == nil {
 		a.upSince = map[string]time.Time{}
 	}
+	defined := a.definedMastersLocked()
 	order := a.relayOrderFull()
 	for _, id := range order {
 		if a.isOnline(id) {
@@ -102,6 +120,44 @@ func (a *App) electRelay() string {
 	// so a fast update restart does not trigger a failover.
 	if cur != "" && cur != a.node.NodeID && a.recGet("node", cur) != nil && !a.isOnline(cur) && a.restartingGraceLocked(cur) {
 		return cur
+	}
+	// When Cluster Masters are explicitly configured, only those devices are eligible
+	// by default. If AllowOtherMaster is enabled, unlisted devices may step in only
+	// after all defined masters have been continuously unavailable for 5 minutes.
+	if len(defined) > 0 {
+		for _, id := range defined {
+			if !a.isOnline(id) {
+				continue
+			}
+			a.allMastersDownSince = time.Time{}
+			a.masterNoneLogged = false
+			settleFor := time.Minute
+			if a.restartedRecentlyLocked(id) {
+				settleFor = 15 * time.Second
+			}
+			if id == cur || cur == "" || !a.isOnline(cur) || id == a.node.NodeID && cur == a.node.NodeID || time.Since(a.upSince[id]) >= settleFor {
+				return id
+			}
+		}
+		// A defined master is online but still inside its settle window; keep cur if defined.
+		for _, id := range defined {
+			if a.isOnline(id) {
+				if cur != "" {
+					return cur
+				}
+				return id
+			}
+		}
+		// None of the defined Cluster Masters is online right now.
+		if a.allMastersDownSince.IsZero() {
+			a.allMastersDownSince = time.Now()
+		}
+		if !a.settings().AllowOtherMaster || time.Since(a.allMastersDownSince) < fallbackMasterAfter {
+			return ""
+		}
+	} else {
+		a.allMastersDownSince = time.Time{}
+		a.masterNoneLogged = false
 	}
 	for _, id := range order {
 		if a.recGet("node", id) == nil || !a.isOnline(id) {

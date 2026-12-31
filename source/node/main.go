@@ -249,9 +249,12 @@ type App struct {
 
 	unreach     map[string]time.Time // node ID -> last failed attempt to reach it (cleared on success)
 	netKick     chan bool            // runs the reachability loop now; true = reset first
-	lastHolder  string               // relay holder last seen by holderWatch
-	resumedAt   time.Time            // when onResume last ran, for wake-up settle window
-	upSince     map[string]time.Time // when each device last came online, for handing the relay back
+	lastHolder          string               // relay holder last seen by holderWatch
+	resumedAt           time.Time            // when onResume last ran, for wake-up settle window
+	allMastersDownSince time.Time            // when all defined RelayOrder masters first appeared offline
+	masterAskAt         time.Time            // last time this device asked LAN peers if they see the master(s)
+	masterNoneLogged    bool                 // whether "no defined Cluster Master online" was logged
+	upSince             map[string]time.Time // when each device last came online, for handing the relay back
 	candHolder  string               // holder being confirmed by holderWatch
 	candSince   time.Time
 	relayChg    relayChange       // last relay holder change, shown to clients
@@ -816,6 +819,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/wakesent", a.peer(a.hPeerWakeSent))
 	m.HandleFunc("POST /api/peer/heartbeat", a.peer(a.hPeerHeartbeat))
 	m.HandleFunc("POST /api/peer/beatdown", a.peer(a.hPeerBeatDown))
+	m.HandleFunc("GET /api/peer/masters", a.peer(a.hPeerMasters))
 	m.HandleFunc("POST /api/peer/updclaim", a.peer(a.hPeerUpdClaim))
 	m.HandleFunc("GET /api/peer/fdcert", a.peer(a.hPeerFDCert))           // the front door certificate, for the Secondary
 	m.HandleFunc("GET /api/peer/clustercert", a.peer(a.hPeerClusterCert)) // 0.9.3: the cluster's certificate, for the other Cluster Master

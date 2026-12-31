@@ -8,6 +8,7 @@ command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t 
 sleep 2
 if [ -f /var/lib/actiontunnel/setup-code.txt ]; then
   echo "Action Tunnel is running. Open https://$(hostname -I | cut -d' ' -f1):47110"
+  echo "If you create a new cluster here, this device becomes the Cluster Master (you can change this later in Settings > Cluster > Cluster Masters)."
   echo "To view the first-time setup code, run: sudo actiontunnel -data /var/lib/actiontunnel -show-code"
 fi
 if [ -d /usr/share/xsessions ] || [ -d /usr/share/wayland-sessions ]; then

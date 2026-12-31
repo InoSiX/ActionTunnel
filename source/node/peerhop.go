@@ -92,7 +92,7 @@ func (a *App) hopDial(ctx context.Context, target string) (net.Conn, error) {
 	a.mu.Lock()
 	master, self := a.relayHolder(), a.node.NodeID
 	a.mu.Unlock()
-	if master == self || master == target {
+	if master == "" || master == self || master == target {
 		return nil, errors.New("no Cluster Master to pass through")
 	}
 	c, _, err := a.upgradeToMaster(ctx, master, "/api/peer/hop?to="+url.QueryEscape(target))
