@@ -87,3 +87,28 @@ func TestAnnSelfIPsAndOwnProbeFilter(t *testing.T) {
 		t.Fatal("expected native ProbeMatch not to be ignored")
 	}
 }
+
+func TestAnnPlanDedupeByComputer(t *testing.T) {
+	nets := []ifInfo{{Name: "eth0", IP: "192.168.24.101", Mask: 24}}
+	// Put the secondary NIC (no mDNS/DNS) first to ensure ordering does not win.
+	names := []netName{
+		{IP: "192.168.24.102", MAC: "00:11:32:af:12:c2", Name: "SiX-NAS2", DHCP: "SiX-NAS2", NetBIOS: "SIX-NAS", Workgroup: "WORKGROUP"},
+		{IP: "192.168.24.101", MAC: "00:11:32:af:12:c1", Name: "SiX-NAS", DHCP: "SiX-NAS", MDNS: "SiX-NAS", DNS: "SiX-NAS.six-router", NetBIOS: "SIX-NAS", Workgroup: "WORKGROUP"},
+		{IP: "192.168.24.11", MAC: "aa:aa:aa:aa:aa:02", Name: "MEGA", NetBIOS: "MEGASERVER", Workgroup: "WORKGROUP"},
+	}
+	plan, _ := annPlan(names, map[string]bool{}, map[string]bool{}, nil, nets, false)
+	if len(plan) != 2 {
+		t.Fatalf("plan %d, want 2 (deduped SIX-NAS + MEGASERVER)", len(plan))
+	}
+	gotByComp := map[string]*annDev{}
+	for _, d := range plan {
+		gotByComp[d.Computer] = d
+	}
+	nas := gotByComp["SIX-NAS/Workgroup:WORKGROUP"]
+	if nas == nil || nas.IP != "192.168.24.101" {
+		t.Fatalf("expected SIX-NAS on 192.168.24.101, got %+v", nas)
+	}
+	if gotByComp["MEGASERVER/Workgroup:WORKGROUP"] == nil {
+		t.Fatal("expected MEGASERVER to stay in plan")
+	}
+}

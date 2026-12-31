@@ -372,8 +372,9 @@ type annRow struct {
 	Model     string `json:"model,omitempty"`
 	Number    string `json:"modelNumber,omitempty"`
 	ModelURL  string `json:"modelUrl,omitempty"`
-	netbios   string
-	workgroup string
+	netbios     string
+	workgroup   string
+	hasHostName bool // has mDNS or DNS name (preferred when deduplicating dual-NIC NetBIOS hosts)
 }
 
 var uuidRE = regexp.MustCompile(`(?i)[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}`)
@@ -400,7 +401,8 @@ func annRows(names []netName, self, wsdIPs, ssdpIPs map[string]bool, nets []ifIn
 		info, chip := devDescribe(facts[e.IP], e.MAC, prefs[annKey(e)])
 		r := annRow{Key: annKey(e), IP: e.IP, MAC: e.MAC, Name: e.Name, Web: info.Web, UUIDName: uuidRE.MatchString(e.Name),
 			Vendor: info.Maker, Chip: chip, MakerURL: info.MakerURL, Model: info.Model, Number: info.ModelNumber, ModelURL: info.ModelURL,
-			netbios: strings.TrimSpace(e.NetBIOS), workgroup: strings.TrimSpace(e.Workgroup)}
+			netbios: strings.TrimSpace(e.NetBIOS), workgroup: strings.TrimSpace(e.Workgroup),
+			hasHostName: strings.TrimSpace(e.MDNS) != "" || strings.TrimSpace(e.DNS) != ""}
 		r.Computer = r.netbios != "" && !noWSD
 		r.Kind = devKindOf(r.Name, e.MAC, info, r.netbios != "")
 		switch {
@@ -442,6 +444,8 @@ func annSkipped(rows []annRow) int {
 // annPlanOf: the devices to announce, from the rows that are on.
 func annPlanOf(rows []annRow, noWSD bool) map[string]*annDev {
 	out := map[string]*annDev{}
+	bestWSD := map[string]annRow{}
+	wsdUUID := map[string]string{}
 	for _, r := range rows {
 		if !r.On || r.Self {
 			continue
@@ -451,13 +455,22 @@ func annPlanOf(rows []annRow, noWSD bool) map[string]*annDev {
 			if wg == "" {
 				wg = "WORKGROUP"
 			}
+			comp := strings.ToUpper(r.netbios) + "/Workgroup:" + strings.ToUpper(wg)
+			if prev, ok := bestWSD[comp]; ok && !annBetterWSD(r, prev) {
+				continue
+			}
+			if oldID, ok := wsdUUID[comp]; ok {
+				delete(out, oldID)
+			}
 			// the computer name stays the NetBIOS name so \\NAME still opens it in
 			// Explorer; a chosen name is its friendly name (description)
 			d := &annDev{UUID: annUUID("wsd", r.Key), IP: r.IP, Name: r.Announced, WSD: true,
-				Computer: strings.ToUpper(r.netbios) + "/Workgroup:" + strings.ToUpper(wg),
+				Computer: comp,
 				Kind:     r.Kind, Category: explorerCategory(r.Kind), URL: r.Web}
 			annDetails(d, r)
 			out[d.UUID] = d
+			bestWSD[comp] = r
+			wsdUUID[comp] = d.UUID
 			continue
 		}
 		d := &annDev{UUID: annUUID("ssdp", r.Key), IP: r.IP, Name: r.Announced, URL: r.Web,
@@ -466,6 +479,15 @@ func annPlanOf(rows []annRow, noWSD bool) map[string]*annDev {
 		out[d.UUID] = d
 	}
 	return out
+}
+
+// annBetterWSD picks which NIC to announce when two interfaces share the same
+// NetBIOS name and workgroup: prefer one with mDNS/DNS, then the lower IP.
+func annBetterWSD(cand, cur annRow) bool {
+	if cand.hasHostName != cur.hasHostName {
+		return cand.hasHostName
+	}
+	return ipLess(cand.IP, cur.IP)
 }
 
 // annDetails copies what was found out about a device into its announcement.
