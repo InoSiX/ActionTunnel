@@ -57,12 +57,11 @@ func offerTakesWrap(sdp string, asked bool) bool {
 // its VP8 decoder never gets a picture, so it would ask several times a second for ever.
 func (s *rtcSession) wrapKeyAsks(dc *webrtc.DataChannel) {
 	var last time.Time
-	ask := askKeyFrame(s.input)
 	dc.OnMessage(func(m webrtc.DataChannelMessage) {
 		if m.IsString && string(m.Data) == `{"t":"kf"}` && time.Since(last) > wrapKeyEvery {
 			last = time.Now()
 			s.keyAsks.Add(1)
-			ask()
+			s.requestKey()
 		}
 	})
 }

@@ -79,7 +79,8 @@ func playPct(l *playLink, g *playGuest) int {
 	return g.rate.pct()
 }
 
-// playRateLocked looks at each connected guest of an automatic room, once a second.
+// playRateLocked looks at each connected guest of an automatic room, once a second, and
+// adjusts the shared room encoder(s) to the minimum rate needed by their subscribers.
 func playRateLocked(l *playLink, now time.Time) {
 	if l.Pct > 0 {
 		return
@@ -100,8 +101,8 @@ func playRateLocked(l *playLink, now time.Time) {
 		}
 		if g.rate.second(loss, g.ping, now) {
 			logf("play together: %s's picture now gets %d%% of the usual data (loss %d%%, round trip %d ms)", g.name, g.rate.pct(), loss, g.ping)
-			playTellGuest(g, map[string]any{"t": "pq", "pct": g.rate.pct()})
 			l.ver++
 		}
 	}
+	playEncoderMinPctLocked(l)
 }

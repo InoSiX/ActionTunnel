@@ -3,7 +3,10 @@ package main
 // Video pictures are written from a goroutine of their own: WriteSample sleeps between bursts
 // of a large picture, which must not hold up the sound and rumble that arrive behind it.
 
-import "time"
+import (
+	"sync"
+	"time"
+)
 
 type queuedVideo struct {
 	data    []byte
@@ -13,8 +16,11 @@ type queuedVideo struct {
 }
 
 type videoQueue struct {
-	ch   chan queuedVideo
-	done chan struct{}
+	ch      chan queuedVideo
+	done    chan struct{}
+	mu      sync.Mutex
+	closed  bool
+	waitKey bool // shared fan-out: after an overflow, skip delta frames until the next keyframe
 }
 
 func newVideoQueue(t videoOut, passed func(int)) *videoQueue {
@@ -32,9 +38,62 @@ func newVideoQueue(t videoOut, passed func(int)) *videoQueue {
 	return q
 }
 
+// isAnnexBKey reports whether an Annex-B access unit starts a decodable sequence (keyframe).
+func isAnnexBKey(codec string, b []byte) bool {
+	if codec == "h265" {
+		return hevcKeyFrame(b)
+	}
+	for i := 0; i+3 < len(b); i++ {
+		if b[i] != 0 || b[i+1] != 0 {
+			continue
+		}
+		var n int
+		if b[i+2] == 1 {
+			n = i + 3
+		} else if i+4 < len(b) && b[i+2] == 0 && b[i+3] == 1 {
+			n = i + 4
+		} else {
+			continue
+		}
+		t := b[n] & 0x1f
+		if t == 5 || t == 7 { // IDR or SPS
+			return true
+		}
+		if t >= 1 && t <= 4 { // non-IDR slice
+			return false
+		}
+		i = n
+	}
+	return false
+}
+
 // write queues one picture; it waits when eight are waiting already.
 func (q *videoQueue) write(data []byte, gap time.Duration, size int) {
 	q.ch <- queuedVideo{data: data, gap: gap, size: size}
+}
+
+// writeDrop queues one picture without blocking (for shared room fan-out).
+// When the queue is full it drops frames until the next keyframe so a slow viewer
+// never stalls other viewers or the encoder loop.
+func (q *videoQueue) writeDrop(data []byte, gap time.Duration, size int, isKey bool) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return false
+	}
+	if q.waitKey {
+		if !isKey {
+			return false
+		}
+		q.waitKey = false
+	}
+	select {
+	case q.ch <- queuedVideo{data: data, gap: gap, size: size}:
+		return true
+	default:
+		q.waitKey = true
+		return false
+	}
 }
 
 // drain returns once every picture queued so far has been written.
@@ -46,6 +105,13 @@ func (q *videoQueue) drain() {
 
 // close writes what is left and ends the goroutine.
 func (q *videoQueue) close() {
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return
+	}
+	q.closed = true
 	close(q.ch)
+	q.mu.Unlock()
 	<-q.done
 }
