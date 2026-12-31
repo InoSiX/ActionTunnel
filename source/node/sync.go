@@ -45,11 +45,11 @@ func (a *App) isSeen(id string) bool {
 	return ok && time.Since(t) < 45*time.Second
 }
 
-// notAnswering: the last attempt to reach the node failed, within 90 seconds, and
+// notAnswering: the last attempt to reach the node failed, within 45 seconds, and
 // nothing reached it since. Caller holds a.mu.
 func (a *App) notAnswering(id string) bool {
 	f, ok := a.unreach[id]
-	return ok && time.Since(f) < 90*time.Second
+	return ok && time.Since(f) < 45*time.Second
 }
 
 // markReach records the result of an attempt to reach a peer. Caller does not hold a.mu.
@@ -98,11 +98,20 @@ func (a *App) electRelay() string {
 	if cur != "" && cur != a.node.NodeID && a.recGet("node", cur) != nil && !a.isOnline(cur) && !a.resumedAt.IsZero() && time.Since(a.resumedAt) < 25*time.Second {
 		return cur
 	}
+	// Keep the current Cluster Master reserved during a planned restart grace window
+	// so a fast update restart does not trigger a failover.
+	if cur != "" && cur != a.node.NodeID && a.recGet("node", cur) != nil && !a.isOnline(cur) && a.restartingGraceLocked(cur) {
+		return cur
+	}
 	for _, id := range order {
 		if a.recGet("node", id) == nil || !a.isOnline(id) {
 			continue
 		}
-		if id == cur || cur == "" || !a.isOnline(cur) || id == a.node.NodeID && cur == a.node.NodeID || time.Since(a.upSince[id]) >= time.Minute {
+		settleFor := time.Minute
+		if a.restartedRecentlyLocked(id) {
+			settleFor = 15 * time.Second
+		}
+		if id == cur || cur == "" || !a.isOnline(cur) || id == a.node.NodeID && cur == a.node.NodeID || time.Since(a.upSince[id]) >= settleFor {
 			return id
 		}
 	}

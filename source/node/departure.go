@@ -26,10 +26,18 @@ type departure struct {
 	T     time.Time
 }
 
+const (
+	// Keep the current Cluster Master reserved briefly after a planned restart/update
+	// notice so a fast binary swap does not trigger a full failover.
+	restartGraceFor      = 45 * time.Second
+	restartFastReturnFor = 2 * time.Minute
+)
+
 var departs = struct {
 	sync.Mutex
-	m map[string]departure
-}{m: map[string]departure{}}
+	m         map[string]departure
+	restarted map[string]time.Time
+}{m: map[string]departure{}, restarted: map[string]time.Time{}}
 
 // stopWhy is what the service stop means: "shutdown", "restart" or "stopped" (default).
 var stopWhy atomic.Value
@@ -119,6 +127,12 @@ func (a *App) hPeerBye(w http.ResponseWriter, r *http.Request) {
 	prev, had := departs.m[from]
 	dup := had && prev.State == in.State && time.Since(prev.T) < 5*time.Second
 	departs.m[from] = departure{State: in.State, T: time.Now()}
+	if in.State == "restart" {
+		if departs.restarted == nil {
+			departs.restarted = map[string]time.Time{}
+		}
+		departs.restarted[from] = time.Now()
+	}
 	departs.Unlock()
 	if !dup {
 		logf("%s says: %s", from, in.State)
@@ -143,6 +157,24 @@ func (a *App) departedLocked(id string) (string, bool) {
 		return "", false
 	}
 	return d.State, true
+}
+
+// restartingGraceLocked: the device announced a planned restart within restartGraceFor.
+// Caller holds a.mu.
+func (a *App) restartingGraceLocked(id string) bool {
+	departs.Lock()
+	d, ok := departs.m[id]
+	departs.Unlock()
+	return ok && d.State == "restart" && time.Since(d.T) < restartGraceFor
+}
+
+// restartedRecentlyLocked: the device announced a planned restart within restartFastReturnFor.
+// Caller holds a.mu.
+func (a *App) restartedRecentlyLocked(id string) bool {
+	departs.Lock()
+	t, ok := departs.restarted[id]
+	departs.Unlock()
+	return ok && time.Since(t) < restartFastReturnFor
 }
 
 // offState names why a device is offline for the apps: shutdown, sleep, restart,

@@ -418,8 +418,15 @@ func (a *App) clipFollow() {
 		if holder == self {
 			items, seq = clipSince(user, max64(since, 0), 25*time.Second, nil)
 		} else {
-			resp, err := a.peerDo(holder, "GET", "/api/peer/clip?user="+urlQ(user)+"&since="+strconv.FormatInt(max64(since, 0), 10), nil, "", 40*time.Second)
+			resp, err := a.peerDoOpt(holder, "GET", "/api/peer/clip?user="+urlQ(user)+"&since="+strconv.FormatInt(max64(since, 0), 10), nil, "", 40*time.Second, false)
 			if err != nil {
+				// Confirm with a lightweight heartbeat before marking the Cluster Master
+				// offline: a single dropped long-poll during a restart or busy disk should
+				// not trigger a failover on its own.
+				if probeErr := a.sendBeat(holder, 0); probeErr != nil {
+					a.noteFail(holder, "GET", "/api/peer/clip", err)
+					a.markReach(holder, false)
+				}
 				time.Sleep(15 * time.Second)
 				continue
 			}
