@@ -320,7 +320,11 @@ type rtcOfferIn struct {
 	Audio    bool   `json:"audio"`    // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
 	DC265    bool   `json:"dc265"`    // after 1.0.4: the viewer decodes H.265 from a data channel (the Windows app)
 	Wrap265  bool   `json:"-"`        // the page takes H.265 labelled VP8 (rtc_wrap265.go)
-	Pct      int    `json:"-"`        // Play Together: picture data as a percent of the usual
+	Pct      int    `json:"-"` // Play Together: picture data as a percent of the usual
+	EncSpeed int    `json:"-"` // QualityVsSpeed (0..100)
+	H264Prof int    `json:"-"` // 0 auto, 66 Baseline, 77 Main, 100 High
+	RateCtrl string `json:"-"` // "vbr" or "cbr"
+	KeySecs  int    `json:"-"` // 0 default, or 2..30 s
 	// after 1.0.6: no picture, only the PC's sound (the VNC viewer, whose protocol has none)
 	SoundOnly bool `json:"soundOnly"`
 	// after 1.0.7: opened as a hidden tab (capture starts when it is shown)
@@ -594,6 +598,18 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	if in.Pct > 0 {
 		ov["pct"] = in.Pct
+	}
+	if in.EncSpeed > 0 {
+		ov["encSpeed"] = in.EncSpeed
+	}
+	if in.H264Prof == 66 || in.H264Prof == 77 || in.H264Prof == 100 {
+		ov["h264Prof"] = in.H264Prof
+	}
+	if in.RateCtrl == "vbr" || in.RateCtrl == "cbr" {
+		ov["rateCtrl"] = in.RateCtrl
+	}
+	if in.KeySecs >= 2 && in.KeySecs <= 30 {
+		ov["keySecs"] = in.KeySecs
 	}
 	if play != "" {
 		ov["play"] = true

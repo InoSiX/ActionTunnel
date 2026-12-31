@@ -104,7 +104,12 @@ const PLAY_CSS=`#plr{gap:8px}
 const playSmall=()=>screen.availHeight<1200;
 // the room's window in the compact vertical layout: narrow enough to sit beside a game, as tall as it needs
 // (Windows and Linux apps; a browser popup is opened at PLAY_POP)
-const PLAY_QUALITY=[[0,"Automatic"],[150,"Best (most data)"],[100,"Normal"],[60,"Low data"],[35,"Lowest data"]],playQualityName=p=>p?(PLAY_QUALITY.find(q=>q[0]===p)||[0,p+"%"])[1]:"Automatic quality";
+const PLAY_QUALITY=[[0,"Automatic"],[35,"Data saver"],[60,"Compact"],[100,"Standard"],[150,"Sharp"],[200,"Crisp"],[300,"Studio"],[400,"Maximum"]],playQualityName=p=>p?(PLAY_QUALITY.find(q=>q[0]===p)||[0,p+"%"])[1]:"Automatic quality";
+const PLAY_CODEC_LABEL={av1:"AV1 (Zero-Copy)",h265:"H.265 (Zero-Copy)",h264:"H.264 (Zero-Copy)"};
+const PLAY_SPEED=[[0,"Fastest"],[50,"Balanced"],[75,"High detail"],[100,"Maximum detail"]];
+const PLAY_H264_PROF=[[0,"Auto (Main)"],[66,"Compatibility (Baseline)"],[77,"Balanced (Main)"],[100,"Sharpest (High)"]];
+const PLAY_RATE=[["vbr","Variable (Peak VBR)"],["cbr","Constant (CBR)"]];
+const PLAY_KEYS=[[0,"Default (lowest spikes)"],[10,"Lowest spikes"],[5,"Balanced recovery"],[2,"Fastest recovery"]];
 const PLAY_W=500,PLAY_WIDE=940,PLAY_POP=()=>{let h=0;try{h=+localStorage.getItem("at_playh")||0}catch(e){}return "popup,width="+PLAY_W+",height="+(h>300?h:760)};
 // the window is as tall as what is in it: asked again whenever that changes (the list of windows, the
 // video options rolled open, a new row of voices, the Voice settings dialog). Too tall for the screen
@@ -182,17 +187,36 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
  const srcSel=()=>({mon:R.st.monitor,mon2:R.st.window?-1:R.st.monitor2,win:R.st.window||0});
  function drawSources(){const el=q("#plsrc");if(!picker)picker=VK.picker(el,{sel:srcSel(),identify:()=>rtcIdentify(node),pick:s=>post(s.win?{op:"source",window:s.win}:{op:"source",monitor:s.mon,monitor2:s.mon2})});
   picker.set(R.src,srcSel())}
- function drawVideo(){const el=q("#plvid"),st=R.st,v={codec:st.h264?"h264":"h265",mode:st.eco?"eco":"smooth",fps:st.fps||60,q:st.width||3840,pct:st.pct||0};
-  const quality=`<label class="vkfld"><span>Quality</span><select name="pct" data-v="pct" title="How much data the picture may use. Automatic lowers it for a guest whose connection keeps falling behind, and raises it again when there is room.">${PLAY_QUALITY.map(([n,t])=>`<option value="${n}"${n===v.pct?" selected":""}>${t}</option>`).join("")}</select></label>`;
+ function drawVideo(){const el=q("#plvid"),st=R.st,
+  native=(Array.isArray(st.nativeCodecs)&&st.nativeCodecs.length?st.nativeCodecs:["h265","h264"]),
+  curCodec=st.codec||(st.h264?"h264":"h265"),
+  v={codec:native.includes(curCodec)?curCodec:native[0],mode:st.eco?"eco":"smooth",fps:st.fps||60,q:st.width||3840,pct:st.pct||0,
+   encSpeed:st.encSpeed==null?50:st.encSpeed,h264Prof:st.h264Prof||0,rateCtrl:st.rateCtrl||"vbr",keySecs:st.keySecs||0};
+  const sel=(k,label,tip,opts,val)=>`<label class="vkfld" title="${esc(tip)}"><span>${label}</span><select name="${k}" data-v="${k}" title="${esc(tip)}">${opts.map(([ov,t])=>`<option value="${ov}"${String(ov)===String(val)?" selected":""}>${t}</option>`).join("")}</select></label>`;
+  const codecOpts=native.map(c=>[c,PLAY_CODEC_LABEL[c]||c.toUpperCase()+" (Zero-Copy)"]);
+  const quality=sel("pct","Quality","How much data the picture may use. Higher presets improve fast-motion detail (up to 80 Mbit/s cap). Automatic adapts down if a guest drops packets.",PLAY_QUALITY,v.pct);
+  const effort=sel("encSpeed","Encoding effort","Controls how hard your GPU works on compression (QualityVsSpeed). Higher detail looks sharper at the same bitrate with ~1–2 ms extra encode time.",PLAY_SPEED,v.encSpeed);
+  const prof=sel("h264Prof","H.264 profile","Used whenever H.264 is active. High enables 8x8 transform and CABAC for sharper detail; Baseline maximizes compatibility with older devices.",PLAY_H264_PROF,v.h264Prof);
+  const rc=sel("rateCtrl","Bitrate mode","Peak VBR spends extra bits on busy scenes for better average quality. CBR keeps bandwidth flat for steadier throughput on tight connections.",PLAY_RATE,v.rateCtrl);
+  const keys=sel("keySecs","Keyframe interval","How often a full reference frame is sent automatically. Shorter intervals recover faster from packet loss but create larger periodic bursts.",PLAY_KEYS,v.keySecs);
   if(el.contains(document.activeElement))return;
-  const note=st.mixed?"Each guest gets the best codec their browser plays, so your PC may make H.265 and H.264 at the same time.":"H.265 while every guest can play it. When a guest who cannot joins or leaves, everyone's picture pauses for a moment while it changes.";
-  el.innerHTML=VK.vidHTML(v,[[1280,"1280 wide"],[1920,"1920 wide"],[2560,"2560 wide"],[3840,"Full (up to 4K)"]]).replace(/<option value="(45|20|15|10|0)"[^>]*>[^<]*<\/option>/g,"").replace(/<\/div>$/,quality+"</div>")
+  const note=st.mixed?"Each guest gets the best codec their browser plays, so your PC may run multiple codecs at once.":"Uses the chosen codec while every guest can play it. When a guest who cannot joins or leaves, the picture pauses briefly while switching.";
+  el.innerHTML=`<div class="vkvid">`
+   +sel("codec","Codec","Auto-detected native GPU zero-copy codecs on this PC. AV1 offers the best quality per bit, H.265 is balanced, and H.264 works everywhere.",codecOpts,v.codec)
+   +sel("mode","Mode","Smooth locks frame pacing for gaming. Eco sends frames only when the screen changes (up to 30 fps).",[["smooth","Smooth"],["eco","Eco (on change)"]],v.mode)
+   +sel("fps","Frame rate","Target capture and encode frame rate. 60 fps feels most responsive for games; 30 fps cuts bandwidth and GPU load roughly in half.",[[60,"Smooth gaming (60 fps)"],[30,"Half rate (30 fps)"]],v.fps)
+   +sel("q","Resolution","Maximum stream width. Full sends up to 4K native resolution; smaller widths reduce bandwidth and GPU scaling cost.",[[1280,"Compact (720p)"],[1920,"Standard (1080p)"],[2560,"Sharp (1440p)"],[3840,"Native (up to 4K)"]],v.q)
+   +quality+effort+prof+rc+keys
+   +`</div>`
    +`<div class="row between" style="margin-top:8px;gap:8px"><label class="row small" style="gap:6px"><input type="checkbox" data-one${st.mixed?"":" checked"}> Use one video codec for everyone</label><span class="muted" style="flex:none;cursor:help" title="${esc(note+" Changes here reach guests without reconnecting; two screens together are sent as H.264.")}">${svg("info",14)}</span></div>`;
-  const one=el.querySelector("[data-one]");one.onchange=()=>{one.blur();post({op:"video",width:v.q,fps:v.fps,eco:v.mode==="eco",h264:v.codec==="h264",mixed:!one.checked,pct:v.pct})};
-  el.querySelectorAll("[data-v]").forEach(i=>i.onchange=()=>{const g=k=>el.querySelector(`[data-v="${k}"]`).value;i.blur();post({op:"video",width:+g("q"),fps:+g("fps"),eco:g("mode")==="eco",h264:g("codec")==="h264",pct:+g("pct")})})}
+  const send=(mixed)=>{const g=k=>el.querySelector(`[data-v="${k}"]`).value;const c=g("codec");
+   post({op:"video",codec:c,width:+g("q"),fps:+g("fps"),eco:g("mode")==="eco",h264:c==="h264",pct:+g("pct"),
+    encSpeed:+g("encSpeed"),h264Prof:+g("h264Prof"),rateCtrl:g("rateCtrl"),keySecs:+g("keySecs"),...(mixed===undefined?{}:{mixed})})};
+  const one=el.querySelector("[data-one]");one.onchange=()=>{one.blur();send(!one.checked)};
+  el.querySelectorAll("[data-v]").forEach(i=>i.onchange=()=>{i.blur();send()})}
 // what is chosen, shown while the video options are rolled up
- function drawSum(){const st=R.st,w=st.width||3840,s=st.sound||0,app=((st.sources||{}).windows||[]).find(x=>x.h===s);
-  q("#plvidsum").textContent=[st.h264?"H.264":"H.265",st.eco?"Eco":"Smooth",(st.fps||60)+" fps",playQualityName(st.pct||0),w>=3840?"Full size":w+" wide",s===0?"sound automatic":s===-1?"all PC sound":s===-2?"no sound":"sound: "+(app?app.name||app.app:"closed program"),st.mixed?"codec per guest":""].filter(Boolean).join(" · ")}
+ function drawSum(){const st=R.st,w=st.width||3840,s=st.sound||0,app=((st.sources||{}).windows||[]).find(x=>x.h===s),c=st.codec||(st.h264?"h264":"h265");
+  q("#plvidsum").textContent=[c.toUpperCase(),st.eco?"Eco":"Smooth",(st.fps||60)+" fps",playQualityName(st.pct||0),w>=3840?"Native":w>=2560?"1440p":w>=1920?"1080p":"720p",s===0?"sound automatic":s===-1?"all PC sound":s===-2?"no sound":"sound: "+(app?app.name||app.app:"closed program"),st.mixed?"codec per guest":""].filter(Boolean).join(" · ")}
 // what the guests hear. Action Tunnel's own sound (the voice chat) is never part of it
  function drawSound(){const el=q("#plsnd"),s=R.st.sources;if(!el||!s)return;const cur=R.st.sound||0;
   const apps=new Map();for(const x of s.windows){if(!x.app||/^(ApplicationFrameHost|ActionTunnel\.Desktop)$/i.test(x.app))continue;if(!apps.has(x.app)||x.h===cur)apps.set(x.app,x)}
@@ -239,7 +263,7 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
   if(st.sources!==undefined){R.src=st.sources;R.sv=String(st.sv)}
   st.sources=R.src; // sent only when the list is new
   const sk=JSON.stringify([R.sv,st.pct,st.monitor,st.monitor2,st.window,st.sound]);if(sk!==R.srcKey){R.srcKey=sk;drawSources();drawSound();drawSum()}
-  const vk=[st.width,st.fps,st.eco,st.h264,st.mixed,st.pct].join();if(vk!==R.vidKey){R.vidKey=vk;drawVideo();drawSum()}
+  const vk=[st.width,st.fps,st.eco,st.h264,st.codec,(st.nativeCodecs||[]).join(),st.mixed,st.pct,st.encSpeed,st.h264Prof,st.rateCtrl,st.keySecs].join();if(vk!==R.vidKey){R.vidKey=vk;drawVideo();drawSum()}
   people();lights()
   if(!R.fitted&&R.src){R.fitted=true;playFit(root)}}
  function people(){if(!R.st||R.over)return;
