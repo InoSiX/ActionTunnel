@@ -431,7 +431,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		for _, x := range playPlayersLocked(l.ID) {
 			ps = append(ps, map[string]any{"name": strings.TrimSuffix(x.name, " (guest)"), "slot": x.slot, "ping": x.ping, "you": x == g})
 		}
-		writeJSON(w, 200, map[string]any{"by": l.By, "max": l.Players, "players": ps})
+		writeJSON(w, 200, map[string]any{"by": l.By, "max": l.Players, "players": ps, "p1free": l.P1Free})
 	case "offer":
 		playHub.Lock()
 		playPruneLocked()
@@ -463,24 +463,30 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			codec = "h264"
 		}
 		res, code, msg := a.rtcOpen(rtcOfferIn{Room: lk.ID, SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
-			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true, AtOnce: !in.Smoother, Wrap265: in.Wrap265 && !in.NoHEVC, Pct: pct}, name, in.SID)
+			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true, AtOnce: !in.Smoother, Wrap265: in.Wrap265 && !in.NoHEVC, Pct: pct, Shared: true}, name, in.SID)
 		if code != 0 {
 			fail(w, code, msg)
 			return
 		}
+		var subSess *rtcSession
 		playHub.Lock()
 		if g2 := playHub.guests[in.SID]; g2 == g {
 			g.rtc = res["id"].(string)
 			l.ver++
+			if v, ok := rtcSessions.Load(g.rtc); ok {
+				subSess = v.(*rtcSession)
+			}
 		} else if v, ok := rtcSessions.Load(res["id"].(string)); ok { // removed meanwhile
 			go v.(*rtcSession).close("the host removed you")
 		}
 		playHub.Unlock()
-		if v, ok := rtcSessions.Load(res["id"].(string)); ok && in.NoHEVC {
-			s := v.(*rtcSession)
-			s.mu.Lock()
-			s.no265 = true
-			s.mu.Unlock()
+		if subSess != nil {
+			if in.NoHEVC {
+				subSess.mu.Lock()
+				subSess.no265 = true
+				subSess.mu.Unlock()
+			}
+			a.playSubscribe(lk.ID, in.SID, subSess, codec, mode, pct, offerTakesMain(in.SDP))
 		}
 		a.playRecodec(lk.ID) // the others, when this guest changes what the room can have
 		writeJSON(w, 200, res)
@@ -597,8 +603,8 @@ func playAll265(link, but string) bool {
 	return true
 }
 
-// playRecodec moves the connected guests of a link to what they should get now: after someone
-// joins or leaves, or the host changes the video choice.
+// playRecodec moves the room's shared encoder(s) and connected guests to what they should get
+// now: after someone joins or leaves, or the host changes the video choice.
 func (a *App) playRecodec(link string) {
 	playHub.Lock()
 	l := playHub.links[link]
@@ -618,14 +624,56 @@ func (a *App) playRecodec(link string) {
 	for _, s := range gs {
 		all = all && s.takes265()
 	}
-	for _, s := range gs {
+	if !lk.Mixed {
 		c := want
-		if c == "h265" && (!s.canSwitch("h265", have) || !lk.Mixed && !all) {
+		if c == "h265" && !all {
 			c = "h264"
 		}
-		if s.canSwitch(c, have) {
-			s.switchCodec(c, mode)
+		ok := false
+		for _, hc := range have {
+			if hc == c {
+				ok = true
+			}
 		}
+		if !ok {
+			c = "h264"
+		}
+		playHub.Lock()
+		curLink := playHub.links[link]
+		if curLink == nil {
+			playHub.Unlock()
+			return
+		}
+		enc := curLink.encs["shared"]
+		playHub.Unlock()
+		if enc != nil {
+			enc.mu.Lock()
+			changed := enc.codec != c || enc.mode != mode
+			enc.mode = mode
+			enc.mu.Unlock()
+			if changed {
+				enc.sendCtrl(map[string]any{"t": "codec", "c": c, "m": mode})
+			}
+		}
+		return
+	}
+	// Mixed mode: ensure each guest is subscribed to the encoder matching their best codec.
+	for sid, s := range gs {
+		c := want
+		if c == "h265" && !s.canSwitch("h265", have) {
+			c = "h264"
+		}
+		s.mu.Lock()
+		cur := s.codec
+		s.mu.Unlock()
+		if cur == c {
+			continue
+		}
+		if unsub := s.onUnsub; unsub != nil {
+			s.onUnsub = nil
+			unsub()
+		}
+		a.playSubscribe(link, sid, s, c, mode, lk.Pct, false)
 	}
 }
 

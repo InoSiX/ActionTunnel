@@ -127,8 +127,8 @@ function playFit(root){const m=root.closest("main"),dlg=$("#dlg");if(!POP||!m||(
  if(dlg!==NOWHERE)new MutationObserver(soon).observe(dlg,{attributes:true,childList:true,subtree:true});
  soon()}
 VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node);
- const R={st:null,v:"",sv:"",src:null,edit:false,pick:"",key:"",srcKey:"",me:0,over:false};
- try{R.me=+localStorage.getItem("at_playme")||0}catch(e){}
+ const R={st:null,v:"",sv:"",src:null,edit:false,pick:"",key:"",srcKey:"",me:0,over:false,sndRefAt:0};
+ try{const savedMe=localStorage.getItem("at_playme");if(savedMe!==null)R.me=+savedMe}catch(e){}
  V.innerHTML=`<style>${PLAY_CSS}</style><div class="col" id="plr">
   <p class="xs muted plclose" id="pltitlewrap">This window is the room: closing it ends the link and stops the sharing.</p>
   <section class="card pltop"><div class="pllinkrow"><div class="pllink" id="pllink"><span class="small muted"><span class="spin"></span> Opening the room…</span></div><div class="row" style="gap:5px;flex:none" id="plvtop"></div></div><p class="small warn hide" id="plwarn"></p><div id="plvoicebox"></div></section>
@@ -194,33 +194,42 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
  function drawSum(){const st=R.st,w=st.width||3840,s=st.sound||0,app=((st.sources||{}).windows||[]).find(x=>x.h===s);
   q("#plvidsum").textContent=[st.h264?"H.264":"H.265",st.eco?"Eco":"Smooth",(st.fps||60)+" fps",playQualityName(st.pct||0),w>=3840?"Full size":w+" wide",s===0?"sound automatic":s===-1?"all PC sound":s===-2?"no sound":"sound: "+(app?app.name||app.app:"closed program"),st.mixed?"codec per guest":""].filter(Boolean).join(" · ")}
 // what the guests hear. Action Tunnel's own sound (the voice chat) is never part of it
+ function refreshSoundSources(){const now=Date.now();if(now-R.sndRefAt<2000)return;R.sndRefAt=now;post({op:"sources"})}
  function drawSound(){const el=q("#plsnd"),s=R.st.sources;if(!el||!s)return;const cur=R.st.sound||0;
   const apps=new Map();for(const x of s.windows){if(!x.app||/^(ApplicationFrameHost|ActionTunnel\.Desktop)$/i.test(x.app))continue;if(!apps.has(x.app)||x.h===cur)apps.set(x.app,x)}
   const opts=[[0,"Automatic: "+(R.st.window?"only the shared window's program":"everything on this PC")],[-1,"Everything on this PC"],
    ...[...apps.values()].sort((a,b)=>(a.name||a.app).localeCompare(b.name||b.app)).map(x=>[x.h,(x.name||x.app)+" - "+x.title+" Only"]),[-2,"No sound"]];
   if(!opts.some(o=>o[0]===cur))opts.splice(-1,0,[cur,"A program that has closed"]);
-  el.innerHTML=opts.map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("");
+  const html=opts.map(([v,t])=>`<option value="${v}"${v===cur?" selected":""}>${esc(t)}</option>`).join("");
+  if(el.dataset.opts!==html){el.dataset.opts=html;el.innerHTML=html}
+  el.onpointerdown=refreshSoundSources;el.onfocus=refreshSoundSources;
   el.onchange=()=>post({op:"sound",sound:+el.value})}
  // the players are only rebuilt when who sits where changes; buttons and pings update in place
- function drawPeople(){const gs=R.st.guests||[],mine=locals();
-  if(!mine.some(g=>g.index===R.me)&&mine.length)R.me=mine[0].index;
+ function drawPeople(){const gs=R.st.guests||[],mine=locals(),p1free=!!R.st.p1free;
+  if(R.me!==-1&&!mine.some(g=>g.index===R.me)&&mine.length)R.me=mine[0].index;
   const seat=s=>gs.find(g=>g.slot===s),move=R.edit?' draggable="true"':"";
   const slot=s=>{const g=seat(s);return g?`<div class="plslot${R.pick===g.sid?" sel":""}" data-slot="${s}" data-sid="${esc(g.sid)}" title="Right-click to remove"${move}><div class="plslot-hd"><b>${esc(g.name)}</b><span class="xs muted" data-ping></span></div><div class="plc${g.connected?"":" off"}">${playPadSvg()}</div></div>`
     :`<div class="plslot empty" data-slot="${s}"><button type="button" class="plc empty" title="${R.edit?"Move here":"Copy the link to invite someone"}">+</button><span class="xs muted">Player ${s}</span></div>`};
   const un=gs.filter(g=>!g.slot);
-  q("#plpeople").innerHTML=`<div class="plslots"><div class="plslot" data-slot="1"><div class="plslot-hd"><b>You (P1)</b></div><div class="plc${mine.length?"":" off"}" id="plme">${playPadSvg()}</div>
-    ${mine.length?`<select id="plmine" aria-label="Your controller">${mine.map(g=>`<option value="${g.index}"${g.index===R.me?" selected":""}>${esc((g.id||"Controller").replace(/\s*\(.*\)\s*$/,"").slice(0,30))} ${g.index+1}</option>`).join("")}</select>`:'<span class="xs muted">Press a button</span>'}</div>${[2,3,4].map(slot).join("")}</div>`;
+  const p1g=p1free?seat(1):null;
+  const p1Html=p1free?(p1g?`<div class="plslot${R.pick===p1g.sid?" sel":""}" data-slot="1" data-sid="${esc(p1g.sid)}" title="Right-click to remove"${move}><div class="plslot-hd"><b>${esc(p1g.name)} (P1)</b><span class="xs muted" data-ping></span></div><div class="plc${p1g.connected?"":" off"}">${playPadSvg()}</div><button class="btn sm ghost" type="button" id="plp1take" style="font-size:10.5px;padding:2px 6px">Take P1</button></div>`
+    :`<div class="plslot empty" data-slot="1"><button type="button" class="plc empty" title="${R.edit?"Move here":"Copy the link to invite someone"}">+</button><span class="xs muted">Player 1 (open)</span><button class="btn sm ghost" type="button" id="plp1take" style="font-size:10.5px;padding:2px 6px">Take P1</button></div>`)
+    :`<div class="plslot" data-slot="1"><div class="plslot-hd"><b>You (P1)</b></div><div class="plc${mine.length&&R.me!==-1?"":" off"}" id="plme">${playPadSvg()}</div>
+    <select id="plmine" aria-label="Your controller"><option value="-1"${R.me===-1?" selected":""}>Unassigned</option>${mine.map(g=>`<option value="${g.index}"${g.index===R.me?" selected":""}>${esc((g.id||"Controller").replace(/\s*\(.*\)\s*$/,"").slice(0,30))} ${g.index+1}</option>`).join("")}</select></div>`;
+  const otherSlots=p1free?[2,3]:[2,3,4];
+  q("#plpeople").innerHTML=`<div class="plslots">${p1Html}${otherSlots.map(slot).join("")}</div>`;
   const u=q("#plun");u.classList.toggle("hide",!un.length&&!R.edit);
   u.innerHTML=(un.length?"":'<span class="xs muted">Unassigned: none</span>')+un.map(g=>`<span class="plchip${R.pick===g.sid?" sel":""}" data-sid="${esc(g.sid)}" title="Unassigned"${move}>${playPadSvg()}<span class="small">${esc(g.name)}</span> <span class="xs muted" data-ping></span></span>`).join("");
-  const m=q("#plmine");if(m)m.onchange=()=>{R.me=+m.value;try{localStorage.setItem("at_playme",R.me)}catch(e){}};
+  const m=q("#plmine");if(m)m.onchange=()=>{const v=+m.value;R.me=v;try{localStorage.setItem("at_playme",v)}catch(e){}if(v===-1)post({op:"p1",free:true});else drawPeople()};
+  const tk=q("#plp1take");if(tk)tk.onclick=e=>{e.stopPropagation();R.me=mine.length?mine[0].index:0;try{localStorage.setItem("at_playme",R.me)}catch(e){}post({op:"p1",free:false})};
   bind()}
- const place=(sid,s)=>{R.pick="";R.key="";if(s!==1&&guest(sid))post({op:"move",guest:sid,slot:s});else drawPeople()};
+ const place=(sid,s)=>{R.pick="";R.key="";const okSlot=R.st&&R.st.p1free?(s>=0&&s<=3):(s===0||s>=2&&s<=4);if(okSlot&&guest(sid))post({op:"move",guest:sid,slot:s});else drawPeople()};
  function bind(){const box=q("#plcard");
   box.querySelectorAll("[data-sid]").forEach(el=>{el.oncontextmenu=e=>{e.preventDefault();const g=guest(el.dataset.sid);if(!g)return;
      VK.menu(e.clientX,e.clientY,g.name,[{label:"Remove "+g.name+" from the room",cls:"crit",fn:()=>post({op:"remove",guest:g.sid})}])};
    el.ondragstart=e=>{e.dataTransfer.setData("text/plain",el.dataset.sid);e.dataTransfer.effectAllowed="move";R.over=true};el.ondragend=()=>{R.over=false}});
   box.querySelectorAll("[data-slot]").forEach(z=>{const s=+z.dataset.slot;
-   z.ondragover=e=>{if(R.edit&&s!==1){e.preventDefault();z.classList.add("over")}};z.ondragleave=()=>z.classList.remove("over");
+   z.ondragover=e=>{if(R.edit&&(s!==1||R.st&&R.st.p1free)){e.preventDefault();z.classList.add("over")}};z.ondragleave=()=>z.classList.remove("over");
    z.ondrop=e=>{e.preventDefault();R.over=false;place(e.dataTransfer.getData("text/plain"),s)}});
   box.onclick=e=>{if(!R.edit){if(e.target.closest(".plc.empty")&&url())copyText(url());return}
    const p=e.target.closest("[data-sid]"),z=e.target.closest("[data-slot]");
@@ -243,7 +252,7 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
   people();lights()
   if(!R.fitted&&R.src){R.fitted=true;playFit(root)}}
  function people(){if(!R.st||R.over)return;
-  const k=JSON.stringify([R.edit,R.pick,(R.st.guests||[]).map(g=>[g.sid,g.name,g.slot,g.connected]),locals().map(g=>g.index)]);
+  const k=JSON.stringify([R.edit,R.pick,R.me,!!R.st.p1free,(R.st.guests||[]).map(g=>[g.sid,g.name,g.slot,g.connected]),locals().map(g=>g.index)]);
   if(k!==R.key){R.key=k;drawPeople()}}
  q("#plsrcref").onclick=()=>post({op:"sources"});
  // fresh pictures while this window is the one looked at

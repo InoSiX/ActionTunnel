@@ -84,8 +84,12 @@ type rtcSession struct {
 	activity                                        string       // what this connection is for, in the log
 	lossNow, lossWorst, lossTotal, keyAsks, skipped atomic.Int64 // from the viewer's own reports (rtc_stats.go)
 	lossAt                                          atomic.Int64 // when the last of them came (UnixNano)
-	// the Play Together room's controller helper (playhost.go): no viewer, only pads and notes
+	// the Play Together room's controller/media helpers (playhost.go, playmedia.go): no viewer PC
 	onNote, onRumble func([]byte)
+	onVideo          func(frame []byte, size int)
+	onAudio          func(pkt []byte)
+	onKeyAsk         func()
+	onUnsub          func()
 	pad              chan []byte
 	padSlots         *padSlotBuf // Play Together padHost: latest state per slot, no cross-player eviction
 	padDC            *webrtc.DataChannel
@@ -183,6 +187,10 @@ func (s *rtcSession) close(why string) {
 		}
 	}
 	rtcSessions.Delete(s.id)
+	if unsub := s.onUnsub; unsub != nil {
+		s.onUnsub = nil
+		unsub()
+	}
 	if s.play != "" && s.pc != nil && rtcApp != nil {
 		go rtcApp.playRecodecSoon(s.play) // the room may go back to H.265 (rtc_switch.go)
 	}
@@ -329,6 +337,21 @@ type rtcOfferIn struct {
 	// Together sets it itself and never from what a guest sends)
 	ViewWindow int64 `json:"window"`
 	GuestDesk  string `json:"-"` // a remote desktop link's id: its guest (guestdesk.go)
+	Shared     bool   `json:"-"` // Play Together: attach to the room's shared encoder instead of starting one
+}
+
+func (s *rtcSession) requestKey() {
+	s.mu.Lock()
+	cb := s.onKeyAsk
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+		return
+	}
+	select {
+	case s.input <- `{"t":"kf"}`:
+	default:
+	}
 }
 
 func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -426,7 +449,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			}
 		case "video":
 			if s.vdc != nil {
-				s.vdc.open(dc, askKeyFrame(s.input))
+				s.vdc.open(dc, s.requestKey)
 			}
 		case "pad":
 			if guest {
@@ -552,10 +575,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 									continue
 								}
 								s.keyAsks.Add(1)
-								select {
-								case s.input <- `{"t":"kf"}`:
-								default:
-								}
+								s.requestKey()
 							}
 						}
 					}
@@ -637,7 +657,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			ov["ffmpeg"], ov["encoder"], ov["encArgs"] = a.ffmpegPath(), e, rtcEncoderArgs(e)
 		}
 	}
-	if pi {
+	if in.Shared {
+		rtcApp = a
+	} else if pi {
 		rtcApp = a
 		a.rtcPiStart(s, ov, who)
 	} else {
@@ -1070,6 +1092,15 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				if !bytes.HasPrefix(msg, []byte(`{"log":`)) {
 					continue // no picture, sound or note reaches a guest before that
 				}
+			}
+			// shared room media encoder (playmedia.go): fan out Annex-B video and Opus audio directly
+			if len(msg) > 1 && msg[0] == 'H' && s.onVideo != nil {
+				s.onVideo(msg[1:], len(msg))
+				continue
+			}
+			if len(msg) > 1 && msg[0] == 'A' && s.onAudio != nil {
+				s.onAudio(msg[1:])
+				continue
 			}
 			// after 1.0.4: H.265 for a viewer that decodes it itself
 			s.mu.Lock()

@@ -31,10 +31,12 @@ type playRoom struct {
 	hostBusy   int
 	bye        bool // the window said it is closing
 	padHost    *rtcSession
-	plugged    [3]bool // the virtual controllers already there, in slot order
+	encs       map[string]*playEncoder // shared room encoders ("shared", or codec name when Mixed)
+	plugged    [3]bool                 // the virtual controllers already there, in slot order
 	padSeq     uint16
 	padErr     string
 	ownPads    *int // controllers of the PC's own, as the pad host counts them (nil: not said yet)
+	P1Free     bool // true when the host unassigned P1 (so a guest can use slot 1)
 	Pct        int  // picture data as a percent of the usual; 0 = automatic, for each guest
 	sources    json.RawMessage
 	banned     map[string]bool
@@ -72,6 +74,10 @@ func playEndLocked(l *playLink, why string) {
 	if p := l.padHost; p != nil {
 		l.padHost = nil
 		go p.close(why)
+	}
+	for k, e := range l.encs {
+		delete(l.encs, k)
+		e.stop(why)
 	}
 }
 
@@ -111,13 +117,33 @@ func (a *App) playWatch(id string) {
 	}
 }
 
+// playPadIndex maps a player slot to a virtual controller index (0..2).
+// Normally P1 is the host's own controller and guests occupy slots 2-4 (indices 0-2).
+// When P1 is unassigned (l.P1Free), guests can occupy slots 1-3 (indices 0-2).
+func playPadIndex(l *playLink, slot int) int {
+	if l.P1Free {
+		if slot >= 1 && slot <= 3 {
+			return slot - 1
+		}
+		return -1
+	}
+	if slot >= 2 && slot <= 4 {
+		return slot - 2
+	}
+	return -1
+}
+
 // playNextSlotLocked: the lowest open slot, 0 when all are taken.
 func playNextSlotLocked(link string) int {
 	var used [5]bool
 	for _, g := range playPlayersLocked(link) {
 		used[g.slot] = true
 	}
-	for s := 2; s <= 4; s++ {
+	start, end := 2, 4
+	if l := playHub.links[link]; l != nil && l.P1Free {
+		start, end = 1, 3
+	}
+	for s := start; s <= end; s++ {
 		if !used[s] {
 			return s
 		}
@@ -129,7 +155,8 @@ func playNextSlotLocked(link string) int {
 // slot are made first, in order, so that Windows numbers them as the slots are.
 func playSendLocked(l *playLink, slot int, state [12]byte) {
 	p := l.padHost
-	if p == nil || slot < 2 || slot > 4 {
+	idx := playPadIndex(l, slot)
+	if p == nil || idx < 0 {
 		return
 	}
 	select {
@@ -160,19 +187,19 @@ func playSendLocked(l *playLink, slot int, state [12]byte) {
 			}
 		}
 	}
-	for i := 0; i < slot-2; i++ {
+	for i := 0; i < idx; i++ {
 		if !l.plugged[i] {
 			l.plugged[i] = true
 			send(i, [12]byte{})
 		}
 	}
-	l.plugged[slot-2] = true
-	send(slot-2, state)
+	l.plugged[idx] = true
+	send(idx, state)
 }
 
 func playNeutralLocked(l *playLink, g *playGuest) {
 	g.state = [12]byte{}
-	if g.slot != 0 && l.plugged[g.slot-2] {
+	if idx := playPadIndex(l, g.slot); idx >= 0 && l.plugged[idx] {
 		playSendLocked(l, g.slot, g.state)
 	}
 }
@@ -290,10 +317,12 @@ func playNote(id string, msg []byte) {
 func playRumble(id string, m []byte) {
 	playHub.Lock()
 	var s *rtcSession
-	for _, g := range playPlayersLocked(id) {
-		if g.slot == int(m[1])+2 {
-			if v, ok := rtcSessions.Load(g.rtc); ok && g.rtc != "" {
-				s = v.(*rtcSession)
+	if l := playHub.links[id]; l != nil {
+		for _, g := range playPlayersLocked(id) {
+			if playPadIndex(l, g.slot) == int(m[1]) {
+				if v, ok := rtcSessions.Load(g.rtc); ok && g.rtc != "" {
+					s = v.(*rtcSession)
+				}
 			}
 		}
 	}
@@ -338,10 +367,10 @@ func playMoveLocked(l *playLink, g *playGuest, slot int) {
 	}
 }
 
-// playTellLocked passes a change of what is shared to each guest's capture helper.
+// playTellLocked passes a change of what is shared to each shared room encoder.
 func playTellLocked(l *playLink, m map[string]any) {
-	for _, g := range playPlayersLocked(l.ID) {
-		playTellGuest(g, m)
+	for _, e := range l.encs {
+		e.sendCtrl(m)
 	}
 }
 
@@ -370,7 +399,7 @@ func playStateLocked(l *playLink, sv string) map[string]any {
 			"lt": int(st[2]), "rt": int(st[3]), "axes": []int{ax(4), ax(6), ax(8), ax(10)}})
 	}
 	st := map[string]any{"v": l.ver, "sv": l.srcVer, "monitor2": l.Second - 1, "width": l.Width, "fps": l.FPS, "eco": l.Eco, "h264": l.H264, "mixed": l.Mixed, "id": l.ID, "url": l.URL, "token": l.token, "label": l.Label, "exp": l.Exp,
-		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "sound": l.Sound, "by": l.By, "padError": l.padErr, "guests": gs, "pct": l.Pct, "ownPads": l.ownPads}
+		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "sound": l.Sound, "by": l.By, "padError": l.padErr, "guests": gs, "pct": l.Pct, "ownPads": l.ownPads, "p1free": l.P1Free}
 	if sv != itoa(int(l.srcVer)) {
 		st["sources"] = l.sources
 	}
@@ -392,6 +421,7 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Width, FPS      int
 		Eco, H264       bool
 		Mixed           *bool
+		Free            bool
 	}
 	if r.Method == http.MethodPost {
 		if !readJSON(w, r, &in) {
@@ -497,10 +527,29 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if l.Eco {
 			mode = "eco"
 		}
-		for _, g := range playPlayersLocked(l.ID) {
-			playTellGuest(g, map[string]any{"t": "pq", "width": l.Width, "fps": l.FPS, "h264Mode": mode, "pct": playPct(l, g)})
-		}
+		playTellLocked(l, map[string]any{"t": "pq", "width": l.Width, "fps": l.FPS, "h264Mode": mode, "pct": max(l.Pct, 0)})
 		l.ver++
+	case "p1": // assign or unassign P1 so a guest can occupy slot 1
+		if l.P1Free != in.Free {
+			l.P1Free = in.Free
+			if !l.P1Free {
+				for _, g := range playPlayersLocked(l.ID) {
+					if g.slot == 1 {
+						playNeutralLocked(l, g)
+						g.slot = 0
+					}
+				}
+			} else {
+				// Shift any guest in slot 4 down/out since slots 1-3 map to virtual pads 0-2.
+				for _, g := range playPlayersLocked(l.ID) {
+					if g.slot == 4 {
+						playNeutralLocked(l, g)
+						g.slot = 0
+					}
+				}
+			}
+			l.ver++
+		}
 	case "sound":
 		l.Sound = max(in.Sound, -2)
 		playTellLocked(l, map[string]any{"t": "snd", "snd": l.Sound})
@@ -518,7 +567,7 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			l.banned[g.sid], l.banned[g.ip+"|"+g.name] = true, true
 			a.auditLog(c, "play together", "removed a guest", true)
 			playDropGuestLocked(g.sid, "the host removed you")
-		} else if in.Slot == 0 || in.Slot >= 2 && in.Slot <= 4 {
+		} else if in.Slot == 0 || (l.P1Free && in.Slot >= 1 && in.Slot <= 3) || (!l.P1Free && in.Slot >= 2 && in.Slot <= 4) {
 			playMoveLocked(l, g, in.Slot)
 			l.ver++
 		}

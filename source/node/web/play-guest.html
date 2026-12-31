@@ -301,6 +301,7 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section></div><div class="pcol">
  <section class="card small" id="vsec" data-voice hidden><b>Voice</b><div class="row" style="margin-top:8px"><button class="btn sm" id="vset" type="button">Microphone and sound</button><button class="btn sm" id="vroom" type="button">People and volumes</button><button class="btn sm" id="vl" type="button">Leave voice</button></div></section>
  <section class="card small"><b>Game sound</b>${VOL_OK?`<div class="row" style="margin-top:6px;flex-wrap:nowrap"><input type="range" class="vol grow" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv">100%</span></div>`:""}
+ <div class="row" style="margin-top:8px;flex-wrap:nowrap"><span class="xs muted" style="flex:none">Brightness</span><input type="range" class="vol grow" id="bri" min="50" max="150" step="1" value="100" aria-label="Picture brightness" title="Picture brightness (50%–150%, only for you)"><span class="xs muted" id="briv" style="min-width:34px;text-align:right">100%</span><button class="btn sm" type="button" id="brirst" title="Reset brightness to 100%" style="height:26px;padding:0 7px;font-size:11px">Reset</button></div>
  <label class="row" style="margin-top:8px"><input type="checkbox" id="fshud"><span>Show quality metrics in full screen</span></label>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="steady"><span>Smoother picture, a little more delay</span></label>
  <label class="row small" id="lowrow" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="lowsnd"><span>Low-delay sound, may crackle on a weak link</span></label>
@@ -311,10 +312,14 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  $("#bfs").onclick=()=>{const s=$("#stage");if(document.fullscreenElement)exitFs();else if(s.requestFullscreen)s.requestFullscreen().catch(()=>{})};
  $("#fsexit").onclick=exitFs;$("#bleave").onclick=leave;$("#fsleave").onclick=()=>{exitFs();leave()};
  if($("#toapp"))$("#toapp").onclick=appletSwitchDialog;
- const a=$("#aud"),bm=$("#bmute");const vols=[...document.querySelectorAll(".vol")];
+ const a=$("#aud"),bm=$("#bmute");const vols=[...document.querySelectorAll("#vol")];
  const snd=()=>{bm.textContent=$("#fsmute").textContent=a.muted?"Unmute game":"Mute game";const n=Math.round(a.volume*100);vols.forEach(v=>v.value=n);if($("#volv"))$("#volv").textContent=n+"%"};
  // as Watch Together: the slider at 0 is mute, and unmuting from there goes back to full
  vols.forEach(v=>v.oninput=()=>{a.volume=+v.value/100;a.muted=a.volume===0;if(!a.muted)a.play().catch(()=>{})});bm.onclick=$("#fsmute").onclick=()=>{a.muted=!a.muted;if(!a.muted){if(a.volume===0)a.volume=1;a.play().catch(()=>{})}snd()};a.onvolumechange=snd;snd();
+ const bri=$("#bri"),briv=$("#briv"),brirst=$("#brirst");
+ let BRI=100;try{const sv=+localStorage.getItem("at_play_bright");if(sv>=50&&sv<=150)BRI=Math.round(sv)}catch(_){}
+ const applyBri=v=>{BRI=Math.max(50,Math.min(150,Math.round(+v||100)));bri.value=BRI;briv.textContent=BRI+"%";const c=$("#cv");if(c)c.style.filter=BRI===100?"":`brightness(${BRI}%)`;try{localStorage.setItem("at_play_bright",String(BRI))}catch(_){}};
+ bri.oninput=()=>applyBri(bri.value);bri.ondblclick=()=>applyBri(100);brirst.onclick=()=>applyBri(100);applyBri(BRI);
  wireDock();wirePanel();wireHud();wireVoiceControls();
  $("#mepad").appendChild(PADMAP);
  const kb=$("#kb"),kl=$("#padkeys");kb.checked=KB;kl.hidden=!KB;ATMap.keysView(kl);
@@ -350,8 +355,8 @@ function panel(on){const p=$("#panel");if(!p)return;const fs=document.fullscreen
 function wirePanel(){$("#bset").onclick=()=>panel($("#panel").hidden);$("#ovset").onclick=()=>panel($("#panel").hidden);$("#pclose").onclick=()=>panel(false);
  document.addEventListener("fullscreenchange",()=>{if($("#panel"))panel(false)})}
 
-// ---------- the seats: player 1 is the PC, 2 to 4 the guests ----------
-const ROOMST={by:"",max:0,players:[]};
+// ---------- the seats: player 1 is the PC (or a guest when P1 is unassigned), 2 to 4 the guests ----------
+const ROOMST={by:"",max:0,p1free:false,players:[]};
 const initial=n=>esc([...String(n||"?").trim()][0]||"?").toUpperCase();
 // the person in the voice channel who is this seat: members are "name@device", guests "name (guest)"
 const inVoice=(n,member)=>VS.users.find(u=>!u.me&&(member?u.name===n||u.name.startsWith(n+"@"):u.name===n+" (guest)"));
@@ -364,9 +369,9 @@ function drawSeats(){const row=$("#seats"),me=$("#me");if(!row||!me)return;const
  const seats=[];
  const card=(n,cls,av,title,sub,talk)=>({n,html:`<div class="seat${cls}${talk?" talking":""}" data-p="${n}" style="order:${n}"><span class="num">P${n}</span><div class="av">${av}</div><div class="grow"><div class="ell"><b>${title}</b></div><div class="xs muted ell">${sub}</div></div></div>`,av,talk});
  const by=R.by||"Host",hv=R.by&&inVoice(R.by,true);
- seats.push(card(1,"",initial(by),esc(by),(hv?(hv.talk?"Talking · ":"In voice · "):"")+"Host",hv&&hv.talk));
- const last=Math.max(1+(R.max||0),...R.players.map(p=>p.slot));
- for(let n=2;n<=Math.min(4,last);n++){if(n===slot)continue;const p=R.players.find(x=>x.slot===n&&!x.you),v=p&&inVoice(p.name);
+ if(!R.p1free){seats.push(card(1,"",initial(by),esc(by),(hv?(hv.talk?"Talking · ":"In voice · "):"")+"Host",hv&&hv.talk))}
+ const start=R.p1free?1:2,last=R.p1free?Math.min(3,Math.max(R.max||0,...R.players.map(p=>p.slot))):Math.min(4,Math.max(1+(R.max||0),...R.players.map(p=>p.slot)));
+ for(let n=start;n<=last;n++){if(n===slot)continue;const p=R.players.find(x=>x.slot===n&&!x.you),v=p&&inVoice(p.name);
   seats.push(p?card(n,"",initial(p.name),esc(p.name),(v?(v.talk?"Talking":"In voice"):"Not in voice")+(p.ping?` · controller ${Math.round(p.ping/2)} ms`:""),v&&v.talk):card(n," open","+","Open seat","Waiting for a player",false))}
  const html=seats.map(s=>s.html).join("");if(row.dataset.h!==html){row.dataset.h=html;row.querySelectorAll(".seat:not(.me)").forEach(x=>x.remove());row.insertAdjacentHTML("beforeend",html)}
  // your box sits in your seat; with no seat it waits beside the picture, across from the buttons
@@ -374,7 +379,7 @@ function drawSeats(){const row=$("#seats"),me=$("#me");if(!row||!me)return;const
  // others without a seat are watching
  const watch=R.players.filter(p=>!p.you&&!p.slot).map(p=>p.name);
  if(ST.j)$("#sub").textContent=`On ${ST.j.host} · you are ${ST.j.name}.`+(watch.length?` Watching: ${watch.join(", ")}.`:"");
- $("#ovfaces").innerHTML=[{n:1,av:initial(by),talk:hv&&hv.talk},...seats.slice(1).filter(s=>s.av!=="+"),{n:slot,av:initial(name),talk:talking}].map(s=>`<i data-p="${s.n}" class="seatc${s.talk?" talking":""}" style="--c:${["#94a3b8","#22d3ee","#f472b6","#a78bfa","#fbbf24"][s.n]}">${s.av}</i>`).join("");
+ $("#ovfaces").innerHTML=[...(R.p1free?[]:[{n:1,av:initial(by),talk:hv&&hv.talk}]),...seats.filter(s=>s.av!=="+"&&s.n!==1),{n:slot,av:initial(name),talk:talking}].map(s=>`<i data-p="${s.n}" class="seatc${s.talk?" talking":""}" style="--c:${["#94a3b8","#22d3ee","#f472b6","#a78bfa","#fbbf24"][s.n]}">${s.av}</i>`).join("");
  drawMine()}
 // your controller and voice delays, on your box and on the dock
 function drawMine(){const pad=ST.up&&ST.rtt!=null?Math.round(ST.rtt/2)+" ms":"—",voice=VS.on&&VS.ms?VS.ms+" ms":"—",a=$("#lpad");if(!a)return;
@@ -384,7 +389,7 @@ function drawMine(){const pad=ST.up&&ST.rtt!=null?Math.round(ST.rtt/2)+" ms":"�
  const talk=VS.muted?"Muted":VS.open?"Mic open":VS.held?"Talking…":"Hold to talk";$("#vtalk").textContent=talk;$("#ovtalk").textContent=talk;
  for(const id of ["#vopen"])$(id).classList.toggle("on",VS.open);for(const id of ["#vmute","#ovmute"]){$(id).classList.toggle("on",VS.muted);$(id).textContent=VS.muted?"Unmute mic":"Mute mic"}
  const e=$("#verr");e.hidden=!VS.err&&!VS.blocked;e.textContent=VS.blocked?"Tap to hear voice":VS.on&&VS.err.length>60?"Voice problem: tap to see":VS.err;e.className="btn sm warn"}
-setInterval(async()=>{if(!ST.sid||!ST.pc)return;try{const r=await API("room",{sid:ST.sid});ROOMST.by=r.by||"";ROOMST.max=r.max||0;ROOMST.players=r.players||[];drawSeats()}catch(_){}},2000);
+setInterval(async()=>{if(!ST.sid||!ST.pc)return;try{const r=await API("room",{sid:ST.sid});ROOMST.by=r.by||"";ROOMST.max=r.max||0;ROOMST.p1free=!!r.p1free;ROOMST.players=r.players||[];drawSeats()}catch(_){}},2000);
 
 function showAppHelp(){const d=document.createElement("div");d.className="dlg";d.setAttribute("role","dialog");d.setAttribute("aria-modal","true");
  d.innerHTML=`<div><div class="row" style="flex-wrap:nowrap"><b class="grow">Faster controller app (optional)</b><button class="btn sm" type="button" data-close>Close</button></div>
