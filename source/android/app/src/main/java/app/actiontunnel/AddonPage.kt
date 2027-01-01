@@ -194,6 +194,8 @@ fun ConnectorsScreen() {
 fun GenericAddonBody(a: AddonCtx) {
     val c = a.c; val view = a.view
     var action by remember { mutableStateOf<Pair<JSONObject, String?>?>(null) }
+    var routerAct by remember { mutableStateOf<Pair<JSONObject, String>?>(null) }
+    val router = c.s("type") == "netgear" || c.s("type") == "tplink"
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Card {
@@ -212,18 +214,29 @@ fun GenericAddonBody(a: AddonCtx) {
         val cols = view.a("columns").objs()
         items(view.a("items").objs(), key = { it.s("id") }) { it2 ->
             val cells = it2.o("cells")
-            Card(Modifier.clickable { if (a.can) action = jobj("id" to "_item", "label" to cells.s("name")) to it2.s("id") }, padding = 12) {
+            Card(Modifier.clickable { if (a.can && (!router || (it2.a("actions")?.length() ?: 0) > 0)) action = jobj("id" to "_item", "label" to cells.s("name")) to it2.s("id") }, padding = 12) {
                 Text(cells.s(cols.firstOrNull()?.s("key") ?: "name"), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 cols.firstOrNull { it.s("bar").isNotEmpty() }?.let { Bar(cells.d(it.s("bar")), 2.0) }
                 Text(cols.drop(1).joinToString(" · ") { cells.s(it.s("key")) }.replace(Regex("( · )+"), " · "), color = muted(), fontSize = 12.sp)
             }
         }
     }
+    routerAct?.let { (x, item) ->
+        val fields = x.a("fields").objs().map { Field(it.s("key"), it.s("label"), "text", "", emptyList()) }
+        FormDialog(x.s("label"), fields, x.s("label"), text = x.s("confirm", x.s("label") + "?"), danger = x.b("danger"), onDismiss = { routerAct = null }) { v ->
+            AppState.api("POST", "/api/connector/action", jobj("id" to a.id, "action" to x.s("id"), "items" to AppState.jsonArr(listOf(item)), "args" to JSONObject(v)), a.host)
+            AppState.toast("Done"); a.reload()
+        }
+    }
     action?.let { (x, item) ->
         if (x.s("id") == "_item") {
             val acts = view.a("items").objs().find { it.s("id") == item }?.a("actions")?.strs() ?: emptyList()
             val defs = view.a("itemActions").objs()
-            FormDialog(x.s("label"), listOf(Field("act", "Action", "select", acts.firstOrNull() ?: "", acts.map { k -> k to (defs.find { it.s("id") == k }?.s("label") ?: k) }),
+            // routers: one button per action, then that action's own warning
+            if (router) {
+                acts.firstOrNull()?.let { k -> defs.find { it.s("id") == k }?.let { routerAct = it to (item ?: "") } }
+                action = null
+            } else FormDialog(x.s("label"), listOf(Field("act", "Action", "select", acts.firstOrNull() ?: "", acts.map { k -> k to (defs.find { it.s("id") == k }?.s("label") ?: k) }),
                 Field("category", "Category (Set category)", "text", ""), Field("down", "Download limit KB/s (Speed limit)", "number", "0"), Field("up", "Upload limit KB/s (Speed limit)", "number", "0")),
                 "Apply", onDismiss = { action = null }) { v ->
                 val act = v["act"] ?: return@FormDialog
@@ -236,7 +249,7 @@ fun GenericAddonBody(a: AddonCtx) {
                 Field(f.s("key"), f.s("label"), if (f.s("type") == "select") "select" else if (f.s("type") == "number") "number" else "text", "",
                     if (f.s("type") == "select") listOf("" to "(none)") + f.a("options").strs().map { it to it } else emptyList())
             }
-            FormDialog(x.s("label"), fields, x.s("label"), onDismiss = { action = null }) { v ->
+            FormDialog(x.s("label"), fields, x.s("label"), text = x.s("confirm"), danger = x.b("danger"), onDismiss = { action = null }) { v ->
                 AppState.api("POST", "/api/connector/action", jobj("id" to a.id, "action" to x.s("id"), "args" to JSONObject(v)), a.host); AppState.toast("Done"); a.reload()
             }
         }
