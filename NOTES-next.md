@@ -10,6 +10,7 @@
 
 
 ## Home page (web and desktop apps)
+- Critical alerts (a crash, a failed update, an attack, Lockdown) now appear at the top of Now Happening on the Home page, under All and Attention, for a week or until dismissed or acknowledged. Before, they only showed as a popup and under the bell.
 - The highlighted device has a Power section: Sleep, Hibernate, Restart, Shut down, Lock, Display off and More (delay), or Wake on LAN and History while it is off.
 - Cluster map: the device you are connected to has a glowing outline and a "Connected" tag.
 - Cluster map: round buttons to sleep an awake device or wake one that is asleep or off.
