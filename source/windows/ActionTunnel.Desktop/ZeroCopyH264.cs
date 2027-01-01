@@ -341,7 +341,7 @@ namespace ActionTunnel.Desktop
             {
                 W = dstW, H = dstH, Monitor = monitor, Bounds = bounds, Crop = crop.IsEmpty ? bounds : crop,
                 DrawCursor = drawCursor && window == 0, Window = window, Quality = quality, fps = fps, bitrate = bitrate,
-                Hevc = c == "h265", Codec = c, keySeconds = Math.Max(1, Math.Min(30, keySeconds)), MainProfile = mainProfile,
+                Hevc = c == "h265", Codec = c, keySeconds = Math.Max(2, Math.Min(30, keySeconds)), MainProfile = mainProfile,
                 QualityVsSpeed = Math.Max(0, Math.Min(100, qualityVsSpeed)),
                 H264Profile = h264Profile,
                 RateControl = rateControl == 0 ? 0 : 1
