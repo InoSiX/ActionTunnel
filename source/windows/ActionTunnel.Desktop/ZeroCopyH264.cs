@@ -89,6 +89,7 @@ namespace ActionTunnel.Desktop
         int nextWriteSlot;
         long frameNo;
         int forceKey = 1;
+        int pendingBitrate;
         Point lastCursor;
         DateTime lastSubmit = DateTime.MinValue;
         readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
@@ -1044,6 +1045,11 @@ namespace ActionTunnel.Desktop
 
                 if (Interlocked.Exchange(ref forceKey, 0) != 0)
                     SetCodecU32(CODECAPI_AVEncVideoForceKeyFrame, 1u);
+                int pb = Interlocked.Exchange(ref pendingBitrate, 0);
+                if (pb > 0 && pb != bitrate)
+                {
+                    if (SetCodecU32(CODECAPI_AVEncCommonMeanBitRate, (uint)pb) >= 0) bitrate = pb;
+                }
 
                 IntPtr buf = IntPtr.Zero, sample = IntPtr.Zero, buf2d = IntPtr.Zero;
                 bool fed = false;
@@ -1215,6 +1221,12 @@ namespace ActionTunnel.Desktop
             {
                 try { outSig.Release(); } catch { }
             }
+        }
+
+        /// <summary>Updates encoder target bitrate dynamically via ICodecAPI on the next frame without reopening D3D11/MFT.</summary>
+        public void SetBitrate(int newBitrate)
+        {
+            if (newBitrate > 0) Interlocked.Exchange(ref pendingBitrate, newBitrate);
         }
 
         /// <summary>Waits up to <paramref name="ms"/> for encoded Annex-B frames.</summary>
