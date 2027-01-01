@@ -560,7 +560,7 @@ func (a *App) localNamesView(refresh bool) namesView {
 	l, at := nameTable()
 	a.mu.Lock()
 	self := a.node.NodeID
-	off := a.settings().NetAnnounceOff
+	off := a.settings().NetAnnounceOff && a.settings().NetSelfAnnounceOff
 	prefs := a.settings().NetAnnounceDevs
 	a.mu.Unlock()
 	for i, e := range l {

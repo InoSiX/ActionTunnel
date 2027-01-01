@@ -52,26 +52,16 @@ func TestAnnRowsDefaultsAndPrefs(t *testing.T) {
 	}
 }
 
-func TestAnnSelfIPsAndOwnProbeFilter(t *testing.T) {
+func TestAnnSelfAndOwnProbeFilter(t *testing.T) {
 	nets := []ifInfo{{Name: "eth0", IP: "192.168.24.101", Mask: 24}}
 	names := []netName{
 		{IP: "192.168.24.101", MAC: "aa:aa:aa:aa:aa:00", Name: "SiX-NAS", NetBIOS: "SIX-NAS"},
 		{IP: "192.168.24.11", MAC: "aa:aa:aa:aa:aa:02", Name: "MEGA", NetBIOS: "MEGASERVER"},
 	}
-	// No native WSD responder answered for self -> self is NOT skipped so Action Tunnel announces it.
-	self := annSelfIPs(names, nets, map[string]bool{}, false)
-	if self["192.168.24.101"] {
-		t.Fatal("expected NetBIOS self host to be announced when no native WSD responder answered")
-	}
-	plan, _ := annPlan(names, self, map[string]bool{}, nil, nets, false)
-	if len(plan) != 2 {
-		t.Fatalf("plan %d, want 2 (self + peer)", len(plan))
-	}
-
-	// Native WSD responder answered for self -> self IS skipped to avoid duplicates.
-	self = annSelfIPs(names, nets, map[string]bool{"192.168.24.101": true}, false)
-	if !self["192.168.24.101"] {
-		t.Fatal("expected self to be skipped when native WSD responder answered")
+	// This device is never a stand-in of itself: its own entry comes from selfDev.
+	plan, _ := annPlan(names, map[string]bool{"192.168.24.101": true}, nil, nil, nets, false)
+	if len(plan) != 1 {
+		t.Fatalf("plan %d, want 1 (the peer)", len(plan))
 	}
 
 	// Own ProbeMatch UUIDs are filtered out; foreign UUIDs are not.

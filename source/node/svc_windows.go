@@ -195,7 +195,7 @@ func ensureFirewall(exe string, port int, privateOnly bool) {
 	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(port+5), "program="+exe, "profile="+prof)
 	// Windows' Network view (0.9.9, netannounce.go): WS-Discovery, SSDP and the device
 	// descriptions on port + 7, from the home network only
-	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=UDP", "localport=3702,1900", "program="+exe, "profile="+prof, "remoteip=localsubnet")
+	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=UDP", "localport=3702,1900,5353", "program="+exe, "profile="+prof, "remoteip=localsubnet")
 	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(port+7), "program="+exe, "profile="+prof, "remoteip=localsubnet")
 }
 

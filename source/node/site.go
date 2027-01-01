@@ -315,6 +315,9 @@ type SiteSettings struct {
 	// NetAnnounceOff (0.9.9): the Cluster Master stops showing the devices its master
 	// browser found in Windows' Network view (netannounce.go). Absent: on.
 	NetAnnounceOff bool `json:"netAnnounceOff,omitempty"`
+	// NetSelfAnnounceOff: Action Tunnel devices stop announcing themselves
+	// (selfannounce.go)
+	NetSelfAnnounceOff bool `json:"netSelfAnnounceOff,omitempty"`
 	// NetAnnounceDevs (Local Network Discovery): per device, by MAC (or IP when the MAC
 	// is unknown), whether it is announced and under which name. Absent: the default.
 	NetAnnounceDevs map[string]AnnPref `json:"netAnnounceDevs,omitempty"`

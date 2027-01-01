@@ -19,3 +19,11 @@
 - The filing scientist has no background any more, shuts the drawer at 100 %, then wipes his brow and polishes his glasses while the transfer finishes up.
 - The File window no longer has him along the bottom: uploads and transfers show him in the Transfers dialog.
 - The File window's Sort box is a normal size again, and video thumbnails show their length, including ones made earlier.
+
+## Windows Network view
+- Every Action Tunnel computer and NAS now announces itself, the Cluster Master included, with its own name,
+  MAC, IP address and web page (WS-Discovery or SSDP, plus Bonjour/Avahi DNS-SD). A Windows PC with network
+  discovery on is left to Windows. Phones do not announce themselves yet.
+- The Cluster Master announces only the devices that stay silent. Both are tick boxes under Tools > Local Network
+  Discovery, and each device can still be left out or renamed there.
+
