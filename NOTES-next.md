@@ -9,6 +9,13 @@
   after it has been hidden and shown again.
 
 
+## Router addons
+- New: Netgear router and TP-Link router (Archer AX style) addons, both experimental: they have only been tried
+  against simulated routers. Status, devices, block and unblock, guest Wi-Fi and reboot; TP-Link also Wi-Fi off
+  and on; Netgear also a firmware check. Anything that can cut the network off asks you to type a word first.
+- Both have a Diagnostics button that makes a report to send when something is wrong, with an optional
+  read-only scan of the router. Names, addresses, passwords and keys are removed before you see it.
+
 ## Home page (web and desktop apps)
 - Critical alerts (a crash, a failed update, an attack, Lockdown) now appear at the top of Now Happening on the Home page, under All and Attention, for a week or until dismissed or acknowledged. Before, they only showed as a popup and under the bell.
 - The highlighted device has a Power section: Sleep, Hibernate, Restart, Shut down, Lock, Display off and More (delay), or Wake on LAN and History while it is off.

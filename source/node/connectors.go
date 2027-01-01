@@ -734,6 +734,14 @@ func makeConnector(r ConnRec) (Connector, error) {
 			return nil, errors.New("enter the router's address")
 		}
 		return newAsus(r.Settings), nil
+	case "netgear", "tplink":
+		if r.Settings["url"] == "" {
+			return nil, errors.New("enter the router's address")
+		}
+		if r.Type == "netgear" {
+			return newNetgear(r.Settings), nil
+		}
+		return newTplink(r.Settings), nil
 	case "pihole":
 		if r.Settings["hosted"] == "1" { // 0.7.6: a Pi-hole of its own on the chosen device
 			return newPiholeHosted(r.Settings), nil
@@ -913,10 +921,10 @@ func (a *App) hConnectors(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		out = append(out, map[string]any{"id": rr.ID, "name": cr.Name, "type": cr.Type, "host": host, "hostName": hostName, "hostOnline": a.isOnline(host), "settings": safe, "rules": rules})
 	}
-	writeJSON(w, 200, map[string]any{"connectors": out, "types": []map[string]string{{"id": "qbittorrent", "name": "qBittorrent"}, {"id": "synology", "name": "Synology NAS (DSM)"}, {"id": "octoprint", "name": "OctoPrint (3D printer)"}, {"id": "asus", "name": "ASUS router"}, {"id": "pihole", "name": "Pi-hole (ad blocking DNS)"}, {"id": "exec", "name": "External program (master only)"}}})
+	writeJSON(w, 200, map[string]any{"connectors": out, "types": []map[string]string{{"id": "qbittorrent", "name": "qBittorrent"}, {"id": "synology", "name": "Synology NAS (DSM)"}, {"id": "octoprint", "name": "OctoPrint (3D printer)"}, {"id": "asus", "name": "ASUS router"}, {"id": "netgear", "name": "Netgear router (experimental)"}, {"id": "tplink", "name": "TP-Link router (experimental)"}, {"id": "pihole", "name": "Pi-hole (ad blocking DNS)"}, {"id": "exec", "name": "External program (master only)"}}})
 }
 
-var connTypes = map[string]bool{"qbittorrent": true, "synology": true, "octoprint": true, "asus": true, "pihole": true, "exec": true}
+var connTypes = map[string]bool{"qbittorrent": true, "synology": true, "octoprint": true, "asus": true, "netgear": true, "tplink": true, "pihole": true, "exec": true}
 
 // connectorOrigin normalizes a connector URL to scheme://host:port for comparison.
 func connectorOrigin(raw string) (string, bool) {
@@ -1287,6 +1295,11 @@ func (a *App) hConnectorDetail(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	// 0.9.2: router backups hold its passwords: only those who may set addons up see them
 	if q.Get("item") == "backups" && !c.U.can("connectors.config", a.node.NodeID) {
+		fail(w, 403, "your account does not have permission for this (connectors.config)")
+		return
+	}
+	// router diagnostics sign in and scan the router: part of setting the addon up
+	if q.Get("item") == "diag" && !c.U.can("connectors.config", a.node.NodeID) {
 		fail(w, 403, "your account does not have permission for this (connectors.config)")
 		return
 	}
