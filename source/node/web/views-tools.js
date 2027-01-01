@@ -649,57 +649,164 @@ ACT.wolWakeDisable=async(id,b)=>{const kind=b.dataset.kind||"",mode=b.dataset.mo
 // after 1.0.2: Play Together: this PC shares its screen (H.264 Smooth) with friends on the internet
 // and takes their game controllers, each one an Xbox controller here (play.go)
 const PLAY_HOURS=[[1,"1 hour"],[4,"4 hours"],[24,"1 day"],[72,"3 days"],[168,"7 days"]];
-// Activities › Play Together: pick which Windows PC shares (remembered), then that PC's links
-function actPlay(el){const ok=x=>x.os==="windows"&&can("remote.desktop",x.id),all=S.site.nodes,pcs=all.filter(ok);
- if(!pcs.length){el.innerHTML=`<section class="card"><h3>Play Together</h3><p class="small muted">Play Together shares a Windows PC's screen with friends and takes their game controllers. No Windows PC of this cluster is one you may share.</p></section>`;return}
+const PLAY_UI_CSS=`.plui{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.plui-hd{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px}
+.plui-hd-left{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1 1 320px}
+.plui-title-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.plui-title-row h2{font-size:20px;font-weight:600;letter-spacing:-.01em;margin:0}
+.plui-dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--good)}
+.plui-dot.warn{background:var(--warn)}
+.plui-sub{font-size:13px;color:var(--muted);max-width:600px;line-height:1.45}
+.plui-linkbtn{background:none;border:0;padding:0;color:var(--accent);font-weight:600;font-size:inherit;cursor:pointer;margin-left:4px}
+.plui-linkbtn:hover{text-decoration:underline}
+.plui-hd-right{display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex:none}
+.plui-pc{display:inline-flex;align-items:center;gap:6px;padding:0 8px 0 10px;min-height:36px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--muted)}
+.plui-pc select{border:0;background:transparent;color:var(--text);font-weight:500;min-height:34px;padding:0 4px 0 0;width:auto;max-width:220px}
+.plui-pc select:focus{outline:none}
+.plui-how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:10px}
+@media (max-width:720px){.plui-how{grid-template-columns:1fr}}
+.plui-how h4{font-size:13px;font-weight:600;margin-bottom:4px}
+.plui-sec-hd{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.plui-sec-hd-l{display:flex;align-items:center;gap:8px}
+.plui-sec-hd h3{font-size:14px;font-weight:600;margin:0}
+.plui-count{padding:1px 8px;border-radius:999px;font-size:12px;font-weight:500;background:var(--raised);border:1px solid var(--line);color:var(--muted)}
+.plui-list{display:flex;flex-direction:column;gap:10px}
+.plui-card{padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.plui-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.plui-info{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 260px}
+.plui-name-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.plui-name{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plui-meta{font-size:12px;color:var(--muted)}
+.plui-acts{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:none}
+.plui-end{color:var(--crit)!important}
+.plui-guests{display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--line)}
+.plui-guest{display:flex;align-items:center;gap:8px;padding-left:6px}
+.plui-empty{border:1px dashed var(--line);border-radius:var(--r);background:var(--surface);padding:38px 20px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+.plui-empty-ico{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--muted);display:grid;place-items:center}
+.plui-empty p{max-width:380px}
+.plui-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+@media (max-width:560px){.plui-grid{grid-template-columns:1fr}}
+.plui-adv{margin-top:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
+.plui-adv summary{display:flex;align-items:center;justify-content:space-between;padding:9px 12px;font-size:13px;font-weight:500;cursor:pointer;list-style:none}
+.plui-adv summary::-webkit-details-marker{display:none}
+.plui-adv summary::after{content:"▸";color:var(--muted);font-size:11px;transition:transform .15s}
+.plui-adv[open] summary::after{transform:rotate(90deg)}
+.plui-adv-body{padding:10px 12px 12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.plui-note{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;color:var(--muted)}
+.plui-note svg{flex:none;color:var(--good)}
+.plui-share-wrap{display:flex;flex-direction:column;gap:14px}
+.plui-qr-box{display:flex;flex-direction:column;align-items:center;gap:6px}
+.plui-qr-frame{padding:10px;background:#fff;border-radius:12px;border:1px solid var(--line);display:inline-flex}
+.plui-steps{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.plui-steps b{color:var(--text)}`;
+function playEnsureCss(){if(!document.getElementById("plui-css")){const st=document.createElement("style");st.id="plui-css";st.textContent=PLAY_UI_CSS;document.head.appendChild(st)}}
+function playHostPicker(ctx){if(!ctx)return"";const {all,n,ok}=ctx;
+ return `<label class="plui-pc" title="PC that shares">${svg("pc",14)}<select id="plpc" aria-label="PC that shares">${all.map(x=>`<option value="${esc(x.id)}"${x.id===n.id?" selected":""}${ok(x)?"":" disabled"}>${esc(x.name)}${x.os!=="windows"?" (Windows PCs only)":!ok(x)?" (not allowed)":x.online?"":" (asleep)"}</option>`).join("")}</select></label>`}
+function playBindHostPicker(el,ctx){if(!ctx)return;const sel=el.querySelector("#plpc");if(sel)sel.onchange=()=>{try{localStorage.setItem("at_playpc",sel.value)}catch(e){}ctx.onPick()}}
+// Activities › Play Together: pick which Windows PC shares (remembered), then that PC's sessions
+function actPlay(el){playEnsureCss();const ok=x=>x.os==="windows"&&can("remote.desktop",x.id),all=S.site.nodes,pcs=all.filter(ok);
+ if(!pcs.length){el.innerHTML=`<div class="plui"><section class="card"><h3>Play Together</h3><p class="small muted" style="margin-top:6px">Play Together shares a Windows PC's screen with friends and takes their game controllers. No Windows PC of this cluster is one you may share.</p></section></div>`;return}
  let pick="";try{pick=localStorage.getItem("at_playpc")||""}catch(e){}
  const n=pcs.find(x=>x.id===pick)||pcs.find(x=>x.id===S.node)||pcs.find(x=>x.online)||pcs[0];
- el.innerHTML=`<div class="row" style="margin-bottom:12px"><label class="f">PC that shares<select id="plpc">${all.map(x=>`<option value="${esc(x.id)}"${x.id===n.id?" selected":""}${ok(x)?"":" disabled"}>${esc(x.name)}${x.os!=="windows"?" (Windows PCs only)":!ok(x)?" (not allowed)":x.online?"":" (asleep)"}</option>`).join("")}</select></label></div><div id="plv" class="col" style="gap:16px"></div>`;
- const sel=el.querySelector("#plpc");sel.onchange=()=>{try{localStorage.setItem("at_playpc",sel.value)}catch(e){}actPlay(el)};
- const v=el.querySelector("#plv");if(!n.online){v.innerHTML=`<section class="card"><p class="empty">${esc(n.name)} is asleep.</p></section>`;return}toolsPlay(v,n)}
-function toolsPlay(el,n){el.innerHTML='<section class="card"><p class="small muted"><span class="spin"></span> Loading…</p></section>';playDraw(el,n)}
-async function playDraw(el,n,err){if(!el.isConnected)return;if(n.os!=="windows"){el.innerHTML=`<section class="card"><h3>Play Together</h3><p class="small muted">Play Together shares a Windows PC's screen and takes your friends' game controllers. Choose a Windows PC above.</p></section>`;return}
- let r;try{r=await api("/api/play",undefined,undefined,n.id)}catch(e){el.innerHTML=`<section class="card"><p class="small crit">${esc(e.message)}</p></section>`;return}
+ const ctx={all,pcs,n,ok,onPick:()=>actPlay(el)};
+ if(!n.online){el.innerHTML=`<div class="plui"><div class="plui-hd"><div class="plui-hd-left"><div class="plui-title-row"><h2>Play Together</h2></div><p class="plui-sub">Share your screen in a browser link so up to 3 friends can play with their own controller—nothing to install.</p></div><div class="plui-hd-right">${playHostPicker(ctx)}</div></div><section class="card"><p class="empty">${esc(n.name)} is asleep.</p></section></div>`;playBindHostPicker(el,ctx);return}
+ toolsPlay(el,n,ctx)}
+function toolsPlay(el,n,ctx){playEnsureCss();el.innerHTML=`<div class="plui"><section class="card"><p class="small muted"><span class="spin"></span> Loading…</p></section></div>`;playDraw(el,n,undefined,ctx)}
+async function playDraw(el,n,err,ctx){if(!el.isConnected)return;playEnsureCss();
+ if(n.os!=="windows"){el.innerHTML=`<div class="plui"><section class="card"><h3>Play Together</h3><p class="small muted" style="margin-top:6px">Play Together shares a Windows PC's screen and takes your friends' game controllers. Choose a Windows PC above.</p></section></div>`;return}
+ let r;try{r=await api("/api/play",undefined,undefined,n.id)}catch(e){el.innerHTML=`<div class="plui"><div class="plui-hd"><div class="plui-hd-left"><div class="plui-title-row"><h2>Play Together</h2></div></div><div class="plui-hd-right">${playHostPicker(ctx)}</div></div><section class="card"><p class="small crit">${esc(e.message)}</p></section></div>`;playBindHostPicker(el,ctx);return}
  const links=r.links||[],cfg=can("devices.config",n.id);
- el.innerHTML=`<section class="card"><h3>Play Together on ${esc(n.name)}</h3>
-  <p class="small muted">Friends open a link in Chrome, Edge or Firefox, with nothing to install and no account. They see and hear ${esc(n.name)}'s screen and play on it with their own game controller (USB or Bluetooth on their computer), which appears here as an Xbox controller next to yours. The picture starts as H.265 (H.264 where a friend's browser cannot play it), Smooth, 60 fps. Their mouse and keyboard never reach this PC.</p>
-  <p class="small muted">Making a link opens the room's window, where you choose the screen or window to share and seat up to 3 friends. Closing that window ends the link and stops the sharing.</p>
-  ${r.vigem?`<p class="small good">${svg("check",14)} Controllers ready: ViGEmBus is installed.</p>`:`<div class="row" style="gap:10px;margin:6px 0"><p class="small warn grow" style="margin:0">Guests' controllers need the free ViGEmBus driver on ${esc(n.name)} (Windows has no other way to add a controller). Without it they can only watch.</p>${r.vigemCan&&cfg?`<button class="btn sm pri" type="button" id="plvig">${svg("download",14)}Install ViGEmBus</button>`:`<span class="xs muted">${esc(r.vigemWhy||"Install it from github.com/nefarius/ViGEmBus/releases")}</span>`}</div><p class="xs muted hide" id="plvigst"></p>`}
-  ${r.desktop?"":`<p class="small warn">Nobody is signed in to ${esc(n.name)}'s desktop, or the Action Tunnel tray app is not running there, so there is no screen to share yet.</p>`}
-  <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:10px">
-   <label class="f">Room name (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Friday racing"></label>
-   <label class="f">Lasts<select name="hours">${PLAY_HOURS.map(x=>`<option value="${x[0]}"${x[0]===4?" selected":""}>${esc(x[1])}</option>`).join("")}</select></label>
-   <label class="f">Picture<select name="width"><option value="1280">1280 wide (weak connections)</option><option value="1920">1920 wide</option><option value="2560">2560 wide</option><option value="3840" selected>Full resolution (up to 4K)</option></select></label>
-   <label class="f">Frame rate<select name="fps"><option value="60" selected>60 fps</option><option value="30">30 fps (weak connections)</option></select></label>
-   <label class="f">Zero-account tunnel<select name="tunnel"><option value="none" selected>Off (direct link)</option><option value="cloudflare">Cloudflare Quick Tunnel (free, no port forward)</option><option value="localhostrun">localhost.run (slow fallback)</option></select></label></div>
-  <p class="xs muted">The tunnel only carries the page and the start of the connection; the picture and the controllers go straight between the two computers (or through the Cluster Master's relay when the routers do not allow that), so it adds no delay to play. The controller is sent on its own channel that never resends or waits for lost packets; it stays encrypted, which costs microseconds.</p>
-  <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="plmk">${svg("link",16)}Make a Play Together link</button></div><p class="small crit${err?"":" hide"}" id="plerr">${esc(err||"")}</p><div id="plmade"></div></section>
-  ${links.length?`<section class="card"><div class="row between"><h3>Links in force</h3><button class="btn sm" type="button" id="plref">${svg("refresh",14)}Refresh</button></div><div class="col" style="gap:10px">${links.map(l=>`<div class="col" style="gap:4px"><div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(l.label||"Play Together link")}</span><span class="xs muted">${["until "+when(l.exp),l.guests.length+" of "+l.players+" in",l.tunnel?"through the tunnel":"",l.width+" wide, "+l.fps+" fps",l.uses?"used "+l.uses+"×":"","by "+l.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-plend="${esc(l.id)}" title="End the link: everyone in by it leaves">End</button>${liveCopy({url:l.url,token:l.token},"/guest/play?n="+encodeURIComponent(n.id))}<button class="btn sm" type="button" data-plwin="${esc(l.id)}">${svg("popout",14)}Room</button></div>
-   ${l.guests.map(g=>`<div class="row nowrap" style="gap:8px;padding-left:14px">${svg("user",14)}<span class="small ell grow">${esc(g.name)} <span class="xs muted">· ${g.player?"player "+g.player:"not seated"} · ${g.connected?`playing${g.pads?" ("+g.pads+" controller updates)":" (no controller yet)"}`:"not connected"}</span></span><button class="btn sm ghost" type="button" data-plrm="${esc(g.sid)}">Remove</button></div>`).join("")}</div>`).join("")}</div></section>`:""}`;
- const v=k=>{const x=el.querySelector(`[name="${k}"]`);return x?x.value:""};
- const del=async q=>{try{await api("/api/play?"+q,"DELETE",undefined,n.id);playDraw(el,n)}catch(e){playDraw(el,n,e.message)}};
- el.querySelectorAll("[data-plend]").forEach(b=>b.onclick=async()=>{if(!await confirmDo("End this Play Together link? Everyone who came in by it leaves.","End link",true))return;b.disabled=true;del("link="+encodeURIComponent(b.dataset.plend))});
+ const vigemPill=r.vigem
+  ?`<span class="pill good" title="ViGEmBus is installed and ready"><span class="plui-dot"></span>Controllers ready</span>`
+  :`<span class="pill warn" title="Install ViGEmBus on ${esc(n.name)} to enable guest controllers"><span class="plui-dot warn"></span>ViGEmBus missing</span>`;
+ const sessionCards=links.map(l=>{
+  const meta=["Until "+when(l.exp),l.guests.length+" of "+l.players+" in",l.tunnel?"Through tunnel":"",l.width+" wide, "+l.fps+" fps",l.uses?"used "+l.uses+"×":"","by "+l.by].filter(Boolean).map(esc).join(" · ");
+  const guests=l.guests.length?`<div class="plui-guests">${l.guests.map(g=>`<div class="plui-guest">${svg("user",14)}<span class="small ell grow">${esc(g.name)} <span class="xs muted">· ${g.player?"player "+g.player:"not seated"} · ${g.connected?`playing${g.pads?" ("+g.pads+" controller updates)":" (no controller yet)"}`:"not connected"}</span></span><button class="btn sm ghost" type="button" data-plrm="${esc(g.sid)}">Remove</button></div>`).join("")}</div>`:"";
+  return `<article class="card plui-card"><div class="plui-row"><div class="plui-info"><div class="plui-name-row"><span class="plui-dot"></span><span class="plui-name">${esc(l.label||"Play Together link")}</span><span class="pill">${esc(n.name)}</span>${l.tunnel?'<span class="pill acc">Tunnel</span>':""}</div><span class="plui-meta">${meta}</span></div><div class="plui-acts"><button class="btn sm ghost plui-end" type="button" data-plend="${esc(l.id)}" title="End the link: everyone in by it leaves">End</button>${liveCopy({url:l.url,token:l.token},"/guest/play?n="+encodeURIComponent(n.id))}<button class="btn sm" type="button" data-plshare="${esc(l.id)}">${svg("qr",14)}Share &amp; QR</button><button class="btn sm" type="button" data-plwin="${esc(l.id)}">${svg("popout",14)}Room</button></div></div>${guests}</article>`}).join("");
+ el.innerHTML=`<div class="plui">
+  <div class="plui-hd">
+   <div class="plui-hd-left">
+    <div class="plui-title-row"><h2>Play Together</h2>${vigemPill}</div>
+    <p class="plui-sub">Share ${esc(n.name)}'s screen in a browser link so up to 3 friends can play with their own controller—nothing to install.<button class="plui-linkbtn" type="button" id="plhowbtn">How it works</button></p>
+   </div>
+   <div class="plui-hd-right">${playHostPicker(ctx)}<button class="btn pri" type="button" id="plnew">${svg("plus",16)}New session</button></div>
+  </div>
+  <section class="card hide" id="plhow">
+   <div class="row between"><h3 class="small">How Play Together works</h3><button class="btn sm ghost icon" type="button" id="plhowx" aria-label="Close">${svg("x",14)}</button></div>
+   <div class="plui-how">
+    <div><h4>Zero-install browser play</h4><p class="xs muted">Friends open the link in Chrome, Edge, or Firefox with no account. Video starts as H.265 with automatic H.264 fallback (Smooth, 60 fps).</p></div>
+    <div><h4>Controller-only isolation</h4><p class="xs muted">USB or Bluetooth controllers appear as Xbox controllers next to yours via ViGEmBus. Friends' mouse and keyboard never reach this PC.</p></div>
+    <div><h4>Direct, low-latency stream</h4><p class="xs muted">Video and inputs go straight between PCs (or through the Cluster Master's relay). Inputs use an encrypted channel that never waits for lost packets.</p></div>
+   </div>
+  </section>
+  ${r.vigem?"":`<section class="card"><div class="row" style="gap:10px;flex-wrap:wrap"><p class="small warn grow" style="margin:0">Guests' controllers need the free ViGEmBus driver on ${esc(n.name)} (Windows has no other way to add a controller). Without it they can only watch.</p>${r.vigemCan&&cfg?`<button class="btn sm pri" type="button" id="plvig">${svg("download",14)}Install ViGEmBus</button>`:`<span class="xs muted">${esc(r.vigemWhy||"Install it from github.com/nefarius/ViGEmBus/releases")}</span>`}</div><p class="xs muted hide" id="plvigst" style="margin-top:6px"></p></section>`}
+  ${r.desktop?"":`<div class="banner warn">Nobody is signed in to ${esc(n.name)}'s desktop, or the Action Tunnel tray app is not running there, so there is no screen to share yet.</div>`}
+  <p class="small crit${err?"":" hide"}" id="plerr">${esc(err||"")}</p>
+  <section class="col" style="gap:10px">
+   <div class="plui-sec-hd"><div class="plui-sec-hd-l"><h3>Active sessions</h3><span class="plui-count">${links.length}</span></div><button class="btn sm" type="button" id="plref">${svg("refresh",14)}Refresh</button></div>
+   ${links.length?`<div class="plui-list">${sessionCards}</div>`:`<div class="plui-empty"><div class="plui-empty-ico">${svg("play",18)}</div><h3>No active Play Together sessions</h3><p class="small muted">Start a session to open a room window and get a shareable link and QR code for your friends.</p><button class="btn sm pri" type="button" id="plnew2">${svg("plus",14)}Create Play Together session</button></div>`}
+  </section>
+ </div>`;
+ playBindHostPicker(el,ctx);
+ const how=el.querySelector("#plhow"),howBtn=el.querySelector("#plhowbtn"),howX=el.querySelector("#plhowx");
+ if(howBtn&&how)howBtn.onclick=()=>how.classList.toggle("hide");
+ if(howX&&how)howX.onclick=()=>how.classList.add("hide");
+ const del=async q=>{try{await api("/api/play?"+q,"DELETE",undefined,n.id);playDraw(el,n,undefined,ctx)}catch(e){playDraw(el,n,e.message,ctx)}};
+ el.querySelectorAll("[data-plend]").forEach(b=>b.onclick=async()=>{if(!await confirmDo("End this Play Together session? Everyone who came in by it leaves.","End session",true))return;b.disabled=true;del("link="+encodeURIComponent(b.dataset.plend))});
  el.querySelectorAll("[data-plrm]").forEach(b=>b.onclick=()=>{b.disabled=true;del("guest="+encodeURIComponent(b.dataset.plrm))});
  el.querySelectorAll("[data-plwin]").forEach(b=>b.onclick=()=>ACT.popOut("playhost/"+n.id+"/"+b.dataset.plwin));
- const rf=el.querySelector("#plref");if(rf)rf.onclick=()=>playDraw(el,n);
+ el.querySelectorAll("[data-plshare]").forEach(b=>b.onclick=()=>{const l=links.find(x=>x.id===b.dataset.plshare);if(l)playShareDialog(l,n)});
+ const rf=el.querySelector("#plref");if(rf)rf.onclick=()=>playDraw(el,n,undefined,ctx);
  const vg=el.querySelector("#plvig");if(vg)vg.onclick=async()=>{vg.disabled=true;const st=el.querySelector("#plvigst");st.classList.remove("hide");st.textContent="Starting…";
   try{await api("/api/deps/install","POST",{id:"vigembus"},n.id);for(let i=0;i<180;i++){await new Promise(z=>setTimeout(z,1500));const j=await api("/api/deps/install?id=vigembus",undefined,undefined,n.id);st.textContent=j.message||j.error||"Working…";
-   if(j.state==="done"){toast(j.message||"ViGEmBus is installed",6000);playDraw(el,n);return}if(j.state==="error"){st.textContent=j.error||"The install failed";st.classList.add("crit");vg.disabled=false;return}}}
+   if(j.state==="done"){toast(j.message||"ViGEmBus is installed",6000);playDraw(el,n,undefined,ctx);return}if(j.state==="error"){st.textContent=j.error||"The install failed";st.classList.add("crit");vg.disabled=false;return}}}
   catch(e){st.textContent=e.message;st.classList.add("crit");vg.disabled=false}};
- el.querySelector("#plmk").onclick=async e=>{const b=e.currentTarget,er=el.querySelector("#plerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
-  // the browser only lets a window open straight from the click: opened empty, filled when the link is made
-  const win=WV?null:window.open("","atplay_"+Date.now(),PLAY_POP());
-  try{const tp=v("tunnel"),m=await api("/api/play","POST",{label:v("label").trim(),hours:+v("hours"),width:+v("width"),fps:+v("fps"),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""},n.id);
-   b.disabled=false;b.lastChild.textContent="Make a Play Together link";
-   const route="playhost/"+n.id+"/"+m.id;if(win)win.location=location.href.split("#")[0]+"#/pop/"+route;else ACT.popOut(route);
-   await playDraw(el,n);await playMade(el.querySelector("#plmade"),m,n)}
-  catch(x){if(win)win.close();er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a Play Together link"}}}
-async function playMade(box,m,n){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/guest/play?n="+encodeURIComponent(n.id)+"#"+m.token; // no internet address: this page's own (works at home)
- if(!m.url){box.innerHTML=`<p class="small crit">${esc(m.warn||"No internet address is known for the cluster.")}</p>`;return}
- let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
- box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap;margin-top:12px">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="200" height="200" alt="QR code of the Play Together link"></button>`:""}
-  <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>Play Together link ready</h4>${copyField("Link",m.url,m.url)}
-  <p class="small">Send it to your friends. They open it in Chrome, Edge or Firefox on a computer with their controller plugged in, type a name and press a button on the controller. It works while the room's window stays open, until ${esc(when(m.exp))} at most.</p>
-  ${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p>
-  ${navigator.share?`<div><button class="btn sm" type="button" id="plshare">Share…</button></div>`:""}</div></div>`;
- const sh=box.querySelector("#plshare");if(sh)sh.onclick=()=>navigator.share({title:"Play Together",text:"Play with me: "+m.url}).catch(()=>{})}
+ const startNew=async()=>{const created=await playCreateDialog(n);if(!created)return;await playDraw(el,n,undefined,ctx);await playShareDialog(created,n)};
+ const nb=el.querySelector("#plnew");if(nb)nb.onclick=startNew;
+ const nb2=el.querySelector("#plnew2");if(nb2)nb2.onclick=startNew}
+async function playCreateDialog(n){let made=null;
+ await dialog({title:"New Play Together session",ok:"Create & get link",
+  body:`<p class="small muted">Opens the room window on ${esc(n.name)} so you can pick a screen or game to share.</p>
+   <label class="f" style="margin-top:12px">Room name <span class="muted">(optional)</span><input type="text" name="label" maxlength="60" placeholder="e.g. Friday racing" autocomplete="off"></label>
+   <div class="plui-grid">
+    <label class="f">Lasts<select name="hours">${PLAY_HOURS.map(x=>`<option value="${x[0]}"${x[0]===4?" selected":""}>${esc(x[1])}</option>`).join("")}</select></label>
+    <label class="f">Picture quality<select name="width"><option value="1280">1280 wide (weak connections)</option><option value="1920">1920 wide</option><option value="2560">2560 wide</option><option value="3840" selected>Full resolution (up to 4K)</option></select></label>
+    <label class="f">Frame rate<select name="fps"><option value="60" selected>60 fps (smooth)</option><option value="30">30 fps (weak connections)</option></select></label>
+   </div>
+   <details class="plui-adv"><summary>Advanced &amp; network</summary><div class="plui-adv-body">
+    <label class="f">Zero-account tunnel<select name="tunnel"><option value="none" selected>Off (direct link)</option><option value="cloudflare">Cloudflare Quick Tunnel (free, no port forward)</option><option value="localhostrun">localhost.run (slow fallback)</option></select></label>
+    <p class="xs muted">The tunnel only carries the page and the start of the connection; the picture and the controllers go straight between the two computers (or through the Cluster Master's relay when the routers do not allow that), so it adds no delay to play.</p>
+   </div></details>
+   <div class="plui-note">${svg("lock",14)}<span>Friends' mouse and keyboard stay blocked. Closing the room window ends the link.</span></div>`,
+  init:d=>{const i=d.querySelector('[name="label"]');if(i)setTimeout(()=>i.focus(),20)},
+  onOk:async v=>{
+   // the browser only lets a window open straight from the click: opened empty, filled when the link is made
+   const win=WV?null:window.open("","atplay_"+Date.now(),PLAY_POP());
+   try{const tp=v.tunnel||"none",m=await api("/api/play","POST",{label:(v.label||"").trim(),hours:+v.hours,width:+v.width,fps:+v.fps,tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""},n.id);
+    const route="playhost/"+n.id+"/"+m.id;if(win)win.location=location.href.split("#")[0]+"#/pop/"+route;else ACT.popOut(route);
+    made={...m,label:m.label||(v.label||"").trim(),width:m.width||+v.width,fps:m.fps||+v.fps,tunnel:m.tunnel!=null?m.tunnel:tp!=="none"};
+    return made}
+   catch(x){if(win)win.close();throw x}}});
+ return made}
+async function playShareDialog(m,n){
+ const url=m.url||(m.token&&qrOrigin()?qrOrigin()+"/guest/play?n="+encodeURIComponent(n.id)+"#"+m.token:"");
+ if(!url){await dialog({title:m.label||"Play Together link",cancel:"Close",body:`<p class="small crit">${esc(m.warn||"No internet address is known for the cluster.")}</p>`});return}
+ let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(url))).qr||""}catch(e){}
+ const meta=[n.name,m.exp?"Until "+when(m.exp):"",m.width&&m.fps?m.width+" wide, "+m.fps+" fps":""].filter(Boolean).map(esc).join(" · ");
+ const extra=(navigator.share?`<button class="btn" type="button" id="pldlgshare">Share…</button>`:"")+(m.id?`<button class="btn" type="button" id="pldlgroom">${svg("popout",14)}Open room</button>`:"");
+ await dialog({title:m.label||"Play Together link ready",cancel:"Done",extra,
+  body:`<div class="plui-share-wrap">
+   ${meta?`<p class="xs muted">${meta}</p>`:""}
+   ${qr?`<div class="plui-qr-box"><button class="qrbtn plui-qr-frame" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="180" height="180" alt="QR code of the Play Together link"></button><span class="xs muted">Scan on another device or copy the link below</span></div>`:""}
+   ${copyField("Link",url,url)}
+   <div class="plui-steps">
+    <b>For your friends</b>
+    <span>1. Open the link in Chrome, Edge, or Firefox with a controller plugged in.</span>
+    <span>2. Type a name and press any button on the controller to join.</span>
+    ${m.tunnel?"":`<span class="warn" style="margin-top:4px">Their browser may warn about the certificate the first time; they can continue safely.</span>`}
+   </div>
+   ${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}
+  </div>`,
+  init:d=>{
+   const sh=d.querySelector("#pldlgshare");if(sh)sh.onclick=()=>navigator.share({title:m.label||"Play Together",text:"Play with me: "+url}).catch(()=>{});
+   const rm=d.querySelector("#pldlgroom");if(rm)rm.onclick=()=>ACT.popOut("playhost/"+n.id+"/"+m.id)}})}
