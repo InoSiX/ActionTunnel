@@ -1051,7 +1051,7 @@ namespace ActionTunnel.Desktop
                 string why = "";
                 ZeroCopyH264 nz = null;
                 var ot = System.Diagnostics.Stopwatch.StartNew();
-                int keySecs = keySecsOpt >= 1 && keySecsOpt <= 30 ? keySecsOpt : (play ? 10 : 2); // Play Together relies on PLI/FIR recovery instead of 2 s IDR bursts
+                int keySecs = keySecsOpt >= 2 && keySecsOpt <= 30 ? keySecsOpt : (play ? 10 : 2); // Play Together relies on PLI/FIR recovery instead of 2 s IDR bursts
                 bool mainProf = main264 && !hevc && !isAv1; // set for Play Together only
                 int hp = h264Prof == 66 || h264Prof == 77 || h264Prof == 100 ? h264Prof : 0;
                 if (hp == 100 && !high264) hp = main264 ? 77 : 66;
@@ -1453,7 +1453,7 @@ namespace ActionTunnel.Desktop
                     if (m.ContainsKey("encSpeed")) encSpeed = Math.Max(0, Math.Min(100, (int)D(m, "encSpeed")));
                     if (m.ContainsKey("h264Prof")) h264Prof = (int)D(m, "h264Prof");
                     if (m.ContainsKey("rateCtrl")) rateCtrl = string.Equals(Str(m, "rateCtrl"), "cbr", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
-                    if (m.ContainsKey("keySecs")) { int ks = (int)D(m, "keySecs"); keySecsOpt = ks > 0 ? Math.Max(1, Math.Min(30, ks)) : 0; }
+                    if (m.ContainsKey("keySecs")) { int ks = (int)D(m, "keySecs"); keySecsOpt = ks > 0 ? Math.Max(2, Math.Min(30, ks)) : 0; }
                     // after 1.0.3: the frame rate mode can change without reconnecting (steady or on change)
                     if (m.ContainsKey("h264Mode")) { zcEco = string.Equals(Str(m, "h264Mode"), "eco", StringComparison.OrdinalIgnoreCase); zcSmooth = !zcEco; }
                     force = true; reinit = true; break;

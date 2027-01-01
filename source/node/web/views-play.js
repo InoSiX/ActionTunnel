@@ -188,7 +188,7 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
  function drawSources(){const el=q("#plsrc");if(!picker)picker=VK.picker(el,{sel:srcSel(),identify:()=>rtcIdentify(node),pick:s=>post(s.win?{op:"source",window:s.win}:{op:"source",monitor:s.mon,monitor2:s.mon2})});
   picker.set(R.src,srcSel())}
  function drawVideo(){const el=q("#plvid"),st=R.st,
-  native=(Array.isArray(st.nativeCodecs)&&st.nativeCodecs.length?st.nativeCodecs:["h265","h264"]),
+  native=(Array.isArray(st.nativeCodecs)&&st.nativeCodecs.length?st.nativeCodecs:["h264"]),
   curCodec=st.codec||(st.h264?"h264":"h265"),
   v={codec:native.includes(curCodec)?curCodec:native[0],mode:st.eco?"eco":"smooth",fps:st.fps||60,q:st.width||3840,pct:st.pct||0,
    encSpeed:st.encSpeed==null?50:st.encSpeed,h264Prof:st.h264Prof||0,rateCtrl:st.rateCtrl||"vbr",keySecs:st.keySecs||0};
