@@ -111,6 +111,7 @@ type rtcSession struct {
 	lastPerfLog time.Time
 	helperErr   string // why the helper said it stopped, in its own words
 	lastPath    string // nominated ICE path captured while connected (rtc_stats.go)
+	lastAct     atomic.Int64 // unix nano of last remote desktop input (2h idle auto-disconnect)
 }
 
 var rtcSessions sync.Map // id -> *rtcSession
@@ -436,6 +437,25 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	s := &rtcSession{id: randHex(8), user: who, pc: pc, upnp: upnp, input: make(chan string, 256), ready: make(chan struct{}), started: time.Now(),
 		play: play, guest: guest, activity: activity, pad: make(chan []byte, 64), monitor: in.Monitor, window: in.Window, soundOnly: in.SoundOnly}
 	s.held.Store(in.Held && play == "")
+	s.lastAct.Store(time.Now().UnixNano())
+	if play == "" {
+		go func() {
+			tk := time.NewTicker(time.Minute)
+			defer tk.Stop()
+			for range tk.C {
+				s.mu.Lock()
+				closed := s.closed
+				s.mu.Unlock()
+				if closed {
+					return
+				}
+				if time.Since(time.Unix(0, s.lastAct.Load())) >= 2*time.Hour {
+					s.close("no activity for 2 hours")
+					return
+				}
+			}
+		}()
+	}
 	wrap := offerTakesWrap(in.SDP, in.Wrap265)
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		switch dc.Label() {
@@ -458,7 +478,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			s.mu.Lock()
 			s.padDC = dc
 			s.mu.Unlock()
-			dc.OnMessage(func(m webrtc.DataChannelMessage) { s.onPad(dc, m) })
+			dc.OnMessage(func(m webrtc.DataChannelMessage) {
+				s.lastAct.Store(time.Now().UnixNano())
+				s.onPad(dc, m)
+			})
 		case "input":
 			if play != "" { // a guest's mouse, keys and clipboard are never taken
 				dc.OnMessage(func(m webrtc.DataChannelMessage) {
@@ -496,6 +519,8 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 							logf("remote screen: session %s: resumed (tab shown)", s.id)
 						}
 					}
+				} else {
+					s.lastAct.Store(time.Now().UnixNano())
 				}
 				select {
 				case s.input <- string(m.Data):

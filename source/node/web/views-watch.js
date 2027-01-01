@@ -313,8 +313,8 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   ovhide:b=>wtOverlay(g,b.dataset.ov,true),ovshow:b=>wtOverlay(g,b.dataset.ov,false)};
  wtOverlay(g);
  box.addEventListener("click",e=>{const b=e.target.closest("[data-wt]");if(!b)return;e.preventDefault();const f=act[b.dataset.wt];if(f)f(b)});
- // a click on the picture plays or pauses (the host's)
- vid.addEventListener("click",()=>act.pp());
+ // a click on the picture plays or pauses (the host's); double-click toggles fullscreen
+ {let clkT=0;vid.addEventListener("click",()=>{if(clkT)return;clkT=setTimeout(()=>{clkT=0;act.pp()},220)});vid.addEventListener("dblclick",e=>{if(clkT){clearTimeout(clkT);clkT=0}e.preventDefault();act.full()})}
  wtPpSync(vid,box.querySelector("[data-wt=pp]"));
  // keys, while this window is in front and no text box has the focus
  W.keys=e=>{if(W.closed)return;
@@ -451,16 +451,23 @@ async function wtHevcCheck(){if(!WV||typeof POP!=="undefined"&&POP)return;const 
 
 // 0.8.2: Files › right-click › Open in an app on this PC: VLC or another player plays the file
 // from here (seeking works); the Windows app passes it on with this window's sign-in.
-async function wtOpenWith(loc,name){let list=[];try{list=JSON.parse(await wvAsk("players"))||[]}catch(e){toast(e.message,5000);return}
- let last="";try{last=localStorage.getItem("at_openwith")||""}catch(e){}
+function wtOpenWithMap(){try{return JSON.parse(localStorage.getItem("at_openwith_map")||"{}")||{}}catch(e){return {}}}
+function wtOpenWithSaved(name){const m=wtOpenWithMap(),ext=fext(name).toLowerCase();return (ext&&m[ext])||(fkind(name)==="video"&&m["*video"])||""}
+function wtOpenWithSave(name,exe,remember,allVideo){const m=wtOpenWithMap(),ext=fext(name).toLowerCase();if(allVideo)m["*video"]=exe;if(remember&&ext)m[ext]=exe;try{localStorage.setItem("at_openwith_map",JSON.stringify(m))}catch(e){}}
+async function wtOpenWith(loc,name,opts){
+ const ext=fext(name).toLowerCase(),isVid=fkind(name)==="video";
+ if(!(opts&&opts.choose)){const saved=wtOpenWithSaved(name);if(saved){const err=await wvAsk("openwith",{loc,name,exe:saved}).catch(e=>e.message);toast(err?"Could not open it: "+err:"Opening in "+saved.split(/[\\/]/).pop(),err?6000:3000);return}}
+ let list=[];try{list=JSON.parse(await wvAsk("players"))||[]}catch(e){toast(e.message,5000);return}
+ let last="";try{last=wtOpenWithSaved(name)||localStorage.getItem("at_openwith")||""}catch(e){}
  if(last&&!list.some(p=>p.exe===last))list.push({name:last.split(/[\\/]/).pop().replace(/\.exe$/i,""),exe:last});
- const pick=async exe=>{try{localStorage.setItem("at_openwith",exe)}catch(e){}const err=await wvAsk("openwith",{loc,name,exe}).catch(e=>e.message);toast(err?"Could not open it: "+err:"Opening in "+exe.split(/[\\/]/).pop(),err?6000:3000)};
+ const pick=async(exe,rem,allVid)=>{try{localStorage.setItem("at_openwith",exe)}catch(e){}if(rem||allVid)wtOpenWithSave(name,exe,rem,allVid);const err=await wvAsk("openwith",{loc,name,exe}).catch(e=>e.message);toast(err?"Could not open it: "+err:"Opening in "+exe.split(/[\\/]/).pop(),err?6000:3000)};
  const r=await dialog({title:"Open in an app on this PC",ok:list.length?"Open":"",cancel:"Cancel",
   body:`<p class="small muted">${esc(name)}</p>`+(list.length?`<div class="col">${list.map((p,i)=>`<label class="row small"><input type="radio" name="exe" value="${esc(p.exe)}" ${p.exe===last||!last&&i===0?"checked":""}> ${esc(p.name)} <span class="xs muted">${esc(p.exe)}</span></label>`).join("")}</div>`
-   :`<p class="small">No video player was found on this PC (VLC, MPC-HC, MPC-BE, PotPlayer, mpv). Install one, or choose its program.</p>`),
+   :`<p class="small">No video player was found on this PC (VLC, MPC-HC, MPC-BE, PotPlayer, mpv). Install one, or choose its program.</p>`)+
+   `<div class="col" style="margin-top:10px;gap:6px">${ext?`<label class="chk small"><input type="checkbox" name="remember"><span>Remember this app for <b>.${esc(ext)}</b> files</span></label>`:""}${isVid?`<label class="chk small"><input type="checkbox" name="allvideo"><span>Apply to all video files</span></label>`:""}</div>`,
   extra:`<button class="btn ghost" type="button" id="owpick">Choose another program…</button>`,
-  init:d=>{d.querySelector("#owpick").onclick=async e=>{e.preventDefault();const p=await wvAsk("pickexe").catch(()=>"");if(p){d.querySelector("[data-close]").click();pick(p)}}}});
- if(r&&r.exe)pick(r.exe)}
+  init:d=>{d.querySelector("#owpick").onclick=async e=>{e.preventDefault();const rem=!!(d.querySelector('[name="remember"]')||{}).checked,allVid=!!(d.querySelector('[name="allvideo"]')||{}).checked;const p=await wvAsk("pickexe").catch(()=>"");if(p){d.querySelector("[data-close]").click();pick(p,rem,allVid)}}}});
+ if(r&&r.exe)pick(r.exe,!!r.remember,!!r.allvideo)}
 
 // ---------- 0.8.7: files the player cannot open (AVI, MKV…) ----------
 // The Windows app's player (WebView2) and browsers open MP4 and WebM only. For anything else, the
@@ -642,7 +649,7 @@ function wtSolo(host,o){
   marks:()=>{if(o.loc&&o.loc.startsWith("n/"))wtMarks(W)},
   set:()=>dialog({title:"Player settings",cancel:"Close",body:wtHwHtml(),init:wtHwWire})};
  g.addEventListener("click",e=>{const b=e.target.closest("[data-ws]");if(!b)return;e.preventDefault();const f=act[b.dataset.ws];if(f)f(b)});
- vid.addEventListener("click",()=>act.pp());
+ {let clkT=0;vid.addEventListener("click",()=>{if(clkT)return;clkT=setTimeout(()=>{clkT=0;act.pp()},220)});vid.addEventListener("dblclick",e=>{if(clkT){clearTimeout(clkT);clkT=0}e.preventDefault();act.full()})}
  const idle=wtFsWire(g,vid,()=>!g.isConnected);
  // keys while this window has the focus; one player at a time (stepping to the next file makes a new one)
  if(WTSOLO.keys)document.removeEventListener("keydown",WTSOLO.keys,true);
@@ -874,7 +881,21 @@ function wtMarksPanel(W,loc){const el=document.createElement("div");el.className
   if(!!W.room.amHost!==host&&!L.querySelector("textarea")){host=!!W.room.amHost;re()}
   const pos=W.vid.currentTime||0;if(!note.value)noteAt=null;const label=svg("plus",14)+"Add at "+wtFmt(noteAt==null?pos:noteAt);if(add.dataset.l!==label)add.innerHTML=add.dataset.l=label;
   L.querySelectorAll(".wtmk").forEach(n=>{const x=W.marks&&W.marks.marks.find(y=>y.id===n.dataset.id),b=n.querySelector("[data-mkend]");if(x&&b)b.disabled=!(pos>x.t)})};
- const re=()=>{const m=W.marks;if(!m)return;const top=L.scrollTop;L.innerHTML=m.marks.length?m.marks.map(row).join(""):'<p class="small muted">No bookmarks yet.</p>';L.scrollTop=top;tick()};
+ const noteState=new Map();
+ const noteStop=id=>{const s=noteState.get(id);if(!s)return;if(s.raf){cancelAnimationFrame(s.raf);s.raf=0}if(s.timer){clearTimeout(s.timer);s.timer=0}s.at=0};
+ const noteScroll=(sp,id)=>{if(sp.querySelector("textarea"))return;const max=sp.scrollWidth-sp.clientWidth;if(max<=1)return;
+  let s=noteState.get(id);if(!s){s={pos:sp.scrollLeft||0,raf:0,timer:0,at:0,wait:false};noteState.set(id,s)}
+  if(s.wait||s.raf)return;s.at=performance.now();
+  const step=now=>{if(!sp.isConnected||sp.querySelector("textarea")||!sp.matches(":hover")){s.raf=0;return}
+   const dt=(now-s.at)/1000;s.at=now;const mx=sp.scrollWidth-sp.clientWidth;if(mx<=1){s.raf=0;return}
+   s.pos=Math.min(mx,s.pos+dt*40);sp.scrollLeft=s.pos;
+   if(s.pos>=mx){s.raf=0;s.wait=true;s.timer=setTimeout(()=>{s.timer=0;s.wait=false;s.pos=0;sp.scrollLeft=0;if(sp.isConnected&&sp.matches(":hover")&&!sp.querySelector("textarea"))noteScroll(sp,id)},2000);return}
+   s.raf=requestAnimationFrame(step)};
+  s.raf=requestAnimationFrame(step)};
+ L.addEventListener("pointerover",e=>{const sp=e.target.closest(".wtmkt");if(!sp||sp.contains(e.relatedTarget))return;const n=sp.closest(".wtmk");if(n)noteScroll(sp,n.dataset.id)});
+ L.addEventListener("pointerout",e=>{const sp=e.target.closest(".wtmkt");if(!sp||sp.contains(e.relatedTarget))return;const n=sp.closest(".wtmk");if(n){const s=noteState.get(n.dataset.id);if(s){if(s.raf){cancelAnimationFrame(s.raf);s.raf=0}if(s.timer){clearTimeout(s.timer);s.timer=0}s.wait=false}}});
+ L.addEventListener("click",e=>{const sp=e.target.closest(".wtmkt");if(!sp||sp.querySelector("textarea"))return;const n=sp.closest(".wtmk");if(!n)return;const s=noteState.get(n.dataset.id);if(s){if(s.raf){cancelAnimationFrame(s.raf);s.raf=0}if(s.timer){clearTimeout(s.timer);s.timer=0}s.wait=false;s.pos=0}sp.scrollLeft=0;if(sp.matches(":hover"))noteScroll(sp,n.dataset.id)});
+ const re=()=>{const m=W.marks;if(!m)return;const top=L.scrollTop;L.innerHTML=m.marks.length?m.marks.map(row).join(""):'<p class="small muted">No bookmarks yet.</p>';L.scrollTop=top;L.querySelectorAll(".wtmk").forEach(n=>{const s=noteState.get(n.dataset.id),sp=n.querySelector(".wtmkt");if(s&&sp&&s.pos>0)sp.scrollLeft=s.pos});tick()};
  const post=async o=>{try{const got=await api("/api/watch/marks","POST",Object.assign({loc},o));if(!W.room||W.room.loc!==loc)return false;W.marks=got;wtLoopSync(W);re();return got}catch(x){toast(x.message,6000);return false}};
  // a device on an older version saves the bookmark but drops the end
  const setEnd=async(id,end,more)=>{const got=await post(Object.assign({op:"edit",id,end},more||{}));if(got&&end&&!(got.marks.find(y=>y.id===id)||{}).end)toast("The device that has this video needs an update to keep loop ends",6000);return got};
@@ -907,7 +928,7 @@ function wtMarksPanel(W,loc){const el=document.createElement("div");el.className
  head.addEventListener("pointermove",e=>{if(grab){WTBM.at=[e.clientX-grab.x,e.clientY-grab.y];clamp(...WTBM.at)}});
  ["pointerup","pointercancel"].forEach(k=>head.addEventListener(k,()=>{grab=null;el.classList.remove("drag")}));
  const grew=new ResizeObserver(()=>clamp()),timer=setInterval(tick,250);
- function close(){clearInterval(timer);grew.disconnect();removeEventListener("resize",place);removeEventListener("focus",size);removeEventListener("blur",size);document.removeEventListener("fullscreenchange",place);document.removeEventListener("webkitfullscreenchange",place);el.remove();if(WTBM.el===el){WTBM.el=WTBM.W=null}}
+ function close(){clearInterval(timer);noteState.forEach((_,id)=>noteStop(id));grew.disconnect();removeEventListener("resize",place);removeEventListener("focus",size);removeEventListener("blur",size);document.removeEventListener("fullscreenchange",place);document.removeEventListener("webkitfullscreenchange",place);el.remove();if(WTBM.el===el){WTBM.el=WTBM.W=null}}
  Object.assign(WTBM,{el,W,close,re});
  document.body.appendChild(el);size();re();
  // first at the top right of the picture, later where it was left
