@@ -1,25 +1,27 @@
 package main
 
-// Windows Network view (0.9.9): the Cluster Master announces the devices its master
-// browser found (namebrowse.go) so they show in File Explorer's Network folder on every
-// Windows PC of the home network, Action Tunnel or not.
+// Windows Network view (0.9.9): what File Explorer's Network folder shows on every
+// Windows PC of the home network. Every Action Tunnel device announces itself
+// (selfannounce.go). The Cluster Master stands in for the devices its master browser
+// found (namebrowse.go) that say nothing themselves.
 //
-// Windows fills that folder from two protocols, and the Cluster Master speaks both on
-// the devices' behalf:
-//   - WS-Discovery (UDP 3702): a device with a NetBIOS name (a PC, a NAS, anything with
-//     file sharing) is announced as a computer (pub:Computer NAME/Workgroup:WG), the way
-//     wsdd does for Samba. Opening it in Explorer opens \\NAME.
+// Windows fills that folder from two protocols:
+//   - WS-Discovery (UDP 3702): a computer (a device serving file shares, or for a
+//     stand-in one with a NetBIOS name) is announced as pub:Computer NAME/Workgroup:WG,
+//     the way wsdd does for Samba. Opening it in Explorer opens \\NAME.
 //   - SSDP / UPnP (UDP 1900): every other named device (phones, TVs, printers without
 //     WSD) is announced as a UPnP basic device with a category (devkind.go: Phones, Home
 //     Automation, Network Infrastructure...), opening its web page when it has one.
 // Windows shows the Cluster Master's MAC and IP for them, as it serves the descriptions,
 // so each has a details page here with its own (devinfo.go says maker and model).
 // Devices that already answer WS-Discovery are left alone (Windows lists them itself),
-// and so are devices without a NetBIOS name that already answer SSDP (routers, TVs).
+// so are Action Tunnel devices, and devices without a NetBIOS name that already answer
+// SSDP (routers, TVs).
 // The descriptions Windows asks for are served over plain HTTP on the device's port
 // + 7 (47117), to the home network only. A device keeps the same id whichever device
 // is the Cluster Master, so a new Cluster Master takes over the same entries.
-// Settings > Tools > Local Network Discovery: on by default. Each device can be left
+// Settings > Tools > Local Network Discovery: self-announcing and standing in are
+// each on by default. Each device can be left
 // out or given another announced name there (AnnPref); a device without a web page
 // whose name is only a UUID (cast targets, smart plugs) is left out unless picked.
 
@@ -79,6 +81,7 @@ type annDev struct {
 	Number   string // its model number
 	ModelURL string
 	Rev      int64 // when this entry last changed: Windows reads it again
+	Own      bool  // this device's own entry, not a stand-in
 }
 
 // annStatus: what the Cluster Master announces, for the Network names card.
@@ -129,27 +132,73 @@ func annStatusNow(off bool) annStatus {
 	return st
 }
 
-// netAnnounceLoop: only the Cluster Master announces, unless the setting is off.
+// netAnnounceLoop: every device announces itself; the Cluster Master also stands in
+// for the others. Each has its own setting.
 func (a *App) netAnnounceLoop() {
 	time.Sleep(60 * time.Second)
 	for {
 		a.mu.Lock()
 		me := a.routerDutyLocked() // updstagger.go: not during a short stand-in
-		off := a.settings().NetAnnounceOff
+		standIn := !a.settings().NetAnnounceOff
+		selfOn := !a.settings().NetSelfAnnounceOff
 		prefs := a.settings().NetAnnounceDevs
 		port := a.node.Port + 7
+		web := a.node.Port
+		info := selfInfo{ID: a.node.NodeID, Name: a.node.Name}
 		a.mu.Unlock()
-		if me && !off {
-			if annStart(port) {
-				annUpdate(prefs)
-			}
-		} else {
-			// Bye only when turned off: when another device takes over as Cluster
-			// Master it announces the same ids, and a late Bye would remove them.
-			annStop(off)
-		}
+		netAnnounceStep(annCfg{holder: me, standIn: standIn, selfOn: selfOn, prefs: prefs, port: port}, info, web)
 		time.Sleep(30 * time.Second)
 	}
+}
+
+// annCfg: what this device announces right now.
+type annCfg struct {
+	holder, standIn, selfOn bool
+	prefs                   map[string]AnnPref
+	port                    int
+	info                    selfInfo // this device, when selfOn and on a home network
+	native                  bool     // the system already answers WS-Discovery for it
+}
+
+func netAnnounceStep(c annCfg, info selfInfo, webPort int) {
+	var pref AnnPref
+	if c.selfOn {
+		var ok bool
+		if c.info, ok = selfDescribe(info, webPort); !ok {
+			c.selfOn = false
+		}
+		pref = selfPref(c.prefs, localNets())
+	}
+	shown := c.selfOn && (pref.Off == nil || !*pref.Off)
+	if shown {
+		name := selfDev(c.info, pref, true).Name
+		mdnsPublish(mdnsPubOf(c.info, name, webPort))
+		// only Windows is left to speak for itself. On Linux and DSM Action Tunnel
+		// announces as well: a NAS that relied on DSM's went missing
+		c.native = selfNativeWSD()
+	} else {
+		mdnsUnpublish()
+	}
+	if (c.holder && (c.standIn || c.selfOn)) || (shown && !c.native) {
+		if annStart(c.port) {
+			annUpdate(c)
+		}
+		return
+	}
+	// nothing left to announce. A Cluster Master that took over announces the same
+	// stand-in ids, and a late Bye from here would remove them.
+	announcer.Lock()
+	var bye []*annDev
+	for _, d := range announcer.devs {
+		if d.Own || !c.standIn {
+			bye = append(bye, d)
+		}
+	}
+	announcer.Unlock()
+	for _, d := range bye {
+		annBye(d)
+	}
+	annStop(false)
 }
 
 // ---------- local subnets ----------
@@ -365,6 +414,7 @@ type annRow struct {
 	Default   bool   `json:"default"`          // what On is without a choice
 	Chosen    bool   `json:"chosen,omitempty"` // a person chose On
 	Self      bool   `json:"self,omitempty"`   // shows in Windows by itself: never announced
+	App       bool   `json:"app,omitempty"`    // an Action Tunnel device: announces itself
 	Kind      string `json:"kind"`             // devkind.go: smart plug, light dimmer, TV…
 	Vendor    string `json:"vendor,omitempty"` // the maker, from the device or its MAC
 	Chip      string `json:"chip,omitempty"`   // the network chip's maker, when that is all the MAC says
@@ -447,7 +497,7 @@ func annPlanOf(rows []annRow, noWSD bool) map[string]*annDev {
 	bestWSD := map[string]annRow{}
 	wsdUUID := map[string]string{}
 	for _, r := range rows {
-		if !r.On || r.Self {
+		if !r.On || r.Self || r.App {
 			continue
 		}
 		if r.Computer {
@@ -528,41 +578,68 @@ func annPrefsSig(p map[string]AnnPref) string {
 // annUpdate: after each browse, a change on the config page (and every 10 minutes)
 // work out the devices again and announce the changes; SSDP entries are announced
 // again before they expire.
-func annUpdate(prefs map[string]AnnPref) {
-	_, at := nameTable()
-	sig := annPrefsSig(prefs)
+func annUpdate(c annCfg) {
+	var at time.Time
+	if c.holder {
+		_, at = nameTable()
+	}
+	prefs := c.prefs
+	mine, _ := json.Marshal([]any{c.holder, c.standIn, c.selfOn, c.native, c.info})
+	sig := annPrefsSig(prefs) + string(mine)
 	announcer.Lock()
 	due := !at.Equal(announcer.tableAt) || time.Since(announcer.probedAt) > 10*time.Minute || sig != announcer.prefsSig
 	announcer.Unlock()
-	if due && !at.IsZero() {
-		own := map[string]bool{}
-		announcer.Lock()
-		for id := range announcer.devs {
-			own[id] = true
-		}
-		announcer.Unlock()
-		var wsdIPs, ssdpIPs map[string]bool
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() { defer wg.Done(); wsdIPs = wsdProbeExcluding(3*time.Second, own) }()
-		go func() {
-			defer wg.Done()
-			ssdpIPs = map[string]bool{}
-			for k := range ssdpSearch("upnp:rootdevice", 3*time.Second) {
-				ip, _, _ := strings.Cut(k, "|")
-				ssdpIPs[ip] = true
-			}
-		}()
-		wg.Wait()
-		names, _ := nameTable()
+	if due && (!c.holder || !at.IsZero()) {
+		own := annDevIDs()
 		announcer.Lock()
 		noWSD := announcer.noWSD
 		announcer.Unlock()
-		self := annSelfIPs(names, localNets(), wsdIPs, noWSD)
-		nets := annNets()
-		facts := devFacts(namedDevices(names, self, nets))
-		rows := annRows(names, self, wsdIPs, ssdpIPs, nets, noWSD, facts, prefs)
-		plan, skipped := annPlanOf(rows, noWSD), annSkipped(rows)
+		plan := map[string]*annDev{}
+		var rows []annRow
+		skipped := 0
+		if c.holder {
+			var wsdIPs, ssdpIPs, apps map[string]bool
+			var wg sync.WaitGroup
+			wg.Add(3)
+			go func() { defer wg.Done(); wsdIPs = wsdProbeExcluding(3*time.Second, own) }()
+			go func() { defer wg.Done(); apps = annSelfAnnouncers(3 * time.Second) }()
+			go func() {
+				defer wg.Done()
+				ssdpIPs = map[string]bool{}
+				for k := range ssdpSearch("upnp:rootdevice", 3*time.Second) {
+					ip, _, _ := strings.Cut(k, "|")
+					ssdpIPs[ip] = true
+				}
+			}()
+			wg.Wait()
+			names, _ := nameTable()
+			self := annOwnIPs()
+			nets := annNets()
+			facts := devFacts(namedDevices(names, self, nets))
+			rows = annRows(names, self, wsdIPs, ssdpIPs, nets, noWSD, facts, prefs)
+			annMarkApps(rows, apps, prefs)
+			if c.standIn {
+				plan, skipped = annPlanOf(rows, noWSD), annSkipped(rows)
+			} else {
+				kept := rows[:0]
+				for _, r := range rows {
+					if r.App {
+						kept = append(kept, r)
+					}
+				}
+				rows = kept
+			}
+		}
+		if c.selfOn {
+			p := selfPref(prefs, localNets())
+			if c.holder {
+				rows = append([]annRow{selfRow(c.info, p, c.native)}, rows...)
+			}
+			if !c.native && (p.Off == nil || !*p.Off) {
+				d := selfDev(c.info, p, noWSD)
+				plan[d.UUID] = d
+			}
+		}
 		announcer.Lock()
 		if !announcer.on {
 			announcer.Unlock()
@@ -573,7 +650,10 @@ func annUpdate(prefs map[string]AnnPref) {
 		announcer.tableAt, announcer.probedAt, announcer.prefsSig = at, time.Now(), sig
 		announcer.Unlock()
 		for _, d := range gone {
-			annBye(d)
+			// standing in passed to another Cluster Master: it uses the same ids
+			if d.Own || c.holder || !c.standIn {
+				annBye(d)
+			}
 		}
 		for _, d := range added {
 			annHello(d)
@@ -715,6 +795,17 @@ func annDev1(uuid string) *annDev {
 	announcer.Lock()
 	defer announcer.Unlock()
 	return announcer.devs[uuid]
+}
+
+func annOwnDev() *annDev {
+	announcer.Lock()
+	defer announcer.Unlock()
+	for _, d := range announcer.devs {
+		if d.Own {
+			return d
+		}
+	}
+	return nil
 }
 
 // ---------- WS-Discovery ----------
@@ -894,25 +985,6 @@ func wsdProbe(timeout time.Duration) map[string]bool {
 	return wsdProbeExcluding(timeout, nil)
 }
 
-// annSelfIPs returns this device's addresses to exclude from announcements. When
-// Action Tunnel holds the WS-Discovery port, a local SMB/NetBIOS host is only
-// skipped if a native WS-Discovery responder (wsdd / FDResPub) answered for it.
-func annSelfIPs(names []netName, nets []ifInfo, wsdIPs map[string]bool, noWSD bool) map[string]bool {
-	netbiosByIP := map[string]bool{}
-	for _, e := range names {
-		if strings.TrimSpace(e.NetBIOS) != "" {
-			netbiosByIP[e.IP] = true
-		}
-	}
-	self := map[string]bool{}
-	for _, n := range nets {
-		if noWSD || wsdIPs[n.IP] || !netbiosByIP[n.IP] {
-			self[n.IP] = true
-		}
-	}
-	return self
-}
-
 func wsdIsOwnProbeMatch(m wsdMsg, own map[string]bool) bool {
 	if len(own) == 0 || len(m.Addresses) == 0 {
 		return false
@@ -1028,6 +1100,18 @@ func ssdpHandle(b []byte, from *net.UDPAddr) {
 		return
 	}
 	date := time.Now().UTC().Format(http.TimeFormat)
+	if st == annSelfST {
+		if d := annOwnDev(); d != nil {
+			var ips []string
+			for ip := range annOwnIPs() {
+				ips = append(ips, ip)
+			}
+			sort.Strings(ips)
+			annSend(from.IP.String(), []byte(fmt.Sprintf("HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=%d\r\nDATE: %s\r\nEXT:\r\nSERVER: %s\r\nST: %s\r\nUSN: uuid:%s::%s\r\n%s: %s\r\n\r\n",
+				annMaxAge, date, ssdpServer(), annSelfST, d.UUID, annSelfST, annSelfHeader, strings.Join(ips, ","))), from)
+		}
+		return
+	}
 	for _, d := range annDevsSorted(false) {
 		for _, t := range ssdpTargets(d) {
 			if st != "ssdp:all" && !strings.EqualFold(st, t[0]) {
@@ -1148,7 +1232,11 @@ func ssdpDescription(d *annDev) string {
 	el("friendlyName", d.Name)
 	el("manufacturer", annMaker(d))
 	el("manufacturerURL", d.MakerURL)
-	el("modelDescription", "Found by Action Tunnel's master browser at "+d.IP)
+	if d.Own {
+		el("modelDescription", "Announced by Action Tunnel at "+d.IP)
+	} else {
+		el("modelDescription", "Found by Action Tunnel's master browser at "+d.IP)
+	}
 	el("modelName", annModel(d))
 	el("modelNumber", annNumber(d))
 	el("modelURL", d.ModelURL)
