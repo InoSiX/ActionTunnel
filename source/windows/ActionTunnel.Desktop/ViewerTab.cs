@@ -96,7 +96,19 @@ namespace ActionTunnel.Desktop
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            SetWindowDisplayAffinity(Handle, 0x11); // left out of screen captures (Windows 10 2004 on)
+            LeaveOutOfCaptures();
+        }
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible) LeaveOutOfCaptures();
+        }
+        /// <summary>Left out of screen captures (Windows 10 2004 on). Set again at every show, off first:
+        /// after a hide and show Windows still reports it on, but captures a black box instead.</summary>
+        void LeaveOutOfCaptures()
+        {
+            SetWindowDisplayAffinity(Handle, 0);
+            SetWindowDisplayAffinity(Handle, 0x11);
         }
 
         float K => (DeviceDpi > 0 ? DeviceDpi : 96) / 96f;
