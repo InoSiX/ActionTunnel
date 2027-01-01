@@ -484,7 +484,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  const sawPic=()=>{if(SPL.on&&!R.held&&(!R.video||vid.videoWidth))scCard("done");R.lastPic=Date.now();if(!R.sawTold&&!phone){R.sawTold=true;send({t:"viewer",saw:"first",ms:R.upAt?R.lastPic-R.upAt:0})}};
  let voTold=0;const send=o=>{if(phone&&R.viewOnly&&o&&o.t!=="q"&&o.t!=="bye"){if(o.t!=="m"&&Date.now()-voTold>8000){voTold=Date.now();toast("View only: taps and typing do not reach this phone. On the phone, turn on Action Tunnel in Settings › Accessibility to allow control.",8000)}return}
   try{if(R.inp&&R.inp.readyState==="open"){R.inp.send(JSON.stringify(o));return true}}catch(e){}return false};R.send=send;
- const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);clearTimeout(R.discT);send({t:"bye"});
+ const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);clearTimeout(R.discT);clearInterval(R.idleT);send({t:"bye"});
   if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
   const pc=R.pc;if(pc){const open=R.inp&&R.inp.readyState==="open";if(open)setTimeout(()=>{try{pc.close()}catch(e){}},200);else{try{pc.close()}catch(e){}}}
   clearInterval(R.t);R.dc&&R.dc.close();dd&&dd.close();try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();R.shareEnd&&R.shareEnd();R.clipBack&&R.clipBack();drop.remove();usbD.remove();if(R.usbOff)document.removeEventListener("pointerdown",R.usbOff,true);if(!R.reopening)usbWinClose(R.usb);R.sndEnd&&R.sndEnd();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
@@ -500,6 +500,11 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab,sc){let st={};try{st=JSON.pars
  w.querySelector("[data-rw=re]").onclick=refresh;
  // the sharing ended or never came up: the words, with a Refresh button of their own
  const sayEnd=(t,alt)=>{scCard("end");say(t+` <button class="btn sm" type="button" data-rtcre="1">Refresh</button>`+(alt||""),true);msg.querySelector("[data-rtcre]").onclick=refresh};
+ // Automatically disconnect after 2 hours of inactivity
+ const RTC_IDLE_MS=2*60*60*1000;let lastAct=Date.now();
+ const touchAct=()=>{lastAct=Date.now()};
+ ["pointermove","pointerdown","wheel","keydown","keyup","touchstart"].forEach(ev=>w.addEventListener(ev,touchAct,{passive:true,capture:true}));
+ R.idleT=setInterval(()=>{if(closed){clearInterval(R.idleT);return}if(Date.now()-lastAct>=RTC_IDLE_MS){clearInterval(R.idleT);closed=true;clearTimeout(R.giveUp);clearTimeout(R.discT);send({t:"bye"});if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});try{R.pc&&R.pc.close()}catch(e){}try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();stEl.textContent="Inactive";sayEnd("Disconnected after 2 hours of inactivity.")}},30000);
  const save=()=>{if(sc)return;try{localStorage.setItem("at_rtc",JSON.stringify({q:qs.value,mon:+mon.value,fps:fp.value?+fp.value:0,direct:!!st.direct,codec:st.codec||""}))}catch(e){}};
  // moving and front-most, like the other windows
  w.querySelector(".awh").addEventListener("pointerdown",e=>{if(e.target.closest("button,select"))return;e.preventDefault();const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;

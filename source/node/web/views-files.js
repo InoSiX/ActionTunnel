@@ -472,7 +472,7 @@ document.addEventListener("contextmenu",e=>{const tr=e.target.closest(".filelist
   if(canWatch(P.loc,one.name))add("userplus","Watch Together",()=>wtCreate(joinLoc(P.loc,one.name)));
   if(poppable(one.name)&&!IN_DSM)add("popout","Open in a window",()=>mediaPop(i,one.name));
   if(isArchive(one.name))add("archive","Extract…",()=>archiveOpen(joinLoc(P.loc,one.name),F.panes[1-i].loc||P.loc));
-  if(WV&&(k==="video"||k==="audio"))add("play","Open in an app on this PC…",()=>wtOpenWith(joinLoc(P.loc,one.name),one.name));
+  if(WV&&(k==="video"||k==="audio")){const saved=typeof wtOpenWithSaved==="function"?wtOpenWithSaved(one.name):"";if(saved){const appName=saved.split(/[\\/]/).pop().replace(/\.exe$/i,"");add("play","Open in "+appName,()=>wtOpenWith(joinLoc(P.loc,one.name),one.name));add("settings","Choose app on this PC…",()=>wtOpenWith(joinLoc(P.loc,one.name),one.name,{choose:true}))}else add("play","Open in an app on this PC…",()=>wtOpenWith(joinLoc(P.loc,one.name),one.name))}
   if(openablePC(P.loc))add("pc","Open on "+openablePC(P.loc).name,()=>ACT.paneOpenPC(String(i)))}
  if(it.length)it.push(null);
  if(!P.cached&&canAny("files.transfer")&&F.panes[1-i].loc)add("transfers",(i?"← Copy to left":"Copy to right →"),()=>{F.panes[1-i].sel=new Set();ACT.copyto()});

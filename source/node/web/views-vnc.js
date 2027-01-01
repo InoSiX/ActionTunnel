@@ -7,7 +7,7 @@ let VNCW=null;
 const vncCanEmbed=()=>!window.AT_BASE&&!S.vncOwn&&"WebSocket" in window;
 const vncCard=n=>{scStart("vnc-"+n.id,n.name,vncWebClose);scCard("go:2:Getting ready…")};
 function vncWebClose(){const v=VNCW;if(!v)return;VNCW=null;v.done=true;scCard("end");try{v.rfb&&v.rfb.disconnect()}catch(e){}
- clearInterval(v.statT);v.clipBack&&v.clipBack();v.share&&v.share.end();v.usbEnd&&v.usbEnd();vncSoundStop(v);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});v.el.remove();removeEventListener("hashchange",vncWebClose);
+ clearInterval(v.statT);clearInterval(v.idleT);v.clipBack&&v.clipBack();v.share&&v.share.end();v.usbEnd&&v.usbEnd();vncSoundStop(v);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});v.el.remove();removeEventListener("hashchange",vncWebClose);
  document.removeEventListener("fullscreenchange",v.onFs);removeEventListener("keydown",v.onKey,true)}
 // the same icon as the remote screen's full screen button (icons.js, where there is one)
 function vncFsIcon(b,on){const t=on?"Exit full screen":"Full screen",own=typeof ATI!=="undefined";b.title=t;b.setAttribute("aria-label",t);b.innerHTML=svg(own?(on?"exitfull":"full"):(on?"x":"popout"),16)}
@@ -16,7 +16,10 @@ async function vncWeb(n){vncWebClose();
  const builtin=!!(n.vnc&&n.vnc.builtin);
  el.innerHTML=`<div class="vncbar"><span class="vncl"><b class="grow">VNC · ${esc(n.name)}</b><button class="btn sm ghost icon" type="button" data-v="usb" title="USB devices: plug a controller, key, drive or other USB device from this computer (or any device of the cluster) in to this PC" aria-label="USB devices" aria-expanded="false">${svg("usb",16)}</button><button class="btn icon sm ghost" type="button" data-v="kb" title="Keyboard" aria-label="Keyboard">${svg("keyboard",16)}</button><button class="btn sm" type="button" data-v="cad">Ctrl+Alt+Del</button>${S.status.local&&!PORTABLE?`<button class="btn sm" type="button" data-v="own">My VNC viewer</button>`:""}<button class="btn sm ghost icon" type="button" data-v="pad" style="display:none" title="The controller connected to this PC over USB" aria-label="Controller">${svg("pad",16)}</button><label class="chk small vncshare" title="${CLIPSH_TIP}"><input type="checkbox" data-v="share"> Share clipboard</label><span class="vncstat xs muted" aria-label="Connection"></span></span><span class="vncmons" role="group" aria-label="Screen"></span><span class="vncr"><span class="vncsnd"></span>${builtin?`<select data-v="mode" aria-label="Picture"><option value="smooth">Up to 30 fps</option><option value="eco">Up to 10 fps</option></select>`:""}<button class="btn sm ghost icon" type="button" data-v="full"></button><button class="btn icon sm ghost" type="button" data-v="close" title="Close" aria-label="Close">${svg("x",16)}</button></span></div><div class="vncscr"></div><div class="vncmsg" role="status"></div><textarea class="vnckb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type on ${esc(n.name)}"></textarea>`;
  document.body.appendChild(el);
- const v=VNCW={el,n,rfb:null,done:false,gen:0},q=s=>el.querySelector(s);
+ const v=VNCW={el,n,rfb:null,done:false,gen:0,lastAct:Date.now()},q=s=>el.querySelector(s);
+ const touchVnc=()=>{v.lastAct=Date.now()};
+ ["pointermove","pointerdown","wheel","keydown","keyup","touchstart"].forEach(ev=>el.addEventListener(ev,touchVnc,{passive:true,capture:true}));
+ v.idleT=setInterval(()=>{if(v.done){clearInterval(v.idleT);return}if(Date.now()-v.lastAct>=2*60*60*1000){v.idleTimedOut=true;clearInterval(v.idleT);if(v.rfb){try{v.rfb.disconnect()}catch(e){}}const m=el.querySelector(".vncmsg");if(m){scCard("end");m.hidden=false;m.innerHTML='Disconnected after 2 hours of inactivity. <button class="btn sm pri" type="button">Try again</button>';const b=m.querySelector("button");if(b)b.onclick=()=>{v.idleTimedOut=false;v.lastAct=Date.now();vncCard(n);vncWebConnect(v)}}}},30000);
  addEventListener("hashchange",vncWebClose);
  const mode=q('[data-v="mode"]');if(mode){mode.value=vncMode(n);mode.onchange=()=>{try{localStorage.setItem("at_vncmode_"+n.id,mode.value)}catch(e){}vncWebConnect(v)}}
  q('[data-v="close"]').onclick=vncWebClose;
@@ -136,6 +139,6 @@ async function vncWebConnect(v){const gen=++v.gen,n=v.n,scr=v.el.querySelector("
   const r=await dialog({title:"Sign in to VNC on "+n.name,ok:"Connect",fields:(want.includes("username")?[{key:"username",label:"User name"}]:[]).concat([{key:"password",label:"Password",type:"password"}])});
   if(stale())return;if(!r){vncWebClose();return}rfb.sendCredentials(r)});
  rfb.addEventListener("serververification",()=>rfb.approveServer()); // the tunnel has already proved which device this is
- rfb.addEventListener("disconnect",async()=>{if(stale())return;v.up=false;
+ rfb.addEventListener("disconnect",async()=>{if(stale()||v.idleTimedOut)return;v.up=false;
   let why=refused;if(!why&&!up){try{await api(path)}catch(e){why=e.message}}
   if(stale())return;say(esc(why?"Could not connect: "+why:up?"The connection to "+n.name+" ended.":"Could not connect to "+n.name+"."),true)})}

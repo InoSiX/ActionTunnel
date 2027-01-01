@@ -58,6 +58,7 @@ const (
 	thumbMax           = 320
 	thumbSidecarSuffix = ".at-thumb.jpg"
 	thumbMarkerPrefix  = "ATTHUMB:"
+	thumbDurPrefix     = "ATDUR:"
 	thumbBadMax        = 200
 )
 
@@ -131,6 +132,63 @@ func stampThumbJPEG(b []byte, size, mod int64) []byte {
 	out = append(out, tag...)
 	out = append(out, b[2:]...)
 	return out
+}
+
+// stampThumbDur embeds a JPEG COM segment recording a video's duration in seconds right after
+// the ATTHUMB segment (or SOI).
+func stampThumbDur(b []byte, dur float64) []byte {
+	if dur <= 0 || len(b) < 2 || b[0] != 0xFF || b[1] != 0xD8 {
+		return b
+	}
+	if readThumbDur(b) > 0 {
+		return b
+	}
+	tag := []byte(thumbDurPrefix + strconv.FormatFloat(dur, 'f', 1, 64))
+	if len(tag)+2 > 0xFFFF {
+		return b
+	}
+	ins := 2
+	if len(b) >= 6 && b[2] == 0xFF && b[3] == 0xFE {
+		segLen := int(binary.BigEndian.Uint16(b[4:6]))
+		if segLen >= 2 && 4+segLen <= len(b) && bytes.HasPrefix(b[6:4+segLen], []byte(thumbMarkerPrefix)) {
+			ins = 4 + segLen
+		}
+	}
+	out := make([]byte, 0, len(b)+4+len(tag))
+	out = append(out, b[:ins]...)
+	out = append(out, 0xFF, 0xFE)
+	var lb [2]byte
+	binary.BigEndian.PutUint16(lb[:], uint16(len(tag)+2))
+	out = append(out, lb[:]...)
+	out = append(out, tag...)
+	out = append(out, b[ins:]...)
+	return out
+}
+
+// readThumbDur reads the video duration in seconds from an ATDUR JPEG COM segment near the start.
+func readThumbDur(b []byte) float64 {
+	pos := 2
+	if len(b) < 6 || b[0] != 0xFF || b[1] != 0xD8 {
+		return 0
+	}
+	for i := 0; i < 3 && pos+4 <= len(b); i++ {
+		if b[pos] != 0xFF || b[pos+1] != 0xFE {
+			break
+		}
+		segLen := int(binary.BigEndian.Uint16(b[pos+2 : pos+4]))
+		if segLen < 2 || pos+2+segLen > len(b) {
+			break
+		}
+		payload := b[pos+4 : pos+2+segLen]
+		if bytes.HasPrefix(payload, []byte(thumbDurPrefix)) {
+			if d, err := strconv.ParseFloat(string(payload[len(thumbDurPrefix):]), 64); err == nil && d > 0 {
+				return d
+			}
+			return 0
+		}
+		pos += 2 + segLen
+	}
+	return 0
 }
 
 // openFreshSidecarThumb opens the hidden sidecar thumbnail if it exists and matches the source size and mtime.
@@ -330,6 +388,15 @@ func (a *App) buildOrReadThumb(r *http.Request, st Store, l Loc, size, mod int64
 		return nil, err
 	}
 	b = stampThumbJPEG(b, size, mod)
+	if video && ff != "" {
+		if ls, ok := st.(*localStore); ok {
+			if p, perr := ls.abs(l.Path); perr == nil {
+				if dur := ffmpegDuration(ff, p); dur > 0 {
+					b = stampThumbDur(b, dur)
+				}
+			}
+		}
+	}
 	if sidecar != "" {
 		saveSidecarThumb(sidecar, b, size, mod)
 	}
@@ -455,10 +522,11 @@ func (a *App) hFsThumbs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	fl, _ := w.(http.Flusher)
 
 	type thumbEvent struct {
-		Name string `json:"name"`
-		OK   bool   `json:"ok"`
-		Data string `json:"data,omitempty"`
-		Err  string `json:"err,omitempty"`
+		Name string  `json:"name"`
+		OK   bool    `json:"ok"`
+		Data string  `json:"data,omitempty"`
+		Dur  float64 `json:"dur,omitempty"`
+		Err  string  `json:"err,omitempty"`
 	}
 	emit := func(ev thumbEvent) bool {
 		raw, err := json.Marshal(ev)
@@ -515,7 +583,7 @@ func (a *App) hFsThumbs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		if sidecar != "" {
 			if b, ok := readSidecarThumb(sidecar, e.Size, e.Mod); ok {
-				if !emit(thumbEvent{Name: e.Name, OK: true, Data: base64.StdEncoding.EncodeToString(b)}) {
+				if !emit(thumbEvent{Name: e.Name, OK: true, Data: base64.StdEncoding.EncodeToString(b), Dur: readThumbDur(b)}) {
 					return
 				}
 				continue
@@ -539,7 +607,7 @@ func (a *App) hFsThumbs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 			continue
 		}
-		if !emit(thumbEvent{Name: it.e.Name, OK: true, Data: base64.StdEncoding.EncodeToString(b)}) {
+		if !emit(thumbEvent{Name: it.e.Name, OK: true, Data: base64.StdEncoding.EncodeToString(b), Dur: readThumbDur(b)}) {
 			return
 		}
 	}
@@ -845,6 +913,45 @@ func encodeThumb(src image.Image) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// ffmpegDuration reads a video's duration in seconds from `ffmpeg -i` stderr (no decoding).
+func ffmpegDuration(ff, p string) float64 {
+	var errb bytes.Buffer
+	cmd := exec.Command(ff, "-hide_banner", "-i", p)
+	hideWindow(cmd)
+	cmd.Stderr = &limitedBuf{b: &errb, max: 16 << 10}
+	done := make(chan error, 1)
+	if err := cmd.Start(); err != nil {
+		return 0
+	}
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		cmd.Process.Kill()
+		return 0
+	}
+	s := errb.String()
+	idx := strings.Index(s, "Duration: ")
+	if idx < 0 {
+		return 0
+	}
+	rest := s[idx+len("Duration: "):]
+	if comma := strings.IndexAny(rest, ", \r\n"); comma >= 0 {
+		rest = rest[:comma]
+	}
+	parts := strings.Split(rest, ":")
+	if len(parts) != 3 {
+		return 0
+	}
+	hh, err1 := strconv.ParseFloat(parts[0], 64)
+	mm, err2 := strconv.ParseFloat(parts[1], 64)
+	ss, err3 := strconv.ParseFloat(parts[2], 64)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return 0
+	}
+	return hh*3600 + mm*60 + ss
 }
 
 // ffmpegFrame takes one frame at ss seconds as a JPEG (empty when the video is shorter).
