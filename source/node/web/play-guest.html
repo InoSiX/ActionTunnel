@@ -317,8 +317,7 @@ function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<di
  // as Watch Together: the slider at 0 is mute, and unmuting from there goes back to full
  vols.forEach(v=>v.oninput=()=>{a.volume=+v.value/100;a.muted=a.volume===0;if(!a.muted)a.play().catch(()=>{})});bm.onclick=$("#fsmute").onclick=()=>{a.muted=!a.muted;if(!a.muted){if(a.volume===0)a.volume=1;a.play().catch(()=>{})}snd()};a.onvolumechange=snd;snd();
  const bri=$("#bri"),briv=$("#briv"),brirst=$("#brirst");
- let BRI=100;try{const sv=+localStorage.getItem("at_play_bright");if(sv>=50&&sv<=150)BRI=Math.round(sv)}catch(_){}
- const applyBri=v=>{BRI=Math.max(50,Math.min(150,Math.round(+v||100)));bri.value=BRI;briv.textContent=BRI+"%";const c=$("#cv");if(c)c.style.filter=BRI===100?"":`brightness(${BRI}%)`;try{localStorage.setItem("at_play_bright",String(BRI))}catch(_){}};
+ const applyBri=v=>{BRI=Math.max(50,Math.min(150,Math.round(+v||100)));bri.value=BRI;briv.textContent=BRI+"%";try{localStorage.setItem("at_play_bright",String(BRI))}catch(_){}};
  bri.oninput=()=>applyBri(bri.value);bri.ondblclick=()=>applyBri(100);brirst.onclick=()=>applyBri(100);applyBri(BRI);
  wireDock();wirePanel();wireHud();wireVoiceControls();
  $("#mepad").appendChild(PADMAP);
@@ -440,9 +439,16 @@ function start(){shell();const j=ST.j;title(j.label);document.querySelectorAll("
 
 // ---------- the picture: drawn on a canvas, so no browser puts a video player on it ----------
 let view=null; // stops the picture that is being drawn
+// Brightness is part of drawing the picture, only on this screen. No CSS filter: that makes the
+// browser run an extra full-size pass over every frame, which a weak PC cannot keep up with.
+let BRI=100;try{const sv=+localStorage.getItem("at_play_bright");if(sv>=50&&sv<=150)BRI=Math.round(sv)}catch(_){}
 function paint(src,w,h){const c=$("#cv");if(!c||!w||!h)return;
  if(c.width!==w||c.height!==h){c.width=w;c.height=h;ST.res=w+" × "+h;const s=$("#stage");s.style.aspectRatio=w+" / "+h;s.style.setProperty("--ar",w/h)}
- (c.ctx||(c.ctx=c.getContext("2d",{alpha:false,desynchronized:true}))).drawImage(src,0,0,w,h);if(!ST.drawn){ST.drawn=true;cover("")}}
+ const x=c.ctx||(c.ctx=c.getContext("2d",{alpha:false,desynchronized:true}));x.drawImage(src,0,0,w,h);
+ // darker: black blended over it. Brighter: the same picture added on top. Both give exactly picture × BRI%.
+ if(BRI<100){x.globalAlpha=1-BRI/100;x.fillRect(0,0,w,h);x.globalAlpha=1}
+ else if(BRI>100){x.globalAlpha=BRI/100-1;x.globalCompositeOperation="lighter";x.drawImage(src,0,0,w,h);x.globalCompositeOperation="source-over";x.globalAlpha=1}
+ if(!ST.drawn){ST.drawn=true;cover("")}}
 function stopView(){if(view)view();view=null;ST.drawn=false}
 function showTrack(track){stopView();let stop=false;
  // Chrome and Edge hand out each decoded frame at once: drawn the moment it arrives, only the newest kept
@@ -636,6 +642,7 @@ setInterval(async()=>{const pc=ST.pc;if(!pc||!ST.up)return;let fps=0,via="",jb=0
  if(!codec&&n){codec="JPEG";fps=n/sec}
  if(was.pc===pc&&jbn>was.jbn)jb=1000*(jbd-was.jbd)/(jbn-was.jbn);
  ST.fps=Math.round(fps);ST.jb=jb;ST.via=via;ST.q={codec:codec||"—",res:ST.res||"—",fps:ST.fps,mbps:Math.max(0,(all-was.all)*8/sec/1e6),loss:dl+dg>0?100*dl/(dl+dg):0};showLat();
+ if(ST.sid)API("stats",{sid:ST.sid,stream:{...ST.q,held:jb}}).catch(()=>{}); // the room window shows it
  if(ST.q.loss>5)report("packets are being lost");
  ST.still=ST.video&&!ST.dark&&!document.hidden&&all===was.all?(ST.still||0)+1:0;if(ST.still===5)report("no new picture for 10 seconds")},2000);
 function showQual(){const q=ST.q,el=$("#qual");if(!q||!el)return;const bw=(q.mbps<10?q.mbps.toFixed(1):Math.round(q.mbps))+" Mbit/s";

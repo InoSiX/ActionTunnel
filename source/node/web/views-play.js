@@ -79,6 +79,10 @@ const PLAY_CSS=`#plr{gap:8px}
 .plslot.sel,.plchip.sel{outline:2px solid var(--acc,#5b8cff)}.plslot.over,.plun.over{outline:2px dashed var(--acc,#5b8cff)}
 .plslot select{width:100%;max-width:100%;font-size:11.5px}
 .plun{flex:1;min-width:0;border:1px dashed var(--line);border-radius:10px;padding:3px 8px;display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.plstats{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:3px;font-size:11px;font-variant-numeric:tabular-nums}
+.plstats-hd,.plstat{display:flex;align-items:baseline;gap:8px;min-width:0}.plstats-hd b{font-size:11.5px}.plstats-hd span{margin-left:auto}
+.plstat b{flex:none;width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.plstat span{min-width:0}
+#plr.small .plstats{margin-top:5px;padding-top:4px;gap:1px;font-size:10px}#plr.small .plstats-hd b{font-size:10.5px}
 .plchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:1px 8px 1px 6px}.plchip svg{width:24px}
 /* a screen with little height (1080p and below, or a large Windows text scale): everything smaller, players side by side */
 #plr.small{gap:5px;font-size:12px}
@@ -139,7 +143,7 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
   <section class="card pltop"><div class="pllinkrow"><div class="pllink" id="pllink"><span class="small muted"><span class="spin"></span> Opening the room…</span></div><div class="row" style="gap:5px;flex:none" id="plvtop"></div></div><p class="small warn hide" id="plwarn"></p><div id="plvoicebox"></div></section>
   <section class="card plshare"><div class="row between"><h3 class="small" style="margin:0">Shared with the room</h3><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div><div id="plsrc"></div>
    <details class="plvidbox"><summary><b>Video &amp; sound</b><span class="plvidsum" id="plvidsum"></span></summary><div id="plvid"></div><label class="plsndrow"><span class="xs muted" style="flex:none">Sound</span><select id="plsnd" title="What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer)."></select></label></details></section>
-  <section class="card" id="plcard"><div class="plhead"><h3 class="small" title="Friends take the next open place with their first button press. Right-click a person to remove them.">Players</h3><div class="plun hide" data-slot="0" id="plun"></div><button class="btn sm" type="button" id="pledit" title="Move people between places">Edit</button></div><div id="plpeople"></div></section></div>`;
+  <section class="card" id="plcard"><div class="plhead"><h3 class="small" title="Friends take the next open place with their first button press. Right-click a person to remove them.">Players</h3><div class="plun hide" data-slot="0" id="plun"></div><button class="btn sm" type="button" id="pledit" title="Move people between places">Edit</button></div><div id="plpeople"></div><div class="plstats hide" id="plstats"></div></section></div>`;
  const q=s=>V.querySelector(s),root=q("#plr");
  root.classList.toggle("small",playSmall());
  const post=async body=>{try{await api("/api/play/host","POST",{link,...body},node)}catch(e){toast(e.message,6000)}};
@@ -265,6 +269,12 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
    el.querySelector("[data-ping]").textContent=!g.connected?"connecting…":g.ping?g.ping+" ms"+(!R.st.pct&&g.pct<100?" · "+g.pct+"% quality":""):""}
   const me=locals().find(g=>g.index===R.me),el=q("#plme");
   if(me&&el){const s=new Set();me.buttons.forEach((b,i)=>{if(b.pressed||b.value>0.5)s.add(i)});playLight(el.querySelector("svg"),s,me.axes)}}
+ // what each connected guest receives, as their page measures it
+ function drawStats(){const el=q("#plstats"),gs=(R.st.guests||[]).filter(g=>g.connected),
+  num=v=>v<10?v.toFixed(1):String(Math.round(v)),total=gs.reduce((a,g)=>a+(g.stream?g.stream.mbps:0),0);
+  const line=s=>s?[s.codec,s.res,Math.round(s.fps)+" fps",num(s.mbps)+" Mbit/s",s.loss.toFixed(1)+" % lost",s.held?"held "+Math.round(s.held)+" ms":""].filter(Boolean).join(" · "):"measuring…";
+  const h=gs.length?`<div class="plstats-hd"><b>Streaming stats</b>${gs.length>1&&total?`<span class="muted">${num(total)} Mbit/s in all</span>`:""}</div>`+gs.map(g=>`<div class="plstat"><b title="${esc(g.name)}">${esc(g.name)}</b><span class="muted">${esc(line(g.stream))}</span></div>`).join(""):"";
+  if(h!==R.stats){R.stats=h;el.classList.toggle("hide",!h);el.innerHTML=h}}
  function apply(st){R.st=st;R.v=String(st.v);
   if(st.label){const n="Play Together - "+st.label;if(document.title!==n)document.title=n}
   const w=q("#plwarn");w.classList.toggle("hide",!st.padError);w.textContent=st.padError||"";
@@ -273,7 +283,7 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
   st.sources=R.src; // sent only when the list is new
   const sk=JSON.stringify([R.sv,st.pct,st.monitor,st.monitor2,st.window,st.sound]);if(sk!==R.srcKey){R.srcKey=sk;drawSources();drawSound();drawSum()}
   const vk=[st.width,st.fps,st.eco,st.h264,st.codec,(st.nativeCodecs||[]).join(),st.mixed,st.pct,st.encSpeed,st.h264Prof,st.rateCtrl,st.keySecs].join();if(vk!==R.vidKey){R.vidKey=vk;drawVideo();drawSum()}
-  people();lights()
+  people();lights();drawStats()
   if(!R.fitted&&R.src){R.fitted=true;playFit(root)}}
  function people(){if(!R.st||R.over)return;
   const k=JSON.stringify([R.edit,R.pick,R.me,!!R.st.p1free,(R.st.guests||[]).map(g=>[g.sid,g.name,g.slot,g.connected]),locals().map(g=>g.index)]);
