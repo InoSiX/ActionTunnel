@@ -5,7 +5,7 @@
 - "Why can't I reach it?" on offline or failing devices, on the web and on Android, shows each way to the device and which one fails.
 - On phones the bottom bar has Remote Desktop where Storage was, and More is grouped like the menu on the computer. A bottom bar you customized is kept.
 - Back now closes a dialog left open, such as File Drop's folder picker.
-- Activities › Chat no longer shows the IRC port; "Copy server address" copies it.
+- Activities no longer shows how to connect outside programs: the IRC note under Chat's channels and the Mumble address line under Voice are gone.
 - The Tools tab "Wake-on-LAN" is now "Wake diagnostics".
 
 - Play Together: the guest's brightness slider no longer puts a filter over the video. The level is now
