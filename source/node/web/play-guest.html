@@ -636,6 +636,7 @@ setInterval(async()=>{const pc=ST.pc;if(!pc||!ST.up)return;let fps=0,via="",jb=0
  if(!codec&&n){codec="JPEG";fps=n/sec}
  if(was.pc===pc&&jbn>was.jbn)jb=1000*(jbd-was.jbd)/(jbn-was.jbn);
  ST.fps=Math.round(fps);ST.jb=jb;ST.via=via;ST.q={codec:codec||"—",res:ST.res||"—",fps:ST.fps,mbps:Math.max(0,(all-was.all)*8/sec/1e6),loss:dl+dg>0?100*dl/(dl+dg):0};showLat();
+ if(ST.sid)API("stats",{sid:ST.sid,stream:{...ST.q,held:jb}}).catch(()=>{}); // the room window shows it
  if(ST.q.loss>5)report("packets are being lost");
  ST.still=ST.video&&!ST.dark&&!document.hidden&&all===was.all?(ST.still||0)+1:0;if(ST.still===5)report("no new picture for 10 seconds")},2000);
 function showQual(){const q=ST.q,el=$("#qual");if(!q||!el)return;const bw=(q.mbps<10?q.mbps.toFixed(1):Math.round(q.mbps))+" Mbit/s";
