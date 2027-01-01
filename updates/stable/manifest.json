@@ -1,66 +1,66 @@
 {
   "channel": "stable",
-  "expires": 1861726228,
+  "expires": 1861854193,
   "files": {
     "linux-amd64": {
-      "sha256": "ae5c6d3bd15c4d1d304248bfaebd8f1086f506308b1745bd123b244c9f0f2def",
-      "size": "36204704",
+      "sha256": "0f52ac6ed96cd4dba87c75832a3c5ca1e7407d0537dc15762fffc24c89284a25",
+      "size": "37462176",
       "url": "linux-x64/actiontunnel"
     },
     "linux-amd64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "a85240cbde2c30c93280b9cf32438470eccc9668b60d947da80afe3ff778bfd5",
+      "sha256": "8630ee9709746970ca5f823de997d77599b51c7458553fb3a619b77f1b940a20",
       "size": "1060864",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "linux-arm64": {
-      "sha256": "e20b118760dba4a545ed7f6ba8d9844d6379b370b78c2d6955488021fe50a759",
-      "size": "34013344",
+      "sha256": "3fa313499691bd7f1f238f25eab6c31f1a2088eb1856165313e3940cff2e28d9",
+      "size": "35258528",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "linux-arm64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "a85240cbde2c30c93280b9cf32438470eccc9668b60d947da80afe3ff778bfd5",
+      "sha256": "8630ee9709746970ca5f823de997d77599b51c7458553fb3a619b77f1b940a20",
       "size": "1060864",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "f1c01634a19a6da0aa2d0ba7d08ddd4f3ed05832b8e1bcd0ed3fa58e7aca1797",
-      "size": "34904853",
-      "url": "android/ActionTunnel-1.0.22.apk"
+      "sha256": "95747786eceff9ed20afda6655194341ab4b469e24b2371053bb5cf3bfd2163d",
+      "size": "36058302",
+      "url": "android/ActionTunnel-1.0.23.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "097cf93537c568a3556e5d63d59a16d78fe5877a8248ea0c9ce6cf53d019bc73",
-      "size": "12558398",
-      "url": "linux-x64/actiontunnel_1.0.22_amd64.deb"
+      "sha256": "779a7b28f190d18ffdce53d00811cfc9a18dbfafb5154ca09f6a1f2c82cd7908",
+      "size": "13742886",
+      "url": "linux-x64/actiontunnel_1.0.23_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "aeacbe61d5676928c0858d0f61c657638ccd8843e99cdfa75c32ecd3b577797f",
-      "size": "11462516",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.22_arm64.deb"
+      "sha256": "db27df62209600bec03a6de8a0f60bf7722673f217fde44e2974ffc1206aee41",
+      "size": "12646210",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.23_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "fd6e30645c496b90b3997bf828216224ea4f8aae800ae79aa4d948e46d81bc31",
-      "size": "15554560",
-      "url": "synology/ActionTunnel-1.0.22-x86_64.spk"
+      "sha256": "cc57035260822fa6f7889bf7339cade326cc922360ad9b7a4cf9a005edbc3d78",
+      "size": "16762880",
+      "url": "synology/ActionTunnel-1.0.23-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "3b238a8abf23a42a319bbdddc2a532750d205212b3e55e564406a5bfb9f5029e",
-      "size": "20130178",
-      "url": "windows/ActionTunnel-1.0.22-Setup.exe"
+      "sha256": "38032aae76581ee95de53a85867ad220debb9bb1c4edf3647936f4fb1385f745",
+      "size": "21335337",
+      "url": "windows/ActionTunnel-1.0.23-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "3b238a8abf23a42a319bbdddc2a532750d205212b3e55e564406a5bfb9f5029e",
-      "size": "20130178",
-      "url": "windows/ActionTunnel-1.0.22-Setup.exe"
+      "sha256": "38032aae76581ee95de53a85867ad220debb9bb1c4edf3647936f4fb1385f745",
+      "size": "21335337",
+      "url": "windows/ActionTunnel-1.0.23-Setup.exe"
     }
   },
-  "notes": "Remote desktop links with one-time passwords, a portable Remote Desktop tool, Play Together and remote screen fixes, faster phone connect",
-  "sig": "rIKLYbXoEPsB5Yn4HzJAq0+yK2wUioEW14ebHbclZNZS46oCR04Rlu9kwSg0ZxlMYlPVNv/f9zZbsmac6OiXCQ==",
-  "version": "1.0.22"
+  "notes": "A filing scientist animation on file transfers, Play Together video quality controls, steadier Cluster Master, media and file browser improvements.",
+  "sig": "erxFxb04j3swPQCEX1MX3Rl8+i/P2Fv5zsyKZSxdh8KoBioX8UVGZyk+IPFbyMW4s6dIElUPequQMAoTlVUkCw==",
+  "version": "1.0.23"
 }
