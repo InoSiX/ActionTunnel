@@ -50,9 +50,10 @@ func TestLaptopsOutOfMasterRole(t *testing.T) {
 	}
 	st.LaptopMaster = false
 	a.recPut("settings", "site", st, false, "root", f.root)
-	// only the laptop is on (besides this device, n1, which is a desktop here): n1 holds
+	// only the laptop is on of the listed masters (this device, n1, is a desktop that was not
+	// listed): an unlisted device does not take the role, the listed laptop does
 	delete(a.online, "n3")
-	if h := a.relayHolder(); h != a.node.NodeID {
+	if h := a.relayHolder(); h != "n2" {
 		t.Fatalf("laptop and this PC on: %s", h)
 	}
 	// a device behind on recoveries never holds the role

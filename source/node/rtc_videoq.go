@@ -4,6 +4,7 @@ package main
 // of a large picture, which must not hold up the sound and rumble that arrive behind it.
 
 import (
+	"encoding/binary"
 	"sync"
 	"time"
 )
@@ -40,6 +41,9 @@ func newVideoQueue(t videoOut, passed func(int)) *videoQueue {
 
 // isAnnexBKey reports whether an Annex-B access unit starts a decodable sequence (keyframe).
 func isAnnexBKey(codec string, b []byte) bool {
+	if codec == "av1" {
+		return av1KeyFrame(b)
+	}
 	if codec == "h265" {
 		return hevcKeyFrame(b)
 	}
@@ -114,4 +118,28 @@ func (q *videoQueue) close() {
 	close(q.ch)
 	q.mu.Unlock()
 	<-q.done
+}
+
+// av1KeyFrame: the packet carries a sequence header (OBU type 1), which the hardware encoder
+// puts in front of every key frame.
+func av1KeyFrame(b []byte) bool {
+	for len(b) > 0 {
+		h := b[0]
+		if h>>3&15 == 1 {
+			return true
+		}
+		i := 1
+		if h&4 != 0 { // extension byte
+			i++
+		}
+		if h&2 == 0 || i >= len(b) { // no size field: this OBU is the rest
+			return false
+		}
+		size, n := binary.Uvarint(b[i:])
+		if n <= 0 || size > uint64(len(b)-i-n) {
+			return false
+		}
+		b = b[i+n+int(size):]
+	}
+	return false
 }

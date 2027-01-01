@@ -26,3 +26,12 @@
 
 ## File transfers
 - A scientist now carries the files to a filing cabinet beside every transfer's progress bar: web, Windows, Linux, DSM and Android, and the File Drop guest page. He walks, or runs on fast transfers, and shuts the drawer as the transfer reaches 100 %.
+
+## Cluster Master
+- Only the devices chosen as Cluster Masters can take the role (an option lets another step in after all of them have been away 5 minutes). A dropped clipboard wait, a planned restart or a wake from sleep no longer causes a handover (PR 353).
+
+## Play Together picture
+- The room window has video quality controls: codec (H.264, H.265, and AV1 where the graphics card encodes it), encoder detail, H.264 profile, rate control and keyframe interval, with a wider bitrate range (PRs 356 to 362).
+
+## Media, files and remote screen
+- Media player, bookmarks and file browser improvements, an external app's playback is remembered, and an idle remote screen disconnects after 2 hours (PR 363).

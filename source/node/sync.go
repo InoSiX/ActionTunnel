@@ -95,8 +95,20 @@ func (a *App) electRelay() string {
 	if a.upSince == nil {
 		a.upSince = map[string]time.Time{}
 	}
-	defined := a.definedMastersLocked()
 	order := a.relayOrderFull()
+	// the listed Cluster Masters in the order they may take the role: a listed laptop or a
+	// device behind on recoveries comes after the other listed ones
+	listed := map[string]bool{}
+	for _, id := range a.definedMastersLocked() {
+		listed[id] = true
+	}
+	defined := []string{}
+	for _, id := range order {
+		if listed[id] {
+			defined = append(defined, id)
+			listed[id] = false
+		}
+	}
 	for _, id := range order {
 		if a.isOnline(id) {
 			if _, ok := a.upSince[id]; !ok {

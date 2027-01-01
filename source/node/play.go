@@ -462,6 +462,10 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		if codec == "h265" && (!takes265 || !lk.Mixed && !playAll265(lk.ID, in.SID)) {
 			codec = "h264"
 		}
+		// AV1 only to a guest whose browser offers it; the others get H.264
+		if codec == "av1" {
+			codec = rtcPickCodec("av1", in.SDP, []string{"av1"})
+		}
 		res, code, msg := a.rtcOpen(rtcOfferIn{Room: lk.ID, SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
 			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true, AtOnce: !in.Smoother, Wrap265: in.Wrap265 && !in.NoHEVC, Pct: pct,
 			EncSpeed: lk.EncSpeed, H264Prof: lk.H264Prof, RateCtrl: lk.RateCtrl, KeySecs: lk.KeySecs, Shared: true}, name, in.SID)
@@ -487,7 +491,15 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 				subSess.no265 = true
 				subSess.mu.Unlock()
 			}
-			a.playSubscribe(lk.ID, in.SID, subSess, codec, mode, pct, offerTakesMain(in.SDP))
+			// what the session really got: this PC may have no AV1 encoder after all
+			if codec == "av1" {
+				subSess.mu.Lock()
+				if subSess.codec != "av1" {
+					codec = "h264"
+				}
+				subSess.mu.Unlock()
+			}
+			a.playSubscribe(lk.ID, in.SID, subSess, codec, mode, pct, offerTakesMain(in.SDP), offerTakesHigh(in.SDP))
 		}
 		a.playRecodec(lk.ID) // the others, when this guest changes what the room can have
 		writeJSON(w, 200, res)
@@ -636,6 +648,11 @@ func (a *App) playRecodec(link string) {
 	for _, s := range gs {
 		all = all && s.takes265()
 	}
+	// A guest already connected is never moved to AV1 (a new connection gets it), and one
+	// on AV1 stays on it: that track carries nothing else.
+	if want == "av1" {
+		want = "h264"
+	}
 	if !lk.Mixed {
 		c := want
 		if c == "h265" && !all {
@@ -678,14 +695,14 @@ func (a *App) playRecodec(link string) {
 		s.mu.Lock()
 		cur := s.codec
 		s.mu.Unlock()
-		if cur == c {
+		if cur == c || cur == "av1" {
 			continue
 		}
 		if unsub := s.onUnsub; unsub != nil {
 			s.onUnsub = nil
 			unsub()
 		}
-		a.playSubscribe(link, sid, s, c, mode, lk.Pct, false)
+		a.playSubscribe(link, sid, s, c, mode, lk.Pct, false, false)
 	}
 }
 
