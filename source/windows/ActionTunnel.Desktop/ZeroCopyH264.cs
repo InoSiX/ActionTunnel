@@ -61,6 +61,8 @@ namespace ActionTunnel.Desktop
         public int QualityVsSpeed { get; private set; } = 50;
         /// <summary>Media Foundation RateControlMode (1 Peak VBR, 0 CBR).</summary>
         public int RateControl { get; private set; } = 1;
+        /// <summary>HRESULT returned by CODECAPI_AVEncCommonMeanBitRate during open (negative if rejected).</summary>
+        public int BitrateHResult { get; private set; }
         public double CapMs { get; private set; }
         public double EncMs { get; private set; }
         public bool IsBusy { get { lock (poolLock) return inFlightSlots.Count > 0 || pendingSlots.Count > 0; } }
@@ -652,7 +654,7 @@ namespace ActionTunnel.Desktop
                 uint rcFallback = RateControl == 0 ? 1u : 0u;
                 if (SetCodecU32(CODECAPI_AVEncCommonRateControlMode, rcMode) < 0)
                     SetCodecU32(CODECAPI_AVEncCommonRateControlMode, rcFallback);
-                SetCodecU32(CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
+                BitrateHResult = SetCodecU32(CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
                 SetCodecU32(CODECAPI_AVEncCommonQualityVsSpeed, (uint)QualityVsSpeed);
                 SetCodecU32(CODECAPI_AVEncMPVGOPSize, (uint)(fps * keySeconds));
                 SetCodecU32(CODECAPI_AVEncMPVDefaultBPictureCount, 0u);        // 0 B-frames for minimal latency

@@ -194,7 +194,7 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
    encSpeed:st.encSpeed==null?50:st.encSpeed,h264Prof:st.h264Prof||0,rateCtrl:st.rateCtrl||"vbr",keySecs:st.keySecs||0};
   const sel=(k,label,tip,opts,val)=>`<label class="vkfld" title="${esc(tip)}"><span>${label}</span><select name="${k}" data-v="${k}" title="${esc(tip)}">${opts.map(([ov,t])=>`<option value="${ov}"${String(ov)===String(val)?" selected":""}>${t}</option>`).join("")}</select></label>`;
   const codecOpts=native.map(c=>[c,PLAY_CODEC_LABEL[c]||c.toUpperCase()+" (Zero-Copy)"]);
-  const quality=sel("pct","Quality","How much data the picture may use. Higher presets improve fast-motion detail (up to 80 Mbit/s cap). Automatic adapts down if a guest drops packets.",PLAY_QUALITY,v.pct);
+  const quality=sel("pct","Quality","How much data the picture may use. Higher presets improve fast-motion detail (up to 48 Mbit/s at 1440p and 80 Mbit/s at 4K). Automatic adapts down if a guest drops packets.",PLAY_QUALITY,v.pct);
   const effort=sel("encSpeed","Encoding effort","Controls how hard your GPU works on compression (QualityVsSpeed). Higher detail looks sharper at the same bitrate with ~1–2 ms extra encode time.",PLAY_SPEED,v.encSpeed);
   const prof=sel("h264Prof","H.264 profile","Used whenever H.264 is active. High enables 8x8 transform and CABAC for sharper detail; Baseline maximizes compatibility with older devices.",PLAY_H264_PROF,v.h264Prof);
   const rc=sel("rateCtrl","Bitrate mode","Peak VBR spends extra bits on busy scenes for better average quality. CBR keeps bandwidth flat for steadier throughput on tight connections.",PLAY_RATE,v.rateCtrl);
