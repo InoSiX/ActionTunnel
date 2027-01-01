@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -248,5 +249,40 @@ func TestFsThumbSidecarAndStreaming(t *testing.T) {
 	}
 	if _, err := os.Stat(renamedSidecar); !os.IsNotExist(err) {
 		t.Fatalf("sidecar should be removed when source file is removed")
+	}
+}
+
+// A video thumbnail saved without a length gets it added the next time the folder is shown.
+func TestFsThumbsAddsMissingDuration(t *testing.T) {
+	a := newTestApp(t)
+	ff := a.ffmpegPath()
+	if ff == "" {
+		t.Skip("no ffmpeg")
+	}
+	dir := t.TempDir()
+	a.node.Folders = []Folder{{Name: "v", Path: dir}}
+	vid := filepath.Join(dir, "clip.mp4")
+	if out, err := exec.Command(ff, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=10", "-pix_fmt", "yuv420p", vid).CombinedOutput(); err != nil {
+		t.Skipf("cannot make a test video: %v %s", err, out)
+	}
+	fi, err := os.Stat(vid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &localStore{base: dir}
+	ents, err := st.List("")
+	if err != nil || len(ents) != 1 {
+		t.Fatalf("list: %v %v", ents, err)
+	}
+	saveSidecarThumb(thumbSidecarPath(vid), makeTestJPEG(t, 320, 240), fi.Size(), ents[0].Mod)
+	ctx := &Ctx{U: &UserRec{Status: "active", Master: true, Perms: map[string][]string{"files.read": {"*"}}, Folders: []string{"*"}}}
+	rec := httptest.NewRecorder()
+	a.hFsThumbs(rec, httptest.NewRequest("GET", "/api/fs/thumbs?loc=n/n1/v&video=1", nil), ctx)
+	if !strings.Contains(rec.Body.String(), `"dur":3`) {
+		t.Fatalf("no duration sent: %.200s", rec.Body.String())
+	}
+	b, err := os.ReadFile(thumbSidecarPath(vid))
+	if err != nil || readThumbDur(b) != 3 {
+		t.Fatalf("duration not saved: %v %v", readThumbDur(b), err)
 	}
 }

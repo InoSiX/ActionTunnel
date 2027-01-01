@@ -95,7 +95,7 @@ S.homeJobs=S.homeJobs||[];
 S.homeRooms=S.homeRooms||[];
 S.homeWol=S.homeWol||null;
 
-const HH_NODE_W=144,HH_NODE_H=52,HH_PILL_H=22,HH_PILL_PAD=6;
+const HH_NODE_W=164,HH_NODE_H=52,HH_PILL_H=22,HH_PILL_PAD=6;
 function hhRectOverlap(a,b){return a.x1<b.x2&&a.x2>b.x1&&a.y1<b.y2&&a.y2>b.y1}
 function hhNodeRect(n,pad){return{x1:n.x-HH_NODE_W/2-pad,y1:n.y-HH_NODE_H/2-pad,x2:n.x+HH_NODE_W/2+pad,y2:n.y+HH_NODE_H/2+pad}}
 function hhClipToBorder(from,to){const dx=to.x-from.x,dy=to.y-from.y;if(!dx&&!dy)return{x:from.x,y:from.y};
@@ -150,6 +150,15 @@ function hhTransferGroups(hub,byId){
  });
  return[...map.values()]}
 
+// the round button on a map node: Sleep while it is awake, Wake while it is asleep or off
+function hhNodePower(it){const n=it.node;if(!n||it.waking)return null;
+ if(n.online)return canSleepNow(n)?["sleep","moon","Sleep "+n.name]:null;
+ return !n.noWake&&!n.refused&&can("power.wake",n.id)?["wake","bolt","Wake "+n.name]:null}
+function hhPowerBtnSVG(it){const p=hhNodePower(it);if(!p)return"";
+ return`<g class="hh-pw ${p[0]}" transform="translate(${(it.x+HH_NODE_W/2-22).toFixed(1)},${it.y.toFixed(1)})" data-act="${p[0]}" data-arg="${esc(it.id)}" role="button" tabindex="0" aria-label="${esc(p[2])}"><title>${esc(p[2])}</title><circle r="16"/>${svg(p[1],18).replace("<svg ",'<svg x="-9" y="-9" ')}</g>`}
+// Enter and Space press what the mouse would on the map
+document.addEventListener("keydown",e=>{if(e.key!=="Enter"&&e.key!==" ")return;const g=e.target.closest&&e.target.closest(".hh-map [data-act]");if(!g)return;e.preventDefault();g.dispatchEvent(new MouseEvent("click",{bubbles:true}))});
+
 function hhMapSVG(layout){
  if(!layout.hub)return'<p class="small muted">No devices in this cluster yet.</p>';
  const byId=Object.fromEntries(layout.items.map(x=>[x.id,x]));
@@ -170,9 +179,9 @@ function hhMapSVG(layout){
   return`<g transform="translate(${pill.cx.toFixed(1)},${pill.cy.toFixed(1)})" style="cursor:pointer" data-act="go" data-arg="transfers"><title>${esc(tip)}</title><rect x="${(-pill.w/2).toFixed(1)}" y="${(-pill.h/2).toFixed(1)}" width="${pill.w.toFixed(1)}" height="${pill.h}" rx="11" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.4"/><text x="0" y="4" text-anchor="middle" fill="var(--text)" font-size="11" font-family="ui-monospace,Consolas,monospace">${esc(pill.text)}</text></g>`}).join("");
  const selId=S.homeSel&&byId[S.homeSel]?S.homeSel:layout.hub.id;
  const nodes=layout.items.map(it=>{
-  const sel=it.id===selId,dot=it.online?"var(--good)":it.waking?"var(--warn)":"var(--muted)";
+  const sel=it.id===selId,here=!!(S.me&&it.id===S.me.node),room=hhNodePower(it)?12:16,dot=it.online?"var(--good)":it.waking?"var(--warn)":"var(--muted)";
   const sub=it.kind==="phone"?(it.online?"Phone · active":"Phone · idle"):it.online?(it.relay?"Master · online":"Online"):it.waking?"Waking…":offLabel(it.node);
-  return`<g transform="translate(${(it.x-HH_NODE_W/2).toFixed(1)},${(it.y-HH_NODE_H/2).toFixed(1)})" style="cursor:pointer" data-act="homeSel" data-arg="${esc(it.id)}" role="button" tabindex="0" aria-label="${esc(it.name)}"><rect width="${HH_NODE_W}" height="${HH_NODE_H}" rx="12" fill="${sel?"var(--raised)":"var(--bg)"}" stroke="${sel?"var(--accent)":"var(--line)"}" stroke-width="${sel?2.2:1.2}"/><circle cx="16" cy="20" r="4" fill="${dot}" class="${it.online||it.waking?"hh-pulse":""}"/><text x="27" y="24" fill="var(--text)" font-size="12.5" font-weight="600">${esc(it.name.length>13?it.name.slice(0,12)+"…":it.name)}</text><text x="16" y="41" fill="var(--muted)" font-size="11">${esc(sub)}</text></g>`}).join("");
+  return`<g transform="translate(${(it.x-HH_NODE_W/2).toFixed(1)},${(it.y-HH_NODE_H/2).toFixed(1)})" style="cursor:pointer" data-act="homeSel" data-arg="${esc(it.id)}" role="button" tabindex="0" aria-label="${esc(it.name)}${here?" (you are connected to this device)":""}">${here?`<title>You are connected to ${esc(it.name)}</title><rect class="hh-here-ring" x="-5" y="-5" width="${HH_NODE_W+10}" height="${HH_NODE_H+10}" rx="16"/>`:""}<rect width="${HH_NODE_W}" height="${HH_NODE_H}" rx="12" fill="${sel?"var(--raised)":"var(--bg)"}" stroke="${sel?"var(--accent)":"var(--line)"}" stroke-width="${sel?2.2:1.2}"/><circle cx="16" cy="20" r="4" fill="${dot}" class="${it.online||it.waking?"hh-pulse":""}"/><text x="27" y="24" fill="var(--text)" font-size="12.5" font-weight="600">${esc(it.name.length>room?it.name.slice(0,room-1)+"…":it.name)}</text><text x="16" y="41" fill="var(--muted)" font-size="11">${esc(sub)}</text>${here?`<g class="hh-here" transform="translate(${HH_NODE_W/2},-3)"><rect x="-43" y="-8" width="86" height="16" rx="8"/><text y="3.5" text-anchor="middle">CONNECTED</text></g>`:""}</g>${hhPowerBtnSVG(it)}`}).join("");
  return`<svg class="hh-map" viewBox="0 0 ${layout.vw} ${layout.vh}" role="img" aria-label="Cluster map">${links}${nodes}${pills}</svg>`}
 
 function hhOmniItems(){
@@ -212,10 +221,6 @@ function hhSpotlightHTML(items){
   if(can("files.read",n.id))acts.push(`<button class="hh-act" data-act="homeGoNode" data-arg="${esc(n.id)}" data-v="files">${svg("folder",15)}<span><span class="hh-act-t">Browse Files</span><span class="hh-act-s">Shared folders</span></span></button>`);
   if(can("procs.view",n.id))acts.push(`<button class="hh-act" data-act="homeGoNode" data-arg="${esc(n.id)}" data-v="tasks">${svg("tasks",15)}<span><span class="hh-act-t">Task Manager</span><span class="hh-act-s">Apps &amp; services</span></span></button>`);
   if(can("metrics.view",n.id))acts.push(`<button class="hh-act" data-act="homeGoNode" data-arg="${esc(n.id)}" data-v="monitor">${svg("monitor",15)}<span><span class="hh-act-t">Deep Monitor</span><span class="hh-act-s">Sensors &amp; cores</span></span></button>`);
-  if(hasCap(n,"power")&&powerActs(n,true).length)acts.push(`<button class="hh-act" data-act="power" data-arg="${esc(n.id)}">${svg("moon",15)}<span><span class="hh-act-t">Power Options</span><span class="hh-act-s">Sleep, restart, delay</span></span></button>`);
- }else{
-  acts.push(`<button class="hh-act pri" data-act="wake" data-arg="${esc(n.id)}" ${can("power.wake",n.id)&&!n.noWake?"":"disabled"}>${svg("bolt",15)}<span><span class="hh-act-t">${n.noWake?"WoL turned off":"Wake on LAN"}</span><span class="hh-act-s">${esc(wakeLabel(n.wake))}</span></span></button>`);
-  if(can("power.sleep",n.id)||can("power.restart",n.id)||can("power.wake",n.id))acts.push(`<button class="hh-act" data-act="powerHistory" data-arg="${esc(n.id)}">${svg("power",15)}<span><span class="hh-act-t">Power History</span><span class="hh-act-s">Last seen ${ago(n.lastSeen)}</span></span></button>`);
  }
  const strip=n.online&&can("metrics.view",n.id)?`<button class="hh-strip" data-act="homeGoNode" data-arg="${esc(n.id)}" data-v="monitor" title="Open ${esc(n.name)} in Monitor">
    <div class="row between small"><span class="muted">${esc(((n.nets||[])[0]||{}).ip||"Online")}${m&&m.uptime?" · Up "+dur(m.uptime):""}</span><span class="acc" style="font-weight:600">Monitor →</span></div>
@@ -224,7 +229,20 @@ function hhSpotlightHTML(items){
   :`<div class="banner small"><span class="grow">${n.online?"Online":n.waking&&n.waking.state==="waking"?"Waking up…":notAnswering(n)?"Seen, but not answering":offLabel(n)+" · seen "+ago(n.lastSeen)}</span></div>`;
  return`<div class="hh-card"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0"><span class="ico">${svg(devIcon(n),18)}</span><div style="min-width:0"><b class="ell" style="display:block">${esc(n.name)}</b><span class="xs muted">${n.relay?"Cluster Master":esc(n.os)}${n.version?" · v"+esc(n.version):""}</span></div></div><div class="row nowrap" style="gap:4px">${devInfoBtn(n)}<span class="pill ${n.online?"good":notAnswering(n)?"warn":""}">${n.online?"Online":notAnswering(n)?"No answer":offLabel(n)}</span></div></div>
   ${strip}${n.online&&S.metricsErr[n.id]&&!S.metrics[n.id]?`<div class="banner warn small"><span class="grow">No metrics: ${esc(S.metricsErr[n.id])}</span><button class="btn sm" data-act="metricsCheck" data-arg="${esc(n.id)}">Check</button></div>`:""}
-  <div class="hh-acts">${acts.join("")}</div></div>`}
+  ${hhPowerHTML(n)}${acts.length?`<div class="hh-acts">${acts.join("")}</div>`:""}</div>`}
+
+// the highlighted device's power commands, each one press away
+function hhPowerHTML(n){const id=esc(n.id);
+ const btn=(act,ic,label,cls,extra)=>`<button class="btn sm${cls||""}" data-act="${act}" data-arg="${id}"${extra||""}>${svg(ic,15)}${label}</button>`;
+ const history=can("power.sleep",n.id)||can("power.restart",n.id)||can("power.wake",n.id)?btn("powerHistory","power","History"," ghost",` title="Power history · last seen ${esc(ago(n.lastSeen))}"`):"";
+ let b="";
+ if(n.online){const acts=hasCap(n,"power")?powerActs(n):[];
+  // Sleep goes through the check for apps holding the PC awake
+  b=acts.map(a=>a[0]==="sleep"?btn("sleep",a[3],a[1]):btn("pwr",a[3],a[1],a[4]?" warnb":"",` data-a="${a[0]}"`)).join("");
+  if(hasCap(n,"power")&&powerActs(n,true).length)b+=btn("power","more","More…"," ghost",` title="Delay, or when copies have finished"`)}
+ else b=btn("wake","bolt",n.noWake?"Wake-on-LAN is off":"Wake on LAN"," pri",`${can("power.wake",n.id)&&!n.noWake?"":" disabled"} title="${esc(wakeLabel(n.wake))}"`)+history;
+ if(!b)return"";
+ return`<div class="hh-power" role="group" aria-label="Power · ${esc(n.name)}"><div class="hh-sec-h"><span class="lbl">Power</span>${promptPill(n.id)}${wakePill(n)}</div><div class="hh-pw-row">${b}</div></div>`}
 
 // critical alerts (crash, failed update, attack…): listed first, for as long as the popup
 // would offer them (a week), until dismissed or acknowledged

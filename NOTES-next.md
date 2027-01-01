@@ -3,6 +3,17 @@
 - Play Together: the guest's brightness slider no longer puts a filter over the video. The level is now
   applied while each picture is drawn, which costs far less. It was and is only on the guest's own
   screen: the sharing PC and the stream are not touched.
+- Remote Desktop and VNC: full screen has a close button that closes the whole window. Drag it to any
+  edge; the place is remembered.
 
-## Home
+
+## Home page (web and desktop apps)
 - Critical alerts (a crash, a failed update, an attack, Lockdown) now appear at the top of Now Happening on the Home page, under All and Attention, for a week or until dismissed or acknowledged. Before, they only showed as a popup and under the bell.
+- The highlighted device has a Power section: Sleep, Hibernate, Restart, Shut down, Lock, Display off and More (delay), or Wake on LAN and History while it is off.
+- Cluster map: the device you are connected to has a glowing outline and a "Connected" tag.
+- Cluster map: round buttons to sleep an awake device or wake one that is asleep or off.
+
+## Files
+- The filing scientist has no background any more, shuts the drawer at 100 %, then wipes his brow and polishes his glasses while the transfer finishes up.
+- The File window no longer has him along the bottom: uploads and transfers show him in the Transfers dialog.
+- The File window's Sort box is a normal size again, and video thumbnails show their length, including ones made earlier.

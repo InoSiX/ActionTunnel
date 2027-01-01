@@ -184,12 +184,12 @@ async function xfMount(V,pop,single){XF.pop=pop;XF.single=!!single;if(single){XF
   <div class="xmid"><nav class="xside" id="xside" aria-label="Places"></nav>
    <div class="xmain"><div class="xfilterbar"><label class="xsearch">${svg("search",13)}<input type="search" id="xq" placeholder="Filter folder…" aria-label="Filter the active pane"></label></div><div class="xpanes"><section class="xpane" id="xp0" data-i="0"></section><section class="xpane" id="xp1" data-i="1"></section></div></div>
    <aside class="xinfo" id="xinfo" aria-label="Info"></aside></div>
-  <div id="xsstrip"></div><div class="xstat" id="xstat"></div></div>`;
+  <div class="xstat" id="xstat"></div></div>`;
  // after 0.9.9: Publish lives in the title bar: the bar above (Files tab) or the window's own
  if(pop&&xfCanPublish()){const slot=$("#pbtools");if(slot!==NOWHERE)slot.innerHTML=`<button class="pbpub" data-act="xfPublish" data-arg="" title="Publish a folder: share a folder on the selected device in Action Tunnel">${svg("pubfolder",16)}<span>Publish</span></button>`}
  xfSide();if(XF.tree&&XF.panes[0].loc)xfTreeOpenPath(XF.panes[0].loc);xfStatus();(XF.single?[0]:[0,1]).forEach(i=>xfLoad(i));xfWire(V);sysChkWire(V,()=>{if(XF.tc)XF.tc.clear();(XF.single?[0]:[0,1]).forEach(i=>xfLoad(i));xfSide()});xfProbe();S.timers.push(setInterval(()=>{if(!document.hidden)xfProbe()},60000));
  S.timers.push(setInterval(()=>{if(document.hidden||XD.src)return;(XF.single?[0]:[0,1]).forEach(xfWatch)},4000));
- every(3000,async()=>{if(!$("#xstat").isConnected)return;try{const r=await api("/api/jobs");XF.jobs=r.jobs.filter(j=>!j.finished);XF.sjobs=r.jobs.filter(xsKeep);xfStatus()}catch(e){}})};
+ every(3000,async()=>{if(!$("#xstat").isConnected)return;try{const r=await api("/api/jobs");XF.jobs=r.jobs.filter(j=>!j.finished);xfStatus()}catch(e){}})};
 function xfKnown(loc){const p=loc.split("/");if(p[0]==="n")return XF.roots.nodes.some(n=>n.id===p[1]);if(p[0]==="s")return XF.roots.storage.some(s=>s.id===p[1]);return false}
 
 // a device with nothing shared yet offers to share, to whoever may
@@ -473,8 +473,8 @@ async function xfInfo(){const el=$("#xinfo");if(!el.isConnected||!XF.info)return
 
 // ---- the status bar: counts, transfers and uploads, sort, size badge, view and icon size ----
 function xfStatus(){const el=$("#xstat");if(!el.isConnected)return;const P=XF.panes[XF.act],sel=P.ents.filter(e=>P.sel.has(e.name)),tot=sel.reduce((a,e)=>a+((e.dir?e.tree:e.size)||0),0);
- const U=XF.up,D=XF.del,J=XF.jobs||[];xfScene();const jd=J.reduce((a,j)=>a+(j.done||0),0),jt=J.reduce((a,j)=>a+(j.total||0),0);
- el.innerHTML=`<span>${P.ents.length} item${P.ents.length===1?"":"s"}</span>${sel.length?`<span class="xsep"></span><span>${sel.length} selected${tot?", "+bytes(tot):""}</span>`:""}
+ const U=XF.up,D=XF.del,J=XF.jobs||[];xferUpDraw();const jd=J.reduce((a,j)=>a+(j.done||0),0),jt=J.reduce((a,j)=>a+(j.total||0),0);
+ const h=`<span>${P.ents.length} item${P.ents.length===1?"":"s"}</span>${sel.length?`<span class="xsep"></span><span>${sel.length} selected${tot?", "+bytes(tot):""}</span>`:""}
   ${D?`<span class="xsep"></span><span class="xprog xdelprog" title="${esc(D.name)}"><span class="spin"></span>Deleting ${D.n}/${D.total}${D.name?" · "+esc(D.name):""}<i style="--p:${D.total?Math.round(100*D.n/D.total):0}%"></i></span>`:""}
   ${U?`<span class="xsep"></span><span class="xprog" title="${esc(U.name)}">${svg("up",14)}Uploading ${U.n}/${U.files} · ${esc(U.name)}<i style="--p:${U.total?Math.round(100*U.done/U.total):0}%"></i>${Math.round(100*U.done/Math.max(1,U.total))}%<button class="xb sm" data-xf="upcancel" title="Stop uploading" aria-label="Stop uploading">${svg("x",12)}</button></span>`:""}
   ${J.length?`<span class="xsep"></span><button class="xlink" data-xf="jobs" title="Open Transfers">${svg("transfers",14)}${J.length} transfer${J.length===1?"":"s"} running${jt?" · "+Math.round(100*jd/jt)+"%":""}</button>`:""}
@@ -483,13 +483,8 @@ function xfStatus(){const el=$("#xstat");if(!el.isConnected)return;const P=XF.pa
   <span class="xsep"></span><label class="chk xchk" title="Show file size on thumbnails (MB/GB/TB)"><input type="checkbox" id="xshowsz" ${XF.showSize?"checked":""}><span>Size</span></label>
   <span class="xsep"></span>
   <button class="xb sm" data-xf="list" aria-pressed="${XF.view==="list"}" title="Details" aria-label="Details view">${svg("list",14)}</button><button class="xb sm" data-xf="grid" aria-pressed="${XF.view==="grid"}" title="Large icons" aria-label="Icons view">${svg("grid",14)}</button>
-  <span class="xsep"></span><span class="xzl" id="xzl">${XF.view==="list"?"Details":XZ[xfZi(XF.zoom)][1]}</span><button class="xb sm" data-xf="zout" aria-label="Smaller icons" ${XF.view==="list"?"disabled":""}>−</button><input type="range" id="xzoom" min="0" max="${XZ.length-1}" step="1" list="xzticks" value="${xfZi(XF.zoom)}" aria-label="Icon size" aria-valuetext="${XZ[xfZi(XF.zoom)][1]}" ${XF.view==="list"?"disabled":""}><datalist id="xzticks">${XZ.map((x,k)=>`<option value="${k}" label="${x[1]}"></option>`).join("")}</datalist><button class="xb sm" data-xf="zin" aria-label="Larger icons" ${XF.view==="list"?"disabled":""}>+</button>`}
-// the filing scientist above the status bar: the running upload, else the first running transfer
-function xfScene(){const el=$("#xsstrip");if(!el.isConnected)return;const U=XF.up,E=XF.upEnd;let h="";
- if(U)h=xsHTML("xfup:"+U.t0,U.done/Math.max(1,U.total),U.done/Math.max(1,(Date.now()-U.t0)/1000),U.total,"run");
- else if(E&&Date.now()-E.t<5000)h=xsHTML("xfup:"+E.t0,1,0,0,"done");
- else for(const j of XF.sjobs||[]){h=xsJob(j);if(h)break}
- el.innerHTML=h;el.style.padding=h?"4px 8px 0":""}
+  <span class="xsep"></span><span class="xzl" id="xzl">${XF.view==="list"?"Details":XZ[xfZi(XF.zoom)][1]}</span><button class="xb sm" data-xf="zout" aria-label="Smaller icons" ${XF.view==="list"?"disabled":""}>−</button><input type="range" id="xzoom" min="0" max="${XZ.length-1}" step="1" list="xzticks" value="${xfZi(XF.zoom)}" aria-label="Icon size" aria-valuetext="${XZ[xfZi(XF.zoom)][1]}" ${XF.view==="list"?"disabled":""}><datalist id="xzticks">${XZ.map((x,k)=>`<option value="${k}" label="${x[1]}"></option>`).join("")}</datalist><button class="xb sm" data-xf="zin" aria-label="Larger icons" ${XF.view==="list"?"disabled":""}>+</button>`;
+ if(el._h!==h){el._h=h;el.innerHTML=h}}
 // k: a step of XZ (0 = smallest)
 function xfZoom(k){k=Math.max(0,Math.min(XZ.length-1,k));if(XZ[k][0]===XF.zoom)return;XF.zoom=XZ[k][0];xfSave();$("#xw").style.setProperty("--z",XF.zoom+"px");
  const z=$("#xzoom");if(z.isConnected){z.value=k;z.setAttribute("aria-valuetext",XZ[k][1])}const l=$("#xzl");if(l.isConnected)l.textContent=XZ[k][1];clearTimeout(XF.zt);XF.zt=setTimeout(()=>[0,1].forEach(xfPane),60)}
@@ -518,7 +513,7 @@ async function xfWalk(ent,base,out){if(ent.isFile){await new Promise(ok=>ent.fil
 async function xfUpload(dst,list){if(xfBad(dst)){xfRefuse(dst);return}if(XF.up){toast("An upload is already running; wait for it to finish",5000);return}
  const out={files:[],dirs:[]};for(const x of list){if(x.f)out.files.push({f:x.f,rel:x.f.name});else if(x.e)await xfWalk(x.e,"",out)}
  if(!out.files.length&&!out.dirs.length)return false;
- const U=XF.up={name:"",n:0,files:out.files.length,done:0,total:out.files.reduce((a,x)=>a+x.f.size,0),stop:false,t0:Date.now()};xfStatus();let bad=0,last=0;
+ const U=XF.up={name:"",n:0,files:out.files.length,done:0,total:out.files.reduce((a,x)=>a+x.f.size,0),stop:false,t0:Date.now()};xferDock();xfStatus();let bad=0,last=0;
  try{for(const d of out.dirs){const p=d.split("/");try{await api("/api/fs/op","POST",{op:"mkdir",loc:[dst].concat(p.slice(0,-1)).join("/"),name:p[p.length-1]})}catch(e){out.missed=true}}
   for(const x of out.files){if(U.stop)break;U.n++;U.name=x.rel;const loc=joinLoc(dst,x.rel),f=x.f,base=U.done;let off=0;
    while(!U.stop&&(off<f.size||(off===0&&f.size===0))){const blob=f.slice(off,Math.min(off+(8<<20),f.size));
@@ -527,7 +522,7 @@ async function xfUpload(dst,list){if(xfBad(dst)){xfRefuse(dst);return}if(XF.up){
     if(!r.ok){const j=await r.json().catch(()=>({}));if(xfBadMsg({message:j.error,data:j})){xfMark(dst,true,{message:j.error,data:j});U.stop=true;U.gone=true;break}toast(`${x.rel}: ${j.error||"upload failed ("+r.status+")"}`,6000);bad++;break}
     off+=blob.size;U.done=base+off;if(Date.now()-last>400){last=Date.now();xfStatus()}if(f.size===0)break}
    U.done=base+f.size}}
- finally{if(!U.stop&&!bad){XF.upEnd={t:Date.now(),t0:U.t0};setTimeout(xfStatus,5100)}XF.up=null;xfStatus()}
+ finally{if(!U.stop&&!bad){XF.upEnd={t:Date.now(),t0:U.t0,total:U.total,files:U.files};setTimeout(xferUpDraw,10100)}XF.up=null;xfStatus()}
  if(U.gone){xfRefuse(dst);return false}
  toast(U.stop?"Upload stopped":bad?`Uploaded with ${bad} problem${bad>1?"s":""}`:`Uploaded ${out.files.length} file${out.files.length===1?"":"s"} to ${xfLabel(dst)}`,5000);
  [0,1].forEach(i=>{const l=XF.panes[i].loc;if(l===dst||dst.startsWith(l+"/"))xfLoad(i,true)});
@@ -790,7 +785,7 @@ body.popwin #popbar .pbtools button.pbpub{width:auto;padding:0 12px;gap:6px;disp
 .xt.xdel{opacity:.42;pointer-events:none;filter:grayscale(.6)}
 .xtsz,.xtdur{position:absolute;z-index:2;font-size:10px;line-height:1.2;padding:1px 4px;border-radius:3px;background:rgba(0,0,0,.68);color:#fff;pointer-events:none;font-variant-numeric:tabular-nums;max-width:95%;overflow:hidden;white-space:nowrap}
 .xtsz{top:2px;left:2px}.xtdur{bottom:2px;right:2px}.xtdur[hidden]{display:none}
-.xsortw{display:inline-flex;align-items:center;gap:4px}.xsortw select{min-height:0;height:24px;padding:0 4px;font-size:12px;border-radius:4px;background:rgba(255,255,255,.06);color:var(--xtext);border:1px solid var(--xline)}
+.xsortw{display:inline-flex;align-items:center;gap:4px}.xsortw label{margin:0}.xsortw select{width:auto;min-height:0;height:24px;padding:0 4px;font-size:12px;border-radius:4px;background:rgba(255,255,255,.06);color:var(--xtext);border:1px solid var(--xline)}
 html.light .xw .xsortw select{background:rgba(0,0,0,.04)}
 .xchk{gap:4px;margin:0;font-size:12px;color:var(--xmuted);cursor:pointer}.xchk input{margin:0}
 .xmid{display:grid;grid-template-columns:minmax(150px,210px) minmax(0,1fr) 270px;min-height:0;border-top:1px solid var(--xline);border-bottom:1px solid var(--xline)}.xw.noinfo .xmid{grid-template-columns:minmax(150px,210px) minmax(0,1fr)}.xw.noinfo .xinfo{display:none}
