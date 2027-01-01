@@ -68,3 +68,12 @@ func TestOfferTakesMain(t *testing.T) {
 		}
 	}
 }
+
+func TestOfferTakesHigh(t *testing.T) {
+	for sdp, want := range map[string]bool{"a=fmtp:1 profile-level-id=42e01f": false,
+		"a=fmtp:1 profile-level-id=4d001f": false, "a=fmtp:1 profile-level-id=640C1F": true} {
+		if offerTakesHigh(sdp) != want {
+			t.Errorf("%s: want %v", sdp, want)
+		}
+	}
+}

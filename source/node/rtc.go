@@ -636,6 +636,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	if play != "" && offerTakesMain(in.SDP) {
 		ov["main264"] = true
 	}
+	if play != "" && offerTakesHigh(in.SDP) {
+		ov["high264"] = true
+	}
 	// H.265 that gives no picture may change to H.264 on the track that is there
 	if s.switchable && s.video != nil && strings.Contains(strings.ToUpper(in.SDP), "H264/90000") {
 		ov["toH264"] = true
@@ -948,6 +951,11 @@ func writeVideoFrame(t videoOut, frame []byte, gap time.Duration) error {
 func offerTakesMain(sdp string) bool {
 	l := strings.ToLower(sdp)
 	return strings.Contains(l, "profile-level-id=4d") || strings.Contains(l, "profile-level-id=64")
+}
+
+// offerTakesHigh: the offer explicitly advertises H.264 High profile (64).
+func offerTakesHigh(sdp string) bool {
+	return strings.Contains(strings.ToLower(sdp), "profile-level-id=64")
 }
 
 // iceDirectOnly drops the relay (TURN) servers: the picture goes straight between the two
