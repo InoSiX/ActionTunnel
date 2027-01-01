@@ -237,6 +237,7 @@ namespace ActionTunnel.Desktop
         readonly HashSet<string> guestKeys = new HashSet<string>();
         string blockedNote; DateTime blockedAt;
         bool main264; // the viewer's offer takes H.264 Main
+        bool high264; // the viewer's offer takes H.264 High
         long window; // Play Together: one window is shared instead of a screen (0 = a screen)
         long snd; // Play Together, the host's choice: 0 automatic, -1 the whole PC, -2 none, else a window's program
         bool padsOnly; // Play Together: the room's controller helper (no viewer)
@@ -279,6 +280,7 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("play", out var plv) && plv is bool plb) play = plb;
             if (o.TryGetValue("guest", out var gv) && gv is bool gb) guest = gb;
             if (o.TryGetValue("main264", out var mpv) && mpv is bool mpb) main264 = mpb;
+            if (o.TryGetValue("high264", out var hpv) && hpv is bool hpb) high264 = hpb;
             if (o.TryGetValue("padsOnly", out var pov) && pov is bool pob) padsOnly = pob;
             pads.Reserve = padsOnly;
             pct = Math.Max(25, Math.Min(400, I("pct", 100)));
@@ -1052,6 +1054,8 @@ namespace ActionTunnel.Desktop
                 int keySecs = keySecsOpt >= 1 && keySecsOpt <= 30 ? keySecsOpt : (play ? 10 : 2); // Play Together relies on PLI/FIR recovery instead of 2 s IDR bursts
                 bool mainProf = main264 && !hevc && !isAv1; // set for Play Together only
                 int hp = h264Prof == 66 || h264Prof == 77 || h264Prof == 100 ? h264Prof : 0;
+                if (hp == 100 && !high264) hp = main264 ? 77 : 66;
+                else if (hp == 77 && !main264 && play) hp = 66;
                 if (window != 0 && window != noOwnPicture)
                 {
                     long win = window; int max = width;
