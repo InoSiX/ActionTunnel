@@ -226,6 +226,12 @@ function hhSpotlightHTML(items){
   ${strip}${n.online&&S.metricsErr[n.id]&&!S.metrics[n.id]?`<div class="banner warn small"><span class="grow">No metrics: ${esc(S.metricsErr[n.id])}</span><button class="btn sm" data-act="metricsCheck" data-arg="${esc(n.id)}">Check</button></div>`:""}
   <div class="hh-acts">${acts.join("")}</div></div>`}
 
+// critical alerts (crash, failed update, attack…): listed first, for as long as the popup
+// would offer them (a week), until dismissed or acknowledged
+function hhCritItems(){
+ return(S.notes||[]).filter(n=>n.level==="critical"&&Date.now()/1000-n.t<7*86400).map(n=>{const na=noteAction(n);
+  return{k:"att",html:`<div class="hh-item"><span class="hh-item-ico crit">${svg("warn",14)}</span><div class="hh-item-b"><div class="row between nowrap"><b class="small">${esc(n.title)}</b><div class="row nowrap" style="gap:4px">${na?`<button class="btn sm" data-act="go" data-arg="${esc(na[1])}">${esc(na[0])}</button>`:""}<button class="btn icon ghost sm" data-act="homeNoteDismiss" data-arg="${esc(n.id)}" title="Dismiss" aria-label="Dismiss">${svg("x",14)}</button></div></div><span class="xs muted">${ago(n.t)} · ${esc(n.body)}</span></div></div>`}})}
+
 function hhFeedHTML(){
  const f=S.homeFilter||"all",items=[];
  (S.homeJobs||[]).filter(j=>!j.finished).slice(0,5).forEach(j=>{
@@ -237,10 +243,11 @@ function hhFeedHTML(){
   if(n.pawnio==="missing"&&n.online)items.push({k:"att",html:`<div class="hh-item"><span class="hh-item-ico warn">${svg("warn",14)}</span><div class="hh-item-b"><div class="row between nowrap"><b class="small ell">${esc(n.name)}: PawnIO missing</b><button class="btn sm" data-act="pawnInfo" data-arg="${esc(n.id)}">Details</button></div><span class="xs muted">Temperatures and fans are unavailable until installed.</span></div></div>`});
   if(n.waking&&n.waking.state==="failed")items.push({k:"att",html:`<div class="hh-item"><span class="hh-item-ico crit">${svg("warn",14)}</span><div class="hh-item-b"><div class="row between nowrap"><b class="small ell">${esc(n.name)} didn't wake</b><button class="btn sm" data-act="wake" data-arg="${esc(n.id)}">Retry</button></div><span class="xs muted">Did not come online within 2 minutes.</span></div></div>`});
   if(n.online)((S.metrics[n.id]||{}).warnings||[]).forEach(w=>items.push({k:"att",html:`<div class="hh-item"><span class="hh-item-ico warn">${svg("warn",14)}</span><div class="hh-item-b"><div class="row between nowrap"><b class="small ell">${esc(n.name)}: ${esc(w.title)}</b><button class="btn sm" data-act="limitInfo" data-arg="${esc(n.id)}" data-id="${esc(w.id)}">How to fix</button></div></div></div>`}))});
+ items.unshift(...hhCritItems());
  const shown=f==="all"?items:items.filter(x=>x.k===f);
  const chips=[["all","All"],["live","Live"],["att","Attention"]].map(([k,l])=>`<button class="chip" data-act="homeFilter" data-arg="${k}" aria-pressed="${f===k}">${l}</button>`).join("");
  return`<section class="hh-card grow"><div class="hh-sec-h"><span class="lbl">Now Happening</span><div class="chips">${chips}</div></div>
-  ${shown.length?`<div class="hh-feed">${shown.map(x=>x.html).join("")}</div>`:`<p class="small muted">All quiet right now. Active transfers, Watch Together rooms, and device warnings appear here.</p>`}</section>`}
+  ${shown.length?`<div class="hh-feed">${shown.map(x=>x.html).join("")}</div>`:`<p class="small muted">All quiet right now. Critical alerts, active transfers, Watch Together rooms, and device warnings appear here.</p>`}</section>`}
 
 function hhRenderHub(V){
  const items=hhEntities(),layout=hhLayout(items),ns=S.site.nodes||[],on=ns.filter(n=>n.online).length;
@@ -277,6 +284,7 @@ if(!S.hhBound){S.hhBound=1;document.addEventListener("keydown",e=>{if(S.view!=="
 ACT.homeMode=a=>{try{localStorage.setItem("at_home_mode",a==="tiles"?"tiles":"hub")}catch(e){}route()};
 ACT.homeSel=a=>{S.homeSel=a;route()};
 ACT.homeFilter=a=>{S.homeFilter=a;route()};
+ACT.homeNoteDismiss=async a=>{await api("/api/notifications/read","POST",{ids:[a]});S.notes=(S.notes||[]).filter(x=>x.id!==a);const c=document.querySelector(`[data-crit="${CSS.escape(a)}"]`);if(c){const box=c.parentNode;c.remove();if(!box.children.length)box.remove()}pollBell();route()};
 ACT.homeGoNode=(a,b)=>{const v=b&&b.dataset.v;S.node=a;S.phone=null;go(v||"monitor")};
 
 VIEWS.home=V=>{
