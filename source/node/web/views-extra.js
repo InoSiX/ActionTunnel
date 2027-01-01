@@ -50,7 +50,7 @@ function xferWindow(){if(POP)return;const x=$("#xferdock");if(x!==NOWHERE){clear
  w.querySelector("[data-aw=max]").onclick=max;
  w.querySelector("[data-aw=pop]").onclick=()=>{end();ACT.popOut("transfers")};
  w._t=setInterval(async()=>{if(!document.body.contains(w)){clearInterval(w._t);return}const el=w.querySelector("#actlive");
-  await pollActivity();if(!document.activeElement||!el.contains(document.activeElement)){el.innerHTML=actBody(S.activity);marquee(el)}},3000);
+  await pollActivity();const rows=await xferLinger(w,S.activity.active||[]);if(!document.activeElement||!el.contains(document.activeElement)){el.innerHTML=actBody({...S.activity,active:rows});marquee(el)}},3000);
  marquee(w)}
 ACT.xferMin=()=>{const w=document.getElementById("xferwin");if(w){clearInterval(w._t);w.remove()}xferDock()};
 // what a transfer is doing right now, in a few words (the dock had only the bar and the path)
@@ -61,6 +61,21 @@ function xferNow(j){if(j.attention)return "Needs attention: "+j.attention.msg;
  if(j.phase==="deleting")return "Deleting the originals"+(j.current?": "+j.current:"");
  if(j.status==="queued")return "Waiting for its turn";if(j.status==="waiting")return j.current||"Waiting for the device";if(j.status==="paused")return "Paused";
  return j.current?(j.status==="running"?(j.mode!=="website"?"Copying ":/^(Opening|Waking) /.test(j.current)?"":"Downloading ")+j.current:j.current):"Getting ready…"}
+// an upload from the File window is not a transfer job, so it gets its own block in the dock
+function xferUpRow(){if(typeof XF==="undefined")return "";const U=XF.up,E=XF.upEnd;
+ if(U){const p=Math.round(100*U.done/Math.max(1,U.total)),bps=U.done/Math.max(1,(Date.now()-U.t0)/1000);
+  return `<div class="col xdr trow" style="gap:3px"><div class="row between nowrap small" style="gap:8px"><b class="ell grow">Uploading</b><span class="xspd">${rate(bps)}</span></div>
+  ${xsHTML("xfup:"+U.t0,U.done/Math.max(1,U.total),bps,U.total,"run")}${barHTML(p,100,101)}<span class="xs mq"><span>${esc(U.name)}</span></span>
+  <div class="row between small muted"><span>${p}% · ${bytes(U.done)} of ${bytes(U.total)} · ${U.n}/${U.files} files</span><button class="btn sm" type="button" data-upstop>Stop</button></div></div>`}
+ if(E&&Date.now()-E.t<10000)return `<div class="col xdr trow" style="gap:3px"><b class="small">Uploaded ${E.files} file${E.files===1?"":"s"}</b>${xsHTML("xfup:"+E.t0,1,0,E.total,"done")}</div>`;
+ return ""}
+// between the dock's own 3 s redraws the upload moves with its file pieces
+window.xferUpDraw=()=>{const el=document.getElementById("xferup");if(!el)return;const h=xferUpRow();if(el._h!==h){el._h=h;el.innerHTML=h}};
+document.addEventListener("click",e=>{if(e.target.closest&&e.target.closest("[data-upstop]")&&typeof XF!=="undefined"&&XF.up)XF.up.stop=true});
+// jobs that have just left the running ones stay a moment, so the drawer is seen to shut
+async function xferLinger(w,a){const ids=new Set(a.map(j=>j.id));let done=[];
+ if((w._prev||[]).some(id=>!ids.has(id)))try{done=(await api("/api/jobs")).jobs.filter(j=>!ids.has(j.id)&&w._prev.includes(j.id)&&j.finished&&xsKeep(j))}catch(e){}
+ const rows=a.concat(done);w._prev=rows.map(j=>j.id);return rows}
 // the dock: one block per running transfer: name (scrolling when cut), speed, bar, what it does now
 function xferDockRow(j){const p=xferPct(j);
  return `<div class="col xdr trow" style="gap:3px"><div class="row between nowrap small" style="gap:8px"><b class="mq grow"><span>${esc(j.name)}</span></b><span class="xspd">${j.status==="running"&&j.speed?rate(j.speed):esc(cap(j.status))}</span></div>${xsJob(j)}${barHTML(p,100,101)}
@@ -74,26 +89,25 @@ function marquee(root){requestAnimationFrame(()=>(root||document).querySelectorA
   i.style.animationDelay=-((performance.now()/1000)%(2*t))+"s"}else m.classList.remove("run")}))}
 const XFER={closed:null};
 const xferIds=()=>(S.activity.active||[]).map(j=>j.id).sort().join(",");
-function xferDock(){if(POP)return;let w=$("#xferdock");
+function xferDock(){if(POP&&POP.kind!=="xfer")return;let w=$("#xferdock");
  if(w===NOWHERE){if(document.getElementById("xferwin"))return;let dk=document.getElementById("adocks");if(!dk){dk=document.createElement("div");dk.id="adocks";document.body.appendChild(dk)}
+  if(POP)dk.classList.add("inpop");
   w=document.createElement("div");w.className="adock xdock";w.id="xferdock";
   w.innerHTML=`<header class="awh"><span class="awt"><span class="acc" style="display:flex">${svg("transfers",16)}</span><b class="ell">Transfers</b></span><span class="awctl">${awBtns(false)}</span></header><div class="awb" id="xferdockb"><p class="small muted">Loading…</p></div>`;
   dk.appendChild(w);
+  if(POP)w.querySelector("[data-aw=expand]").remove();
   const end=()=>{clearInterval(w._t);w.remove()};
   w.querySelector("[data-aw=close]").onclick=()=>{end();XFER.closed=xferIds()};
-  w.querySelector("[data-aw=expand]").onclick=()=>{end();xferWindow()};
+  if(!POP)w.querySelector("[data-aw=expand]").onclick=()=>{end();xferWindow()};
   w.querySelector("[data-aw=pop]").onclick=()=>{end();ACT.popOut("transfers")};
   let idle=0;const draw=async()=>{if(!document.body.contains(w)){clearInterval(w._t);return}await pollActivity();const a=S.activity.active||[];
-   // one that has just left the running ones stays a moment, so the drawer is seen to shut
-   const ids=new Set(a.map(j=>j.id));let done=[];
-   if((w._prev||[]).some(id=>!ids.has(id)))try{done=(await api("/api/jobs")).jobs.filter(j=>!ids.has(j.id)&&w._prev.includes(j.id)&&j.finished&&xsKeep(j))}catch(e){}
-   const rows=a.concat(done);w._prev=rows.map(j=>j.id);
-   const b=$("#xferdockb");b.innerHTML=rows.length?rows.map(xferDockRow).join(""):'<p class="small muted">All transfers have finished.</p>';marquee(b);
-   if(a.length)idle=0;else if(++idle>=10)end()}; // closes itself 30 seconds after the last one ends
+   const rows=await xferLinger(w,a),up=xferUpRow();
+   const b=$("#xferdockb");b.innerHTML=`<div id="xferup">${up}</div>`+(rows.length?rows.map(xferDockRow).join(""):up?"":'<p class="small muted">All transfers have finished.</p>');marquee(b);
+   if(a.length||typeof XF!=="undefined"&&XF.up)idle=0;else if(++idle>=10)end()}; // closes itself 30 seconds after the last one ends
   w._t=setInterval(draw,3000);draw()}}
 // shown by itself as soon as a transfer is started from this window, or found running (0.7.8)
-window.xferStarted=()=>{if(!POP)setTimeout(xferDock,600)};
-function xferAuto(){if(POP||!S.me)return;const a=S.activity.active||[];if(!a.length){XFER.closed=null;return}
+window.xferStarted=()=>{setTimeout(xferDock,600)};
+function xferAuto(){if(POP&&POP.kind!=="xfer"||!S.me)return;const a=S.activity.active||[];if(!a.length){XFER.closed=null;return}
  if(document.getElementById("xferwin")||$("#xferdock")!==NOWHERE)return;
  // closed by hand: it comes back only for a transfer that was not running then
  if(XFER.closed!==null){const was=new Set(XFER.closed.split(","));if(a.every(j=>was.has(j.id)))return;XFER.closed=null}

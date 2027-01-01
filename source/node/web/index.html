@@ -507,6 +507,7 @@ html[data-popfocus="0"] body.popwin.popmon #app{border-color:transparent}
 html[data-popfocus="0"] body.popwin.popmon #popbar{background:transparent;border-bottom-color:transparent}
 html[data-popfocus="0"] body.popwin.popmon #popbar>:not([data-pw=close],.pbmenu){opacity:0;pointer-events:none}
 body.popwin .tb,body.popwin #nav,body.popwin #shortcuts,body.popwin #pendbar,body.popwin #relaybar,body.popwin #pairbar,body.popwin #conflictbar,body.popwin #rejoinbar,body.popwin #winbar,body.popwin #adocks,body.popwin .awin{display:none!important}
+body.popwin #adocks.inpop{display:flex!important;bottom:48px;right:16px}
 body.popwin #popbar{display:flex;align-items:center;gap:6px;padding:0 4px 0 12px;background:var(--popbar,var(--surface));border-bottom:1px solid var(--line);user-select:none;min-width:0;position:relative;z-index:65}
 body.popwin #popbar>:not([data-pw=close],.pbmenu){opacity:var(--popbar-fg,1);transition:opacity .12s}
 html[data-glass] body.popwin #popbar>button.x,html[data-popfocus="0"] body.popwin.popmon #popbar>button.x{background:var(--popsolid,var(--surface))}
