@@ -122,6 +122,19 @@ ACT.addNode=async()=>{let q={};try{q=await api("/api/site/joinqr")}catch(e){}
  fields:[{key:"address",label:"Address (IP or name, optional :port)",required:true},{key:"code",label:"Setup code",required:true}],ok:"Add",onOk:async v=>{const r=await api("/api/nodes/adopt","POST",v);toast(r.name+" joined the cluster");setTimeout(route,2500)}})};
 ACT.nodeRemove=async a=>{const n=nodeById(a)||{},next=n.relay?(S.site.nodes.find(x=>x.id!==a&&x.online&&x.kind==="agent")||S.site.nodes.find(x=>x.id!==a&&x.online)):null;
  if(await confirmDo(`Remove <b>${esc(nodeName(a))}</b> from the cluster? It leaves the cluster when it next syncs and shows a new setup code.`+(n.relay?`<p class="small" style="margin-top:8px"><b>It is the Cluster Master.</b> ${next?`${esc(next.name)} takes over the relay`:"The next device to come online takes over the relay"}, and everyone signed in is warned. Phones away from home reconnect by themselves; a port forwarded by hand on the router must be pointed at the new holder.</p>`:""),"Remove",true)){await api("/api/nodes/remove","POST",{id:a});route()}};
+// "Why can't I reach it?": tried from the device this page is connected to, which is where the
+// person's commands start. Port numbers are left out of what is shown.
+const whyBtn=n=>`<button class="btn sm" type="button" data-act="whyNot" data-arg="${esc(n.id)}">Why can't I reach it?</button>`;
+const noPort=s=>String(s||"").replace(/\[([0-9a-f:]+)\]:\d+/gi,"$1").replace(/([\w-]+\.[\w.-]+):\d+/g,"$1").replace(/ on (?:TCP |UDP )?port \d+/gi,"").replace(/\bport \d+/gi,"its port").replace(/\b(TCP|UDP) \d+(?![\d.])/g,"$1").replace(/ \(e\.g\. \d{4,5}\)/g,"");
+ACT.whyNot=async id=>{const n=nodeById(id)||{name:"the device"};const via=(S.site.nodes.find(x=>x.self)||{}).name||"this device";
+ dialog({title:"Why can't I reach "+n.name+"?",cancel:"Close",wide:true,body:`<div id="why"><p class="small muted"><span class="spin"></span> Trying each way to ${esc(n.name)} from ${esc(via)}…</p></div>`,
+  extra:can("net.diag")?`<button class="btn" type="button" data-act="nodeDiagSite" data-arg="${esc(id)}">Try from every device</button>`:"",init:async d=>{
+  const el=d.querySelector("#why");let r;try{r=await api("/api/diag/node?id="+encodeURIComponent(id))}catch(e){el.innerHTML=`<div class="banner crit small"><span class="grow">This page could not ask ${esc(via)}: ${esc(e.message)}</span></div>`;return}
+  const kind={lan:"Home network",ddns:"Internet name",public:"Public address"};
+  const row=(way,ok,text)=>`<tr><td><b>${esc(way)}</b></td><td class="small"><span class="${ok?"good":"crit"}">${ok?"Works":"Fails"}</span></td><td class="small muted">${esc(text)}</td></tr>`;
+  el.innerHTML=`<div class="col" style="gap:6px">${(r.advice||[]).map(x=>`<div class="banner small"><span class="grow">${esc(noPort(x))}</span></div>`).join("")}</div>
+   <table><tbody>${row("This page to "+r.checkedBy,true,"You are connected through it")}${(r.probes||[]).map(p=>row(r.checkedBy+" to "+n.name+": "+(kind[p.kind]||p.kind),p.ok,noPort(p.addr)+(p.ok?"":" · "+noPort(p.result)))).join("")}</tbody></table>
+   ${(r.probes||[]).length||r.self?"":`<p class="small muted">${esc(n.name)} has not reported an address to try.</p>`}`}})};
 // Check connection (0.6.2): every address of the device, tried by the relay holder
 ACT.nodeDiag=async id=>{const n=nodeById(id)||{name:"the device"};const holder=(S.site.nodes.find(x=>x.relay)||{}).id;
  const body=`<div id="ndiag"><p class="small muted">Trying every address of ${esc(n.name)}…</p></div>`;

@@ -633,6 +633,7 @@ VIEWS.drop = function (V) {
   async function pickSaveDir(cfg, then) {
     let fr;
     try { fr = await api("/api/fs/roots"); } catch (e) { toast(e.message, 6000); return; }
+    if (S.view !== "drop") return; // left File Drop while it was loading
     const mid = cfg.masterNodeId || fr.self || S.node;
     const node = (fr.nodes || []).find(n => n.id === mid);
     const devName = (node && node.name) || nodeName(mid);

@@ -65,6 +65,9 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Cloud
 import org.json.JSONObject
 
 @Composable
@@ -107,35 +110,46 @@ fun MoreScreen() {
         "fsync" -> Sub("Backups") { BackupsScreen("sync") }
         "websites" -> Sub("Backups") { BackupsScreen("web") }
         else -> {
-            val items = listOf(
-                Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
-                Triple("activities", "Activities", Icons.AutoMirrored.Outlined.Chat) to (AppState.allows("chat.use") || AppState.allows("watch.use")),
-                Triple("voice", "Voice", Icons.Outlined.Mic) to AppState.allows("voice.use"),
-                Triple("backups", "Backups", Icons.Outlined.PhotoLibrary) to (AppState.allows("backups.own") || AppState.allows("backups.all")),
-                Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
-                Triple("wol", "Wake on LAN", Icons.Outlined.PowerSettingsNew) to (AppState.canAny("power.wake") || AppState.canAny("devices.config")),
-                Triple("vpn", "VPN", Icons.Outlined.Shield) to true,
-                Triple("deploy", "Deployment", Icons.Outlined.Download) to true,
-                Triple("devices", "Devices", Icons.Outlined.Tune) to AppState.canAny("devices.config"),
-                Triple("tasks", "Tasks", Icons.AutoMirrored.Outlined.ViewList) to (AppState.canAny("procs.view") || AppState.canAny("services.view")),
-                Triple("tools", "Tools", Icons.Outlined.Build) to (AppState.canAny("net.diag") || AppState.canAny("scripts.run") || AppState.canAny("logs.event")),
-                Triple("connectors", "Addons", Icons.Outlined.Cable) to AppState.canAny("connectors.view"),
-                Triple("admin", "Admin", Icons.Outlined.AdminPanelSettings) to (AppState.canAny("users.manage") || AppState.canAny("users.approve") || AppState.canAny("devices.pair") || AppState.canAny("sched.view") || AppState.canAny("logs.audit")),
-                Triple("notes", "Alerts", Icons.Outlined.Notifications) to true,
-                Triple("settings", "Settings", Icons.Outlined.Settings) to true,
-            ).filter { it.second }.map { it.first }
-            Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // grouped as the menu on the computer is
+            val groups = listOf(
+                "Devices" to listOf(
+                    Triple("tasks", "Tasks", Icons.AutoMirrored.Outlined.ViewList) to (AppState.canAny("procs.view") || AppState.canAny("services.view")),
+                    Triple("wol", "Wake on LAN", Icons.Outlined.PowerSettingsNew) to (AppState.canAny("power.wake") || AppState.canAny("devices.config")),
+                    Triple("devices", "Devices", Icons.Outlined.Tune) to AppState.canAny("devices.config"),
+                ),
+                "Files & Backups" to listOf(
+                    Triple("cloud", "Storage", Icons.Outlined.Cloud) to remoteInBar(),
+                    Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
+                    Triple("backups", "Backups", Icons.Outlined.PhotoLibrary) to (AppState.allows("backups.own") || AppState.allows("backups.all")),
+                ),
+                "Network & Apps" to listOf(
+                    Triple("vpn", "VPN", Icons.Outlined.Shield) to true,
+                    Triple("connectors", "Addons", Icons.Outlined.Cable) to AppState.canAny("connectors.view"),
+                    Triple("activities", "Activities", Icons.AutoMirrored.Outlined.Chat) to (AppState.allows("chat.use") || AppState.allows("watch.use")),
+                    Triple("voice", "Voice", Icons.Outlined.Mic) to AppState.allows("voice.use"),
+                ),
+                "System" to listOf(
+                    Triple("tools", "Tools", Icons.Outlined.Build) to (AppState.canAny("net.diag") || AppState.canAny("scripts.run") || AppState.canAny("logs.event")),
+                    Triple("deploy", "Deployment", Icons.Outlined.Download) to true,
+                    Triple("admin", "Admin", Icons.Outlined.AdminPanelSettings) to (AppState.canAny("users.manage") || AppState.canAny("users.approve") || AppState.canAny("devices.pair") || AppState.canAny("sched.view") || AppState.canAny("logs.audit")),
+                    Triple("notes", "Alerts", Icons.Outlined.Notifications) to true,
+                    Triple("settings", "Settings", Icons.Outlined.Settings) to true,
+                ),
+            ).map { (g, l) -> g to l.filter { it.second }.map { it.first } }.filter { it.second.isNotEmpty() }
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(AppState.me.s("user"), fontWeight = FontWeight.SemiBold)
                     Text("  ${if (AppState.me.b("master")) "Master" else AppState.roleName(AppState.me.s("role"))}", color = muted(), fontSize = 13.sp, modifier = Modifier.weight(1f))
                     if (Store.bool("push", true)) Icon(Icons.Outlined.Notifications, "Push alerts on", Modifier.size(16.dp), tint = good())
                 }
+                groups.forEach { (group, items) ->
+                Text(group, color = muted(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 items.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { (k, t, ic) ->
                             Column(Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)
                                 .border(1.dp, MaterialTheme.colorScheme.outline, androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                                .clickable { AppState.go("more", k) }.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                .clickable { if (k == "cloud") AppState.go("cloud") else AppState.go("more", k) }.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(ic, null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.size(6.dp))
                                 Text(t, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -143,6 +157,7 @@ fun MoreScreen() {
                         }
                         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
+                }
                 }
             }
         }
