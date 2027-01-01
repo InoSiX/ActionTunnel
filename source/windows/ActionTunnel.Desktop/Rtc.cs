@@ -1043,7 +1043,7 @@ namespace ActionTunnel.Desktop
                 { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => { try { e0.Dispose(); } catch { } }); }
                 await desk.Run(() => { dx.Dispose(); return 0; });
                 double bpp = 0.02 + quality / 100.0 * 0.08;
-                int rate = (int)Math.Max(300_000, Math.Min(monitor < 0 && allMax > 0 ? 40_000_000 : w > 2560 ? 18_000_000 : 12_000_000, w * h * (double)effFps * bpp));
+                int rate = (int)Math.Max(300_000, Math.Min(monitor < 0 && allMax > 0 ? 40_000_000 : w > 2560 ? 20_000_000 : 12_000_000, w * h * (double)effFps * bpp));
                 rate = Scaled(rate);
                 int fp = effFps, mon = monitor, qual = quality; bool dm = drawCursor;
                 string why = "";
@@ -1075,6 +1075,7 @@ namespace ActionTunnel.Desktop
                 capVia = "d3d11-mft";
                 videoTold = true;
                 zcOpenedAt = DateTime.UtcNow; zcNudged = false;
+                if (nz.BitrateHResult < 0) await Log($"hardware encoder rejected bitrate {rate} bps (hr=0x{nz.BitrateHResult:X8})");
                 await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", nz.EncoderName } });
                 await AllNote(b, nz.W, vcodec, "");
             }
