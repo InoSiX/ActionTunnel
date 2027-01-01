@@ -147,7 +147,9 @@ namespace ActionTunnel.Desktop
             }
             return false;
         }
-        string zcWhy = ""; bool zcOff, zcWorked, hevcAll, allOff, allWorked;
+        string zcWhy = ""; bool zcWorked, hevcAll, allOff, allWorked;
+        readonly HashSet<string> zcOffCodecs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool zcOff => zcOffCodecs.Contains(vcodec);
         // All screens: the viewer asks for each screen at the Quality width, up to what it can show
         int allMax; string allTold = "";
         // Play Together: two screens shared together (monitor is -1 then)
@@ -798,7 +800,7 @@ namespace ActionTunnel.Desktop
             { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => e0.Dispose()); }
             if (zc != null) await desk.Run(() => { var z0 = zc; zc = null; try { z0?.Dispose(); } catch { } return 0; });
             vcodec = codec; h264 = true;
-            zcOff = false; zcWorked = false; zcWhy = ""; zcNoPic = 0; zcRetry = DateTime.MinValue;
+            zcOffCodecs.Remove(codec); zcWorked = false; zcWhy = ""; zcNoPic = 0; zcRetry = DateTime.MinValue;
             hevcAll = false; allOff = false; allWorked = false; allTold = "";
             reinit = false; force = true; videoTold = false;
             var note = new Dictionary<string, object> { { "switch", codec } };
@@ -1065,7 +1067,7 @@ namespace ActionTunnel.Desktop
                     zcWhy = why;
                     // all screens at once failing (rotated, two graphics cards) leaves single screens alone
                     if (monitor < 0) { if (allWorked) zcRetry = DateTime.UtcNow.AddSeconds(3); else allOff = true; return false; }
-                    if (!zcWorked) zcOff = true; else zcRetry = DateTime.UtcNow.AddSeconds(3);
+                    if (!zcWorked) zcOffCodecs.Add(vcodec); else zcRetry = DateTime.UtcNow.AddSeconds(3);
                     return false;
                 }
                 if (monitor < 0) allWorked = true; else zcWorked = true;
