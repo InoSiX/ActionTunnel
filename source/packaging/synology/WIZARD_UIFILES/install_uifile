@@ -2,10 +2,10 @@
   "step_title": "Set up Action Tunnel",
   "items": [{
     "type": "singleselect",
-    "desc": "Action Tunnel devices form a cluster. Join the cluster you already have (another PC or NAS running Action Tunnel), or start a new one with this NAS.",
+    "desc": "Action Tunnel devices form a cluster. Join the cluster you already have (another PC or NAS running Action Tunnel), or start a new one with this NAS. If you create a new cluster, this NAS becomes the Cluster Master; you can configure or change the Cluster Master after installation in Settings > Cluster > Cluster Masters.",
     "subitems": [
       {"key": "wiz_join", "desc": "Join my existing cluster (recommended)", "defaultValue": true},
-      {"key": "wiz_create", "desc": "Create a new cluster with this NAS", "defaultValue": false},
+      {"key": "wiz_create", "desc": "Create a new cluster with this NAS (becomes the Cluster Master)", "defaultValue": false},
       {"key": "wiz_later", "desc": "Set up later from the Action Tunnel window", "defaultValue": false}
     ]
   }, {

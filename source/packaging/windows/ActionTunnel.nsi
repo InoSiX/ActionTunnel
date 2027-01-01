@@ -39,7 +39,7 @@ VIAddVersionKey "LegalCopyright" "Apache License 2.0"
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Set up Action Tunnel ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Action Tunnel lets you wake, watch and control this PC, and move files between your devices, from your phone or any browser.$\r$\n$\r$\nIt runs as a Windows service and shows a tray icon. If an older version is installed, it's updated in place and your settings are kept."
+!define MUI_WELCOMEPAGE_TEXT "Action Tunnel lets you wake, watch and control this PC, and move files between your devices, from your phone or any browser.$\r$\n$\r$\nIf you create a new cluster during setup, this PC will become the Cluster Master. You can change the Cluster Master after installation in Settings > Cluster > Cluster Masters.$\r$\n$\r$\nIt runs as a Windows service and shows a tray icon. If an older version is installed, it's updated in place and your settings are kept."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Open Action Tunnel now"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenApp
