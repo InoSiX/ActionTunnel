@@ -1446,17 +1446,30 @@ namespace ActionTunnel.Desktop
                     }
                 case "pq": // the host window of Play Together
                 case "q":
-                    if (D(m, "fps") > 0) fps = Math.Max(1, Math.Min(60, (int)D(m, "fps")));
-                    if (D(m, "width") > 0) width = Math.Max(640, Math.Min(3840, (int)D(m, "width")));
-                    if (D(m, "quality") > 0) quality = Math.Max(20, Math.Min(95, (int)D(m, "quality")));
-                    if (D(m, "pct") > 0) pct = Math.Max(25, Math.Min(400, (int)D(m, "pct")));
-                    if (m.ContainsKey("encSpeed")) encSpeed = Math.Max(0, Math.Min(100, (int)D(m, "encSpeed")));
-                    if (m.ContainsKey("h264Prof")) h264Prof = (int)D(m, "h264Prof");
-                    if (m.ContainsKey("rateCtrl")) rateCtrl = string.Equals(Str(m, "rateCtrl"), "cbr", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
-                    if (m.ContainsKey("keySecs")) { int ks = (int)D(m, "keySecs"); keySecsOpt = ks > 0 ? Math.Max(2, Math.Min(30, ks)) : 0; }
-                    // after 1.0.3: the frame rate mode can change without reconnecting (steady or on change)
-                    if (m.ContainsKey("h264Mode")) { zcEco = string.Equals(Str(m, "h264Mode"), "eco", StringComparison.OrdinalIgnoreCase); zcSmooth = !zcEco; }
-                    force = true; reinit = true; break;
+                    {
+                        bool needReinit = false;
+                        if (D(m, "fps") > 0) { int nf = Math.Max(1, Math.Min(60, (int)D(m, "fps"))); if (nf != fps) { fps = nf; needReinit = true; } }
+                        if (D(m, "width") > 0) { int nw = Math.Max(640, Math.Min(3840, (int)D(m, "width"))); if (nw != width) { width = nw; needReinit = true; } }
+                        if (D(m, "quality") > 0) { int nq = Math.Max(20, Math.Min(95, (int)D(m, "quality"))); if (nq != quality) { quality = nq; needReinit = true; } }
+                        bool pctChanged = false;
+                        if (D(m, "pct") > 0) { int np = Math.Max(25, Math.Min(400, (int)D(m, "pct"))); if (np != pct) { pct = np; pctChanged = true; } }
+                        if (m.ContainsKey("encSpeed")) { int ns = Math.Max(0, Math.Min(100, (int)D(m, "encSpeed"))); if (ns != encSpeed) { encSpeed = ns; needReinit = true; } }
+                        if (m.ContainsKey("h264Prof")) { int nh = (int)D(m, "h264Prof"); if (nh != h264Prof) { h264Prof = nh; needReinit = true; } }
+                        if (m.ContainsKey("rateCtrl")) { int nr = string.Equals(Str(m, "rateCtrl"), "cbr", StringComparison.OrdinalIgnoreCase) ? 0 : 1; if (nr != rateCtrl) { rateCtrl = nr; needReinit = true; } }
+                        if (m.ContainsKey("keySecs")) { int ks = (int)D(m, "keySecs"), nk = ks > 0 ? Math.Max(2, Math.Min(30, ks)) : 0; if (nk != keySecsOpt) { keySecsOpt = nk; needReinit = true; } }
+                        // after 1.0.3: the frame rate mode can change without reconnecting (steady or on change)
+                        if (m.ContainsKey("h264Mode")) { bool ne = string.Equals(Str(m, "h264Mode"), "eco", StringComparison.OrdinalIgnoreCase); if (ne != zcEco) { zcEco = ne; zcSmooth = !zcEco; needReinit = true; } }
+                        var liveZc = zc;
+                        if (!needReinit && pctChanged && liveZc != null && !liveZc.Failed)
+                        {
+                            double bpp = 0.02 + quality / 100.0 * 0.08;
+                            int baseRate = (int)Math.Max(300_000, Math.Min(monitor < 0 && allMax > 0 ? 40_000_000 : liveZc.W > 2560 ? 20_000_000 : 12_000_000, liveZc.W * liveZc.H * (double)liveZc.Fps * bpp));
+                            liveZc.SetBitrate(Scaled(baseRate));
+                            break;
+                        }
+                        if (needReinit || pctChanged) { force = true; reinit = true; }
+                        break;
+                    }
                 // 0.7.4: the viewer's clipboard: text to put here, or a request for what is here
                 case "clip":
                     try
