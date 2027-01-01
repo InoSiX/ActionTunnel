@@ -399,7 +399,11 @@ func playStateLocked(l *playLink, sv string) map[string]any {
 		_, live := rtcSessions.Load(g.rtc)
 		st := g.state
 		ax := func(i int) int { return int(int16(binary.LittleEndian.Uint16(st[i:]))) }
-		gs = append(gs, map[string]any{"sid": g.sid, "name": strings.TrimSuffix(g.name, " (guest)"), "slot": g.slot,
+		var stream any
+		if live && g.rtc != "" && time.Since(g.stream.at) < playStreamFresh {
+			stream = g.stream
+		}
+		gs = append(gs, map[string]any{"stream": stream, "sid": g.sid, "name": strings.TrimSuffix(g.name, " (guest)"), "slot": g.slot,
 			"connected": live && g.rtc != "", "ping": g.ping, "pct": playPct(l, g), "buttons": int(binary.LittleEndian.Uint16(st[0:])),
 			"lt": int(st[2]), "rt": int(st[3]), "axes": []int{ax(4), ax(6), ax(8), ax(10)}})
 	}
