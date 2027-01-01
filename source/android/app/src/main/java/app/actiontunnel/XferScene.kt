@@ -2,11 +2,9 @@ package app.actiontunnel
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,8 +14,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -30,8 +26,9 @@ import kotlin.math.roundToInt
 /*
  * The filing scientist beside a file transfer's progress (1.0.23), the phone's side of
  * web/xscene.js: the same sheet (210x172 cells, 12 to a row) and the same story. He carries the
- * files toward a cabinet that stands at 100 %, walking or (fast transfers) running, files them,
- * and shuts the drawer as the transfer finishes.
+ * files toward a cabinet that stands at 100 %, walking or (fast transfers) running, and files
+ * them. At 100 % he shuts the drawer, then wipes his brow and polishes his glasses for as long
+ * as the transfer still has something to do.
  */
 private const val CW = 210
 private const val CH = 172
@@ -46,15 +43,18 @@ private val RUN = Cells(14, 18)
 private val WALK_STOP = Cells(32, 7)
 private val RUN_STOP = Cells(39, 6)
 private val WALK_FILE = Cells(45, 17)
-private val RUN_FILE = Cells(62, 17)
-private val WALK_CLOSE = Cells(79, 10)
-private val RUN_CLOSE = Cells(89, 10)
-private const val CLOSED = 99
+private val RUN_FILE = Cells(62, 21)
+private val SHUT = Cells(83, 26)
+private val PHEW = Cells(109, 30)
+private const val CLOSED = 139
 
 // how far along the transfer each part of the story starts
 private const val ARRIVE = 0.72f
 private const val FILE = 0.78f
-private const val CLOSE = 0.93f
+// after 100 %: the drawer, then "phew" forward and back again so that it ends as it began
+private const val SHUT_FPS = 14f
+private const val PHEW_FPS = 12f
+private const val PHEW_LOOP = 45
 
 /** What is on screen for one transfer, kept while its card is scrolled away or the page is left. */
 private class Scene {
@@ -64,6 +64,8 @@ private class Scene {
     var clock = 0.0
     var fast = false
     var skid = false
+    var endAt = 0L
+    var until = 0
 }
 private val scenes = HashMap<String, Scene>()
 private var sheet: ImageBitmap? = null
@@ -71,7 +73,18 @@ private var sheet: ImageBitmap? = null
 /** True once a transfer's picture has been shown, so its ending is shown too. */
 fun xferWatched(key: String) = scenes.containsKey(key)
 
-private fun shotEnd(s: Scene) = (if (s.skid) RUN_CLOSE else WALK_CLOSE).let { it.first + it.n - 1 }
+/** What he does once the cabinet is full; null once the transfer is over and he just stands. */
+private fun ending(s: Scene, t: Long, done: Boolean): Int? {
+    val e = (t - s.endAt) / 1e9f
+    val i = (e * SHUT_FPS).toInt()
+    if (i < SHUT.n) return SHUT.first + i
+    val u = ((e - SHUT.n / SHUT_FPS) * PHEW_FPS).toInt().coerceAtLeast(0)
+    // over: he finishes the round he is in and stands
+    if (!done) s.until = 0 else if (s.until == 0) s.until = (u / PHEW_LOOP + 1) * PHEW_LOOP
+    if (done && u >= s.until) return null
+    val k = u % PHEW_LOOP
+    return PHEW.first + if (k < 30) k else 28 - 2 * (k - 30)
+}
 
 private class Shot(val cell: Int, val x: Float, val cabinet: Boolean)
 
@@ -85,8 +98,7 @@ fun XferScene(key: String, done: Long, total: Long, bps: Double, moving: Boolean
             .asImageBitmap().also { sheet = it }
     }
     val raw = if (total > 0) (done.toDouble() / total).toFloat() else 0f
-    // the drawer shuts only when it is really over
-    val frac = if (finished) 1f else raw.coerceIn(0f, CLOSE + 0.03f)
+    val frac = if (finished) 1f else raw.coerceIn(0f, 1f)
     val latest by rememberUpdatedState(Now(frac, bps, total, moving, finished))
     val s = remember(key) { scenes.getOrPut(key) { Scene() } }
     // in units of the sheet: where he is, and which cell; x counts back from the cabinet's place
@@ -101,12 +113,13 @@ fun XferScene(key: String, done: Long, total: Long, bps: Double, moving: Boolean
             val n = latest
             val dt = if (last == 0L) 0f else ((t - last) / 1e9f).coerceAtMost(0.25f)
             last = t
-            if (s.p < 0f || n.frac < s.target - 0.05f) { s.p = n.frac; s.target = n.frac } // new, or run again
+            // new, run again, or more files found
+            if (s.p < 0f || n.frac < s.target - 0.05f || (s.endAt != 0L && n.frac < 0.999f)) { s.p = n.frac; s.target = n.frac; s.endAt = 0L; s.until = 0 }
             if (n.frac != s.target || s.since == 0L) { s.target = n.frac; s.since = t; movedAt = t }
             if (n.bps > 15e6) s.fast = true else if (n.bps < 11e6) s.fast = false
             // between two polls he goes on at the transfer's rate, a few seconds at most
             val pps = if (n.total > 0 && n.moving) (n.bps / n.total).toFloat() else 0f
-            val goal = if (n.done) 1f else minOf(s.target + pps * minOf(3.5f, (t - s.since) / 1e9f), maxOf(s.target, CLOSE + 0.03f))
+            val goal = if (n.done) 1f else minOf(s.target + pps * minOf(3.5f, (t - s.since) / 1e9f), maxOf(s.target, 0.98f))
             // never faster than this, so that a quick transfer is still seen to end with the drawer
             val top = if (s.p >= ARRIVE) 0.14f else 0.45f
             if (goal > s.p) s.p = minOf(goal, s.p + minOf(top * dt, maxOf((goal - s.p) * dt * 2f, 0.004f * dt)))
@@ -116,9 +129,8 @@ fun XferScene(key: String, done: Long, total: Long, bps: Double, moving: Boolean
                 s.clock += dt * fps
             }
             val p = s.p
-            // shut and done: nothing more to move
-            if (n.done && p >= 1f && width > 0f) { shot = Shot(shotEnd(s), width - CW - 6f, false); break }
-            if (!n.moving && !n.done && p >= s.target) kotlinx.coroutines.delay(300)
+            if (p >= 0.999f && s.endAt == 0L) s.endAt = t
+            if (!n.moving && !n.done && p >= s.target && p < 0.999f) kotlinx.coroutines.delay(300)
             val home = width - CW - 6f
             shot = when {
                 p < ARRIVE -> {
@@ -127,17 +139,18 @@ fun XferScene(key: String, done: Long, total: Long, bps: Double, moving: Boolean
                     Shot(set.first + (s.clock % set.n).toInt(), -22f + (home + 22f) * (p / ARRIVE), true)
                 }
                 p < FILE -> Shot((if (s.skid) RUN_STOP else WALK_STOP).at((p - ARRIVE) / (FILE - ARRIVE)), home, true)
-                p < CLOSE -> Shot((if (s.skid) RUN_FILE else WALK_FILE).at((p - FILE) / (CLOSE - FILE)), home, false)
+                p < 0.999f -> Shot((if (s.skid) RUN_FILE else WALK_FILE).at((p - FILE) / (1 - FILE)), home, false)
                 else -> {
-                    val set = if (s.skid) RUN_CLOSE else WALK_CLOSE
-                    val cell = if (p >= 0.999f) set.first + set.n - 1 else Cells(set.first, set.n - 1).at((p - CLOSE) / (1 - CLOSE))
-                    Shot(cell, home, false)
+                    val cell = ending(s, t, n.done)
+                    // shut, done and rested: nothing more to move
+                    if (cell == null && width > 0f) { shot = Shot(PHEW.first, home, false); break }
+                    Shot(cell ?: PHEW.first, home, false)
                 }
             }
         }
     }
 
-    Canvas(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(76.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1F1B1E))) {
+    Canvas(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(76.dp)) {
         val k = size.height / CH
         width = size.width / k
         fun cell(n: Int, x: Float) = drawImage(img, IntOffset((n % COLS) * CW, (n / COLS) * CH), IntSize(CW, CH),
