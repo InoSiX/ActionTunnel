@@ -1453,7 +1453,7 @@ namespace ActionTunnel.Desktop
                     if (m.ContainsKey("encSpeed")) encSpeed = Math.Max(0, Math.Min(100, (int)D(m, "encSpeed")));
                     if (m.ContainsKey("h264Prof")) h264Prof = (int)D(m, "h264Prof");
                     if (m.ContainsKey("rateCtrl")) rateCtrl = string.Equals(Str(m, "rateCtrl"), "cbr", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
-                    if (m.ContainsKey("keySecs") && D(m, "keySecs") > 0) keySecsOpt = Math.Max(1, Math.Min(30, (int)D(m, "keySecs")));
+                    if (m.ContainsKey("keySecs")) { int ks = (int)D(m, "keySecs"); keySecsOpt = ks > 0 ? Math.Max(1, Math.Min(30, ks)) : 0; }
                     // after 1.0.3: the frame rate mode can change without reconnecting (steady or on change)
                     if (m.ContainsKey("h264Mode")) { zcEco = string.Equals(Str(m, "h264Mode"), "eco", StringComparison.OrdinalIgnoreCase); zcSmooth = !zcEco; }
                     force = true; reinit = true; break;
