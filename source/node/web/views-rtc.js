@@ -172,6 +172,18 @@ function rtcFsBindDrag(el,tab,w,key,def,onClose){
   if(dragged){dragged=false;el.classList.remove("dragging");rtcFsPosSave(key,pos);suppress=true;setTimeout(()=>{suppress=false},0)}};
  tab.addEventListener("pointerup",end);tab.addEventListener("pointercancel",end);
  return{wasDragged:()=>suppress,refresh:()=>{pos=rtcFsPosLoad(key,def);rtcFsApplyPos(el,pos)}}}
+// full screen has no title bar: a movable button that closes the whole window (a pop-out), or the
+// remote screen when it is a window inside the page
+function rtcFsClose(w){
+ const el=document.createElement("div");el.className="rtcfs rtcfs-x";
+ el.innerHTML=`<button type="button" class="rtcfstab rtcfstab-x" aria-label="Close window (drag to reposition)" title="Close window (drag to move along edges)">${svg("x",16)}</button>`;
+ const b=el.firstElementChild,drag=rtcFsBindDrag(el,b,w,"at_fspos_close",{edge:"top",pos:0.68});
+ b.onclick=()=>{if(drag.wasDragged())return;
+  if(POP){if(WV)WV.postMessage("win:close");else window.close();return}
+  const own=w.querySelector("[data-rw=close],[data-v=close]");if(own)own.click()};
+ el.addEventListener("pointerdown",e=>e.stopPropagation());
+ document.addEventListener("fullscreenchange",drag.refresh);
+ w.appendChild(el)}
 function rtcFsDrawer(w,n,R,phone,onFit,focus){
  const el=document.createElement("div");el.className="rtcfs";
  el.innerHTML=`<div class="rtcfsd" hidden role="dialog" aria-label="Full screen controls"><button type="button" class="btn sm pri" data-fs="exit">Exit full screen</button>
@@ -220,6 +232,7 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
  document.addEventListener("fullscreenchange",()=>{dragCtl.refresh();if(document.fullscreenElement!==w){clipBack();if(!d.hidden)open(false)}});
  R.clipBack=clipBack;
  w.appendChild(el);
+ rtcFsClose(w);
  // second draggable pull-out: device selector listing all available machines (like the titlebar picker)
  if(!phone){
   const devEl=document.createElement("div");devEl.className="rtcfs rtcfs-dev";
