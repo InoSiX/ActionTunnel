@@ -388,19 +388,28 @@ func (a *App) buildOrReadThumb(r *http.Request, st Store, l Loc, size, mod int64
 		return nil, err
 	}
 	b = stampThumbJPEG(b, size, mod)
-	if video && ff != "" {
-		if ls, ok := st.(*localStore); ok {
-			if p, perr := ls.abs(l.Path); perr == nil {
-				if dur := ffmpegDuration(ff, p); dur > 0 {
-					b = stampThumbDur(b, dur)
-				}
-			}
-		}
+	if video {
+		b = a.addThumbDur(st, l, b)
 	}
 	if sidecar != "" {
 		saveSidecarThumb(sidecar, b, size, mod)
 	}
 	return b, nil
+}
+
+// addThumbDur records a local video's length in its thumbnail; b comes back unchanged when it
+// cannot be read.
+func (a *App) addThumbDur(st Store, l Loc, b []byte) []byte {
+	ff := a.ffmpegPath()
+	ls, ok := st.(*localStore)
+	if !ok || ff == "" {
+		return b
+	}
+	p, err := ls.abs(l.Path)
+	if err != nil {
+		return b
+	}
+	return stampThumbDur(b, ffmpegDuration(ff, p))
 }
 
 // fetchOwnFfmpeg starts downloading Action Tunnel's own ffmpeg (at most every 15 minutes) and
@@ -553,7 +562,7 @@ func (a *App) hFsThumbs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		floc    Loc
 		sidecar string
 	}
-	var pending []pendingItem
+	var pending, noDur []pendingItem
 
 	// Pass 1: stream every existing fresh hidden sidecar immediately.
 	for _, e := range ents {
@@ -583,8 +592,12 @@ func (a *App) hFsThumbs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		if sidecar != "" {
 			if b, ok := readSidecarThumb(sidecar, e.Size, e.Mod); ok {
-				if !emit(thumbEvent{Name: e.Name, OK: true, Data: base64.StdEncoding.EncodeToString(b), Dur: readThumbDur(b)}) {
+				dur := readThumbDur(b)
+				if !emit(thumbEvent{Name: e.Name, OK: true, Data: base64.StdEncoding.EncodeToString(b), Dur: dur}) {
 					return
+				}
+				if dur == 0 && isVideoThumb(e.Name) {
+					noDur = append(noDur, pendingItem{e: e, floc: floc, sidecar: sidecar})
 				}
 				continue
 			}
@@ -607,6 +620,24 @@ func (a *App) hFsThumbs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 			continue
 		}
+		if !emit(thumbEvent{Name: it.e.Name, OK: true, Data: base64.StdEncoding.EncodeToString(b), Dur: readThumbDur(b)}) {
+			return
+		}
+	}
+
+	// Pass 3: thumbnails saved before lengths were recorded get theirs added, once.
+	for _, it := range noDur {
+		if r.Context().Err() != nil {
+			return
+		}
+		b, ok := readSidecarThumb(it.sidecar, it.e.Size, it.e.Mod)
+		if !ok {
+			continue
+		}
+		if b = a.addThumbDur(st, it.floc, b); readThumbDur(b) == 0 {
+			continue
+		}
+		saveSidecarThumb(it.sidecar, b, it.e.Size, it.e.Mod)
 		if !emit(thumbEvent{Name: it.e.Name, OK: true, Data: base64.StdEncoding.EncodeToString(b), Dur: readThumbDur(b)}) {
 			return
 		}

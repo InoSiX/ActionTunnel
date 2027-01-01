@@ -474,7 +474,7 @@ async function xfInfo(){const el=$("#xinfo");if(!el.isConnected||!XF.info)return
 // ---- the status bar: counts, transfers and uploads, sort, size badge, view and icon size ----
 function xfStatus(){const el=$("#xstat");if(!el.isConnected)return;const P=XF.panes[XF.act],sel=P.ents.filter(e=>P.sel.has(e.name)),tot=sel.reduce((a,e)=>a+((e.dir?e.tree:e.size)||0),0);
  const U=XF.up,D=XF.del,J=XF.jobs||[];xfScene();const jd=J.reduce((a,j)=>a+(j.done||0),0),jt=J.reduce((a,j)=>a+(j.total||0),0);
- el.innerHTML=`<span>${P.ents.length} item${P.ents.length===1?"":"s"}</span>${sel.length?`<span class="xsep"></span><span>${sel.length} selected${tot?", "+bytes(tot):""}</span>`:""}
+ const h=`<span>${P.ents.length} item${P.ents.length===1?"":"s"}</span>${sel.length?`<span class="xsep"></span><span>${sel.length} selected${tot?", "+bytes(tot):""}</span>`:""}
   ${D?`<span class="xsep"></span><span class="xprog xdelprog" title="${esc(D.name)}"><span class="spin"></span>Deleting ${D.n}/${D.total}${D.name?" · "+esc(D.name):""}<i style="--p:${D.total?Math.round(100*D.n/D.total):0}%"></i></span>`:""}
   ${U?`<span class="xsep"></span><span class="xprog" title="${esc(U.name)}">${svg("up",14)}Uploading ${U.n}/${U.files} · ${esc(U.name)}<i style="--p:${U.total?Math.round(100*U.done/U.total):0}%"></i>${Math.round(100*U.done/Math.max(1,U.total))}%<button class="xb sm" data-xf="upcancel" title="Stop uploading" aria-label="Stop uploading">${svg("x",12)}</button></span>`:""}
   ${J.length?`<span class="xsep"></span><button class="xlink" data-xf="jobs" title="Open Transfers">${svg("transfers",14)}${J.length} transfer${J.length===1?"":"s"} running${jt?" · "+Math.round(100*jd/jt)+"%":""}</button>`:""}
@@ -483,7 +483,8 @@ function xfStatus(){const el=$("#xstat");if(!el.isConnected)return;const P=XF.pa
   <span class="xsep"></span><label class="chk xchk" title="Show file size on thumbnails (MB/GB/TB)"><input type="checkbox" id="xshowsz" ${XF.showSize?"checked":""}><span>Size</span></label>
   <span class="xsep"></span>
   <button class="xb sm" data-xf="list" aria-pressed="${XF.view==="list"}" title="Details" aria-label="Details view">${svg("list",14)}</button><button class="xb sm" data-xf="grid" aria-pressed="${XF.view==="grid"}" title="Large icons" aria-label="Icons view">${svg("grid",14)}</button>
-  <span class="xsep"></span><span class="xzl" id="xzl">${XF.view==="list"?"Details":XZ[xfZi(XF.zoom)][1]}</span><button class="xb sm" data-xf="zout" aria-label="Smaller icons" ${XF.view==="list"?"disabled":""}>−</button><input type="range" id="xzoom" min="0" max="${XZ.length-1}" step="1" list="xzticks" value="${xfZi(XF.zoom)}" aria-label="Icon size" aria-valuetext="${XZ[xfZi(XF.zoom)][1]}" ${XF.view==="list"?"disabled":""}><datalist id="xzticks">${XZ.map((x,k)=>`<option value="${k}" label="${x[1]}"></option>`).join("")}</datalist><button class="xb sm" data-xf="zin" aria-label="Larger icons" ${XF.view==="list"?"disabled":""}>+</button>`}
+  <span class="xsep"></span><span class="xzl" id="xzl">${XF.view==="list"?"Details":XZ[xfZi(XF.zoom)][1]}</span><button class="xb sm" data-xf="zout" aria-label="Smaller icons" ${XF.view==="list"?"disabled":""}>−</button><input type="range" id="xzoom" min="0" max="${XZ.length-1}" step="1" list="xzticks" value="${xfZi(XF.zoom)}" aria-label="Icon size" aria-valuetext="${XZ[xfZi(XF.zoom)][1]}" ${XF.view==="list"?"disabled":""}><datalist id="xzticks">${XZ.map((x,k)=>`<option value="${k}" label="${x[1]}"></option>`).join("")}</datalist><button class="xb sm" data-xf="zin" aria-label="Larger icons" ${XF.view==="list"?"disabled":""}>+</button>`;
+ if(el._h!==h){el._h=h;el.innerHTML=h}}
 // the filing scientist above the status bar: the running upload, else the first running transfer
 function xfScene(){const el=$("#xsstrip");if(!el.isConnected)return;const U=XF.up,E=XF.upEnd;let h="";
  if(U)h=xsHTML("xfup:"+U.t0,U.done/Math.max(1,U.total),U.done/Math.max(1,(Date.now()-U.t0)/1000),U.total,"run");
@@ -790,7 +791,7 @@ body.popwin #popbar .pbtools button.pbpub{width:auto;padding:0 12px;gap:6px;disp
 .xt.xdel{opacity:.42;pointer-events:none;filter:grayscale(.6)}
 .xtsz,.xtdur{position:absolute;z-index:2;font-size:10px;line-height:1.2;padding:1px 4px;border-radius:3px;background:rgba(0,0,0,.68);color:#fff;pointer-events:none;font-variant-numeric:tabular-nums;max-width:95%;overflow:hidden;white-space:nowrap}
 .xtsz{top:2px;left:2px}.xtdur{bottom:2px;right:2px}.xtdur[hidden]{display:none}
-.xsortw{display:inline-flex;align-items:center;gap:4px}.xsortw select{min-height:0;height:24px;padding:0 4px;font-size:12px;border-radius:4px;background:rgba(255,255,255,.06);color:var(--xtext);border:1px solid var(--xline)}
+.xsortw{display:inline-flex;align-items:center;gap:4px}.xsortw label{margin:0}.xsortw select{width:auto;min-height:0;height:24px;padding:0 4px;font-size:12px;border-radius:4px;background:rgba(255,255,255,.06);color:var(--xtext);border:1px solid var(--xline)}
 html.light .xw .xsortw select{background:rgba(0,0,0,.04)}
 .xchk{gap:4px;margin:0;font-size:12px;color:var(--xmuted);cursor:pointer}.xchk input{margin:0}
 .xmid{display:grid;grid-template-columns:minmax(150px,210px) minmax(0,1fr) 270px;min-height:0;border-top:1px solid var(--xline);border-bottom:1px solid var(--xline)}.xw.noinfo .xmid{grid-template-columns:minmax(150px,210px) minmax(0,1fr)}.xw.noinfo .xinfo{display:none}
