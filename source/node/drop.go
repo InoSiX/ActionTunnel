@@ -594,7 +594,7 @@ func (a *App) dropGuestHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		ct := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}[filepath.Ext(name)]
+		ct := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp"}[filepath.Ext(name)]
 		w.Header().Set("Content-Type", ct)
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Write(b)

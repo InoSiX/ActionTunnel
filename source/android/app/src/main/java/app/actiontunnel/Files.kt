@@ -928,6 +928,8 @@ fun TransfersScreen() {
                         }
                         if (u.status == "running") TextButton({ u.cancel = true }) { Text("Cancel", color = crit()) }
                     }
+                    if (u.status == "running" || u.status == "done" && xferWatched("up:${u.id}"))
+                        XferScene("up:${u.id}", u.done, u.size, u.rate, u.status == "running", u.status == "done")
                     Bar(if (u.size > 0) u.done.toDouble() / u.size else 0.0, 2.0)
                     Text(transferLine(u.status, u.done, u.size, u.rate, u.started, u.ended, u.error), color = muted(), fontSize = 12.sp)
                 }
@@ -941,6 +943,8 @@ fun TransfersScreen() {
                         }
                         if (d.active) TextButton({ Downloads.cancel(AppState.ctx, d.id) }) { Text("Cancel", color = crit()) }
                     }
+                    if (d.active || d.status == "done" && xferWatched("dl:${d.id}"))
+                        XferScene("dl:${d.id}", d.done, d.size, d.rate, d.status == "running", d.status == "done")
                     Bar(if (d.size > 0) d.done.toDouble() / d.size else 0.0, 2.0)
                     Text(transferLine(d.status, d.done, d.size, d.rate, d.started, d.ended, d.error, d.sent), color = muted(), fontSize = 12.sp)
                 }
@@ -992,6 +996,10 @@ fun JobCard(j: JSONObject, onChoose: () -> Unit) {
             }
             Pill(cap(st), when (st) { "done" -> good(); "failed" -> crit(); "attention", "paused" -> warnC(); else -> MaterialTheme.colorScheme.primary })
         }
+        val moving = j.l("finished") == 0L && st != "paused" && st != "waiting"
+        val key = "job:" + j.s("id")
+        if (st == "done" && xferWatched(key) || j.l("finished") == 0L && st != "queued" && st != "attention")
+            XferScene(key, done.toLong(), total.toLong(), if (moving) j.d("speed") else 0.0, moving, st == "done")
         Bar(if (total > 0) done / total else 0.0, 2.0)
         Text(buildString {
             // a website backup finds files as it goes: its total is an estimate, and it is not at 100% before it is done

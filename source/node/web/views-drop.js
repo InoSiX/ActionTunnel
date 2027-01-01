@@ -35,7 +35,12 @@ VIEWS.drop = function (V) {
         : j.status === "awaiting"
           ? (isSend(j) ? "Waiting for the download to start" : "Waiting for sender to start")
           : "0%";
+    // the filing scientist, while files move and for the transfer just watched to its end
+    const moving = !done && j.status === "transferring";
+    const scene = moving || (done && xsSeen("drop:" + j.id))
+      ? xsHTML("drop:" + j.id, tot > 0 ? rec / tot : 0, j.rateBps, tot, done ? "done" : "run") : "";
     return `
+      ${scene}
       <div style="height:7px;background:var(--bg);border:1px solid var(--line);border-radius:999px;overflow:hidden;margin:10px 0 6px">
         <div style="height:100%;width:${p}%;background:${done ? "var(--good,#22c55e)" : "var(--accent)"};border-radius:999px;transition:width .2s"></div>
       </div>

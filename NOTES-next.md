@@ -23,3 +23,6 @@
 - The Primary and Secondary Cluster Master keep their own outside ports (PR 341).
 - A PC announces itself to Windows network discovery when nothing else does it (PR 342).
 - Ctrl+Alt+Left switches a remote screen to the previous monitor (PR 345).
+
+## File transfers
+- A scientist now carries the files to a filing cabinet beside every transfer's progress bar: web, Windows, Linux, DSM and Android, and the File Drop guest page. He walks, or runs on fast transfers, and shuts the drawer as the transfer reaches 100 %.

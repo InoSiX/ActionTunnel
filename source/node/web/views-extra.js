@@ -63,7 +63,7 @@ function xferNow(j){if(j.attention)return "Needs attention: "+j.attention.msg;
  return j.current?(j.status==="running"?(j.mode!=="website"?"Copying ":/^(Opening|Waking) /.test(j.current)?"":"Downloading ")+j.current:j.current):"Getting ready…"}
 // the dock: one block per running transfer: name (scrolling when cut), speed, bar, what it does now
 function xferDockRow(j){const p=xferPct(j);
- return `<div class="col xdr trow" style="gap:3px"><div class="row between nowrap small" style="gap:8px"><b class="mq grow"><span>${esc(j.name)}</span></b><span class="xspd">${j.status==="running"&&j.speed?rate(j.speed):esc(cap(j.status))}</span></div>${barHTML(p,100,101)}
+ return `<div class="col xdr trow" style="gap:3px"><div class="row between nowrap small" style="gap:8px"><b class="mq grow"><span>${esc(j.name)}</span></b><span class="xspd">${j.status==="running"&&j.speed?rate(j.speed):esc(cap(j.status))}</span></div>${xsJob(j)}${barHTML(p,100,101)}
   <span class="xs mq"><span>${j.phase==="verifying"?'<span class="spin"></span> ':""}${esc(xferNow(j))}</span></span>
   <span class="xs muted ell">${j.total?xferNums(j)+" · "+j.filesDone+"/"+j.files+" files"+xferLeft(j):""}</span>
   ${j.path?`<span class="xs muted mq" title="${esc(j.path)}"><span>${esc(j.path)}</span></span>`:""}</div>`}
@@ -84,7 +84,11 @@ function xferDock(){if(POP)return;let w=$("#xferdock");
   w.querySelector("[data-aw=expand]").onclick=()=>{end();xferWindow()};
   w.querySelector("[data-aw=pop]").onclick=()=>{end();ACT.popOut("transfers")};
   let idle=0;const draw=async()=>{if(!document.body.contains(w)){clearInterval(w._t);return}await pollActivity();const a=S.activity.active||[];
-   const b=$("#xferdockb");b.innerHTML=a.length?a.map(xferDockRow).join(""):'<p class="small muted">All transfers have finished.</p>';marquee(b);
+   // one that has just left the running ones stays a moment, so the drawer is seen to shut
+   const ids=new Set(a.map(j=>j.id));let done=[];
+   if((w._prev||[]).some(id=>!ids.has(id)))try{done=(await api("/api/jobs")).jobs.filter(j=>!ids.has(j.id)&&w._prev.includes(j.id)&&j.finished&&xsKeep(j))}catch(e){}
+   const rows=a.concat(done);w._prev=rows.map(j=>j.id);
+   const b=$("#xferdockb");b.innerHTML=rows.length?rows.map(xferDockRow).join(""):'<p class="small muted">All transfers have finished.</p>';marquee(b);
    if(a.length)idle=0;else if(++idle>=10)end()}; // closes itself 30 seconds after the last one ends
   w._t=setInterval(draw,3000);draw()}}
 // shown by itself as soon as a transfer is started from this window, or found running (0.7.8)

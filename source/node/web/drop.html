@@ -110,6 +110,7 @@ textarea{min-height:76px;resize:vertical}
   <div id="content"></div>
 </main>
 <script src="/assets/diag.js"></script>
+<script src="/assets/xscene.js"></script>
 <script>
 "use strict";
 const $=s=>document.querySelector(s);
@@ -398,6 +399,10 @@ function renderProgressCard(){
     </div>`;
   }
 
+  // the filing scientist over the whole upload
+  const xsRate=S.files.reduce((a,f)=>a+(f.status==="uploading"?(f.rateBps||0):0),0);
+  const scene=S.uploading||S.paused||(S.done&&xsSeen("drop-up"))?xsHTML("drop-up",total>0?recv/total:0,xsRate,total,S.done?"done":S.paused?"hold":"run"):"";
+
   const rows=S.files.map((f,i)=>{
     const fpct=f.size>0?Math.min(100,Math.round((f.received/f.size)*100)):(f.status==="completed"?100:0);
     const pill=f.status==="completed"?`<span class="pill good">Complete</span>`
@@ -432,6 +437,7 @@ function renderProgressCard(){
       <strong>Overall Job Progress</strong>
       <span class="stats">${pct}% · ${fmtRate(S.rateBps)}${eta?" · "+eta:""} · ${fmtBytes(recv)} / ${fmtBytes(total)}</span>
     </div>
+    ${scene}
     <div class="bar-wrap"><div class="bar ${S.done?"done":""}" style="width:${pct}%"></div></div>
     <div class="files">${rows}</div>
   </div>`;
@@ -908,6 +914,7 @@ function patchShareProgress(){
   const overallRate=files.reduce((a,f)=>a+(f.status==="downloading"?(f.rateBps||0):0),0);
   const overallEta=overallRate>0?fmtETA(Math.max(0,total-recv),overallRate):"";
   const ov=$("#shareOverallMeta");
+  if(xsSeen("drop-share"))xsSet("drop-share",total>0?recv/total:0,overallRate,total,pct===100?"done":overallRate>0?"run":"hold");
   if(ov)ov.textContent=`Overall: ${pct}%${overallRate>0?" · "+fmtRate(overallRate):""}${overallEta?" · "+overallEta:""} (${fmtBytes(recv)} / ${fmtBytes(total)})`;
   const ob=$("#shareOverallBar");
   if(ob){ob.style.width=pct+"%";ob.classList.toggle("done",pct===100&&total>0);}
@@ -1138,6 +1145,8 @@ function renderShareView(el){
     doneBanner=`<div class="banner good"><div class="btxt"><span>${esc(msg)}</span></div></div>`;
   }
 
+  const shareRate=files.reduce((a,f)=>a+(f.status==="downloading"?(f.rateBps||0):0),0);
+  const scene=anyActive||xsSeen("drop-share")&&pct>0?xsHTML("drop-share",pct/100,shareRate,total,pct===100?"done":anyActive?"run":"hold"):"";
   const directLabel=env.isTunnel&&env.hasE2E?"Direct Save (No Tunnel E2EE)":"Direct Save (TLS)";
 
   el.innerHTML=`
@@ -1156,6 +1165,7 @@ function renderShareView(el){
         <span class="small muted" id="shareOverallMeta">Overall: ${pct}% (${fmtBytes(recv)} / ${fmtBytes(total)})</span>
         ${files.length>1&&!isClosed?`<button type="button" class="btn pri" id="dlAllBtn" ${anyActive?"disabled":""}>${files.some(f=>directOnly(f,env))?"Download All":"Download All (E2EE)"}</button>`:""}
       </div>
+      ${scene}
       <div class="bar-wrap" style="margin-top:10px"><div class="bar ${pct===100&&total>0?"done":""}" id="shareOverallBar" style="width:${pct}%"></div></div>
       <div class="files">
         ${files.map((f,i)=>{
