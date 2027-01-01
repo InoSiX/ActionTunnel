@@ -35,9 +35,14 @@ type playRoom struct {
 	plugged    [3]bool                 // the virtual controllers already there, in slot order
 	padSeq     uint16
 	padErr     string
-	ownPads    *int // controllers of the PC's own, as the pad host counts them (nil: not said yet)
-	P1Free     bool // true when the host unassigned P1 (so a guest can use slot 1)
-	Pct        int  // picture data as a percent of the usual; 0 = automatic, for each guest
+	ownPads    *int   // controllers of the PC's own, as the pad host counts them (nil: not said yet)
+	Pct        int    // picture data as a percent of the usual; 0 = automatic, for each guest
+	Codec      string // preferred native zero-copy codec ("av1", "h265", "h264"; "" = auto from H264 flag)
+	EncSpeed   int    // QualityVsSpeed (0 fastest, 50 balanced, 75 high detail, 100 max detail)
+	H264Prof   int    // 0 auto, 66 Baseline, 77 Main, 100 High
+	RateCtrl   string // "vbr" (default Peak VBR) or "cbr" (Constant)
+	KeySecs    int    // 0 default (10 s), or explicit 2..30 s
+	P1Free     bool   // true when the host unassigned P1 (so a guest can use slot 1)
 	sources    json.RawMessage
 	banned     map[string]bool
 }
@@ -398,8 +403,8 @@ func playStateLocked(l *playLink, sv string) map[string]any {
 			"connected": live && g.rtc != "", "ping": g.ping, "pct": playPct(l, g), "buttons": int(binary.LittleEndian.Uint16(st[0:])),
 			"lt": int(st[2]), "rt": int(st[3]), "axes": []int{ax(4), ax(6), ax(8), ax(10)}})
 	}
-	st := map[string]any{"v": l.ver, "sv": l.srcVer, "monitor2": l.Second - 1, "width": l.Width, "fps": l.FPS, "eco": l.Eco, "h264": l.H264, "mixed": l.Mixed, "id": l.ID, "url": l.URL, "token": l.token, "label": l.Label, "exp": l.Exp,
-		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "sound": l.Sound, "by": l.By, "padError": l.padErr, "guests": gs, "pct": l.Pct, "ownPads": l.ownPads, "p1free": l.P1Free}
+	st := map[string]any{"v": l.ver, "sv": l.srcVer, "monitor2": l.Second - 1, "width": l.Width, "fps": l.FPS, "eco": l.Eco, "h264": l.H264, "codec": playRoomCodec(l), "nativeCodecs": rtcNativeCodecs(), "mixed": l.Mixed, "id": l.ID, "url": l.URL, "token": l.token, "label": l.Label, "exp": l.Exp,
+		"voice": l.Voice, "monitor": l.Monitor, "window": l.Window, "sound": l.Sound, "by": l.By, "padError": l.padErr, "guests": gs, "pct": l.Pct, "encSpeed": l.EncSpeed, "h264Prof": l.H264Prof, "rateCtrl": l.RateCtrl, "keySecs": l.KeySecs, "ownPads": l.ownPads, "p1free": l.P1Free}
 	if sv != itoa(int(l.srcVer)) {
 		st["sources"] = l.sources
 	}
@@ -418,6 +423,11 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Window, Sound   int64
 		Monitor2        *int
 		Pct             *int `json:"pct"`
+		Codec           string
+		EncSpeed        *int
+		H264Prof        *int
+		RateCtrl        string
+		KeySecs         *int
 		Width, FPS      int
 		Eco, H264       bool
 		Mixed           *bool
@@ -506,11 +516,27 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	case "video": // picture settings: size, rate and mode reach those connected at once
 		l.Width, l.FPS = clampInt(in.Width, 640, 3840, l.Width), clampInt(in.FPS, 1, 60, l.FPS)
 		l.Eco, l.H264 = in.Eco, in.H264
+		if in.Codec == "av1" || in.Codec == "h265" || in.Codec == "h264" {
+			l.Codec = in.Codec
+			l.H264 = in.Codec == "h264"
+		}
+		if in.EncSpeed != nil {
+			l.EncSpeed = clampInt(*in.EncSpeed, 0, 100, 50)
+		}
+		if in.H264Prof != nil && (*in.H264Prof == 0 || *in.H264Prof == 66 || *in.H264Prof == 77 || *in.H264Prof == 100) {
+			l.H264Prof = *in.H264Prof
+		}
+		if in.RateCtrl == "vbr" || in.RateCtrl == "cbr" {
+			l.RateCtrl = in.RateCtrl
+		}
+		if in.KeySecs != nil && (*in.KeySecs == 0 || *in.KeySecs >= 2 && *in.KeySecs <= 30) {
+			l.KeySecs = *in.KeySecs
+		}
 		pct := l.Pct
 		if in.Pct != nil {
 			pct = 0
 			if *in.Pct > 0 {
-				pct = min(max(*in.Pct, 25), 200)
+				pct = min(max(*in.Pct, 25), 400)
 			}
 		}
 		if pct != l.Pct { // automatic starts again from the usual
@@ -527,7 +553,12 @@ func (a *App) hPlayHost(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if l.Eco {
 			mode = "eco"
 		}
-		playTellLocked(l, map[string]any{"t": "pq", "width": l.Width, "fps": l.FPS, "h264Mode": mode, "pct": max(l.Pct, 0)})
+		rc := l.RateCtrl
+		if rc == "" {
+			rc = "vbr"
+		}
+		playTellLocked(l, map[string]any{"t": "pq", "width": l.Width, "fps": l.FPS, "h264Mode": mode, "pct": max(l.Pct, 0),
+			"encSpeed": l.EncSpeed, "h264Prof": l.H264Prof, "rateCtrl": rc, "keySecs": l.KeySecs})
 		l.ver++
 	case "p1": // assign or unassign P1 so a guest can occupy slot 1
 		if l.P1Free != in.Free {

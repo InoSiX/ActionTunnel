@@ -463,7 +463,8 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			codec = "h264"
 		}
 		res, code, msg := a.rtcOpen(rtcOfferIn{Room: lk.ID, SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
-			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true, AtOnce: !in.Smoother, Wrap265: in.Wrap265 && !in.NoHEVC, Pct: pct, Shared: true}, name, in.SID)
+			Window: lk.Window, Sound: lk.Sound, Direct: in.Direct, Codec: codec, H264Mode: mode, Second: lk.Second, Cursor: &cur, Audio: true, AtOnce: !in.Smoother, Wrap265: in.Wrap265 && !in.NoHEVC, Pct: pct,
+			EncSpeed: lk.EncSpeed, H264Prof: lk.H264Prof, RateCtrl: lk.RateCtrl, KeySecs: lk.KeySecs, Shared: true}, name, in.SID)
 		if code != 0 {
 			fail(w, code, msg)
 			return
@@ -553,11 +554,22 @@ func playTunnelNeeded() bool {
 	return false
 }
 
+// playRoomCodec returns the active preferred codec id for the room ("av1", "h265", or "h264").
+func playRoomCodec(l *playLink) string {
+	if l.Codec == "av1" || l.Codec == "h265" || l.Codec == "h264" {
+		return l.Codec
+	}
+	if l.H264 {
+		return "h264"
+	}
+	return "h265"
+}
+
 // playWanted: the codec and mode the host chose. Two screens shared together, or all of them,
 // go as H.264.
 func playWanted(l *playLink) (codec, mode string) {
-	codec, mode = "h265", "smooth"
-	if l.H264 || l.Monitor < 0 || l.Second > 0 {
+	codec, mode = playRoomCodec(l), "smooth"
+	if l.Monitor < 0 || l.Second > 0 {
 		codec = "h264"
 	}
 	if l.Eco {

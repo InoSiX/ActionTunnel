@@ -117,6 +117,18 @@ func (a *App) rtcCodecsDetailed() ([]string, map[string]string, bool, map[string
 	} else if r != "" {
 		why["h265"] = r
 	}
+	// Native zero-copy AV1 when the graphics card has a hardware AV1 MFT (no ffmpeg required)
+	if ok, _ := rtcHasHWAV1(); ok {
+		has := false
+		for _, c := range out {
+			if c == "av1" {
+				has = true
+			}
+		}
+		if !has {
+			out = append([]string{"av1"}, out...)
+		}
+	}
 	return append(out, "h264"), enc, hasFF, why
 }
 

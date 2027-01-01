@@ -241,7 +241,11 @@ namespace ActionTunnel.Desktop
         long snd; // Play Together, the host's choice: 0 automatic, -1 the whole PC, -2 none, else a window's program
         bool padsOnly; // Play Together: the room's controller helper (no viewer)
         int pct = 100; // Play Together: picture data as a percent of the usual (the host's choice, or automatic)
-        int Scaled(int rate) => (int)Math.Max(300_000, Math.Min(40_000_000, (long)rate * pct / 100));
+        int encSpeed = 50; // QualityVsSpeed (0 fastest .. 100 highest quality)
+        int h264Prof;      // 0 auto (Main if offered), 66 Baseline, 77 Main, 100 High
+        int rateCtrl = 1;  // 1 Peak VBR, 0 CBR
+        int keySecsOpt;    // 0 default (10 s Play Together, 2 s remote desktop), else 2..10
+        int Scaled(int rate) => (int)Math.Max(300_000, Math.Min(80_000_000, (long)rate * pct / 100));
         long noOwnPicture; // a window Windows would not capture by itself
         int winAway; // turns of the loop with the shared window not on screen
         int winResizes; // "changed size" in a row with no picture in between
@@ -277,7 +281,11 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("main264", out var mpv) && mpv is bool mpb) main264 = mpb;
             if (o.TryGetValue("padsOnly", out var pov) && pov is bool pob) padsOnly = pob;
             pads.Reserve = padsOnly;
-            pct = Math.Max(25, Math.Min(200, I("pct", 100)));
+            pct = Math.Max(25, Math.Min(400, I("pct", 100)));
+            encSpeed = Math.Max(0, Math.Min(100, I("encSpeed", 50)));
+            h264Prof = I("h264Prof", 0);
+            if (o.TryGetValue("rateCtrl", out var rcv) && string.Equals(rcv?.ToString(), "cbr", StringComparison.OrdinalIgnoreCase)) rateCtrl = 0;
+            keySecsOpt = I("keySecs", 0);
             if (o.TryGetValue("window", out var wv) && long.TryParse(wv?.ToString(), out var wh)) window = wh;
             if (window == 0 && I("mon2", -1) >= 0) { pairA = monitor; pairB = I("mon2", -1); monitor = -1; }
             if (o.TryGetValue("snd", out var snv) && long.TryParse(snv?.ToString(), out var sn)) snd = sn;
@@ -291,7 +299,7 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("ffmpeg", out var fv)) ffmpeg = fv?.ToString() ?? "";
             if (o.TryGetValue("encoder", out var ev)) ffEncoder = ev?.ToString() ?? "";
             if (o.TryGetValue("encArgs", out var av) && av is System.Collections.IEnumerable al && !(av is string)) foreach (var x in al) ffArgs.Add(x?.ToString() ?? "");
-            if (vcodec != "h264" && vcodec != "h265" && (ffmpeg == "" || ffEncoder == "")) vcodec = "h264"; // no ffmpeg named: Windows' own H.264
+            if (vcodec != "h264" && vcodec != "h265" && vcodec != "av1" && (ffmpeg == "" || ffEncoder == "")) vcodec = "h264"; // no ffmpeg named: Windows' own H.264
         }
 
         /// <summary>Sessions shown by the service's agent (0.7.0), by ID: the viewer's name.</summary>
@@ -806,7 +814,7 @@ namespace ActionTunnel.Desktop
         /// </summary>
         async Task<bool> FfStep(DateTime perfAt, Queue<Task<byte[]>> encq)
         {
-            if (!h264 || vcodec == "h264" || vcodec == "h265" || ffOff || window != 0) return false;
+            if (!h264 || vcodec == "h264" || vcodec == "h265" || (vcodec == "av1" && ffEncoder == "") || ffOff || window != 0) return false;
             var b = bounds;
             var f = ffc;
             // the desktop thread stays on the input desktop; ffmpeg runs on the normal one
@@ -887,7 +895,7 @@ namespace ActionTunnel.Desktop
         /// </summary>
         async Task<bool> OwnStep(DateTime perfAt, Queue<Task<byte[]>> encq, System.Diagnostics.Stopwatch clock)
         {
-            if (!h264 || vcodec == "h264" || vcodec == "h265" || ownOff || window != 0 || FfCapture.IsHw(ffEncoder)) { if (own != null) CloseOwn(); return false; }
+            if (!h264 || vcodec == "h264" || vcodec == "h265" || (vcodec == "av1" && ffEncoder == "") || ownOff || window != 0 || FfCapture.IsHw(ffEncoder)) { if (own != null) CloseOwn(); return false; }
             var b = bounds;
             double k = Math.Min(1.0, (double)width / Math.Max(1, b.Width));
             int w = Math.Max(2, (int)(b.Width * k) & ~1), h = Math.Max(2, (int)(b.Height * k) & ~1);
@@ -987,8 +995,9 @@ namespace ActionTunnel.Desktop
         /// </summary>
         async Task<bool> ZcStep(DateTime perfAt, Queue<Task<byte[]>> encq, System.Diagnostics.Stopwatch clock)
         {
-            if (!h264 || (vcodec != "h264" && vcodec != "h265") || zcOff) return false;
+            if (!h264 || (vcodec != "h264" && vcodec != "h265" && vcodec != "av1") || zcOff) return false;
             bool hevc = vcodec == "h265";
+            bool isAv1 = vcodec == "av1";
             // a sign-in screen that gave no picture through the GPU path twice: GDI there until the desktop changes
             if (!hevc && zcNoPic >= 2 && desk.Name == zcNoPicDesk) return false;
             var b = bounds;
@@ -1040,15 +1049,16 @@ namespace ActionTunnel.Desktop
                 string why = "";
                 ZeroCopyH264 nz = null;
                 var ot = System.Diagnostics.Stopwatch.StartNew();
-                int keySecs = play ? 10 : 2; // Play Together relies on PLI/FIR recovery instead of 2 s IDR bursts
-                bool mainProf = main264 && !hevc; // set for Play Together only
+                int keySecs = keySecsOpt >= 1 && keySecsOpt <= 30 ? keySecsOpt : (play ? 10 : 2); // Play Together relies on PLI/FIR recovery instead of 2 s IDR bursts
+                bool mainProf = main264 && !hevc && !isAv1; // set for Play Together only
+                int hp = h264Prof == 66 || h264Prof == 77 || h264Prof == 100 ? h264Prof : 0;
                 if (window != 0 && window != noOwnPicture)
                 {
                     long win = window; int max = width;
-                    nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, max, h, fp, rate, dm, out why, qual, hevc, b, win, keySecs, mainProf));
+                    nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, max, h, fp, rate, dm, out why, qual, hevc, b, win, keySecs, mainProf, vcodec, encSpeed, hp, rateCtrl));
                     if (nz == null) noOwnPicture = win; // an older Windows, or a window that refuses: its part of the screen
                 }
-                if (nz == null) nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, w, h, fp, rate, dm, out why, qual, hevc, b, 0, keySecs, mainProf));
+                if (nz == null) nz = await desk.Run(() => ZeroCopyH264.Open(screenRect, mon, w, h, fp, rate, dm, out why, qual, hevc, b, 0, keySecs, mainProf, vcodec, encSpeed, hp, rateCtrl));
                 Mark((nz == null ? "graphics card capture failed (" + why + ")" : "graphics card capture and encoder opened") + " after " + Secs(ot.Elapsed.TotalMilliseconds));
                 if (nz == null)
                 {
@@ -1434,7 +1444,11 @@ namespace ActionTunnel.Desktop
                     if (D(m, "fps") > 0) fps = Math.Max(1, Math.Min(60, (int)D(m, "fps")));
                     if (D(m, "width") > 0) width = Math.Max(640, Math.Min(3840, (int)D(m, "width")));
                     if (D(m, "quality") > 0) quality = Math.Max(20, Math.Min(95, (int)D(m, "quality")));
-                    if (D(m, "pct") > 0) pct = Math.Max(25, Math.Min(200, (int)D(m, "pct")));
+                    if (D(m, "pct") > 0) pct = Math.Max(25, Math.Min(400, (int)D(m, "pct")));
+                    if (m.ContainsKey("encSpeed")) encSpeed = Math.Max(0, Math.Min(100, (int)D(m, "encSpeed")));
+                    if (m.ContainsKey("h264Prof")) h264Prof = (int)D(m, "h264Prof");
+                    if (m.ContainsKey("rateCtrl")) rateCtrl = string.Equals(Str(m, "rateCtrl"), "cbr", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+                    if (m.ContainsKey("keySecs") && D(m, "keySecs") > 0) keySecsOpt = Math.Max(1, Math.Min(30, (int)D(m, "keySecs")));
                     // after 1.0.3: the frame rate mode can change without reconnecting (steady or on change)
                     if (m.ContainsKey("h264Mode")) { zcEco = string.Equals(Str(m, "h264Mode"), "eco", StringComparison.OrdinalIgnoreCase); zcSmooth = !zcEco; }
                     force = true; reinit = true; break;
