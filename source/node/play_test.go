@@ -332,3 +332,28 @@ func TestPlayGuestRoom(t *testing.T) {
 		t.Fatalf("stranger: %d", c)
 	}
 }
+
+// The room window is told what each guest's page receives, while the figures are fresh.
+func TestPlayStreamStats(t *testing.T) {
+	now := time.Now()
+	s := playStream{Codec: "H264\n", Res: "1920 × 1080", FPS: 60, Mbps: -3, Loss: 250, Held: 12}.clean(now)
+	if s.Codec != "H264 " || s.Mbps != 0 || s.Loss != 100 || s.Held != 12 || s.at != now {
+		t.Fatalf("not kept within reason: %+v", s)
+	}
+	playHub.Lock()
+	defer playHub.Unlock()
+	l := &playLink{ID: "S1", Exp: now.Add(time.Hour).Unix()}
+	g := &playGuest{sid: "s", link: "S1", rtc: "stats-rtc", stream: s}
+	playHub.links, playHub.guests = map[string]*playLink{"S1": l}, map[string]*playGuest{"s": g}
+	defer func() { playHub.links, playHub.guests = map[string]*playLink{}, map[string]*playGuest{} }()
+	rtcSessions.Store("stats-rtc", &rtcSession{})
+	defer rtcSessions.Delete("stats-rtc")
+	shown := func() any { return playStateLocked(l, "")["guests"].([]map[string]any)[0]["stream"] }
+	if shown() == nil {
+		t.Fatal("fresh figures are not shown")
+	}
+	g.stream.at = now.Add(-playStreamFresh - time.Second)
+	if shown() != nil {
+		t.Fatal("old figures are still shown")
+	}
+}

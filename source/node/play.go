@@ -57,11 +57,12 @@ type playLink struct {
 type playGuest struct {
 	sid, link, name, ip string
 	joined, seen        int64
-	rtc                 string    // the screen session while connected
-	playSeat                      // the slot and controller (playhost.go)
-	reported            time.Time // the last "report" from this guest's page
-	rate                playRate  // automatic picture quality (playrate.go)
-	voiceEnd            func()    // set once the guest was let into voice: takes them out again
+	rtc                 string     // the screen session while connected
+	playSeat                       // the slot and controller (playhost.go)
+	reported            time.Time  // the last "report" from this guest's page
+	rate                playRate   // automatic picture quality (playrate.go)
+	stream              playStream // what their page says it receives, for the room window
+	voiceEnd            func()     // set once the guest was let into voice: takes them out again
 }
 
 func (g *playGuest) endVoice() {
@@ -122,6 +123,26 @@ func playDropGuestLocked(sid, why string) {
 			go v.(*rtcSession).close(why)
 		}
 	}
+}
+
+// playStream: the picture as a guest's page receives it ("stats", every 2 s).
+type playStream struct {
+	Codec string  `json:"codec"`
+	Res   string  `json:"res"`
+	FPS   float64 `json:"fps"`
+	Mbps  float64 `json:"mbps"`
+	Loss  float64 `json:"loss"` // percent of packets
+	Held  float64 `json:"held"` // ms the browser keeps a picture before showing it
+	at    time.Time
+}
+
+const playStreamFresh = 7 * time.Second // older figures are not shown
+
+// clean keeps a browser's figures within reason.
+func (s playStream) clean(now time.Time) playStream {
+	n := func(v, top float64) float64 { return min(max(v, 0), top) }
+	return playStream{Codec: logText(s.Codec, 12), Res: logText(s.Res, 16), FPS: n(s.FPS, 1000),
+		Mbps: n(s.Mbps, 10000), Loss: n(s.Loss, 100), Held: n(s.Held, 60000), at: now}
 }
 
 // playPlayers: the guests of a link in the order they joined (the PC's own controller is player 1).
@@ -343,7 +364,8 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 	}
 	var in struct {
 		Token, Name, SID, SDP string
-		Why, Stats            string // "report": what a guest's page saw go wrong
+		Why, Stats            string     // "report": what a guest's page saw go wrong
+		Stream                playStream // "stats": what a guest's page receives
 		Direct                bool
 		NoHEVC                bool // this guest's browser could not show the H.265 it offered
 		Wrap265               bool // this guest's page decodes H.265 itself (rtc_wrap265.go)
@@ -537,6 +559,16 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		if g != nil && time.Since(g.reported) >= 2*time.Second {
 			g.reported = time.Now()
 			logf("play together: %s's page reports %s (%s)", g.name, logText(in.Why, 100), logText(in.Stats, 250))
+		}
+		playHub.Unlock()
+		okJSON(w)
+	case "stats":
+		playHub.Lock()
+		if g := playHub.guests[in.SID]; g != nil {
+			g.stream = in.Stream.clean(time.Now())
+			if l := playHub.links[g.link]; l != nil {
+				l.ver++
+			}
 		}
 		playHub.Unlock()
 		okJSON(w)

@@ -7,3 +7,7 @@
 - Back now closes a dialog left open, such as File Drop's folder picker.
 - Activities › Chat no longer shows the IRC port; "Copy server address" copies it.
 - The Tools tab "Wake-on-LAN" is now "Wake diagnostics".
+
+- Play Together: the guest's brightness slider no longer puts a filter over the video. The level is now
+  applied while each picture is drawn, which costs far less. It was and is only on the guest's own
+  screen: the sharing PC and the stream are not touched.
