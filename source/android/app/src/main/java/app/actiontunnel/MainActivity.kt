@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Notifications
@@ -691,8 +692,11 @@ fun ResetScreen() {
 data class NavItem(val key: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
 // Transfers moved to the title bar (shown while something runs or is scheduled); Cloud sits next to Files.
-val NAV = listOf(NavItem("home", "Home", Icons.Outlined.Home), NavItem("monitor", "Monitor", Icons.AutoMirrored.Outlined.ShowChart),
-    NavItem("files", "Files", Icons.Outlined.Folder), NavItem("cloud", "Storage", Icons.Outlined.Cloud),
+// The remote screens sit in the bar; an account that may not use them gets Storage there instead.
+fun remoteInBar() = AppState.canAny("remote.desktop")
+val NAV: List<NavItem> get() = listOf(NavItem("home", "Home", Icons.Outlined.Home), NavItem("monitor", "Monitor", Icons.AutoMirrored.Outlined.ShowChart),
+    NavItem("files", "Files", Icons.Outlined.Folder),
+    if (remoteInBar()) NavItem("remote", "Remote", Icons.Outlined.DesktopWindows) else NavItem("cloud", "Storage", Icons.Outlined.Cloud),
     NavItem("more", "More", Icons.Outlined.MoreHoriz))
 
 @Composable
@@ -823,6 +827,10 @@ fun MainScaffold() {
                     "files" -> FilesScreen()
                     "transfers" -> TransfersScreen()
                     "cloud" -> CloudScreen()
+                    "remote" -> Column(Modifier.fillMaxSize()) {
+                        Text("Remote Desktop", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.titleLarge)
+                        RemoteScreen()
+                    }
                     else -> MoreScreen()
                 }
                 // shortcuts to addons, behind a tab on the right edge (0.6.5)

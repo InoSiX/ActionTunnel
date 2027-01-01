@@ -11,7 +11,7 @@ ACT.toolsCluster=()=>go("tools/cluster/"+(S.sub.endsWith("dupes")?"dupes":"lan")
 ACT.toolsDev=a=>{setNode(a);const t=S.sub.startsWith("cluster")?(S.sub.endsWith("dupes")?"dupes":"network"):S.sub||"network";go("tools/"+t+"?node="+encodeURIComponent(a))};
 VIEWS.tools=V=>{let t=S.sub||"network",n=nodeById(S.node);if(t==="watch"){go("activities/media");return}if(t==="play"){go("activities/play");return}if(t==="lan"){location.replace("#/tools/cluster/lan");return}
  if(t==="cluster"||t.startsWith("cluster/")){toolsCluster(V);return}
- const tl=[["network","Diagnostics"],["adapters","Adapters and connections"],["wol","Wake-on-LAN"],["usage","Disk usage"],["dupes","Duplicate files"],["usb","USB over IP"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
+ const tl=[["network","Diagnostics"],["adapters","Adapters and connections"],["wol","Wake diagnostics"],["usage","Disk usage"],["dupes","Duplicate files"],["usb","USB over IP"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
  V.innerHTML=head("Tools",`Network diagnostics, a shell, scripts and logs · run from ${esc(n?n.name:"")}`)+toolsChips(false,t==="dupes")+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
  const el=$("#tv");if(!n||!n.online&&t!=="dupes"){el.innerHTML='<p class="empty">This device is asleep.</p>';return}
  ({network:toolsNet,adapters:toolsAdapters,wol:toolsWol,usage:toolsUsage,dupes:toolsDupes,play:toolsPlay,usb:toolsUsb,dnsfix:toolsDnsFix,watch:toolsWatch,shell:toolsShell,scripts:toolsScripts,logs:toolsLogs}[t]||toolsNet)(el,n)};

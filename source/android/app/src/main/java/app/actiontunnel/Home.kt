@@ -372,6 +372,9 @@ fun TileBox(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, conten
 @Composable
 fun DeviceHeader(n: JSONObject, onLayout: (() -> Unit)? = null, onInfo: () -> Unit) {
     val online = n.b("online")
+    var check by remember { mutableStateOf(false) }
+    if (check) WhyNotDialog(n) { check = false }
+    Column {
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         // the device's icon and name are one button: tap for "about this device" (0.6.2, replaces the (i))
         Row(Modifier.weight(1f, fill = false).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "About this device", onClick = onInfo)
@@ -398,6 +401,8 @@ fun DeviceHeader(n: JSONObject, onLayout: (() -> Unit)? = null, onInfo: () -> Un
         if (online && n.s("webUi").isNotEmpty()) IconButton({ openWebUI(n) }, Modifier.size(32.dp)) { Icon(ImageVector.vectorResource(R.drawable.ic_pop_out), "Open web interface", Modifier.size(18.dp), tint = muted()) }
         if (n.b("relay") && AppState.can("devices.config", n.s("id"))) IconButton({ openDeviceSettings(n.s("id")) }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Settings, "Cluster Master settings", Modifier.size(18.dp), tint = muted()) }
         if (onLayout != null) IconButton(onLayout, Modifier.size(32.dp)) { Icon(Icons.Outlined.Tune, "Edit layout", Modifier.size(20.dp), tint = muted()) }
+    }
+    if (!online) TextButton({ check = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) { Text("Why can't I reach it?", fontSize = 13.sp) }
     }
 }
 
@@ -437,6 +442,11 @@ fun DeviceInfo(n: JSONObject) {
             n.a("nets").objs().firstOrNull()?.let { KV("Address", it.s("ip")) }
             if (m != null) KV("Up for", dur(m.l("uptime")))
             KV("System", n.s("os"))
+        }
+        if (!n.b("online")) {
+            var check by remember { mutableStateOf(false) }
+            TextButton({ check = true }) { Text("Why can't I reach it?") }
+            if (check) WhyNotDialog(n) { check = false }
         }
         var upd by remember { mutableStateOf(false) }
         KV("Action Tunnel", n.s("version")) {

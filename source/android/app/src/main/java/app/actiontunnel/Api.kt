@@ -244,6 +244,28 @@ class SiteConn(val site: SiteEntry, private val remember: Boolean = true) {
         true
     }
 
+    /** One way to a device, tried from this phone. */
+    data class Way(val kind: String, val address: String, val ok: Boolean, val result: String)
+
+    /** "Why can't I reach it?": every address of [n], tried from this phone with the pinned certificates. */
+    suspend fun tryWays(n: NodeEntry): List<Way> = withContext(Dispatchers.IO) {
+        val probe = client.newBuilder().connectTimeout(3000, TimeUnit.MILLISECONDS).readTimeout(4, TimeUnit.SECONDS).build()
+        val cands = (n.addrs.map { "Home network" to it } + n.pub.map { "Over the internet" to it }).distinctBy { it.second }
+        coroutineScope {
+            cands.map { (kind, a) ->
+                async {
+                    try {
+                        probe.newCall(Request.Builder().url("https://$a/api/status").build()).execute().use { r ->
+                            val o = JSONObject(r.body?.string() ?: "{}")
+                            val ok = o.s("siteId") == site.id && o.s("node") == n.id
+                            Way(kind, a, ok, if (ok) "Answers" else "Something else answered")
+                        }
+                    } catch (e: Exception) { Way(kind, a, false, e.message ?: e.javaClass.simpleName) }
+                }
+            }.map { it.await() }
+        }
+    }
+
     private var failBackAt = 0L
 
     /**

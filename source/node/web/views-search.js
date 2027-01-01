@@ -43,7 +43,7 @@ function gsSubTabs(){const cv=()=>S.me.master||canAny("users.manage")||canAny("d
  ["cloud","cloud","Cloud"],["cloud","remote","Remote storage"],
  ["backups","pcs","Windows PCs"],["backups","phones","Phone backups"],["backups","websites","Websites"],["backups","sync","Folder sync"],
  ["transfers","active","Active transfers",1],["transfers","scheduled","Saved and scheduled",1],["transfers","backups","PC backups",1],["transfers","done","Done transfers",1],
- ["tools","network","Diagnostics"],["tools","cluster/lan","Local Network Discovery",canAny("net.diag")||can("devices.config","*")],["tools","cluster/dupes","Duplicate files (whole cluster)",canAny("files.read")],["tools","adapters","Adapters and connections"],["tools","wol","Wake-on-LAN"],["tools","usage","Disk usage"],["tools","dupes","Duplicate files",canAny("files.read")],["tools","usb","USB over IP",canAny("remote.desktop")],["tools","dnsfix","DNS troubleshooter"],["tools","shell","Shell"],["tools","scripts","Scripts"],["tools","logs","Logs and updates"],
+ ["tools","network","Diagnostics"],["tools","cluster/lan","Local Network Discovery",canAny("net.diag")||can("devices.config","*")],["tools","cluster/dupes","Duplicate files (whole cluster)",canAny("files.read")],["tools","adapters","Adapters and connections"],["tools","wol","Wake diagnostics"],["tools","usage","Disk usage"],["tools","dupes","Duplicate files",canAny("files.read")],["tools","usb","USB over IP",canAny("remote.desktop")],["tools","dnsfix","DNS troubleshooter"],["tools","shell","Shell"],["tools","scripts","Scripts"],["tools","logs","Logs and updates"],
  ["activities","chat","Chat"],["activities","voice","Voice (Mumble)"],["activities","media","Watch Together",canAny("files.read")],["activities","play","Play Together",canAny("remote.desktop")],
  ["admin","users","Users",canAny("users.manage")||canAny("users.approve")||cv()],["admin","devices","Devices",canAny("devices.pair")||canAny("devices.config")],["admin","storage","Storage",canAny("nas.edit")],
  ["admin","schedules","Schedules",canAny("sched.view")],["admin","alerts","Alert rules",canAny("sched.view")],["admin","audit","Audit log",canAny("logs.audit")]]
@@ -56,8 +56,12 @@ function gsLocal(){const navName=k=>(NAV.find(n=>n[0]===k)||[,k])[1],out=[];
   {kind:"tab",name:"Notifications",area:"Title bar",icon:"bell",act:"notes",kw:"alerts"},{kind:"tab",name:"Updates",area:"Title bar",icon:"refresh",act:"updAll",kw:"new version"},{kind:"tab",name:"About Action Tunnel",area:"Title bar",icon:"info",act:"about",kw:"version"});
  gsSubTabs().forEach(x=>out.push({kind:"tab",name:x[2],area:"Tabs › "+navName(x[0]),icon:x[0],go:x[0]+"/"+x[1]}));
  Object.keys(GS_SETTAB).filter(gsSetOK).forEach(t=>out.push({kind:"tab",name:GS_SETTAB[t],area:"Tabs › Settings",icon:"settings",go:"settings/"+t}));
+ // things to do, such as waking a sleeping PC (views-home.js)
+ if(typeof hhOmniItems==="function")hhOmniItems().forEach(x=>out.push({kind:"do",name:x.label.replace(" → "," "),area:"Actions › "+x.group,icon:GS_DOICON[x.group]||"bolt",fn:x.fn,kw:x.group==="Power"?"wake on lan wol turn power on":x.group==="Jump"?"screen rdp vnc control":""}));
  GS_SET.forEach(x=>{if(gsSetOK(x[0]))out.push({kind:"set",name:x[1],area:"Settings › "+GS_SETTAB[x[0]],icon:"settings",go:"settings/"+x[0],kw:x[2],adv:!!x[3]})});
  return out}
+
+const GS_DOICON={Monitor:"monitor",Jump:"pc",Files:"folder",Web:"window",Power:"bolt"};
 
 // lower is better; -1 when a word is missing
 function gsRank(it,words){const n=it.name.toLowerCase(),k=(it.kw||"").toLowerCase();let best=9;
@@ -69,7 +73,7 @@ function gsFind(q){const words=q.toLowerCase().split(/\s+/).filter(Boolean);if(!
 
 function gsMount(){const tb=$(".tb .tbdrag");if(!tb||$("#gsbox").isConnected)return;
  tb.insertAdjacentHTML("afterend",`<div class="gs" id="gsbox" role="combobox" aria-haspopup="listbox" aria-owns="gsres" aria-expanded="false">
-  <label class="gsin">${svg("search",15)}<input id="gsq" type="search" autocomplete="off" spellcheck="false" placeholder="Search tabs, settings and files" aria-label="Search tabs, settings and files" aria-controls="gsres" title="Search (Ctrl+K)"></label>
+  <label class="gsin">${svg("search",15)}<input id="gsq" type="search" autocomplete="off" spellcheck="false" placeholder="Search, or wake a PC" aria-label="Search tabs, settings and files, or wake a PC" aria-controls="gsres" title="Search (Ctrl+K)"></label>
   <div id="gsres" class="gsres hide" role="listbox" aria-label="Results"></div></div><span class="tbdrag" style="flex:1;align-self:stretch"></span>`); // 0.9.3: a spacer on each side keeps the box centred
  const i=$("#gsq");
  i.addEventListener("input",()=>gsInput(i.value));
@@ -100,7 +104,7 @@ async function gsFiles(q){const my=++GS.seq,u="/api/search/files?q="+encodeURICo
 function gsMerge(){const cur=GS.items[GS.sel];GS.items=(GS.local||[]).concat(GS.files);
  const k=cur?GS.items.indexOf(cur):-1;GS.sel=k>=0?k:Math.min(GS.sel,Math.max(0,GS.items.length-1));gsDraw()}
 
-const GS_KIND={tab:"Tab",set:"Setting",file:"File"};
+const GS_KIND={tab:"Tab",set:"Setting",file:"File",do:"Action"};
 function gsMark(name){const words=GS.q.toLowerCase().split(/\s+/).filter(Boolean),l=name.toLowerCase(),on=new Array(name.length).fill(false);
  words.forEach(w=>{let i=l.indexOf(w);if(i>=0)for(let k=i;k<i+w.length;k++)on[k]=true});
  let out="",open=false;for(let k=0;k<name.length;k++){if(on[k]!==open){out+=on[k]?"<mark>":"</mark>";open=on[k]}out+=esc(name[k])}return out+(open?"</mark>":"")}
@@ -118,6 +122,7 @@ function gsClose(){const b=$("#gsres");if(b.isConnected)b.classList.add("hide");
 
 function gsGo(h){if(location.hash==="#/"+h)route();else go(h)}
 async function gsOpen(it){gsClose();const q=$("#gsq");if(q.isConnected){q.value="";GS.q="";q.blur()}
+ if(it.fn){it.fn();return}
  if(it.act){ACT[it.act]&&ACT[it.act]("",$("#"+({clipOpen:"clipbtn",notes:"bell",updAll:"updbtn",about:"aboutbtn"}[it.act]||"")));return}
  if(it.kind==="file"){gsOpenFile(it.f);return}
  if(it.adv&&!S.adv){S.adv=true;try{localStorage.setItem("at_adv","1")}catch(e){}}
