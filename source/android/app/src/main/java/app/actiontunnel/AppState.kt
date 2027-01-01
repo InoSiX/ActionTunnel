@@ -48,6 +48,8 @@ object AppState {
     val history = androidx.compose.runtime.mutableStateListOf<Pair<String, String>>()
 
     fun go(t: String, s: String = "") {
+        // the remote screens are a tab of their own when they are in the bottom bar
+        if (t == "more" && s == "remote" && remoteInBar()) return go("remote")
         if (t == tab && s == sub) return
         history.add(tab to sub)
         if (history.size > 30) history.removeAt(0)

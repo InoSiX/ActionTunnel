@@ -783,7 +783,7 @@ async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];con
 // anything runs or is scheduled (and More › Transfers always does). Cloud sits next to Files.
 const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["drop","File Drop"],["remote","Remote Desktop"],["shortcuts","Shortcuts"],["wol","Wake on LAN"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["activities","Activities"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
 const NAV_GROUPS=[["Devices",["home","monitor","tasks","remote","shortcuts","wol"]],["Files & Backups",["files","cloud","backups","transfers","drop"]],["Network & Apps",["vpn","connectors","activities"]],["System",["tools","deploy","admin","settings"]]];
-const MOBILE_DEFAULT=["home","monitor","files","cloud"];
+const MOBILE_DEFAULT=["home","monitor","files","remote"];
 function mobileTabs(){let saved=[];try{saved=JSON.parse(localStorage.getItem("at_mobile_tabs")||"[]")}catch(e){}
  const valid=Array.isArray(saved)?saved.filter(k=>NAV.some(n=>n[0]===k)&&navVisible(k)).slice(0,4):[];
  return valid.length?valid:MOBILE_DEFAULT}
@@ -1084,13 +1084,17 @@ function navBtns(){const b=document.getElementById("navback"),f=document.getElem
  b.title=cb?"Back to "+navTitle(NAVH.l[NAVH.i-1])+" (Alt+Left)":"Back";f.title=cf?"Forward to "+navTitle(NAVH.l[NAVH.i+1])+" (Alt+Right)":"Forward"}
 ACT.navBack=()=>{if(NAVH.i>0)history.back()};
 ACT.navFwd=()=>{if(NAVH.i<NAVH.l.length-1)history.forward()};
-addEventListener("hashchange",()=>{if(/^#\/recover\/?$/.test(location.hash)){boot();return}navNote();if(S.me)route()});
+// a dialog belongs to the page it was opened on: Back (or any other move) cancels it. One with no
+// way to cancel stays.
+const showModal0=HTMLDialogElement.prototype.showModal;
+HTMLDialogElement.prototype.showModal=function(){this.atHash=location.hash;return showModal0.call(this)};
+function closeLeftDialogs(){[...document.querySelectorAll("dialog[open]")].reverse().forEach(d=>{if(d.atHash===undefined||d.atHash===location.hash)return;const b=d.querySelector("[data-close],[data-x]");if(b)b.click()})}
+addEventListener("hashchange",()=>{closeLeftDialogs();if(/^#\/recover\/?$/.test(location.hash)){boot();return}navNote();if(S.me)route()});
 function every(ms,f){f();S.timers.push(setInterval(f,ms))}
 // liveFor: true while the view that started a request is still the one on screen (0.7.1)
 function liveFor(g){return g===S.gen}
 
-VIEWS.more=V=>{const mob=typeof skinOn==="function"&&skinOn()&&SKIN.cur.layout.pin&&innerWidth>820?SKIN.cur.layout.pin:mobileTabs();V.innerHTML=head("More","",`<button class="btn sm" data-act="mobileBarEdit">Customize bottom bar</button>`)+`<div class="card">${NAV.filter(n=>!mob.includes(n[0])&&navVisible(n[0])).map(n=>`<button class="btn" style="justify-content:flex-start;min-height:52px" data-act="go" data-arg="${n[0]}">${svg(n[0])}${n[1]}</button>`).join("")}
- <button class="btn" style="justify-content:flex-start;min-height:52px" data-act="logout">${svg("lock")}Sign out</button></div>`};
+VIEWS.more=V=>{const mob=typeof skinOn==="function"&&skinOn()&&SKIN.cur.layout.pin&&innerWidth>820?SKIN.cur.layout.pin:mobileTabs();V.innerHTML=head("More","",`<button class="btn sm" data-act="mobileBarEdit">Customize bottom bar</button>`)+`${NAV_GROUPS.map(([grp,keys])=>{const vis=keys.filter(k=>!mob.includes(k)&&navVisible(k));return vis.length?`<h3 class="moregrp">${esc(grp)}</h3><div class="card">${vis.map(k=>NAV.find(n=>n[0]===k)).filter(Boolean).map(n=>`<button class="btn" style="justify-content:flex-start;min-height:52px" data-act="go" data-arg="${n[0]}">${svg(n[0])}${n[1]}</button>`).join("")}</div>`:""}).join("")}<div class="card"><button class="btn" style="justify-content:flex-start;min-height:52px" data-act="logout">${svg("lock")}Sign out</button></div>`};
 ACT.mobileBarEdit=async()=>{const cur=mobileTabs(),opts=NAV.filter(n=>navVisible(n[0]));
  await dialog({title:"Customize bottom bar",ok:"Save",body:`<p class="small muted">Choose up to 4 tabs to pin to the bottom bar on phones. The rest stay in More.</p><div class="chips">${opts.map(([k,l])=>`<label class="chip"><input type="checkbox" data-mob="${esc(k)}" ${cur.includes(k)?"checked":""}> ${esc(l)}</label>`).join("")}</div>`,
   onOk:(_,d)=>{const picked=[...d.querySelectorAll("[data-mob]:checked")].map(i=>i.dataset.mob);if(!picked.length)throw new Error("Pick at least one tab");if(picked.length>4)throw new Error("Choose at most 4 tabs");try{localStorage.setItem("at_mobile_tabs",JSON.stringify(picked))}catch(e){}shell();route()}})};

@@ -184,6 +184,7 @@ function hhMapSVG(layout){
   return`<g transform="translate(${(it.x-HH_NODE_W/2).toFixed(1)},${(it.y-HH_NODE_H/2).toFixed(1)})" style="cursor:pointer" data-act="homeSel" data-arg="${esc(it.id)}" role="button" tabindex="0" aria-label="${esc(it.name)}${here?" (you are connected to this device)":""}">${here?`<title>You are connected to ${esc(it.name)}</title><rect class="hh-here-ring" x="-5" y="-5" width="${HH_NODE_W+10}" height="${HH_NODE_H+10}" rx="16"/>`:""}<rect width="${HH_NODE_W}" height="${HH_NODE_H}" rx="12" fill="${sel?"var(--raised)":"var(--bg)"}" stroke="${sel?"var(--accent)":"var(--line)"}" stroke-width="${sel?2.2:1.2}"/><circle cx="16" cy="20" r="4" fill="${dot}" class="${it.online||it.waking?"hh-pulse":""}"/><text x="27" y="24" fill="var(--text)" font-size="12.5" font-weight="600">${esc(it.name.length>room?it.name.slice(0,room-1)+"…":it.name)}</text><text x="16" y="41" fill="var(--muted)" font-size="11">${esc(sub)}</text>${here?`<g class="hh-here" transform="translate(${HH_NODE_W/2},-3)"><rect x="-43" y="-8" width="86" height="16" rx="8"/><text y="3.5" text-anchor="middle">CONNECTED</text></g>`:""}</g>${hhPowerBtnSVG(it)}`}).join("");
  return`<svg class="hh-map" viewBox="0 0 ${layout.vw} ${layout.vh}" role="img" aria-label="Cluster map">${links}${nodes}${pills}</svg>`}
 
+// actions the title bar search offers beside tabs, settings and files
 function hhOmniItems(){
  const out=[];
  (S.site.nodes||[]).forEach(n=>{
@@ -195,10 +196,6 @@ function hhOmniItems(){
   }else if(can("power.wake",n.id)&&!n.noWake){
    out.push({label:`Wake ${n.name}`,group:"Power",fn:()=>ACT.wake&&ACT.wake(n.id)});
   }
- });
- [["drop","File Drop"],["transfers","Transfers"],["cloud","Remote Storage"],["backups","Backups"],["vpn","VPN"],["shortcuts","Shortcuts"],["activities","Activities"],["settings","Settings"]].forEach(([k,l])=>{
-  if(typeof navVisible==="function"&&!navVisible(k))return;
-  out.push({label:`Open ${l}`,group:"Navigate",fn:()=>go(k)});
  });
  return out}
 
@@ -226,9 +223,9 @@ function hhSpotlightHTML(items){
    <div class="row between small"><span class="muted">${esc(((n.nets||[])[0]||{}).ip||"Online")}${m&&m.uptime?" · Up "+dur(m.uptime):""}</span><span class="acc" style="font-weight:600">Monitor →</span></div>
    ${sparkSVG(m&&m.cpuHist&&m.cpuHist.length>1?m.cpuHist:h.map(x=>x.cpu),100,"hspark")}
    <div class="hh-metrics"><span>CPU <b>${tileVal("cpu",m)}</b></span><span>RAM <b>${tileVal("mem",m)}</b></span><span>Temp <b>${tileVal("temp",m)}</b></span><span>Disk <b>${diskPct}</b></span></div></button>`
-  :`<div class="banner small"><span class="grow">${n.online?"Online":n.waking&&n.waking.state==="waking"?"Waking up…":notAnswering(n)?"Seen, but not answering":offLabel(n)+" · seen "+ago(n.lastSeen)}</span></div>`;
+  :`<div class="banner small"><span class="grow">${n.online?"Online":n.waking&&n.waking.state==="waking"?"Waking up…":notAnswering(n)?"Seen, but not answering":offLabel(n)+" · seen "+ago(n.lastSeen)}</span>${n.online?"":whyBtn(n)}</div>`;
  return`<div class="hh-card"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0"><span class="ico">${svg(devIcon(n),18)}</span><div style="min-width:0"><b class="ell" style="display:block">${esc(n.name)}</b><span class="xs muted">${n.relay?"Cluster Master":esc(n.os)}${n.version?" · v"+esc(n.version):""}</span></div></div><div class="row nowrap" style="gap:4px">${devInfoBtn(n)}<span class="pill ${n.online?"good":notAnswering(n)?"warn":""}">${n.online?"Online":notAnswering(n)?"No answer":offLabel(n)}</span></div></div>
-  ${strip}${n.online&&S.metricsErr[n.id]&&!S.metrics[n.id]?`<div class="banner warn small"><span class="grow">No metrics: ${esc(S.metricsErr[n.id])}</span><button class="btn sm" data-act="metricsCheck" data-arg="${esc(n.id)}">Check</button></div>`:""}
+  ${strip}${n.online&&S.metricsErr[n.id]&&!S.metrics[n.id]?`<div class="banner warn small"><span class="grow">No metrics: ${esc(S.metricsErr[n.id])}</span><button class="btn sm" data-act="metricsCheck" data-arg="${esc(n.id)}">Check</button>${whyBtn(n)}</div>`:""}
   ${hhPowerHTML(n)}${acts.length?`<div class="hh-acts">${acts.join("")}</div>`:""}</div>`}
 
 // the highlighted device's power commands, each one press away
@@ -270,9 +267,6 @@ function hhFeedHTML(){
 function hhRenderHub(V){
  const items=hhEntities(),layout=hhLayout(items),ns=S.site.nodes||[],on=ns.filter(n=>n.online).length;
  const unp=S.site.unpaired||[];
- const dockLinks=[["drop","File Drop","upload"],["files","Files","folder"],["cloud","Remote Storage","cloud"],["backups","Backups","archive"],["vpn","VPN","lock"],["shortcuts","Shortcuts","bolt"],["activities","Activities","play"]]
-  .filter(([k])=>typeof navVisible!=="function"||navVisible(k))
-  .map(([k,l,ic])=>`<button class="btn sm" data-act="go" data-arg="${k}">${svg(ic,14)}${l}</button>`).join("");
  const devRows=items.map(it=>{
   const sel=(S.homeSel||layout.hub&&layout.hub.id)===it.id;
   return`<button class="hh-list-row${sel?" sel":""}" data-act="homeSel" data-arg="${esc(it.id)}"><span class="row nowrap" style="gap:8px;min-width:0"><span class="dot ${it.online?"on":it.waking?"warn":""}"></span><b class="small ell">${esc(it.name)}</b></span><span class="xs muted">${it.kind==="phone"?(it.online?"Active":"Phone"):it.online?esc(tileVal("cpu",S.metrics[it.id])):it.waking?"Waking…":offLabel(it.node)}</span></button>`}).join("");
@@ -280,24 +274,10 @@ function hhRenderHub(V){
  V.innerHTML=head("Home",`${ns.length} device${ns.length===1?"":"s"} · ${on} online`,`<button class="btn sm ghost" data-act="homeMode" data-arg="tiles" title="Switch to classic customizable tiles">${svg("edit",15)}Classic tiles</button>${can("devices.pair")?`<button class="btn sm icon" data-act="go" data-arg="admin/devices" title="Pair a device" aria-label="Pair a device">${svg("plus",16)}</button>`:""}`)+
   unp.map(u=>`<div class="banner"><div class="grow"><b>${esc(u.name)}</b> at ${esc(u.ip)} runs Action Tunnel but is not in this cluster.</div>${can("devices.pair")?`<button class="btn pri sm" data-act="adopt" data-arg="${esc(u.id)}" data-name="${esc(u.name)}">Add to cluster</button>`:""}</div>`).join("")+
   wokeBanners()+
-  `<div class="hh-wrap"><div class="hh-top"><div class="hh-search-row"><div class="hh-omni"><div class="hh-omni-box">${svg("search",15)}<input id="hhOmni" type="search" placeholder="Jump to a device, wake a PC, open Files or Monitor…" autocomplete="off"><span class="hh-kbd">Ctrl K</span></div><div id="hhOmniRes" class="hh-omni-res hide"></div></div></div><div class="hh-dock">${dockLinks}</div></div>`+
+  `<div class="hh-wrap">`+
   `<div class="hh-grid"><div class="hh-col"><section class="hh-card"><div class="hh-sec-h"><span class="lbl">Cluster Map</span><span class="xs muted">Click a device to inspect &amp; act</span></div><div class="hh-map-wrap">${hhMapSVG(layout)}</div></section>${hhFeedHTML()}</div>`+
   `<div class="hh-col">${hhSpotlightHTML(items)}<section class="hh-card grow"><div class="hh-sec-h"><span class="lbl">All Devices</span><span class="xs muted">${items.length} total</span></div><div class="hh-list">${devRows}</div>${wolMini}</section></div></div></div>`;
- const inp=$("#hhOmni"),res=$("#hhOmniRes");
- if(inp!==NOWHERE){
-  const run=()=>{const q=inp.value.trim().toLowerCase();if(!q){res.classList.add("hide");return}
-   const list=hhOmniItems().filter(x=>x.label.toLowerCase().includes(q)||x.group.toLowerCase().includes(q)).slice(0,8);
-   res._items=list;
-   res.innerHTML=list.length?list.map((x,i)=>`<button type="button" data-hhi="${i}"><span>${esc(x.label)}</span><span class="xs muted">${esc(x.group)}</span></button>`).join(""):`<p class="xs muted" style="padding:6px 10px">No matching actions.</p>`;
-   res.classList.remove("hide")};
-  inp.oninput=run;inp.onfocus=run;
-  res.onclick=e=>{const b=e.target.closest("[data-hhi]");if(!b||!res._items)return;const x=res._items[+b.dataset.hhi];inp.value="";res.classList.add("hide");if(x&&x.fn)x.fn()}}
 }
-
-if(!S.hhBound){S.hhBound=1;document.addEventListener("keydown",e=>{if(S.view!=="home"||homeMode()!=="hub")return;
- if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){const i=$("#hhOmni");if(i!==NOWHERE){e.preventDefault();i.focus()}}
- else if(e.key==="Escape"){const r=$("#hhOmniRes");if(r!==NOWHERE)r.classList.add("hide")}});
- document.addEventListener("click",e=>{if(!e.target.closest||e.target.closest(".hh-omni"))return;const r=$("#hhOmniRes");if(r!==NOWHERE)r.classList.add("hide")})}
 
 ACT.homeMode=a=>{try{localStorage.setItem("at_home_mode",a==="tiles"?"tiles":"hub")}catch(e){}route()};
 ACT.homeSel=a=>{S.homeSel=a;route()};
@@ -319,7 +299,7 @@ VIEWS.home=V=>{
    if(self&&hasCap(self,"wolcheck")&&can("metrics.view",self.id)&&!S.homeWol)tasks.push(api("/api/wol/readiness").then(w=>{S.homeWol=w}).catch(()=>{}));
    await Promise.all(tasks);
    ids.forEach(id=>{if(S.metrics[id])pushHist(id,S.metrics[id])});
-   if(S.view==="home"&&homeMode()==="hub"&&!$("dialog[open]").open&&document.activeElement!==$("#hhOmni"))draw()};
+   if(S.view==="home"&&homeMode()==="hub"&&!$("dialog[open]").open)draw()};
   poll();
   every(5000,poll);
   S.timers.push(setInterval(async()=>{if(!S.live)await refreshSite()},10000));
@@ -374,7 +354,7 @@ function devInfoBtn(n){const r=n.online&&S.deps&&S.deps[n.id],miss=r&&r.missing,
  const t=busy?`About this device · installing ${busy.name}`:miss?`About this device · ${miss===1?"1 program":miss+" programs"} Action Tunnel uses ${miss===1?"is":"are"} missing`:"About this device";
  return `<button class="btn sm ghost icon devib${miss?" warn":""}" data-act="devInfo" data-arg="${esc(n.id)}" title="${esc(t)}" aria-label="${esc(t)}">${svg(miss?"warn":"info",16)}${busy?'<span class="ibdot spin"></span>':miss?`<span class="ibdot">${miss}</span>`:""}</button>`}
 ACT.devInfo=async a=>{const n=nodeById(a),m=S.metrics[a];
- await dialog({title:n.name,cancel:"Close",body:`${n.online?'<div id="devdeps"></div>':""}${n.desc?`<p>${esc(n.desc)}</p>`:""}<dl class="kv"><dt>Status</dt><dd>${n.online?'<span class="good">Online</span>':notAnswering(n)?'<span class="warn">Seen, but not answering</span>':esc(offLabel(n))+" · seen "+ago(n.lastSeen)}</dd>
+ await dialog({title:n.name,cancel:"Close",body:`${n.online?'<div id="devdeps"></div>':`<p>${whyBtn(n)}</p>`}${n.desc?`<p>${esc(n.desc)}</p>`:""}<dl class="kv"><dt>Status</dt><dd>${n.online?'<span class="good">Online</span>':notAnswering(n)?'<span class="warn">Seen, but not answering</span>':esc(offLabel(n))+" · seen "+ago(n.lastSeen)}</dd>
   <dt>Address</dt><dd>${esc((n.nets[0]||{}).ip||"–")}</dd>${m?`<dt>Up for</dt><dd>${dur(m.uptime)}</dd>`:""}<dt>System</dt><dd>${esc(n.os)}</dd><dt>Action Tunnel</dt><dd>${esc(n.version)} <button class="btn sm" type="button" data-act="devUpdate" data-arg="${esc(n.id)}">Update…</button></dd><dt>Wake-on-LAN</dt><dd>${n.noWake?"Turned off":wakeLabel(n.wake)}</dd>${n.online&&hasCap(n,"wolcheck")?`<dt>Last wake</dt><dd id="devlw"><span class="muted">Checking…</span></dd>`:""}
   ${n.relay?"<dt>Role</dt><dd>Cluster Master</dd>":n.kind==="agent"?"<dt>Role</dt><dd>Always-on agent</dd>":""}${n.webUi?`<dt>Web interface</dt><dd><a href="#" data-act="openWebUi" data-arg="${esc(n.id)}">${esc(n.webUi)}</a></dd>`:""}</dl>
   ${n.staleOf?`<div class="banner warn small"><div class="grow">This looks like an old entry of <b>${esc(nodeName(n.staleOf))}</b>, left when it was set up again.</div>${can("devices.pair")?`<button class="btn sm danger" type="button" data-act="nodeRemove" data-arg="${esc(n.id)}">Remove the old entry</button>`:""}</div>`:""}

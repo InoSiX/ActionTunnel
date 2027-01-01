@@ -68,6 +68,8 @@ func (a *App) externalSecretsLocked() []extSecret {
 		switch c.Type {
 		case "asus":
 			e.What, e.Do = "Router: "+c.Name, "Change the router's administrator password on its own page (Administration › System), and check the port forwarding and the VPN server there"
+		case "netgear", "tplink":
+			e.What, e.Do = "Router: "+c.Name, "Change the router's administrator password on its own page, and check the port forwarding there"
 		case "octoprint":
 			e.What, e.Do = "OctoPrint: "+c.Name, "Remove the old key in OctoPrint (Settings › Application Keys) and make a new one"
 		case "synology":

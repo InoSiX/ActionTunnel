@@ -50,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.height
@@ -68,8 +70,55 @@ import java.security.spec.X509EncodedKeySpec
 /** Seen on the network (beacons, outgoing calls) but connections to it fail. */
 fun notAnswering(n: JSONObject?) = n != null && !n.b("online") && n.b("seen") && n.has("answering") && !n.b("answering")
 
+/** Addresses and messages without their port numbers. */
+private fun noPort(s: String) = s.replace(Regex("\\[([0-9a-fA-F:]+)]:\\d+"), "$1").replace(Regex("([\\w-]+\\.[\\w.-]+):\\d+"), "$1")
+    .replace(Regex(" on (?:TCP |UDP )?port \\d+", RegexOption.IGNORE_CASE), "").replace(Regex("\\bport \\d+", RegexOption.IGNORE_CASE), "its port")
+    .replace(Regex("\\b(TCP|UDP) \\d+(?![\\d.])"), "$1").replace(Regex(" \\(e\\.g\\. \\d{4,5}\\)"), "")
+
+/** "Why can't I reach it?": each way to the device from this phone, then as the connected device sees it. */
+@Composable
+fun WhyNotDialog(n: JSONObject, onDismiss: () -> Unit) {
+    val id = n.s("id")
+    var mine by remember { mutableStateOf<List<SiteConn.Way>?>(null) }
+    var theirs by remember { mutableStateOf<JSONObject?>(null) }
+    var failed by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(id) {
+        val c = AppState.conn
+        val entry = c?.site?.nodes?.find { it.id == id }
+        mine = if (c != null && entry != null) c.tryWays(entry) else emptyList()
+        try { theirs = AppState.api("GET", "/api/diag/node?id=" + Uri.encode(id)) } catch (e: Exception) { failed = e.message ?: "no answer" }
+    }
+    @Composable
+    fun line(what: String, ok: Boolean, detail: String) = Column {
+        Row { Text(what, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold); Text(if (ok) "Works" else "Fails", color = if (ok) good() else crit(), fontSize = 13.sp) }
+        Text(noPort(detail), color = muted(), fontSize = 12.sp)
+    }
+    AppDialog(onDismissRequest = onDismiss, title = { Text("Why can't I reach ${n.s("name")}?") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("From this phone" + if (AppState.atHome()) ", on the home network" else ", away from home (home network addresses are not expected to work)", fontSize = 13.sp)
+            val m = mine
+            if (m == null) Text("Trying…", color = muted(), fontSize = 13.sp)
+            else if (m.isEmpty()) Text("It has not reported an address to try.", color = muted(), fontSize = 13.sp)
+            else m.forEach { line(it.kind, it.ok, it.address + if (it.ok) "" else " · " + it.result) }
+            val t = theirs
+            if (failed.isNotEmpty()) Text("Could not ask the cluster: $failed", color = crit(), fontSize = 13.sp)
+            else if (t == null) Text("Asking the cluster…", color = muted(), fontSize = 13.sp)
+            else {
+                Text("From ${t.s("checkedBy")}, which this phone is connected to", fontSize = 13.sp)
+                t.a("probes").objs().forEach { p ->
+                    val kind = when (p.s("kind")) { "lan" -> "Home network"; "ddns" -> "Internet name"; else -> "Public address" }
+                    line(kind, p.b("ok"), p.s("addr") + if (p.b("ok")) "" else " · " + p.s("result"))
+                }
+                t.a("advice").strs().forEach { Text(noPort(it), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }, confirmButton = { TextButton(onDismiss) { Text("Close") } })
+}
+
 @Composable
 fun NotAnsweringDialog(n: JSONObject, onDismiss: () -> Unit) {
+    var check by remember { mutableStateOf(false) }
+    if (check) { WhyNotDialog(n, onDismiss); return }
     AppDialog(onDismissRequest = onDismiss, title = { Text("${n.s("name")} is not answering") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("It sends signs of life (last ${ago(n.l("lastSeen"))}), but connections to it fail. Until it answers, it is shown as offline and nothing is sent to it.", fontSize = 14.sp)
@@ -80,7 +129,7 @@ fun NotAnsweringDialog(n: JSONObject, onDismiss: () -> Unit) {
                 "• A firewall or antivirus blocks TCP port ${n.i("port", 47110)}.", fontSize = 13.sp)
             Text("You can keep using the other Cluster Nodes, and sign out, as usual.", color = muted(), fontSize = 12.sp)
         }
-    }, confirmButton = { TextButton(onDismiss) { Text("OK") } })
+    }, confirmButton = { TextButton(onDismiss) { Text("OK") } }, dismissButton = { TextButton({ check = true }) { Text("Why can't I reach it?") } })
 }
 
 // ---------- removed devices asking to rejoin ----------
