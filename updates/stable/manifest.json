@@ -1,66 +1,66 @@
 {
   "channel": "stable",
-  "expires": 1861854193,
+  "expires": 1861916999,
   "files": {
     "linux-amd64": {
-      "sha256": "0f52ac6ed96cd4dba87c75832a3c5ca1e7407d0537dc15762fffc24c89284a25",
-      "size": "37462176",
+      "sha256": "c7876bcfa4fd747ef0cacb9d0f3c2b87388ba1abcd88cdc7eaa3a3656b9c8662",
+      "size": "37470368",
       "url": "linux-x64/actiontunnel"
     },
     "linux-amd64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "8630ee9709746970ca5f823de997d77599b51c7458553fb3a619b77f1b940a20",
+      "sha256": "8cec44d266c65acfa08d412c8776d6e3a3873bba3379c48573b9c2bf73ea9fe8",
       "size": "1060864",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "linux-arm64": {
-      "sha256": "3fa313499691bd7f1f238f25eab6c31f1a2088eb1856165313e3940cff2e28d9",
+      "sha256": "4dc6243363734035a98fca8ec69f45a610991cd4fbc8e7f655c52c834374432a",
       "size": "35258528",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "linux-arm64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "8630ee9709746970ca5f823de997d77599b51c7458553fb3a619b77f1b940a20",
+      "sha256": "8cec44d266c65acfa08d412c8776d6e3a3873bba3379c48573b9c2bf73ea9fe8",
       "size": "1060864",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "95747786eceff9ed20afda6655194341ab4b469e24b2371053bb5cf3bfd2163d",
-      "size": "36058302",
-      "url": "android/ActionTunnel-1.0.23.apk"
+      "sha256": "842149f9fc5aaa521cc0c7f8527111c5b4134e65c737f9b9b399495e8059f098",
+      "size": "35823906",
+      "url": "android/ActionTunnel-1.0.24.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "779a7b28f190d18ffdce53d00811cfc9a18dbfafb5154ca09f6a1f2c82cd7908",
-      "size": "13742886",
-      "url": "linux-x64/actiontunnel_1.0.23_amd64.deb"
+      "sha256": "1e04e9b4442c7eaaea2837f48221b50dcb057fa463db9c4bbc42a358ba684dec",
+      "size": "13573178",
+      "url": "linux-x64/actiontunnel_1.0.24_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "db27df62209600bec03a6de8a0f60bf7722673f217fde44e2974ffc1206aee41",
-      "size": "12646210",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.23_arm64.deb"
+      "sha256": "76c2de3da068d0b406f020a84a5f45a9aca9469bee905f1418ad2cb97b931ec2",
+      "size": "12473476",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.24_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "cc57035260822fa6f7889bf7339cade326cc922360ad9b7a4cf9a005edbc3d78",
-      "size": "16762880",
-      "url": "synology/ActionTunnel-1.0.23-x86_64.spk"
+      "sha256": "c9947b4ba73fecc74d73625a9ad65bd6e8942b94c6748a8a84b07788262063de",
+      "size": "16609280",
+      "url": "synology/ActionTunnel-1.0.24-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "38032aae76581ee95de53a85867ad220debb9bb1c4edf3647936f4fb1385f745",
-      "size": "21335337",
-      "url": "windows/ActionTunnel-1.0.23-Setup.exe"
+      "sha256": "e93f92c4764672daeabc2478cf405e150eaa4a2ab18e88a0fa7c83584b536b36",
+      "size": "21156716",
+      "url": "windows/ActionTunnel-1.0.24-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "38032aae76581ee95de53a85867ad220debb9bb1c4edf3647936f4fb1385f745",
-      "size": "21335337",
-      "url": "windows/ActionTunnel-1.0.23-Setup.exe"
+      "sha256": "e93f92c4764672daeabc2478cf405e150eaa4a2ab18e88a0fa7c83584b536b36",
+      "size": "21156716",
+      "url": "windows/ActionTunnel-1.0.24-Setup.exe"
     }
   },
-  "notes": "A filing scientist animation on file transfers, Play Together video quality controls, steadier Cluster Master, media and file browser improvements.",
-  "sig": "erxFxb04j3swPQCEX1MX3Rl8+i/P2Fv5zsyKZSxdh8KoBioX8UVGZyk+IPFbyMW4s6dIElUPequQMAoTlVUkCw==",
-  "version": "1.0.23"
+  "notes": "Redesigned Play Together, Netgear and TP-Link addons (experimental), Fancy monitor tiles, one search box, Home power controls, fixes",
+  "sig": "b0J5c4OkR1ll4POgkzxyojpd4Gb/Lgt2y1faerYwqFIJA+FGKWXc4QXFHbGiTnq8YTdIAn6umQY8gDHPbdjUCg==",
+  "version": "1.0.24"
 }
