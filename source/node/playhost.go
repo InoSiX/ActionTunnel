@@ -17,6 +17,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/pion/webrtc/v4"
 )
 
 type playRoom struct {
@@ -54,6 +56,7 @@ type playSeat struct {
 	padAt   time.Time
 	shown   [12]byte  // state as of the last bump of l.ver
 	shownAt time.Time // when that was
+	away    time.Time // since when they have had no connection
 	ping    int
 }
 
@@ -113,6 +116,7 @@ func (a *App) playWatch(id string) {
 			playRateLocked(l, now)
 		}
 		for _, g := range playPlayersLocked(id) {
+			playAwayLocked(l, g, now)
 			if g.state != ([12]byte{}) && now.Sub(g.padAt) > 500*time.Millisecond {
 				playNeutralLocked(l, g)
 				l.ver++
@@ -169,37 +173,103 @@ func playSendLocked(l *playLink, slot int, state [12]byte) {
 	default:
 		return // still starting: the next packet (at most 50 ms on) carries the state
 	}
-	send := func(i int, st [12]byte) {
-		l.padSeq++
-		b := make([]byte, 20)
-		b[0], b[1] = 'P', byte(i)
-		binary.LittleEndian.PutUint16(b[2:], l.padSeq)
-		copy(b[4:16], st[:])
-		if p.padSlots != nil {
-			p.padSlots.set(i, b)
-			return
+	if !l.plugged[idx] {
+		// only when this one is new: a lower one that was taken out stays out while others play
+		for i := 0; i < idx; i++ {
+			if !l.plugged[i] {
+				l.plugged[i] = true
+				playPadSend(l, i, [12]byte{}, false)
+			}
+		}
+		l.plugged[idx] = true
+	}
+	playPadSend(l, idx, state, false)
+}
+
+// playPadSend: one packet for virtual controller i to the pad host; gone takes it out of the PC.
+func playPadSend(l *playLink, i int, st [12]byte, gone bool) {
+	p := l.padHost
+	if p == nil {
+		return
+	}
+	l.padSeq++
+	b := make([]byte, 20)
+	b[0], b[1] = 'P', byte(i)
+	binary.LittleEndian.PutUint16(b[2:], l.padSeq)
+	copy(b[4:16], st[:])
+	if gone {
+		b[16] = 1
+	}
+	if p.padSlots != nil {
+		p.padSlots.set(i, b)
+		return
+	}
+	select {
+	case p.pad <- b:
+	default:
+		select {
+		case <-p.pad:
+		default:
 		}
 		select {
 		case p.pad <- b:
 		default:
-			select {
-			case <-p.pad:
-			default:
-			}
-			select {
-			case p.pad <- b:
-			default:
-			}
 		}
 	}
-	for i := 0; i < idx; i++ {
-		if !l.plugged[i] {
-			l.plugged[i] = true
-			send(i, [12]byte{})
+}
+
+// playUnplugLocked takes virtual controller i out of the PC, if it is there.
+func playUnplugLocked(l *playLink, i int) {
+	if i >= 0 && l.plugged[i] {
+		l.plugged[i] = false
+		playPadSend(l, i, [12]byte{}, true)
+	}
+}
+
+// playLeftLocked: a guest is out of the room (already off the list), so their controller goes
+// too. With nobody left, so does any that was left behind by moving someone or to keep the numbers.
+func playLeftLocked(l *playLink, g *playGuest) {
+	rest := playPlayersLocked(l.ID)
+	if len(rest) == 0 {
+		for i := range l.plugged {
+			playUnplugLocked(l, i)
+		}
+		return
+	}
+	idx := playPadIndex(l, g.slot)
+	for _, x := range rest {
+		if playPadIndex(l, x.slot) == idx {
+			return // someone else sits there now
 		}
 	}
-	l.plugged[idx] = true
-	send(idx, state)
+	playUnplugLocked(l, idx)
+}
+
+// playAway is how long a guest may be without a connection (a reconnect takes a few seconds)
+// before their controller is taken out. It comes back with their next packet.
+const playAway = 5 * time.Second
+
+func playConnected(g *playGuest) bool {
+	v, ok := rtcSessions.Load(g.rtc)
+	if !ok || g.rtc == "" {
+		return false
+	}
+	pc := v.(*rtcSession).pc
+	return pc == nil || pc.ConnectionState() == webrtc.PeerConnectionStateConnected
+}
+
+// playAwayLocked takes out the controller of a guest who lost their connection without leaving.
+func playAwayLocked(l *playLink, g *playGuest, now time.Time) {
+	switch idx := playPadIndex(l, g.slot); {
+	case playConnected(g):
+		g.away = time.Time{}
+	case g.away.IsZero():
+		g.away = now
+	case now.Sub(g.away) >= playAway && idx >= 0 && l.plugged[idx]:
+		g.state = [12]byte{}
+		playUnplugLocked(l, idx)
+		l.ver++
+	}
 }
 
 func playNeutralLocked(l *playLink, g *playGuest) {

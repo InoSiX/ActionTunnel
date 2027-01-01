@@ -102,6 +102,7 @@ func playPruneLocked() {
 		if now-g.seen > 600 {
 			g.endVoice()
 			delete(playHub.guests, sid)
+			playLeftLocked(playHub.links[g.link], g)
 		}
 	}
 }
@@ -113,7 +114,7 @@ func playDropGuestLocked(sid, why string) {
 	}
 	delete(playHub.guests, sid)
 	if l := playHub.links[g.link]; l != nil {
-		playNeutralLocked(l, g)
+		playLeftLocked(l, g)
 		l.ver++
 	}
 	g.endVoice()
