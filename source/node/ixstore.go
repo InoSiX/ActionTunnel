@@ -224,10 +224,18 @@ func (s *ixStore) readChunk(node string, c ixChunk) ([]IndexEntry, error) {
 		ixCache.m = map[string]*ixCached{}
 		go ixCacheJanitor()
 	}
+	// Two readers can miss on the same piece at once: count it only once, or the total
+	// creeps up until it no longer matches what is kept.
+	if x := ixCache.m[key]; x != nil {
+		ixCache.n -= len(x.es)
+		delete(ixCache.m, key)
+	}
 	for ixCache.n+len(es) > ixCacheMax && len(ixCache.m) > 0 {
-		old, at := "", time.Now()
+		// The first entry counts as the oldest until an older one turns up. Windows' clock
+		// is coarse, so a piece used this very tick is not "before" now.
+		old, at := "", time.Time{}
 		for k, x := range ixCache.m {
-			if x.used.Before(at) {
+			if at.IsZero() || x.used.Before(at) {
 				old, at = k, x.used
 			}
 		}
