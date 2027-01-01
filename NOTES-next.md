@@ -5,6 +5,8 @@
   screen: the sharing PC and the stream are not touched.
 - Remote Desktop and VNC: full screen has a close button that closes the whole window. Drag it to any
   edge; the place is remembered.
+- The sharing tab at the edge of the sharing PC's screen no longer turns into a black box for viewers
+  after it has been hidden and shown again.
 
 
 ## Home page (web and desktop apps)
