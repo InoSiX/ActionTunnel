@@ -1891,9 +1891,15 @@ func (a *App) signPeerWith(req *http.Request, key []byte) {
 
 // peerDo sends a request to another node; assert is optional (user authority).
 func (a *App) peerDo(id, method, path string, body io.Reader, assert string, timeout time.Duration) (*http.Response, error) {
+	return a.peerDoOpt(id, method, path, body, assert, timeout, true)
+}
+
+// peerDoOpt is peerDo with control over whether a single failed attempt marks the peer
+// unreachable (long-poll calls like /api/peer/clip verify with a quick probe first).
+func (a *App) peerDoOpt(id, method, path string, body io.Reader, assert string, timeout time.Duration, markOnFail bool) (*http.Response, error) {
 	cl, addr, err := a.peerClient(id, timeout)
 	if err != nil {
-		if !strings.Contains(err.Error(), "unknown node") {
+		if markOnFail && !strings.Contains(err.Error(), "unknown node") {
 			a.noteFail(id, method, path, err)
 			a.markReach(id, false)
 		}
@@ -1911,8 +1917,10 @@ func (a *App) peerDo(id, method, path string, body io.Reader, assert string, tim
 	}
 	resp, err := cl.Do(req)
 	if err != nil {
-		a.noteFail(id, method, path, err)
-		a.markReach(id, false)
+		if markOnFail {
+			a.noteFail(id, method, path, err)
+			a.markReach(id, false)
+		}
 		return nil, err
 	}
 	a.markReach(id, true)

@@ -302,7 +302,7 @@ func playMaybeStopEncoder(link string, e *playEncoder) {
 
 // playEnsureEncoderLocked returns an active shared encoder for key ("shared" when !l.Mixed,
 // or the codec name when l.Mixed), starting one capture helper if needed. Caller holds playHub.
-func (a *App) playEnsureEncoderLocked(l *playLink, key, codec, mode string, pct int, main264 bool) *playEncoder {
+func (a *App) playEnsureEncoderLocked(l *playLink, key, codec, mode string, pct int, main264, high264 bool) *playEncoder {
 	if l.encs == nil {
 		l.encs = map[string]*playEncoder{}
 	}
@@ -366,13 +366,28 @@ func (a *App) playEnsureEncoderLocked(l *playLink, key, codec, mode string, pct 
 	if main264 {
 		ov["main264"] = true
 	}
+	if high264 {
+		ov["high264"] = true
+	}
+	if l.EncSpeed > 0 {
+		ov["encSpeed"] = l.EncSpeed
+	}
+	if l.H264Prof != 0 {
+		ov["h264Prof"] = l.H264Prof
+	}
+	if l.RateCtrl != "" {
+		ov["rateCtrl"] = l.RateCtrl
+	}
+	if l.KeySecs != 0 {
+		ov["keySecs"] = l.KeySecs
+	}
 	go a.rtcStartCapture(s, ov, "Play Together", "room-media")
 	logf("play together: link %s started shared %s/%s encoder (%s)", l.ID, codec, mode, s.id)
 	return enc
 }
 
 // playSubscribe attaches a Play Together guest rtcSession to the room's shared encoder.
-func (a *App) playSubscribe(linkID, guestSID string, s *rtcSession, codec, mode string, pct int, main264 bool) {
+func (a *App) playSubscribe(linkID, guestSID string, s *rtcSession, codec, mode string, pct int, main264, high264 bool) {
 	playHub.Lock()
 	l := playHub.links[linkID]
 	if !playLinkLive(l) {
@@ -380,10 +395,11 @@ func (a *App) playSubscribe(linkID, guestSID string, s *rtcSession, codec, mode 
 		return
 	}
 	key := "shared"
-	if l.Mixed {
+	// AV1 has an encoder of its own: its picture cannot change codec on the way to a guest
+	if l.Mixed || codec == "av1" {
 		key = codec
 	}
-	enc := a.playEnsureEncoderLocked(l, key, codec, mode, pct, main264)
+	enc := a.playEnsureEncoderLocked(l, key, codec, mode, pct, main264, high264)
 	playHub.Unlock()
 	enc.addSub(guestSID, s)
 }

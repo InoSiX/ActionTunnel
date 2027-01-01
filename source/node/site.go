@@ -304,6 +304,10 @@ type SiteSettings struct {
 	// LaptopMaster (0.8.6): laptops may be the Cluster Master like any other device. Off,
 	// they take the relay and the Cluster Master roles only when no other device is on.
 	LaptopMaster bool `json:"laptopMaster,omitempty"`
+	// AllowOtherMaster: when RelayOrder has defined Cluster Masters, allow unlisted devices
+	// to take over after all listed masters have been offline for 5 minutes. Off by default
+	// so undefined desktops never self-elect or open router ports via UPnP.
+	AllowOtherMaster bool `json:"allowOtherMaster,omitempty"`
 	MumbleOff    bool `json:"mumbleOff,omitempty"` // the Cluster Master's voice server (0.7.2)
 	// VoiceTunnel (1.0): voice guest links (their voice and text chat) go through a zero-account
 	// tunnel instead of the router: "" off (the default), "cloudflare", "localhostrun".

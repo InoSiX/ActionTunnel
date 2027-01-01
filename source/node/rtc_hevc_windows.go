@@ -28,14 +28,21 @@ var rtcHevcOnce struct {
 	why string
 }
 
+var rtcAv1Once struct {
+	sync.Once
+	ok  bool
+	why string
+}
+
 func rtcHasHWHevc() (bool, string) {
 	rtcHevcOnce.Do(func() {
+		hevc := rtcGUID{0x43564548, 0x0000, 0x0010, [8]byte{0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}}
 		done := make(chan struct{})
 		go func() { // COM on a thread of its own
 			defer close(done)
 			runtime.LockOSThread()
 			defer runtime.UnlockOSThread()
-			rtcHevcOnce.ok, rtcHevcOnce.why = rtcProbeHevc()
+			rtcHevcOnce.ok, rtcHevcOnce.why = rtcProbeHWMFT(hevc, "H.265")
 		}()
 		<-done
 		if rtcHevcOnce.ok {
@@ -47,7 +54,39 @@ func rtcHasHWHevc() (bool, string) {
 	return rtcHevcOnce.ok, rtcHevcOnce.why
 }
 
-func rtcProbeHevc() (ok bool, why string) {
+func rtcHasHWAV1() (bool, string) {
+	rtcAv1Once.Do(func() {
+		av1 := rtcGUID{0x31305641, 0x0000, 0x0010, [8]byte{0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}} // MFVideoFormat_AV1
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			rtcAv1Once.ok, rtcAv1Once.why = rtcProbeHWMFT(av1, "AV1")
+		}()
+		<-done
+		if rtcAv1Once.ok {
+			logf("remote screen: this PC has a hardware AV1 encoder")
+		} else {
+			logf("remote screen: no native AV1 (%s)", rtcAv1Once.why)
+		}
+	})
+	return rtcAv1Once.ok, rtcAv1Once.why
+}
+
+// rtcNativeCodecs returns the zero-copy hardware codecs supported by this Windows PC, best first.
+func rtcNativeCodecs() []string {
+	var out []string
+	if ok, _ := rtcHasHWAV1(); ok {
+		out = append(out, "av1")
+	}
+	if ok, _ := rtcHasHWHevc(); ok {
+		out = append(out, "h265")
+	}
+	return append(out, "h264")
+}
+
+func rtcProbeHWMFT(outSub rtcGUID, name string) (ok bool, why string) {
 	defer func() {
 		if r := recover(); r != nil {
 			ok, why = false, "the encoder check failed"
@@ -71,8 +110,7 @@ func rtcProbeHevc() (ok bool, why string) {
 	cat := rtcGUID{0xf79eac7d, 0xe545, 0x4387, [8]byte{0xbd, 0xee, 0xd6, 0x47, 0xd7, 0xbd, 0xe4, 0x2a}} // MFT_CATEGORY_VIDEO_ENCODER
 	video := rtcGUID{0x73646976, 0x0000, 0x0010, [8]byte{0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}}
 	nv12 := rtcGUID{0x3231564e, 0x0000, 0x0010, [8]byte{0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}}
-	hevc := rtcGUID{0x43564548, 0x0000, 0x0010, [8]byte{0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}}
-	in, out := rtcMFTTypeInfo{video, nv12}, rtcMFTTypeInfo{video, hevc}
+	in, out := rtcMFTTypeInfo{video, nv12}, rtcMFTTypeInfo{video, outSub}
 	var acts uintptr
 	var n uint32
 	enum := mf.NewProc("MFTEnumEx")
@@ -98,7 +136,7 @@ func rtcProbeHevc() (ok bool, why string) {
 		coFree.Call(acts)
 	}
 	if n == 0 {
-		return false, "this PC's graphics card has no H.265 encoder"
+		return false, "this PC's graphics card has no " + name + " encoder"
 	}
 	return true, ""
 }

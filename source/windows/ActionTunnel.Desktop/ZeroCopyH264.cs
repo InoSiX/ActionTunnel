@@ -51,8 +51,18 @@ namespace ActionTunnel.Desktop
         public bool HasFrame { get; private set; }
         /// <summary>After 1.0.3: H.265 (HEVC) from the graphics card's HEVC encoder instead of H.264.</summary>
         public bool Hevc { get; private set; }
+        /// <summary>Codec id ("h264", "h265", or "av1") used for this zero-copy hardware MFT.</summary>
+        public string Codec { get; private set; } = "h264";
         /// <summary>H.264 Main profile (77) with CABAC instead of Baseline (66) + CAVLC when accepted by the encoder.</summary>
         public bool MainProfile { get; private set; }
+        /// <summary>Requested H.264 MPEG-2 profile (66 Baseline, 77 Main, 100 High). 0 uses MainProfile.</summary>
+        public int H264Profile { get; private set; }
+        /// <summary>Media Foundation QualityVsSpeed (0 fastest .. 100 highest quality).</summary>
+        public int QualityVsSpeed { get; private set; } = 50;
+        /// <summary>Media Foundation RateControlMode (1 Peak VBR, 0 CBR).</summary>
+        public int RateControl { get; private set; } = 1;
+        /// <summary>HRESULT returned by CODECAPI_AVEncCommonMeanBitRate during open (negative if rejected).</summary>
+        public int BitrateHResult { get; private set; }
         public double CapMs { get; private set; }
         public double EncMs { get; private set; }
         public bool IsBusy { get { lock (poolLock) return inFlightSlots.Count > 0 || pendingSlots.Count > 0; } }
@@ -81,6 +91,7 @@ namespace ActionTunnel.Desktop
         int nextWriteSlot;
         long frameNo;
         int forceKey = 1;
+        int pendingBitrate;
         Point lastCursor;
         DateTime lastSubmit = DateTime.MinValue;
         readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
@@ -271,6 +282,7 @@ namespace ActionTunnel.Desktop
         static Guid MFMediaType_Video = new Guid("73646976-0000-0010-8000-00aa00389b71");
         static Guid MFVideoFormat_H264 = new Guid("34363248-0000-0010-8000-00aa00389b71");
         static Guid MFVideoFormat_HEVC = new Guid("43564548-0000-0010-8000-00aa00389b71");
+        static Guid MFVideoFormat_AV1 = new Guid("31305641-0000-0010-8000-00aa00389b71");
         static Guid MFVideoFormat_NV12 = new Guid("3231564e-0000-0010-8000-00aa00389b71");
         static Guid MF_MT_AVG_BITRATE = new Guid("20332624-fb0d-4d9e-bd0d-cbf6786c102e");
         static Guid MF_MT_FRAME_SIZE = new Guid("1652c33d-d6b2-4012-b834-72030849a37d");
@@ -319,17 +331,23 @@ namespace ActionTunnel.Desktop
         /// adapter showing <paramref name="bounds"/>. Must be called on DeskThread.
         /// Returns null (with <paramref name="why"/>) if hardware zero-copy isn't available here.
         /// </summary>
-        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false, Rectangle crop = default(Rectangle), long window = 0, int keySeconds = 2, bool mainProfile = false)
+        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false, Rectangle crop = default(Rectangle), long window = 0, int keySeconds = 2, bool mainProfile = false, string codec = "", int qualityVsSpeed = 50, int h264Profile = 0, int rateControl = 1)
         {
             why = "";
             dstW = Math.Max(2, dstW & ~1);
             dstH = Math.Max(2, dstH & ~1);
             fps = Math.Max(1, Math.Min(60, fps));
             quality = Math.Max(20, Math.Min(95, quality));
+            string c = string.IsNullOrEmpty(codec) ? (hevc ? "h265" : "h264") : codec.ToLowerInvariant();
+            if (c != "h264" && c != "h265" && c != "av1") c = hevc ? "h265" : "h264";
             var zc = new ZeroCopyH264
             {
                 W = dstW, H = dstH, Monitor = monitor, Bounds = bounds, Crop = crop.IsEmpty ? bounds : crop,
-                DrawCursor = drawCursor && window == 0, Window = window, Quality = quality, fps = fps, bitrate = bitrate, Hevc = hevc, keySeconds = keySeconds, MainProfile = mainProfile
+                DrawCursor = drawCursor && window == 0, Window = window, Quality = quality, fps = fps, bitrate = bitrate,
+                Hevc = c == "h265", Codec = c, keySeconds = Math.Max(2, Math.Min(30, keySeconds)), MainProfile = mainProfile,
+                QualityVsSpeed = Math.Max(0, Math.Min(100, qualityVsSpeed)),
+                H264Profile = h264Profile,
+                RateControl = rateControl == 0 ? 0 : 1
             };
             try
             {
@@ -528,8 +546,9 @@ namespace ActionTunnel.Desktop
             Check(Fn<D_ResetDev>(devMgr, 7)(devMgr, device, resetToken), "IMFDXGIDeviceManager::ResetDevice");
 
             var inInfo = new MFT_REGISTER_TYPE_INFO { Major = MFMediaType_Video, Sub = MFVideoFormat_NV12 };
-            var outSub = Hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
-            string cn = Hevc ? "H.265" : "H.264";
+            bool isAv1 = Codec == "av1";
+            var outSub = isAv1 ? MFVideoFormat_AV1 : (Hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264);
+            string cn = isAv1 ? "AV1" : (Hevc ? "H.265" : "H.264");
             var outInfo = new MFT_REGISTER_TYPE_INFO { Major = MFMediaType_Video, Sub = outSub };
             Check(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
                 ref inInfo, ref outInfo, out var activates, out uint count), $"MFTEnumEx(hardware {cn})");
@@ -594,11 +613,15 @@ namespace ActionTunnel.Desktop
             // Bind our shared D3D11 device BEFORE negotiating media types
             Check(Fn<D_MftProcMsg>(mft, 23)(mft, MFT_MESSAGE_SET_D3D_MANAGER, devMgr), "MFT_MESSAGE_SET_D3D_MANAGER");
 
-            // Output type first: for H.264, try Main profile (77) + CABAC when requested (zero B-frames
-            // keeps latency identical while saving ~10-15% bitrate over Baseline/CAVLC), falling back
-            // to Baseline (66) and then unspecified.
+            // Output type first: for H.264, try requested profile (High 100, Main 77, or Baseline 66)
+            // with fallback chain down to Baseline/unspecified.
             // HEVC: Main profile (eAVEncH265VProfile_Main_420_8 = 1), what WebRTC decoders take.
-            int[] profiles = Hevc ? new[] { 1, 0 } : (MainProfile ? new[] { 77, 66, 0 } : new[] { 66, 0 });
+            // AV1: unspecified profile (0) so hardware MFT picks Main 4:2:0 8-bit.
+            int[] profiles = isAv1 ? new[] { 0 } : (Hevc ? new[] { 1, 0 } :
+                (H264Profile == 100 ? new[] { 100, 77, 66, 0 } :
+                 H264Profile == 77 ? new[] { 77, 66, 0 } :
+                 H264Profile == 66 ? new[] { 66, 0 } :
+                 (MainProfile ? new[] { 77, 66, 0 } : new[] { 66, 0 })));
             int usedProfile = 0;
             bool outOk = false;
             int lastHr = 0;
@@ -612,7 +635,7 @@ namespace ActionTunnel.Desktop
                 }
                 finally { Marshal.Release(ot); }
             }
-            if (!outOk) Check(lastHr, Hevc ? "SetOutputType(HEVC)" : "SetOutputType(H264)");
+            if (!outOk) Check(lastHr, $"SetOutputType({cn})");
 
             // Input type: NV12 progressive BT.709 limited range (matching VideoProcessor)
             IntPtr it = CreateMediaType(MFVideoFormat_NV12, 0, 0);
@@ -628,13 +651,15 @@ namespace ActionTunnel.Desktop
                 // Prefer CBR (0) / PeakVBR (1) with the configured bitrate instead of Quality (3)
                 // (some NVIDIA drivers with AVLowLatencyMode + Quality/CQP emit corrupt/smeared
                 // reference frames under forced keyframes).
-                if (SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 1u) < 0)
-                    SetCodecU32(CODECAPI_AVEncCommonRateControlMode, 0u);
-                SetCodecU32(CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
-                SetCodecU32(CODECAPI_AVEncCommonQualityVsSpeed, 50u);          // balanced quality/speed (was 0 fastest)
-                SetCodecU32(CODECAPI_AVEncMPVGOPSize, (uint)(fps * keySeconds)); // 2 s for a remote screen: fast clean recovery
+                uint rcMode = RateControl == 0 ? 0u : 1u;
+                uint rcFallback = RateControl == 0 ? 1u : 0u;
+                if (SetCodecU32(CODECAPI_AVEncCommonRateControlMode, rcMode) < 0)
+                    SetCodecU32(CODECAPI_AVEncCommonRateControlMode, rcFallback);
+                BitrateHResult = SetCodecU32(CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
+                SetCodecU32(CODECAPI_AVEncCommonQualityVsSpeed, (uint)QualityVsSpeed);
+                SetCodecU32(CODECAPI_AVEncMPVGOPSize, (uint)(fps * keySeconds));
                 SetCodecU32(CODECAPI_AVEncMPVDefaultBPictureCount, 0u);        // 0 B-frames for minimal latency
-                if (!Hevc) SetCodecBool(CODECAPI_AVEncH264CABACEnable, usedProfile != 66); // Baseline disallows CABAC; Main/High uses it for better quality at the same bitrate
+                if (!Hevc && !isAv1) SetCodecBool(CODECAPI_AVEncH264CABACEnable, usedProfile != 66); // Baseline disallows CABAC; Main/High uses it for better quality at the same bitrate
             }
 
             UpdateOutputInfo();
@@ -1022,6 +1047,11 @@ namespace ActionTunnel.Desktop
 
                 if (Interlocked.Exchange(ref forceKey, 0) != 0)
                     SetCodecU32(CODECAPI_AVEncVideoForceKeyFrame, 1u);
+                int pb = Interlocked.Exchange(ref pendingBitrate, 0);
+                if (pb > 0 && pb != bitrate)
+                {
+                    if (SetCodecU32(CODECAPI_AVEncCommonMeanBitRate, (uint)pb) >= 0) bitrate = pb;
+                }
 
                 IntPtr buf = IntPtr.Zero, sample = IntPtr.Zero, buf2d = IntPtr.Zero;
                 bool fed = false;
@@ -1193,6 +1223,12 @@ namespace ActionTunnel.Desktop
             {
                 try { outSig.Release(); } catch { }
             }
+        }
+
+        /// <summary>Updates encoder target bitrate dynamically via ICodecAPI on the next frame without reopening D3D11/MFT.</summary>
+        public void SetBitrate(int newBitrate)
+        {
+            if (newBitrate > 0) Interlocked.Exchange(ref pendingBitrate, newBitrate);
         }
 
         /// <summary>Waits up to <paramref name="ms"/> for encoded Annex-B frames.</summary>

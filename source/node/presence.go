@@ -66,9 +66,18 @@ func (a *App) holderWatch() {
 			continue
 		}
 		h := a.relayHolder()
-		if h == "" { // cut off (cutoff.go): no holder to speak of, and nothing to warn about
+		if h == "" {
+			if a.strand.holding() { // cut off (cutoff.go): no holder to speak of, and nothing to warn about
+				a.lastHolder, a.candHolder = "", ""
+				a.mu.Unlock()
+				time.Sleep(5 * time.Second)
+				continue
+			}
+			// No defined Cluster Master is currently reachable; keep direct LAN connections
+			// active and ask other local peers whether they can still see a master.
 			a.lastHolder, a.candHolder = "", ""
 			a.mu.Unlock()
+			go a.askPeersForMasters()
 			time.Sleep(5 * time.Second)
 			continue
 		}

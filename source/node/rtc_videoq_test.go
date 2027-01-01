@@ -68,3 +68,21 @@ func TestOfferTakesMain(t *testing.T) {
 		}
 	}
 }
+
+func TestOfferTakesHigh(t *testing.T) {
+	for sdp, want := range map[string]bool{"a=fmtp:1 profile-level-id=42e01f": false,
+		"a=fmtp:1 profile-level-id=4d001f": false, "a=fmtp:1 profile-level-id=640C1F": true} {
+		if offerTakesHigh(sdp) != want {
+			t.Errorf("%s: want %v", sdp, want)
+		}
+	}
+}
+
+func TestAV1KeyFrame(t *testing.T) {
+	delim, seq, frame := []byte{0x12, 0}, []byte{0x0a, 2, 1, 2}, []byte{0x32, 3, 1, 2, 3}
+	key := append(append(append([]byte{}, delim...), seq...), frame...)
+	inter := append(append([]byte{}, delim...), frame...)
+	if !av1KeyFrame(key) || av1KeyFrame(inter) || av1KeyFrame([]byte{0x32, 200}) {
+		t.Fatal("AV1 key frame detection")
+	}
+}

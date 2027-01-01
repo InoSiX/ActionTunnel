@@ -750,6 +750,7 @@ function setupScreen(a,st,step,pre){
  if(step==="restore"){restoreScreen(a,st);return}
  a.innerHTML=`<form class="card" id="fsetup"><div class="row">${MARK}<h2>Create a new cluster</h2></div>
  <p class="muted small">You become the master: only the master approves other accounts and grants the admin role.</p>
+ <p class="small"><b>This device will become the Cluster Master.</b> You can change the Cluster Master and choose a fallback device after installation in <b>Settings › Cluster › Cluster Masters</b>.</p>
  ${codeField(st)}
  <div class="row end"><label class="f grow">Cluster name<input type="text" name="site" value="Home cluster" maxlength="60"></label><label class="f grow">Name of this device<input type="text" name="name" value="${esc(st.name)}" maxlength="40"></label></div>
  <div class="row end"><label class="f grow">Master user name<input type="text" name="user" autocomplete="username" required></label><label class="f grow">Password (10+ characters)<input type="password" name="password" autocomplete="new-password" minlength="10" required></label></div>

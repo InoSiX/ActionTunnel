@@ -111,6 +111,7 @@ type rtcSession struct {
 	lastPerfLog time.Time
 	helperErr   string // why the helper said it stopped, in its own words
 	lastPath    string // nominated ICE path captured while connected (rtc_stats.go)
+	lastAct     atomic.Int64 // unix nano of last remote desktop input (2h idle auto-disconnect)
 }
 
 var rtcSessions sync.Map // id -> *rtcSession
@@ -329,13 +330,17 @@ type rtcOfferIn struct {
 	DC265    bool   `json:"dc265"`    // after 1.0.4: the viewer decodes H.265 from a data channel (the Windows app)
 	Wrap265  bool   `json:"-"`        // the page takes H.265 labelled VP8 (rtc_wrap265.go)
 	Pct      int    `json:"-"`        // Play Together: picture data as a percent of the usual
+	EncSpeed int    `json:"-"`        // QualityVsSpeed (0..100)
+	H264Prof int    `json:"-"`        // 0 auto, 66 Baseline, 77 Main, 100 High
+	RateCtrl string `json:"-"`        // "vbr" or "cbr"
+	KeySecs  int    `json:"-"`        // 0 default, or 2..30 s
 	// after 1.0.6: no picture, only the PC's sound (the VNC viewer, whose protocol has none)
 	SoundOnly bool `json:"soundOnly"`
 	// after 1.0.7: opened as a hidden tab (capture starts when it is shown)
 	Held bool `json:"held"`
 	// after 1.0.7: a signed-in viewer's tab of one window (Window is what counts; Play
 	// Together sets it itself and never from what a guest sends)
-	ViewWindow int64 `json:"window"`
+	ViewWindow int64  `json:"window"`
 	GuestDesk  string `json:"-"` // a remote desktop link's id: its guest (guestdesk.go)
 	Shared     bool   `json:"-"` // Play Together: attach to the room's shared encoder instead of starting one
 }
@@ -436,6 +441,25 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	s := &rtcSession{id: randHex(8), user: who, pc: pc, upnp: upnp, input: make(chan string, 256), ready: make(chan struct{}), started: time.Now(),
 		play: play, guest: guest, activity: activity, pad: make(chan []byte, 64), monitor: in.Monitor, window: in.Window, soundOnly: in.SoundOnly}
 	s.held.Store(in.Held && play == "")
+	s.lastAct.Store(time.Now().UnixNano())
+	if play == "" {
+		go func() {
+			tk := time.NewTicker(time.Minute)
+			defer tk.Stop()
+			for range tk.C {
+				s.mu.Lock()
+				closed := s.closed
+				s.mu.Unlock()
+				if closed {
+					return
+				}
+				if time.Since(time.Unix(0, s.lastAct.Load())) >= 2*time.Hour {
+					s.close("no activity for 2 hours")
+					return
+				}
+			}
+		}()
+	}
 	wrap := offerTakesWrap(in.SDP, in.Wrap265)
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		switch dc.Label() {
@@ -458,7 +482,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			s.mu.Lock()
 			s.padDC = dc
 			s.mu.Unlock()
-			dc.OnMessage(func(m webrtc.DataChannelMessage) { s.onPad(dc, m) })
+			dc.OnMessage(func(m webrtc.DataChannelMessage) {
+				s.lastAct.Store(time.Now().UnixNano())
+				s.onPad(dc, m)
+			})
 		case "input":
 			if play != "" { // a guest's mouse, keys and clipboard are never taken
 				dc.OnMessage(func(m webrtc.DataChannelMessage) {
@@ -496,6 +523,8 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 							logf("remote screen: session %s: resumed (tab shown)", s.id)
 						}
 					}
+				} else {
+					s.lastAct.Store(time.Now().UnixNano())
 				}
 				select {
 				case s.input <- string(m.Data):
@@ -615,6 +644,18 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	if in.Pct > 0 {
 		ov["pct"] = in.Pct
 	}
+	if in.EncSpeed > 0 {
+		ov["encSpeed"] = in.EncSpeed
+	}
+	if in.H264Prof == 66 || in.H264Prof == 77 || in.H264Prof == 100 {
+		ov["h264Prof"] = in.H264Prof
+	}
+	if in.RateCtrl == "vbr" || in.RateCtrl == "cbr" {
+		ov["rateCtrl"] = in.RateCtrl
+	}
+	if in.KeySecs >= 2 && in.KeySecs <= 30 {
+		ov["keySecs"] = in.KeySecs
+	}
 	if play != "" {
 		ov["play"] = true
 	}
@@ -639,6 +680,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	// the viewer says it decodes a better H.264 profile than Baseline
 	if play != "" && offerTakesMain(in.SDP) {
 		ov["main264"] = true
+	}
+	if play != "" && offerTakesHigh(in.SDP) {
+		ov["high264"] = true
 	}
 	// H.265 that gives no picture may change to H.264 on the track that is there
 	if s.switchable && s.video != nil && strings.Contains(strings.ToUpper(in.SDP), "H264/90000") {
@@ -954,6 +998,11 @@ func writeVideoFrame(t videoOut, frame []byte, gap time.Duration) error {
 func offerTakesMain(sdp string) bool {
 	l := strings.ToLower(sdp)
 	return strings.Contains(l, "profile-level-id=4d") || strings.Contains(l, "profile-level-id=64")
+}
+
+// offerTakesHigh: the offer explicitly advertises H.264 High profile (64).
+func offerTakesHigh(sdp string) bool {
+	return strings.Contains(strings.ToLower(sdp), "profile-level-id=64")
 }
 
 // iceDirectOnly drops the relay (TURN) servers: the picture goes straight between the two

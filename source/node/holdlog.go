@@ -108,7 +108,7 @@ func (a *App) holdBackReasonLocked(p, h string) (key, text string) {
 		if w := a.hb.failWhy[p]; w != "" {
 			s += " (" + w + ")"
 		}
-		s += "; it counts as offline for 90 seconds after a failed call"
+		s += "; it counts as offline for 45 seconds after a failed call"
 		return "failing", s
 	}
 	if up, ok := a.upSince[p]; ok && time.Since(up) < time.Minute {
@@ -143,7 +143,11 @@ func (a *App) logHoldBackLocked(h string) {
 	a.hb.kind, a.hb.text = kind, text
 	a.alertHoldBackLocked(p, h)
 	key := a.hb.pair + "|" + kind
-	if key == a.hb.key && time.Since(a.hb.logged) < 10*time.Minute {
+	repeatEvery := 10 * time.Minute
+	if kind == "departed:shutdown" {
+		repeatEvery = 30 * time.Minute
+	}
+	if key == a.hb.key && time.Since(a.hb.logged) < repeatEvery {
 		return
 	}
 	a.hb.key, a.hb.logged = key, time.Now()
