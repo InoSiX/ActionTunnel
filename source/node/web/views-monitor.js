@@ -112,6 +112,90 @@ const TILES={
  pclock:{name:"Clock",phone:1,widget:1,fit:1,sizes:[[2,1],[1,1],[3,1],[4,1],[2,2],[3,2],[4,2]],draw:(m,on,t)=>TILES.clock.draw(m,on,t)},
  pnote:{name:"Note",phone:1,widget:1,sizes:[[2,2],[1,1],[2,1],[3,1],[3,2],[3,3],[4,2]],draw:(m,on,t)=>TILES.note.draw(m,on,t)},
 };
+
+// ---- Fancy (gamer HUD / telemetry) tile styling & variants ----
+const FANCY_CSS=`
+.tile.fancy{--ft-acc:#22d3ee;--ft-acc2:#a855f7;--ft-good:#34d399;--ft-warn:#f59e0b;--ft-crit:#ff4757;position:relative;overflow:hidden;border-color:color-mix(in srgb,var(--ft-acc) 36%,var(--line));background:linear-gradient(160deg,color-mix(in srgb,var(--ft-acc) 7%,var(--surface)),var(--surface) 42%,color-mix(in srgb,var(--bg) 88%,var(--surface)));box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ft-acc) 22%,transparent)}
+html.light .tile.fancy{--ft-acc:#0284c7;--ft-acc2:#7c3aed;--ft-good:#059669;--ft-warn:#d97706;--ft-crit:#dc2626}
+.tile.fancy::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:0;background:linear-gradient(var(--ft-acc),var(--ft-acc)) top left/11px 2px no-repeat,linear-gradient(var(--ft-acc),var(--ft-acc)) top left/2px 11px no-repeat,linear-gradient(var(--ft-acc),var(--ft-acc)) bottom right/11px 2px no-repeat,linear-gradient(var(--ft-acc),var(--ft-acc)) bottom right/2px 11px no-repeat;opacity:.75}
+.tile.fancy>.th,.tile.fancy>.tb2{position:relative;z-index:1}
+.tile.fancy>.th h3{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--ft-acc)}
+.tile.fancy>.tb2{gap:7px}
+.fhero{font-size:28px;font-weight:700;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.fbadge{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;font-weight:700;padding:2px 6px;border-radius:4px;font-variant-numeric:tabular-nums;border:1px solid transparent}
+.fseg{display:grid;grid-template-columns:repeat(20,1fr);gap:2px;height:8px}
+.fseg i{display:block;border-radius:1px;background:color-mix(in srgb,var(--line) 75%,transparent)}
+.fspark{width:100%;height:42px;display:block}
+.fspark.sgrow{flex:1;min-height:42px;height:auto}
+.fsub{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.5px;color:var(--muted);letter-spacing:.04em;font-variant-numeric:tabular-nums}
+.fgrid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.fdiv{border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent);padding-top:6px}
+.fcore{display:grid;gap:4px;height:100%;min-height:60px;align-content:stretch}
+.fcell{position:relative;overflow:hidden;border-radius:4px;border:1px solid color-mix(in srgb,var(--line) 70%,transparent);background:color-mix(in srgb,var(--bg) 55%,transparent);display:grid;place-items:center;min-height:24px}
+.fcell i{position:absolute;left:0;right:0;bottom:0;opacity:.34;transition:height .25s ease}
+.fcell span{position:relative;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums}
+.fring{display:flex;align-items:center;justify-content:center;flex:1;min-height:0}
+.fring svg{width:100%;height:100%;max-width:130px;max-height:130px}
+.ffan{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;flex:1;min-height:0}
+.ffan svg{width:100%;max-width:74px;height:auto}
+.ffan .fanspin{transform-origin:50% 50%}
+.fbar-row{display:flex;flex-direction:column;gap:3px}
+.fbar-hd{display:flex;justify-content:space-between;align-items:baseline;font-size:11.5px;gap:6px}
+.fbar-hd b{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.05em;text-transform:uppercase;font-size:10.5px}
+.mcat{grid-column:1/-1;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:10px 0 4px;border-bottom:1px solid var(--line);margin-bottom:2px;display:flex;align-items:center;gap:8px}
+.mcat:first-child{padding-top:2px}
+.mcat.fancy-cat{color:#22d3ee;border-bottom-color:color-mix(in srgb,#22d3ee 35%,var(--line))}
+html.light .mcat.fancy-cat{color:#0284c7}
+`;
+function fancyEnsureCss(){if(!document.getElementById("fmon-css")){const st=document.createElement("style");st.id="fmon-css";st.textContent=FANCY_CSS;document.head.appendChild(st)}}
+const fTone=(v,w=70,c=85)=>v>=c?"var(--ft-crit)":v>=w?"var(--ft-warn)":"var(--ft-acc)";
+const fSegBar=(v,w=70,c=85)=>{const lit=Math.round(Math.max(0,Math.min(100,v||0))/100*20);let h='<div class="fseg">';for(let i=0;i<20;i++){let col="";if(i<lit)col=i>=Math.round(c/5)?"var(--ft-crit)":i>=Math.round(w/5)?"var(--ft-warn)":"var(--ft-acc)";h+=`<i${col?` style="background:${col};box-shadow:0 0 6px color-mix(in srgb,${col} 45%,transparent)"`:""}></i>`}return h+"</div>"};
+const fSpark=(vals,max,col,cls="fspark")=>{const arr=(vals&&vals.length>1?vals:[0,0]),W=240,H=44;const pts=arr.map((v,i)=>`${(i/(arr.length-1)*W).toFixed(1)},${(H-Math.max(0,Math.min(1,(v||0)/(max||100)))*(H-6)-3).toFixed(1)}`).join(" ");const gid="fs"+(++_gid);
+ return `<svg viewBox="0 0 ${W} ${H}" class="${cls}" preserveAspectRatio="none"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${col}" stop-opacity=".42"/><stop offset="100%" stop-color="${col}" stop-opacity=".02"/></linearGradient></defs><polygon points="0,${H} ${pts} ${W},${H}" fill="url(#${gid})"/><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>`};
+const fRing=(v,valTxt,sub,col)=>{const p=Math.max(0,Math.min(100,v||0)),r=41,circ=2*Math.PI*r,dash=p/100*circ;
+ return `<div class="fring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}" fill="none" stroke="color-mix(in srgb,var(--line) 70%,transparent)" stroke-width="8"/><circle cx="50" cy="50" r="${r}" fill="none" stroke="${col}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 50 50)"/><text x="50" y="${sub?50:55}" text-anchor="middle" fill="currentColor" font-size="20" font-weight="700">${esc(valTxt)}</text>${sub?`<text x="50" y="66" text-anchor="middle" fill="var(--muted)" font-size="9.5" font-weight="600">${esc(sub)}</text>`:""}</svg></div>`};
+const fBadge=(txt,col)=>`<span class="fbadge" style="color:${col};border-color:color-mix(in srgb,${col} 35%,transparent);background:color-mix(in srgb,${col} 12%,transparent)">${esc(txt)}</span>`;
+const baseType=k=>String(k||"").replace(/^fancy_/,"");
+Object.assign(TILES,{
+ fancy_cpu:{name:"CPU",fancy:1,base:"cpu",sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],items:TILES.cpu.items,
+  draw:(m,on,t)=>{const ct=cpuTemp(m),col=fTone(m.cpu,70,88);return `<div class="row between" style="align-items:baseline"><span class="fhero" style="color:${col}">${pct(m.cpu)}</span>${on("temp")&&ct!=null?fBadge(temp(ct),fTone(ct,70,85)):""}</div>${on("spark")?fSpark(m.cpuHist,100,col,t&&t.h>=3?"fspark sgrow":"fspark"):""}${fSegBar(m.cpu,70,88)}${on("model")?`<span class="fsub ell">${esc(m.cpuName||"")} · ${m.threads}T</span>`:""}${on("cores")&&(m.cores||[]).length?`<div class="cores">${m.cores.map((c,i)=>`<div title="Core ${i}: ${pct(c)}">${barHTML(c)}</div>`).join("")}</div>`:""}`}},
+ fancy_gpu:{name:"GPU",fancy:1,base:"gpu",sizes:[[3,2],[2,2],[2,3],[3,3],[4,2]],items:TILES.gpu.items,
+  draw:(m,on)=>{const all=gpuOf(m);if(!all.length)return '<p class="xs muted">No GPU sensors.</p>';const ct=gpuTemp(m),cl=gpuLoad(m),extra=all.filter(s=>on(s.kind+"|"+s.name)&&!(/^gpu core$/i.test(s.name)&&(s.kind==="load"||s.kind==="temp"))).slice(0,3);
+   return `<span class="fsub ell">${esc(all[0].hw)}</span><div class="fgrid2"><div><div class="fsub">LOAD</div><div class="fhero" style="color:${fTone(cl||0,75,92)}">${cl!=null?pct(cl):"–"}</div></div><div style="text-align:right"><div class="fsub">TEMP</div><div class="fhero" style="color:${fTone(ct||0,72,85)}">${ct!=null?temp(ct):"–"}</div></div></div>${cl!=null?fSegBar(cl,75,92):""}${extra.length?`<div class="fdiv col" style="gap:3px">${extra.map(s=>`<div class="li small"><span class="ell fsub">${esc(s.name)}</span><span class="num">${sensorVal(s)}</span></div>`).join("")}</div>`:""}`}},
+ fancy_mem:{name:"Memory",fancy:1,base:"mem",sizes:[[2,2],[2,1],[3,1],[3,2],[2,3],[3,3]],items:TILES.mem.items,
+  draw:(m,on,t)=>{const p=memPct(m),x=m.mem||{},col=fTone(p,72,88);if(low(t))return `<div class="col" style="gap:4px"><div class="row between"><span class="fhero" style="font-size:22px;color:${col}">${pct(p)}</span><span class="fsub">${bytes(m.memUsed)} / ${bytes(m.memTotal)}</span></div>${fSegBar(p,72,88)}</div>`;
+   return `${fRing(p,pct(p),bytes(m.memUsed),col)}<div class="row between fsub"><span>${bytes(m.memTotal)} TOT</span>${on("avail")?`<span>${bytes(x.available)} FREE</span>`:""}</div>${on("bar")?fSegBar(p,72,88):""}${on("swap")&&x.swapTotal?`<div class="li fsub"><span>SWAP</span><span class="num">${bytes(x.swapUsed)} / ${bytes(x.swapTotal)}</span></div>`:""}`}},
+ fancy_temps:{name:"Temperatures",fancy:1,base:"temps",sizes:TILES.temps.sizes,items:TILES.temps.items,
+  draw:(m,on)=>{if(needDriver(m))return noDriver();const l=sensorsOf(m,"temp").filter(s=>on(s.hw+"|"+s.name)&&s.value>0&&s.value<150);if(!l.length)return '<p class="xs muted">No sensors shown.</p>';
+   const g={};l.forEach(s=>{(g[tempGroup(s)]=g[tempGroup(s)]||[]).push(s)});
+   return ["CPU","GPU","Disks","Motherboard","Other"].filter(k=>g[k]).map(k=>{const mx=Math.max(...g[k].map(s=>s.value));
+    return `<details class="fold" data-fold="temps.${k}" ${(S.prefs.collapsed||{})["temps."+k]?"":"open"}><summary><span class="lbl fsub" style="color:var(--text);font-weight:700">${k.toUpperCase()}</span>${fBadge(temp(mx),fTone(mx,70,85))}<span class="chev">${svg("chev",14)}</span></summary>${g[k].map(s=>`<div class="li"><span class="ell small" title="${esc(s.name+" · "+s.hw)}">${esc(tempName(S.node,s.name))}</span><span class="num small" style="color:${fTone(s.value,70,85)}">${temp(s.value)}</span></div>`).join("")}</details>`}).join("")}},
+ fancy_fans:{name:"Fans",fancy:1,base:"fans",sizes:[[2,2],[2,1],[3,1],[2,3],[3,2],[3,3]],items:TILES.fans.items,
+  draw:(m,on)=>{if(needDriver(m))return noDriver();const list=sensorsOf(m,"fan").filter(s=>on(s.hw+"|"+s.name));if(!list.length)return '<p class="xs muted">No fans reported.</p>';const f=list[0].value||0;
+   return `<div class="ffan">${fanSVG(f,"100%",true)}<div><span class="fhero" style="font-size:22px">${f>0?Math.round(f):"–"}</span> <span class="fsub">RPM</span></div></div>${list.slice(1,4).map(s=>`<div class="li fsub"><span class="ell">${esc(fanName(S.node,s.name))}</span><span class="num">${Math.round(s.value)} RPM</span></div>`).join("")}`}},
+ fancy_disks:{name:"Disks",fancy:1,base:"disks",sizes:TILES.disks.sizes,items:TILES.disks.items,
+  draw:(m,on)=>{const vols=(m.disks||[]).filter(d=>on("d:"+d.name)),phys=(m.physDisks||[]).filter(p=>on("p:"+p.name)),ok=!phys.length||phys.every(p=>p.health==="healthy");
+   return `<div class="row between"><span class="fsub">${vols.length} VOL</span>${fBadge(ok?"SMART OK":"CHECK",ok?"var(--ft-good)":"var(--ft-crit)")}</div>`+vols.map(d=>{const u=d.total?100*(d.total-d.free)/d.total:0;return `<div class="fbar-row"><div class="fbar-hd"><b class="ell">${esc(d.name)} ${esc(d.label||"")}</b><span class="fsub">${mb(d.free)} free</span></div>${fSegBar(u,75,88)}${on("io")&&(d.read||d.write)?`<span class="fsub">R ${rate(d.read)} · W ${rate(d.write)}</span>`:""}</div>`}).join("")+phys.map(p=>`<div class="li fsub"><span class="ell">${esc(p.name)}</span>${p.temp?`<span class="num" style="color:${fTone(p.temp,50,62)}">${temp(p.temp)}</span>`:""}</div>`).join("")}},
+ fancy_net:{name:"Network",fancy:1,base:"net",sizes:TILES.net.sizes,items:TILES.net.items,
+  draw:(m,on)=>`${on("total")?`<div class="fgrid2"><div><div class="fsub">DOWN</div><div class="fhero" style="font-size:20px;color:var(--ft-acc)">↓ ${fmtRate(m.rx)}</div></div><div><div class="fsub">UP</div><div class="fhero" style="font-size:20px;color:var(--ft-acc2)">↑ ${fmtRate(m.tx)}</div></div></div>`:""}${(m.adapters||[]).filter(a=>a.up&&on("a:"+a.name)).map(a=>{const ip=(m.nets||[]).find(x=>x.name===a.name);return `<div class="li small fdiv"><span class="ell"><b>${esc(a.name)}</b> <span class="fsub">${ip?esc(ip.ip):""}</span></span><span class="fsub">↓${fmtRate(a.rx)} ↑${fmtRate(a.tx)}</span></div>`}).join("")}${on("mac")?(m.nets||[]).map(x=>`<span class="fsub">${esc(x.name)} · ${esc(x.mac)}</span>`).join(""):""}`},
+ fancy_sys:{name:"System",fancy:1,base:"sys",sizes:TILES.sys.sizes,items:TILES.sys.items,
+  draw:(m,on)=>{const s=m.sys||{};return `<div class="fgrid2">${on("device")?`<div><div class="fsub">HOST</div><b class="small ell">${esc(m.name)}</b></div>`:""}${on("up")?`<div><div class="fsub">UPTIME</div><b class="small num">${dur(m.uptime)}</b></div>`:""}</div><dl class="kv fdiv">${on("os")?`<dt class="fsub">OS</dt><dd>${esc(m.os)} · ${esc(m.arch)}</dd>`:""}${on("users")&&s.users?`<dt class="fsub">USER</dt><dd>${(s.users||[]).map(u=>esc(u.user||u)).join(", ")||"nobody"}</dd>`:""}${on("reboot")?`<dt class="fsub">REBOOT</dt><dd>${s.rebootPending?fBadge("PENDING","var(--ft-warn)"):fBadge("OK","var(--ft-good)")}</dd>`:""}${on("battery")&&s.battery?`<dt class="fsub">BAT</dt><dd>${esc(s.battery.percent)}%</dd>`:""}${on("wol")?`<dt class="fsub">WOL</dt><dd>${wakeLabel((nodeById(S.node)||{}).wake||m.wake)}</dd>`:""}</dl>`}},
+ fancy_power:{name:"Power and voltages",fancy:1,base:"power",sizes:TILES.power.sizes,items:TILES.power.items,
+  draw:(m,on)=>(m.sensors||[]).filter(s=>(s.kind==="volt"||s.kind==="power")&&on(s.hw+"|"+s.name)).map(s=>`<div class="li small"><span class="ell fsub">${esc(s.name)}</span><span class="num" style="color:${s.kind==="power"?"var(--ft-warn)":"var(--ft-acc)"}">${s.value.toFixed(s.kind==="volt"?3:1)} ${s.kind==="volt"?"V":"W"}</span></div>`).join("")||'<p class="xs muted">No readings.</p>'},
+ fancy_coreGrid:{name:"CPU core grid",fancy:1,base:"coreGrid",widget:1,fit:1,sizes:TILES.coreGrid.sizes,
+  draw:(m,on,t)=>{const c=m.cores||[];if(!c.length)return '<p class="xs muted">No per-core readings.</p>';const W=((t&&t.w)||3)*(CELL+GAP)-GAP-24,H=((t&&t.h)||2)*(CELL+GAP)-GAP-20;let cols=1,best=1e9;for(let k=1;k<=c.length;k++){const r=Math.ceil(c.length/k),sc=Math.abs(Math.log((W/k)/(H/r)))+(r*k-c.length)/c.length;if(sc<best){best=sc;cols=k}}
+   return `<div class="fcore" style="grid-template-columns:repeat(${cols},1fr)">${c.map((v,i)=>{const col=fTone(v,70,90);return `<div class="fcell" title="Core ${i}: ${pct(v)}"><i style="height:${Math.max(4,v).toFixed(0)}%;background:${col}"></i><span>${Math.round(v)}</span></div>`}).join("")}</div>`}},
+ fancy_bars:{name:"Minimal bars",fancy:1,base:"bars",widget:1,fit:1,sizes:TILES.bars.sizes,items:TILES.bars.items,
+  draw:(m,on)=>{const gl=gpuLoad(m),d=(m.disks||[]).filter(x=>x.total).map(x=>100*(x.total-x.free)/x.total);
+   const row=(l,v,txt)=>`<div class="fbar-row"><div class="fbar-hd"><b>${l}</b><span class="num" style="color:${fTone(v,72,88)}">${txt}</span></div>${fSegBar(v,72,88)}</div>`;
+   return `<div class="col" style="gap:9px;justify-content:center;height:100%">${(on("cpu")?row("CPU",m.cpu,pct(m.cpu)):"")+(on("mem")?row("RAM",memPct(m),`${bytes(m.memUsed)} / ${bytes(m.memTotal)}`):"")+(on("gpu")&&gl!=null?row("GPU",gl,pct(gl)):"")+(on("disk")&&d.length?row("DISK",Math.max(...d),pct(Math.max(...d))):"")}</div>`}},
+ fancy_procs:{name:"Top processes",fancy:1,base:"procs",widget:1,sizes:TILES.procs.sizes,items:TILES.procs.items,perm:"procs.view",
+  draw:(m,on)=>{const l=(MG.procs||[]).slice().sort((a,b)=>(b.cpu||0)-(a.cpu||0)).slice(0,8);return l.map(p=>`<div class="li small nuli"><span class="ell">${esc(p.name)}</span><span class="row nowrap" style="gap:8px">${on("cpu")?`<span class="num" style="color:${fTone(p.cpu||0,20,50)}">${(p.cpu||0).toFixed(1)}%</span>`:""}${on("mem")?`<span class="fsub">${bytes(p.mem)}</span>`:""}</span></div>`).join("")||'<p class="xs muted">Loading…</p>'}},
+ fancy_speed:{name:"Network speed",fancy:1,base:"speed",widget:1,fit:1,sizes:TILES.speed.sizes,
+  draw:(m)=>`<div class="center fitbox spd"><span class="fitv" style="color:var(--ft-acc)" title="In">↓ ${fmtRate(m.rx)}</span><span class="fitv" style="color:var(--ft-acc2)" title="Out">↑ ${fmtRate(m.tx)}</span></div>`},
+ fancy_dash:{name:"Performance dashboard",fancy:1,base:"dash",widget:1,fit:1,sizes:TILES.dash.sizes,items:TILES.dash.items,
+  draw:(m,on,tile)=>{const f=fanMain(m),t=cpuTemp(m),fm=memPct(m);return `<div class="dash${tile&&tile.h<=2&&tile.w>=tile.h*2.5&&on("graph")?" side":""}"><div class="dashr">${on("cpu")?fRing(m.cpu,pct(m.cpu),"CPU",fTone(m.cpu,70,88)):""}${on("mem")?fRing(fm,pct(fm),"RAM",fTone(fm,72,88)):""}${on("fan")?(f>0?fRing(Math.min(100,f/30),String(Math.round(f)),"RPM","var(--ft-acc)"):t!=null?fRing(t,temp(t),"TEMP",fTone(t,70,85)):""):""}</div>${on("graph")?dashStack(m,tile):""}</div>`}},
+});
 // Wi-Fi signal and link speed. Apps before this release left them out while the VPN was on.
 function wifiKV(n){if(n.type!=="Wi-Fi"&&n.rssi==null)return "";
  if(n.rssi==null)return `<dt>Signal</dt><dd class="muted">Not reported${n.vpn?" (update the phone's app: older ones lose it with the VPN on)":""}</dd>`;
@@ -185,13 +269,13 @@ VIEWS.monitor=V=>{MG.single=null;if(S.phone&&(S.site.devices||[]).some(d=>d.id==
   if(!liveFor(g0)||S.node!==want||S.phone)return;MG.m=m;MG.err=err;if(S.view==="monitor")fillTiles()});
  {const tk=[...new Set(MG.tiles.map(t=>({topCpu:"cpu",topGpu:"gpu",topNet:"net",topDisk:"disk"})[t.type]).filter(Boolean))];MG.top=null;
   if(tk.length)every(Math.max(3,+S.prefs.refresh||2)*1000,async()=>{let r;try{r=await nodeApi("/api/top?n=5&k="+tk.join(","))}catch(e){r={cpuError:e.message,gpuError:e.message,netError:e.message,diskError:e.message}}if(!liveFor(g0)||S.node!==want)return;MG.top=r;if(S.view==="monitor"&&MG.m)fillTiles()})}
- if(MG.tiles.some(t=>t.type==="procs"))every(4000,async()=>{try{const p=(await nodeApi("/api/processes")).procs;if(liveFor(g0))MG.procs=p}catch(e){}});
- if(MG.tiles.some(t=>t.type==="history"))every(300000,async()=>{try{const h=await nodeApi("/api/history?hours=24");if(!liveFor(g0))return;MG.hist=h;fillTiles()}catch(e){}})};
+ if(MG.tiles.some(t=>baseType(t.type)==="procs"))every(4000,async()=>{try{const p=(await nodeApi("/api/processes")).procs;if(liveFor(g0))MG.procs=p}catch(e){}});
+ if(MG.tiles.some(t=>baseType(t.type)==="history"))every(300000,async()=>{try{const h=await nodeApi("/api/history?hours=24");if(!liveFor(g0))return;MG.hist=h;fillTiles()}catch(e){}})};
 
 function gridCols(){const g=$("#mgrid");return Math.max(2,Math.floor(((g.clientWidth||900)+GAP)/(CELL+GAP)))}
-function buildGrid(){const g=$("#mgrid");if(g===NOWHERE)return;MG.cols=gridCols();packTiles(MG.tiles,MG.cols);
+function buildGrid(){fancyEnsureCss();const g=$("#mgrid");if(g===NOWHERE)return;MG.cols=gridCols();packTiles(MG.tiles,MG.cols);
  g.classList.toggle("editing",!!MG.edit);
- g.innerHTML=MG.tiles.map(t=>{const T=TILES[t.type];return `<section class="tile card${T.widget?" wdg":""}${T.fit?" fit":""}" data-tile="${esc(t.id)}"><header class="th" data-grip="${esc(t.id)}">${MG.edit?'<span class="grip" aria-hidden="true">⠿</span>':""}<h3>${esc(tileTitle(t,T))}</h3>
+ g.innerHTML=MG.tiles.map(t=>{const T=TILES[t.type];return `<section class="tile card${T.widget?" wdg":""}${T.fit?" fit":""}${T.fancy?" fancy":""}" data-tile="${esc(t.id)}"><header class="th" data-grip="${esc(t.id)}">${MG.edit?'<span class="grip" aria-hidden="true">⠿</span>':""}<h3>${esc(tileTitle(t,T))}</h3>
   ${MG.edit?`${T.sizes.length>1?`<button class="btn icon ghost sm" data-act="monSize" data-arg="${esc(t.id)}" title="Next size" aria-label="Next size">${svg("restart",14)}</button>`:""}<button class="btn icon ghost sm" data-act="monRemove" data-arg="${esc(t.id)}" title="Remove" aria-label="Remove tile">${svg("x",14)}</button>`:""}
   <button class="btn icon ghost sm" data-act="monTile" data-arg="${esc(t.id)}" aria-label="Tile options">${svg("more",16)}</button></header><div class="tb2"></div>${MG.edit?`<span class="rz" data-rz="${esc(t.id)}" title="Drag to resize" aria-hidden="true"></span>`:""}</section>`}).join("");
  placeAll();fillTiles();requestAnimationFrame(()=>{if(narrowMon()&&$("#mgrid")!==NOWHERE)placeAll()})}
@@ -223,15 +307,15 @@ function fillTiles(){const m=MG.m,g=$("#mgrid");phoneWait();
  if(!m&&S.phone){MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(el&&!el.querySelector(".tload"))el.innerHTML='<div class="tload" aria-label="Loading"><i></i><i></i><i></i></div>'});return}
  if(!m){const n=nodeById(S.node)||{};MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(el)el.innerHTML=MG.err?`<p class="xs crit">${esc(MG.err)}</p>${S.phone?`<button class="btn sm" data-act="phoneNow" style="align-self:flex-start">${svg("refresh",14)}Update now</button>`:`<button class="btn sm" data-act="metricsCheck" data-arg="${esc(S.node)}" style="align-self:flex-start">Check metrics</button>`}`:'<p class="xs muted"><span class="spin"></span> Waiting for the first reading…</p>'});return}
  MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(!el)return;const on=k=>!(t.hide||{})[k];const bs=baseSize(TILES[t.type],t);
-  // Keep fanRing SVG in-place across refreshes so its CSS spin animation never resets/jumps
-  if(t.type==="fanRing"&&!needDriver(m)){const fw=el.querySelector(".fanw"),f=fanMain(m),szKey=bs?`${bs[0]}x${bs[1]}`:`${t.w}x${t.h}`;
-   if(fw&&el._fwKey===szKey){const bv=fw.querySelector(".fanv b");if(bv)bv.textContent=f>0?String(Math.round(f)):"–";fanSync(fw.querySelector(".fanspin"),f);tileScale(el,t);return}}
+  // Keep fanRing/fancy_fans SVG in-place across refreshes so its CSS spin animation never resets/jumps
+  if((t.type==="fanRing"||t.type==="fancy_fans")&&!needDriver(m)){const fw=el.querySelector(".fanw,.ffan"),f=fanMain(m),szKey=bs?`${bs[0]}x${bs[1]}`:`${t.w}x${t.h}`;
+   if(fw&&el._fwKey===szKey){const bv=fw.querySelector(".fanv b,.fhero");if(bv)bv.textContent=f>0?String(Math.round(f)):"–";fanSync(fw.querySelector(".fanspin"),f);tileScale(el,t);return}}
   let html;try{html=TILES[t.type].draw(m,on,bs?Object.assign({},t,{w:bs[0],h:bs[1]}):t)}catch(e){html=`<p class="xs crit">${esc(e.message)}</p>`}
   if(bs)html=`<div class="tscale" data-bw="${bs[0]}" data-bh="${bs[1]}">${html}</div>`;
   // 0.7.6: unchanged tiles are left alone (a to-do being typed, a list scrolled), and a tile
   // that scrolls gets room between its scroll bar and its values
   if(el._h!==html){if(t.type==="todo"&&el.contains(document.activeElement)&&document.activeElement.tagName==="INPUT")return;el.innerHTML=html;el._h=html;unitWrap(el)}
-  if(t.type==="fanRing"&&!needDriver(m)){el._fwKey=bs?`${bs[0]}x${bs[1]}`:`${t.w}x${t.h}`;fanSync(el.querySelector(".fanspin"),fanMain(m))}else delete el._fwKey;
+  if((t.type==="fanRing"||t.type==="fancy_fans")&&!needDriver(m)){el._fwKey=bs?`${bs[0]}x${bs[1]}`:`${t.w}x${t.h}`;fanSync(el.querySelector(".fanspin"),fanMain(m))}else delete el._fwKey;
   tileScale(el,t);tileFit(el.querySelector(".tscale")||el)})}
 function phoneWait(){const b=$("#pwait");if(b===NOWHERE)return;const show=S.phone&&!MG.m;b.classList.toggle("hide",!show);if(!show)return;
  b.innerHTML=`<span class="spin"></span><span class="grow small">${MG.err?`<span class="muted">${esc(MG.err)}</span>`:`Asking ${esc(((PH.dev||{}).name||"the phone").split(" (")[0])} for its readings… It answers within a minute while its app is open, or at once when it listens for alerts (Settings › Notifications in the app).`}</span>`}
@@ -286,8 +370,8 @@ ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const i
  if(T.single)f.push({key:"pick",label:"Show",type:"select",value:t.pick||(items[0]||[""])[0],options:items,wide:true});
  if(t.type==="note")f.push({key:"text",label:"Note",type:"textarea",value:t.text||"",wide:true});
  if(t.type==="pcName")f.push({key:"fontSize",label:"Font size (px)",type:"number",min:10,max:200,value:t.fontSize||"",placeholder:"Auto",help:"Leave blank for automatic sizing",wide:true});
- const fans=t.type==="fans"?sensorsOf(MG.m||{},"fan"):[];fans.forEach((s,i)=>f.push({key:"fn"+i,label:"Name for "+s.name,value:fanName(S.node,s.name)}));
- const temps=t.type==="temps"?sensorsOf(MG.m||{},"temp").filter(s=>s.value>0&&s.value<150):[];temps.forEach((s,i)=>f.push({key:"tn"+i,label:"Name for "+s.name+" ("+s.hw+")",value:tempName(S.node,s.name)}));
+ const fans=baseType(t.type)==="fans"?sensorsOf(MG.m||{},"fan"):[];fans.forEach((s,i)=>f.push({key:"fn"+i,label:"Name for "+s.name,value:fanName(S.node,s.name)}));
+ const temps=baseType(t.type)==="temps"?sensorsOf(MG.m||{},"temp").filter(s=>s.value>0&&s.value<150):[];temps.forEach((s,i)=>f.push({key:"tn"+i,label:"Name for "+s.name+" ("+s.hw+")",value:tempName(S.node,s.name)}));
  const pcPrev=t.type==="pcName",hasChks=!T.single&&items.length>0;
  const r=await dialog({title:t.title||T.name,body:pcPrev?'<div class="tprev" style="margin-bottom:10px"><p class="xs muted">Preview</p><div id="pcprev"></div></div>':"",fields:f,ok:"Apply",extra:`<button class="btn danger" type="button" data-act="monRemove" data-arg="${esc(a)}">Remove tile</button>`,
   init:d=>{
@@ -312,9 +396,11 @@ ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const i
  if(temps.length){S.prefs.tempNames=S.prefs.tempNames||{};const mine=S.prefs.tempNames[S.node]=S.prefs.tempNames[S.node]||{};temps.forEach((s,i)=>{const v=(r["tn"+i]||"").trim();if(v&&v!==s.name)mine[s.name]=v;else delete mine[s.name]})}
  if(fans.length){S.prefs.fanNames=S.prefs.fanNames||{};const mine=S.prefs.fanNames[S.node]=S.prefs.fanNames[S.node]||{};fans.forEach((s,i)=>{const v=(r["fn"+i]||"").trim();if(v&&v!==s.name)mine[s.name]=v;else delete mine[s.name]})}
  buildGrid();saveLayout()};
-// every tile with a checkbox: unchecked ones leave the grid, checked ones are added at the bottom
-ACT.monLayout=async()=>{const list=Object.entries(TILES).filter(tileOK),have=new Set(MG.tiles.map(t=>t.type));
- await dialog({title:"Monitor layout",wide:true,body:`<p class="xs muted">Saved with your account, on every device. Press Edit on Monitor to drag tiles around and resize them.</p><p class="xs muted">Point at a tile for a preview.</p><div class="chkgrid" id="mpick">${list.map(([k,T])=>`<label class="chk" data-mprev="${k}"><input type="checkbox" data-mt="${k}" ${have.has(k)?"checked":""}><span>${esc(T.name)}</span></label>`).join("")}</div>`,ok:"Save",
+// every tile with a checkbox, grouped into Standard and Fancy: unchecked ones leave the grid, checked ones are added at the bottom
+ACT.monLayout=async()=>{fancyEnsureCss();const list=Object.entries(TILES).filter(tileOK),have=new Set(MG.tiles.map(t=>t.type));
+ const std=list.filter(([,T])=>!T.fancy),fan=list.filter(([,T])=>T.fancy);
+ const chk=([k,T])=>`<label class="chk" data-mprev="${k}"><input type="checkbox" data-mt="${k}" ${have.has(k)?"checked":""}><span>${esc(T.name)}</span></label>`;
+ await dialog({title:"Monitor layout",wide:true,body:`<p class="xs muted">Saved with your account, on every device. Press Edit on Monitor to drag tiles around and resize them.</p><p class="xs muted">Point at a tile for a preview.</p><div class="chkgrid" id="mpick"><div class="mcat">Standard</div>${std.map(chk).join("")}${fan.length?`<div class="mcat fancy-cat">Fancy</div>${fan.map(chk).join("")}`:""}</div>`,ok:"Save",
   // 0.7.7: Monitor's layout gets the same floating preview as Home's
   init:d=>hoverPreview(d.querySelector("#mpick"),"[data-mprev]",l=>l.dataset.mprev,k=>{const box=document.createElement("div");monPreview(box,k);return box.innerHTML}),
   onOk:async(v,d)=>{const want=new Set([...d.querySelectorAll("[data-mt]")].filter(x=>x.checked).map(x=>x.dataset.mt));
@@ -324,9 +410,11 @@ ACT.monLayout=async()=>{const list=Object.entries(TILES).filter(tileOK),have=new
 // folded groups (temperatures) are remembered with the account, shared with the Android app
 document.addEventListener("toggle",e=>{const d=e.target;if(!d.dataset||!d.dataset.fold)return;S.prefs.collapsed=S.prefs.collapsed||{};const c=!d.open;if(!!S.prefs.collapsed[d.dataset.fold]===c)return;S.prefs.collapsed[d.dataset.fold]=c;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)},true);
 ACT.monRemove=a=>{const d=$("#dlg");if(d.open)d.close();MG.tiles=MG.tiles.filter(x=>x.id!==a);saveLayout();buildGrid()};
-ACT.monAdd=async()=>{const list=Object.entries(TILES).filter(tileOK).sort((a,b)=>(b[1].modern||0)-(a[1].modern||0));
+ACT.monAdd=async()=>{fancyEnsureCss();const list=Object.entries(TILES).filter(tileOK).sort((a,b)=>(b[1].modern||0)-(a[1].modern||0));
+ const std=list.filter(([,T])=>!T.fancy),fan=list.filter(([,T])=>T.fancy);
+ const card=([k,T],chk)=>`<label class="chk card" style="padding:10px"><input type="radio" name="type" value="${k}" ${chk?"checked":""}><span><b>${esc(T.name)}</b>${T.fancy?' <span class="pill acc xs">Fancy</span>':T.modern?' <span class="pill acc xs">New</span>':""}<br><span class="xs muted">${T.widget?"Widget":"Section"} · ${T.sizes[0][0]}×${T.sizes[0][1]}, any size</span></span></label>`;
  // 0.7.1: the chosen kind is shown as it will look, at its first size, with this device's readings
- const r=await dialog({title:"Add a tile",wide:true,body:`<div class="tpick"><div class="addgrid">${list.map(([k,T],i)=>`<label class="chk card" style="padding:10px"><input type="radio" name="type" value="${k}" ${i===0?"checked":""}><span><b>${esc(T.name)}</b>${T.modern?' <span class="pill acc xs">New</span>':""}<br><span class="xs muted">${T.widget?"Widget":"Section"} · ${T.sizes[0][0]}×${T.sizes[0][1]}, any size</span></span></label>`).join("")}</div>
+ const r=await dialog({title:"Add a tile",wide:true,body:`<div class="tpick"><div class="addgrid"><div class="mcat">Standard</div>${std.map((x,i)=>card(x,i===0)).join("")}${fan.length?`<div class="mcat fancy-cat">Fancy</div>${fan.map(x=>card(x,false)).join("")}`:""}</div>
   <div class="tprev"><p class="xs muted">Preview</p><div id="tprev"></div></div></div>`,ok:"Add",
   init:d=>{const show=()=>{const x=d.querySelector('[name="type"]:checked');if(x)monPreview(d.querySelector("#tprev"),x.value)};d.addEventListener("change",show);show()}});
  const k=r&&r.type;if(!k)return;const T=TILES[k];
@@ -372,9 +460,9 @@ const SAMPLE_TOP={cpu:[{name:"chrome",count:9,pct:12.4},{name:"Code",count:4,pct
  gpu:[{name:"Game",count:1,pct:64},{name:"dwm",count:1,pct:7.5},{name:"chrome",count:2,pct:3.1}],
  net:[{name:"qbittorrent",count:1,pct:71,rate:9.1e6,rx:8.6e6,tx:5e5},{name:"chrome",count:9,pct:22,rate:2.8e6,rx:2.7e6,tx:1e5},{name:"OneDrive",count:1,pct:7,rate:9e5,rx:1e5,tx:8e5}],
  disk:[{name:"MsMpEng",count:1,pct:48,rate:4.2e7},{name:"chrome",count:9,pct:30,rate:2.6e7},{name:"System",count:1,pct:22,rate:1.9e7}]};
-function monPreview(el,k){const T=TILES[k];if(!T||!el)return;const sz=T.sizes[0],p=px({x:0,y:0,w:sz[0],h:sz[1]}),m=MG.m||(S.phone?null:SAMPLE_M)||SAMPLE_M;let body="";const mt=MG.top;if(/^top/.test(k)&&!MG.top)MG.top=SAMPLE_TOP;try{body=T.draw(m,()=>true,{id:"preview",hide:{},w:sz[0],h:sz[1]})}catch(e){body=`<p class="xs muted">Shows live readings once added.</p>`}MG.top=mt;
+function monPreview(el,k){fancyEnsureCss();const T=TILES[k];if(!T||!el)return;const sz=T.sizes[0],p=px({x:0,y:0,w:sz[0],h:sz[1]}),m=MG.m||(S.phone?null:SAMPLE_M)||SAMPLE_M;let body="";const mt=MG.top;if(/^top/.test(baseType(k))&&!MG.top)MG.top=SAMPLE_TOP;try{body=T.draw(m,()=>true,{id:"preview",hide:{},w:sz[0],h:sz[1]})}catch(e){body=`<p class="xs muted">Shows live readings once added.</p>`}MG.top=mt;
  const k2=Math.min(1,340/p.width,300/p.height);
- el.innerHTML=`<div class="tprevbox" style="width:${p.width*k2}px;height:${p.height*k2}px"><section class="tile card${T.widget?" wdg":""}${T.fit?" fit":""}" style="position:absolute;left:0;top:0;width:${p.width}px;height:${p.height}px;transform:scale(${k2});transform-origin:0 0"><header class="th"><h3>${esc(T.name)}</h3></header><div class="tb2">${body}</div></section></div><p class="xs muted" style="margin-top:6px">${sz[0]}×${sz[1]} squares${MG.m?"":" · sample readings"}</p>`}
+ el.innerHTML=`<div class="tprevbox" style="width:${p.width*k2}px;height:${p.height*k2}px"><section class="tile card${T.widget?" wdg":""}${T.fit?" fit":""}${T.fancy?" fancy":""}" style="position:absolute;left:0;top:0;width:${p.width}px;height:${p.height}px;transform:scale(${k2});transform-origin:0 0"><header class="th"><h3>${esc(T.name)}</h3></header><div class="tb2">${body}</div></section></div><p class="xs muted" style="margin-top:6px">${sz[0]}×${sz[1]} squares${MG.m?"":" · sample readings"}</p>`}
 
 // ---------- 0.7.6 ----------
 // scroll bars: a tile whose content scrolls keeps a gap between the bar and its values;
@@ -419,8 +507,8 @@ async function tileDetail(t){const m=MG.m,T=TILES[t.type],n=nodeById(S.node);if(
   if(t.type!=="pdevice")body+=`<hr>`+TILES.pdevice.draw(m);
   await dialog({title:pn,wide:true,cancel:"Close",body:`<div class="col tdetail">${body||'<p class="small muted">Nothing more to show.</p>'}</div>`,init:d=>unitWrap(d)});return}
  if(!m)return;const nm=(n?n.name:"")+" · "+tileTitle(t,T);
- const disks=(m.disks||[]).filter(d=>d.total);
- if(/^(disks|pstorage|pstoreGauge)$/.test(t.type)||(t.type==="bars"&&disks.length)){
+ const disks=(m.disks||[]).filter(d=>d.total),bt=baseType(t.type);
+ if(/^(disks|pstorage|pstoreGauge)$/.test(bt)||(bt==="bars"&&disks.length)){
   if(S.phone||!disks.length){toast("No disks to show");return}
   if(!can("users.manage","*")){await dialog({title:nm,cancel:"Close",body:disks.map(d=>`<div class="li"><span><b>${esc(d.name)}</b> ${esc(d.label||"")}</span><span class="small">${bytes(d.total-d.free)} of ${bytes(d.total)}</span></div>${barHTML(100*(d.total-d.free)/d.total)}`).join("")});return}
   const pick=disks.length===1?disks[0]:await new Promise(res=>{dialog({title:"Which disk? · "+nm,cancel:"Close",body:`<p class="small muted">The treemap shows what fills it: each box is as big as the space it takes.</p><div class="col" style="gap:6px">${disks.map((d,i)=>`<button class="btn" type="button" data-dpick="${i}" style="justify-content:space-between"><span><b>${esc(d.name)}</b> ${esc(d.label||"")}</span><span class="small muted">${bytes(d.total-d.free)} used of ${bytes(d.total)}</span></button>`).join("")}</div>`,
@@ -428,13 +516,13 @@ async function tileDetail(t){const m=MG.m,T=TILES[t.type],n=nodeById(S.node);if(
   if(pick)usageOpen({kind:"disk",node:S.node,path:m.os==="windows"?pick.name+"\\":pick.name});return}
  let body="";
  const kv=l=>`<dl class="kv">${l.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
- if(/^(cpu|cpuRing|cpuGauge|coreGrid)$/.test(t.type))body=`<div class="big">${pct(m.cpu)}</div>${sparkSVG(m.cpuHist,100,"chart")}<p class="small muted">${esc(m.cpuName||"")}${m.threads?" · "+m.threads+" threads":""}</p><div class="cores">${(m.cores||[]).map((c,i)=>`<div class="bar" title="Thread ${i+1}: ${pct(c)}"><i style="width:${c}%"></i></div>`).join("")}</div>`;
- else if(/^(mem|memRing|memGauge)$/.test(t.type))body=`<div class="big">${bytes(m.memUsed)} <span class="small muted">of ${bytes(m.memTotal)}</span></div>${barHTML(memPct(m))}${kv([["In use",pct(memPct(m))],["Free",bytes(m.memTotal-m.memUsed)]].concat(m.swapTotal?[["Page file / swap",bytes(m.swapUsed||0)+" of "+bytes(m.swapTotal)]]:[]))}`;
- else if(/^(temps|hottest|sensor)$/.test(t.type))body=kv(sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).sort((a,b)=>b.value-a.value).map(s=>[s.name+" · "+s.hw,`<span class="${s.value>85?"crit":s.value>70?"warn":""}">${temp(s.value)}</span>`]));
- else if(/^(fans|fanRing)$/.test(t.type))body=kv(sensorsOf(m,"fan").map(s=>[s.name+" · "+s.hw,Math.round(s.value)+" rpm"]));
- else if(t.type==="gpu")body=`<div class="big">${[gpuTemp(m)!=null?temp(gpuTemp(m)):"",gpuLoad(m)!=null?pct(gpuLoad(m)):""].filter(Boolean).join(" · ")||"–"}</div>`+kv(gpuSensors(m).map(s=>[s.name+" ("+s.kind+")",sensorVal(s)]));
- else if(/^(net|speed)$/.test(t.type))body=`<div class="big">↓ ${fmtRate(m.rx)} ↑ ${fmtRate(m.tx)}</div>`+kv((m.adapters||[]).map(x=>[x.name,(x.up?`↓ ${fmtRate(x.rx)} ↑ ${fmtRate(x.tx)}`:'<span class="muted">down</span>')+(x.ip?` · ${esc(x.ip)}`:"")]));
- else if(t.type==="procs")body=kv((m.procs||m.top||[]).slice(0,25).map(p=>[p.name,`${pct(p.cpu||0)} · ${bytes(p.mem||0)}`]));
+ if(/^(cpu|cpuRing|cpuGauge|coreGrid)$/.test(bt))body=`<div class="big">${pct(m.cpu)}</div>${sparkSVG(m.cpuHist,100,"chart")}<p class="small muted">${esc(m.cpuName||"")}${m.threads?" · "+m.threads+" threads":""}</p><div class="cores">${(m.cores||[]).map((c,i)=>`<div class="bar" title="Thread ${i+1}: ${pct(c)}"><i style="width:${c}%"></i></div>`).join("")}</div>`;
+ else if(/^(mem|memRing|memGauge)$/.test(bt))body=`<div class="big">${bytes(m.memUsed)} <span class="small muted">of ${bytes(m.memTotal)}</span></div>${barHTML(memPct(m))}${kv([["In use",pct(memPct(m))],["Free",bytes(m.memTotal-m.memUsed)]].concat(m.swapTotal?[["Page file / swap",bytes(m.swapUsed||0)+" of "+bytes(m.swapTotal)]]:[]))}`;
+ else if(/^(temps|hottest|sensor)$/.test(bt))body=kv(sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).sort((a,b)=>b.value-a.value).map(s=>[s.name+" · "+s.hw,`<span class="${s.value>85?"crit":s.value>70?"warn":""}">${temp(s.value)}</span>`]));
+ else if(/^(fans|fanRing)$/.test(bt))body=kv(sensorsOf(m,"fan").map(s=>[s.name+" · "+s.hw,Math.round(s.value)+" rpm"]));
+ else if(bt==="gpu")body=`<div class="big">${[gpuTemp(m)!=null?temp(gpuTemp(m)):"",gpuLoad(m)!=null?pct(gpuLoad(m)):""].filter(Boolean).join(" · ")||"–"}</div>`+kv(gpuSensors(m).map(s=>[s.name+" ("+s.kind+")",sensorVal(s)]));
+ else if(/^(net|speed)$/.test(bt))body=`<div class="big">↓ ${fmtRate(m.rx)} ↑ ${fmtRate(m.tx)}</div>`+kv((m.adapters||[]).map(x=>[x.name,(x.up?`↓ ${fmtRate(x.rx)} ↑ ${fmtRate(x.tx)}`:'<span class="muted">down</span>')+(x.ip?` · ${esc(x.ip)}`:"")]));
+ else if(bt==="procs")body=kv((m.procs||m.top||[]).slice(0,25).map(p=>[p.name,`${pct(p.cpu||0)} · ${bytes(p.mem||0)}`]));
  else if(t.type==="todo"){const l=t.todo||[];body=`${t.todoTitle?`<h3>${esc(t.todoTitle)}</h3>`:""}<p class="small">${l.filter(x=>x.d).length} of ${l.length} done</p>`+l.map(x=>`<div><p class="small" style="${x.d?"text-decoration:line-through;opacity:.6":""}">${x.d?"☑":"☐"} ${esc(x.t)}</p>${x.n?`<p class="xs muted" style="white-space:pre-wrap;margin-left:22px">${esc(x.n)}</p>`:""}</div>`).join("")}
  else{ACT.sysInfo&&ACT.sysInfo(S.node);return}
  await dialog({title:nm,wide:true,cancel:"Close",body:`<div class="col">${body||'<p class="small muted">Nothing more to show.</p>'}</div>`})}
@@ -502,6 +590,6 @@ VIEWS.tile=V=>{const raw=POP?POP.arg:(S.sub||""),slash=raw.indexOf("/");
   if(!liveFor(g0)||S.node!==want)return;MG.m=m;MG.err=err;if(S.view==="tile")fillTiles()});
  const tk=({topCpu:"cpu",topGpu:"gpu",topNet:"net",topDisk:"disk"})[t.type];
  if(tk)every(Math.max(3,+S.prefs.refresh||2)*1000,async()=>{let r;try{r=await nodeApi("/api/top?n=5&k="+tk)}catch(e){r={cpuError:e.message,gpuError:e.message,netError:e.message,diskError:e.message}}if(!liveFor(g0)||S.node!==want)return;MG.top=r;if(S.view==="tile"&&MG.m)fillTiles()});
- if(t.type==="procs")every(4000,async()=>{try{const p=(await nodeApi("/api/processes")).procs;if(liveFor(g0)){MG.procs=p;if(MG.m)fillTiles()}}catch(e){}});
- if(t.type==="history")every(300000,async()=>{try{const h=await nodeApi("/api/history?hours=24");if(!liveFor(g0))return;MG.hist=h;fillTiles()}catch(e){}})};
+ if(baseType(t.type)==="procs")every(4000,async()=>{try{const p=(await nodeApi("/api/processes")).procs;if(liveFor(g0)){MG.procs=p;if(MG.m)fillTiles()}}catch(e){}});
+ if(baseType(t.type)==="history")every(300000,async()=>{try{const h=await nodeApi("/api/history?hours=24");if(!liveFor(g0))return;MG.hist=h;fillTiles()}catch(e){}})};
 ACT.recheckHw=async(a,b)=>{if(b){b.disabled=true;b.textContent="Checking…"}try{await api("/api/recheck","POST",{},S.node);toast("Checked. The readings update in a moment.")}catch(e){toast(e.message,6000)}if(b){b.disabled=false;b.textContent="Check again"}};
