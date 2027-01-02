@@ -60,6 +60,10 @@ function fullToggle(stage,v){const fe=document.fullscreenElement||document.webki
  if(fe){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
  const f=stage.requestFullscreen||stage.webkitRequestFullscreen;if(f){try{const p=f.call(stage);if(p&&p.catch)p.catch(()=>{if(v.webkitEnterFullscreen)v.webkitEnterFullscreen()})}catch(_){}return}
  if(v.webkitEnterFullscreen)try{v.webkitEnterFullscreen()}catch(_){}}
+// guests never play, pause or seek: the browser's own buttons for that (picture-in-picture above,
+// the right-click menu, media keys and the media popup or lock screen) are switched off
+function lockPlayback(stage){stage.addEventListener("contextmenu",e=>e.preventDefault());
+ if(!navigator.mediaSession)return;for(const a of ["play","pause","stop","seekbackward","seekforward","seekto","previoustrack","nexttrack"])try{navigator.mediaSession.setActionHandler(a,()=>{})}catch(_){}}
 // the token stays out of the address bar and history; the session id (not the token) is kept for a reload of this tab
 const TOKEN=location.hash.slice(1)||sessionStorage.getItem("at_wg_tok")||"";try{if(TOKEN)sessionStorage.setItem("at_wg_tok",TOKEN)}catch(_){}history.replaceState(null,"",location.pathname);
 // persistent per-device id so opening the same link again on this device replaces the old session instead of duplicating it
@@ -107,7 +111,7 @@ function draw(){const el=$("#app");
   $("#jf").onsubmit=e=>{e.preventDefault();W.name=$("#nm").value.trim();if(!W.name)return;try{localStorage.setItem("at_guest_name",W.name)}catch(_){}join()};return}
  if($("#room"))return head();
  el.innerHTML=`<div id="room"><div class="row" style="margin-bottom:10px"><div class="grow"><h1 class="ell" id="ttl"></h1><div class="xs muted" id="sub"></div></div><button class="btn sm" id="bye">Leave</button></div>
- <div class="g"><div><div class="stage" id="stage"><video playsinline preload="auto"></video><div class="cover" id="cover"><p class="small"><span class="spin"></span></p></div></div>
+ <div class="g"><div><div class="stage" id="stage"><video playsinline preload="auto" disablepictureinpicture="true" disableremoteplayback></video><div class="cover" id="cover"><p class="small"><span class="spin"></span></p></div></div>
   <div class="row bar"><span class="small muted" id="pos">0:00</span><span class="xs muted" id="wtcodec" style="padding:2px 7px;border-radius:999px;border:1px solid var(--line);background:var(--raised);white-space:nowrap;cursor:help" hidden></span><span class="grow"></span><button class="btn sm" id="mute">Mute</button>${VOL_OK?`<input type="range" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv" style="min-width:34px;text-align:right">100%</span>`:""}<button class="btn sm" id="full">Full screen</button></div></div>
  <div class="side"><div class="card voice" id="voice"></div>
   <div class="card ppl"><div class="small" style="font-weight:600;margin-bottom:4px">In the room</div><div id="ppl"></div></div>
@@ -119,6 +123,7 @@ function draw(){const el=$("#app");
  if(vol)vol.oninput=()=>{const val=+vol.value;v.volume=Math.max(0,Math.min(1,val/100));v.muted=val===0;volv.textContent=val+"%";$("#mute").textContent=v.muted?"Unmute":"Mute";volKeep()};
  $("#mute").onclick=()=>{v.muted=!v.muted;$("#mute").textContent=v.muted?"Unmute":"Mute";if(!v.muted&&v.volume===0&&vol){v.volume=1;vol.value=100;volv.textContent="100%"}volKeep()};
  $("#full").onclick=()=>fullToggle($("#stage"),v);
+ lockPlayback($("#stage"))
  v.addEventListener("timeupdate",()=>{if(W.ended)return;$("#pos").textContent=fmt(v.currentTime)+(v.duration?" / "+fmt(v.duration):"")});
  v.addEventListener("loadedmetadata",()=>{if(!W.mse)codecShow(null,W.room&&W.room.name);follow(true)});
  v.addEventListener("seeking",()=>{W.seekAt=performance.now()});v.addEventListener("seeked",()=>{if(W.seekAt)W.seekMs=Math.round(performance.now()-W.seekAt);W.seekAt=0});
