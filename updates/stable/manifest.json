@@ -1,66 +1,66 @@
 {
   "channel": "stable",
-  "expires": 1861916999,
+  "expires": 1861948927,
   "files": {
     "linux-amd64": {
-      "sha256": "c7876bcfa4fd747ef0cacb9d0f3c2b87388ba1abcd88cdc7eaa3a3656b9c8662",
-      "size": "37470368",
+      "sha256": "023ad4663741bceceead5ec8efcba7437f18e1affe3c9a532d7a8ea38a276bc8",
+      "size": "37544096",
       "url": "linux-x64/actiontunnel"
     },
     "linux-amd64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "8cec44d266c65acfa08d412c8776d6e3a3873bba3379c48573b9c2bf73ea9fe8",
+      "sha256": "286d8e02f4a6a1a3645d72abdc02de11bb53e9f022af885c61c5ccb21547b0f6",
       "size": "1060864",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "linux-arm64": {
-      "sha256": "4dc6243363734035a98fca8ec69f45a610991cd4fbc8e7f655c52c834374432a",
-      "size": "35258528",
+      "sha256": "f1d16ea0bb0a0c02f1d2298cfc27d39916d013508db4e4aa0a3114c0e051bab6",
+      "size": "35389600",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "linux-arm64+applet": {
       "file": "ActionTunnelApplet.exe",
-      "sha256": "8cec44d266c65acfa08d412c8776d6e3a3873bba3379c48573b9c2bf73ea9fe8",
+      "sha256": "286d8e02f4a6a1a3645d72abdc02de11bb53e9f022af885c61c5ccb21547b0f6",
       "size": "1060864",
       "url": "windows/ActionTunnelApplet.exe"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "842149f9fc5aaa521cc0c7f8527111c5b4134e65c737f9b9b399495e8059f098",
+      "sha256": "4587bc201975269ca9b57f34aeaef3eb50c4460c8c6ddf408d154d02c46b4020",
       "size": "35823906",
-      "url": "android/ActionTunnel-1.0.24.apk"
+      "url": "android/ActionTunnel-1.0.25.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "1e04e9b4442c7eaaea2837f48221b50dcb057fa463db9c4bbc42a358ba684dec",
-      "size": "13573178",
-      "url": "linux-x64/actiontunnel_1.0.24_amd64.deb"
+      "sha256": "901fa604cff01afb6b07a09e1019d3faea9c53babd69a789c77e0f1ccc79c291",
+      "size": "13593246",
+      "url": "linux-x64/actiontunnel_1.0.25_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "76c2de3da068d0b406f020a84a5f45a9aca9469bee905f1418ad2cb97b931ec2",
-      "size": "12473476",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.24_arm64.deb"
+      "sha256": "4ae3eab89ae93e97da45b414c1154087a1fa9dd16b78b8570ccc496a96428cac",
+      "size": "12495092",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.25_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "c9947b4ba73fecc74d73625a9ad65bd6e8942b94c6748a8a84b07788262063de",
-      "size": "16609280",
-      "url": "synology/ActionTunnel-1.0.24-x86_64.spk"
+      "sha256": "bceb4673ff807878a0d6c2fb9a2aebb365997afd0209eddb7b181880084e72af",
+      "size": "16640000",
+      "url": "synology/ActionTunnel-1.0.25-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "e93f92c4764672daeabc2478cf405e150eaa4a2ab18e88a0fa7c83584b536b36",
-      "size": "21156716",
-      "url": "windows/ActionTunnel-1.0.24-Setup.exe"
+      "sha256": "8924b4a1611ce93ef2a78cb1d8722cb2c0d4d4592f88bd5a5848d62f81f0159f",
+      "size": "21190466",
+      "url": "windows/ActionTunnel-1.0.25-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "e93f92c4764672daeabc2478cf405e150eaa4a2ab18e88a0fa7c83584b536b36",
-      "size": "21156716",
-      "url": "windows/ActionTunnel-1.0.24-Setup.exe"
+      "sha256": "8924b4a1611ce93ef2a78cb1d8722cb2c0d4d4592f88bd5a5848d62f81f0159f",
+      "size": "21190466",
+      "url": "windows/ActionTunnel-1.0.25-Setup.exe"
     }
   },
-  "notes": "Redesigned Play Together, Netgear and TP-Link addons (experimental), Fancy monitor tiles, one search box, Home power controls, fixes",
-  "sig": "b0J5c4OkR1ll4POgkzxyojpd4Gb/Lgt2y1faerYwqFIJA+FGKWXc4QXFHbGiTnq8YTdIAn6umQY8gDHPbdjUCg==",
-  "version": "1.0.24"
+  "notes": "Steadier voice screen share and Watch Together for guests, no more voice sign-in loop, guests are shown their way back, plus Play Together and Monitor fixes",
+  "sig": "QT9+sC5mp7BlbizG6yJ0RLXhxuouI2Yb5pf5ppaDJSNyayzWKy6rvp+P1ZfLJjetfFv48W9QZ2085hIzFLBRBg==",
+  "version": "1.0.25"
 }
