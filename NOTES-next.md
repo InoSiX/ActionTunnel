@@ -1,4 +1,5 @@
 # Next release
+- Monitor: Fancy tiles now sit in their own slots instead of dropping down and covering other tiles.
 - Voice: Opus now sends a backup copy of each piece of speech in the next one, so small losses over UDP should no longer sound robotic (phones still send none).
 - Voice: a UDP or TCP mark next to names. Guests see only their own; signed-in people see everyone's.
 - Voice: a call that fell back to TCP now tries UDP again by itself, without leaving and rejoining.
@@ -11,3 +12,5 @@
 - Play Together: guests no longer hear Discord and other call programs on the sharing PC. The list (Settings, Cluster, Exclude Audio List) can be edited.
 - Play Together guest page: Brightness, full screen quality metrics and Smoother picture are now in a Picture section instead of under Game sound.
 - Voice screen share: a share from a browser or the applet now goes to the Cluster Master as a real WebRTC video stream, so its data rate follows the connection and lost packets are sent again. Where that cannot connect (and for webcams, H.265 and the Windows app's own capture) it is sent as before. Needs the new version on the Cluster Master.
+- Front door: web pages under a name now open from the internet (with their own sign-in) even when the web interface is not allowed from it. On by default; the checkbox is under Web pages under a name.
+- Play Together guest page: when frames keep dropping, a pill at the top left of the picture says why (host PC, network or this device).

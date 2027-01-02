@@ -115,7 +115,7 @@ const TILES={
 
 // ---- Fancy (unique gamer-instrument aesthetics per tile) ----
 const FANCY_CSS=`
-.tile.fancy{--ft-acc:#22d3ee;--ft-acc2:#a855f7;--ft-good:#34d399;--ft-warn:#f59e0b;--ft-crit:#ff4757;--ft-lime:#a3e635;--ft-hot:#ff6b35;position:relative;overflow:hidden}
+.tile.fancy{--ft-acc:#22d3ee;--ft-acc2:#a855f7;--ft-good:#34d399;--ft-warn:#f59e0b;--ft-crit:#ff4757;--ft-lime:#a3e635;--ft-hot:#ff6b35;overflow:hidden}
 html.light .tile.fancy{--ft-acc:#0284c7;--ft-acc2:#7c3aed;--ft-good:#059669;--ft-warn:#d97706;--ft-crit:#dc2626;--ft-lime:#65a30d;--ft-hot:#ea580c}
 .tile.fancy>.th,.tile.fancy>.tb2{position:relative;z-index:1}
 .tile.fancy>.th h3{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--ft-title,var(--ft-acc))}
