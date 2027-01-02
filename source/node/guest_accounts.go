@@ -46,6 +46,7 @@ type guestAccount struct {
 	Created  int64  `json:"created"`
 	LastSeen int64  `json:"lastSeen,omitempty"`
 	Disabled bool   `json:"disabled,omitempty"`
+	Tunnel   bool   `json:"tunnel,omitempty"` // made through a zero-account tunnel link
 }
 
 func (ga *guestAccount) publicView() map[string]any {
@@ -156,6 +157,20 @@ func (a *App) voiceAccountTicketOK(t string) (*guestAccount, bool) {
 	return acc, acc != nil
 }
 
+// voiceBack: where a voice account holder signs in again without a link. temp: a tunnel's
+// address, which changes when the tunnel is started again. "" when no address is known.
+func (a *App) voiceBack(viaTunnel bool) (url string, temp bool) {
+	if viaTunnel {
+		if u := voiceTunnelURL(); u != "" {
+			return u + "/voice", true
+		}
+	}
+	if base, page := a.guestBase(); base != "" {
+		return base + page, false
+	}
+	return "", false
+}
+
 // GET /api/guest/voice/meta?token=...
 func (a *App) hGuestVoiceMeta(w http.ResponseWriter, r *http.Request) {
 	tok := r.URL.Query().Get("token")
@@ -244,7 +259,7 @@ func (a *App) hGuestVoiceClaim(w http.ResponseWriter, r *http.Request) {
 	acc := guestAccount{
 		ID: randHex(8), Service: "voice", Username: un, Salt: saltHex, PassHash: hashHex,
 		Label: lnk.Label, LinkID: lnk.ID, Room: lnk.Room, RoomName: lnk.RoomName,
-		By: lnk.By, Created: now, LastSeen: now,
+		By: lnk.By, Created: now, LastSeen: now, Tunnel: lnk.Tunnel,
 	}
 
 	voiceAccMu.Lock()
@@ -292,8 +307,9 @@ func (a *App) hGuestVoiceClaim(w http.ResponseWriter, r *http.Request) {
 	key := a.node.SiteKey
 	a.mu.Unlock()
 	logf("voice: guest account %q created via unlimited link %s from %s", un, lnk.ID, ip)
+	back, temp := a.voiceBack(acc.Tunnel)
 	writeJSON(w, 200, map[string]any{
-		"ok": true, "username": acc.Username, "id": acc.ID,
+		"ok": true, "username": acc.Username, "id": acc.ID, "back": back, "backTemp": temp,
 		"ticket": voiceAccountTicket(key, acc.ID, time.Now().Add(24*time.Hour).Unix()),
 	})
 }

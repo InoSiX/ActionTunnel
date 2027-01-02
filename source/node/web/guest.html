@@ -144,7 +144,7 @@ function draw(){const el=$("#app");
  if(!G.me&&!G.joined){
   if(LINK_META&&LINK_META.unlimited&&!LINK_META.claimed&&!G.ticketOverride){
    el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Create your voice account</h1>
-    <p class="muted small">This unlimited invite link lets you create a login for <b>Voice chat only</b> (not a full account). After creating it, you can return anytime without a link.</p>
+    <p class="muted small">This unlimited invite link lets you create a login for <b>Voice chat only</b> (not a full account). After creating it, you can return anytime without a link: you are shown the address next.</p>
     ${can?"":`<p class="crit small">This browser cannot send or play voice. Use a recent Chrome, Edge or Safari.</p>`}
     <form id="cf" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
      <label class="fld"><span>Username</span><input type="text" id="cu" maxlength="32" autocomplete="username" placeholder="Pick a username" required autofocus></label>
@@ -159,7 +159,7 @@ function draw(){const el=$("#app");
     try{const r=await fetch("/api/guest/voice/claim",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:TOKEN,username:u,password:p})});const j=await r.json().catch(()=>({}));
      if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
      try{sessionStorage.removeItem("at_guest_tok")}catch(_){}
-     G.name=j.username||u;G.ticketOverride=j.ticket;LINK_META=null;G.stay=null;LOGIN_CRED={username:u,password:p};connect()}
+     G.name=j.username||u;G.ticketOverride=j.ticket;LINK_META=null;G.stay=null;LOGIN_CRED={username:u,password:p};connect();wayBack(j.back,j.backTemp)}
     catch(x){G.err=x.message;draw()}};return}
   if(LINK_META&&LINK_META.unlimited&&LINK_META.claimed&&!G.ticketOverride){
    el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Voice chat</h1>
@@ -229,6 +229,21 @@ function draw(){const el=$("#app");
   if(u.session===G.me){VK.menu(e.clientX,e.clientY,u.name+" (you)",[{sub:(VK.myLat()?`Latency ${VK.myLat()} ms · `:"")+(G.open?"Open microphone":"Push to talk: "+keyName(GC.ptt))},{label:"Settings…",fn:settings}]);return}
   VK.menu(e.clientX,e.clientY,u.name,VK.personItems(u,draw))};
  ctl();extras(cur)}
+// Shown once, right after an account is made: where to sign in next time. The port is left
+// out of the words on the page; Copy gives the whole address.
+function wayBack(back,temp){if(!back){back=location.origin+location.pathname;temp=true}
+ let u;try{u=new URL(back)}catch(_){return}
+ const d=document.createElement("div");d.className="dlg";d.style.zIndex=2147483001; // over the Diagnostics button
+ d.innerHTML=`<div role="dialog" aria-modal="true" aria-label="Your way back in"><h1 style="margin:0">Your way back in</h1>
+  <p class="small muted" style="margin:0">Your account is ready. Next time, open this address and sign in with your username and password.</p>
+  <p class="small" style="margin:0;word-break:break-all"><b>${esc(u.hostname+u.pathname)}</b></p>
+  <p class="xs muted" style="margin:0">Save it now with Copy${u.port?" (typing the words above is not enough)":""}.${temp?" This address is temporary. If it stops working, ask whoever invited you for the new one.":""}</p>
+  <div class="row" style="justify-content:flex-end"><button class="btn" type="button" id="wbcopy">Copy address</button><button class="btn pri" type="button" id="wbok">Done</button></div></div>`;
+ document.body.appendChild(d);
+ d.querySelector("#wbok").onclick=()=>d.remove();
+ d.querySelector("#wbcopy").onclick=async e=>{const b=e.currentTarget;
+  try{await navigator.clipboard.writeText(back)}catch(_){const t=document.createElement("textarea");t.value=back;d.appendChild(t);t.select();let ok=false;try{ok=document.execCommand("copy")}catch(_){}t.remove();if(!ok){prompt("Copy this address:",back);return}}
+  b.textContent="Copied"}}
 // Play Together draws the people itself, on its seats
 function roster(cur){if(!OWN)return;const users=Object.values(G.users).filter(u=>(u.channel||0)===cur).map(u=>({name:String(u.name),talk:!!talking(u),me:u.session===G.me,muted:u.session===G.me?G.muted:false}));tell({t:"at-voice-roster",users,joined:!!G.me,err:G.err||""})}
 function extras(cur){roster(cur);if(!ROOMV)VK.sync($("#shares"),G.users,G.me,cur,send);const ms=VK.myLat();if(ROOMV&&IN_FRAME){try{parent.postMessage({t:"at-wt-voice-lat",ms},location.origin)}catch(_){}}const l=$("#lat");if(l){l.innerHTML=ms?`Latency <b class="vklat ${VK.latCls(ms)}">${ms} ms</b>`:""}}
