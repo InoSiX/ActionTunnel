@@ -11,3 +11,4 @@
 - Play Together guest page: Brightness, full screen quality metrics and Smoother picture are now in a Picture section instead of under Game sound.
 - Front door: web pages under a name now open from the internet (with their own sign-in) even when the web interface is not allowed from it. On by default; the checkbox is under Web pages under a name.
 - Play Together guest page: when frames keep dropping, a pill at the top left of the picture says why (host PC, network or this device).
+- Watch Together guest page: the picture is shown without any video controls, as in Play Together, so guests cannot pause or seek it.
