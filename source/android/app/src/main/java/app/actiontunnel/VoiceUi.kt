@@ -757,6 +757,8 @@ private fun UserLine(u: JSONObject, depth: Int, now: Long, onTap: () -> Unit) {
         Spacer(Modifier.width(6.dp))
         Text(u.s("name") + if (s == v.me) " (you)" else "", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         // 0.9.5: push to talk, sharing the screen, latency
+        // how their voice travels (the server tells only those who may know)
+        when (u.s("via")) { "udp" -> VPill("UDP"); "tcp" -> VPill("TCP", warnC()) }
         if (u.b("ptt")) VPill("PTT")
         if (u.s("share").isNotEmpty()) VPill(if (u.b("cam")) "Webcam" else "Screen", MaterialTheme.colorScheme.primary)
         val lat = if (s == v.me) v.myLat.takeIf { it > 0 } ?: u.optLong("latency") else u.optLong("latency")

@@ -740,7 +740,7 @@ async function mbMicOn(){if(MB.enc)return true;if(typeof AudioEncoder==="undefin
   MB.stream=await VK.micGet(MBDEV.in,mbKeep());const btW=VK.btMicWarn(MB.stream);if(btW||VK.micFell)toast(VK.micFell||btW,7000);
   await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");MB.mic=await VK.micChain(c,MB.stream,node);MB.mic.node=node;
   MB.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=MB.last?1:0;if(VK.udpSend(d)||(MB.ws&&MB.ws.readyState===1&&(MB.ws.send(d),true)))mbSoundNow();if(MB.last){MB.last=false;if(!MB.open)MB.sending=false}},error:e=>toast("Microphone: "+e.message)});
-  MB.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000,application:"voip"}});
+  MB.enc.configure(VK.micCodec);
   let t=0;node.port.onmessage=e=>{if(!MB.sending||MB.muted)return;
    // 0.7.7: open microphone sends only while the voice is over the activation level (plus 0.4 s)
    if(MB.open&&!MB.held){let q=0;const x=e.data;for(let i=0;i<x.length;i++)q+=x[i]*x[i];const db=20*Math.log10(Math.sqrt(q/x.length)+1e-9);MB.lvl=db;
