@@ -755,8 +755,7 @@ func (a *App) leaveLocked() {
 	a.db = SiteDB{Recs: map[string]*Record{}}
 	a.saveDB()
 	a.saveNode()
-	a.sessions = map[string]*Session{}
-	a.sessionsChanged()
+	a.endAllSessionsLocked("this device left the cluster")
 	a.setupCode = randDigits(8)
 	os.WriteFile(filepath.Join(a.dir, "setup-code.txt"), []byte(a.setupCode+"\n"), 0o600)
 	logf("left the cluster; new setup code %s", a.setupCode)
@@ -986,6 +985,7 @@ func (a *App) housekeeping() {
 		removed := false
 		for k, v := range a.sessions {
 			if now.After(v.Exp) {
+				a.noteSessionEnd(v, "its time ran out")
 				delete(a.sessions, k)
 				removed = true
 			}

@@ -51,10 +51,11 @@ func (a *App) sessionView(s *Session, cur *Session) map[string]any {
 
 // endPhoneSessionsLocked (0.9.3) ends the account's phone app sessions of phone entry
 // dev here, but keep. Caller holds a.mu.
-func (a *App) endPhoneSessionsLocked(user, dev, keep string) int {
+func (a *App) endPhoneSessionsLocked(user, dev, keep, why string) int {
 	n := 0
 	for k, s := range a.sessions {
 		if s.User == user && s.Kind == "app" && s.Device == dev && k != keep {
+			a.noteSessionEnd(s, why)
 			delete(a.sessions, k)
 			n++
 		}
@@ -90,13 +91,14 @@ func (a *App) localSessions(user string, cur *Session) []map[string]any {
 }
 
 // endLocalSessions ends the account's sessions here: one (id), or all but keep. Caller holds a.mu.
-func (a *App) endLocalSessions(user, id, keep string) int {
+func (a *App) endLocalSessions(user, id, keep, why string) int {
 	n := 0
 	for k, s := range a.sessions {
 		if s.User != user || (keep != "" && k == keep) {
 			continue
 		}
 		if id == "" || sessID(k) == id {
+			a.noteSessionEnd(s, why)
 			delete(a.sessions, k)
 			n++
 		}
@@ -231,7 +233,7 @@ func (a *App) hMySessionsEnd(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 		}
 		a.signPhonesOut(c, phones)
-		n := a.endLocalSessions(c.Name, "", keep)
+		n := a.endLocalSessions(c.Name, "", keep, "Sign out everywhere else")
 		a.mu.Unlock()
 		n += a.endPeerSessions(c.Name, "", keep)
 		go a.auditLog(c, "sessions.end", "all other sessions", true)
@@ -250,7 +252,7 @@ func (a *App) hMySessionsEnd(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if in.Node == "" || in.Node == a.node.NodeID {
 		a.mu.Lock()
-		n = a.endLocalSessions(c.Name, in.ID, keep)
+		n = a.endLocalSessions(c.Name, in.ID, keep, "signed out from Where you are signed in")
 		a.mu.Unlock()
 	} else {
 		b, _ := json.Marshal(map[string]string{"user": c.Name, "id": in.ID, "keep": keep})
@@ -275,7 +277,7 @@ func (a *App) hMySessionsEnd(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		if x.Node == "" || x.Node == a.node.NodeID {
 			a.mu.Lock()
-			n += a.endLocalSessions(c.Name, x.ID, keep)
+			n += a.endLocalSessions(c.Name, x.ID, keep, "signed out from Where you are signed in")
 			a.mu.Unlock()
 		} else {
 			b, _ := json.Marshal(map[string]string{"user": c.Name, "id": x.ID, "keep": keep})
@@ -373,9 +375,9 @@ func (a *App) hPeerSessionsEnd(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	var n int
 	if in.Phone != "" {
-		n = a.endPhoneSessionsLocked(user, in.Phone, "")
+		n = a.endPhoneSessionsLocked(user, in.Phone, "", "replaced by a newer sign-in from this phone on "+a.peerName(r.Header.Get("X-AT-From")))
 	} else {
-		n = a.endLocalSessions(user, in.ID, in.Keep)
+		n = a.endLocalSessions(user, in.ID, in.Keep, "ended from "+a.peerName(r.Header.Get("X-AT-From"))+" (signed out there, or a password reset)")
 	}
 	a.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"ok": true, "ended": n})
@@ -565,7 +567,7 @@ func (a *App) hResetApprove(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	a.recPut("pwreset", id, struct{}{}, true, c.Name, key)
 	// the old account key no longer opens: every session made with it ends
-	a.endLocalSessions(id, "", "")
+	a.endLocalSessions(id, "", "", "password reset")
 	a.mu.Unlock()
 	go a.endPeerSessions(id, "", "")
 	go a.auditLog(c, "password.reset", id, true)

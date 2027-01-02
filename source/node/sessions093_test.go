@@ -27,7 +27,7 @@ func TestEndPhoneSessions093(t *testing.T) {
 		"t3": {Token: "t3", User: "bob", Kind: "web", Device: "d1"},
 		"t4": {Token: "t4", User: "bob", Kind: "app", Device: "d2"},
 	}}
-	if n := a.endPhoneSessionsLocked("bob", "d1", "t2"); n != 1 {
+	if n := a.endPhoneSessionsLocked("bob", "d1", "t2", "test"); n != 1 {
 		t.Fatalf("ended %d", n)
 	}
 }

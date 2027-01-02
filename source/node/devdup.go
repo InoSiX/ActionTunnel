@@ -51,6 +51,7 @@ func (a *App) dropDeviceLocked(old, repl, signer string, key ed25519.PrivateKey)
 	}
 	for k, s := range a.sessions {
 		if s.Device == old {
+			a.noteSessionEnd(s, "the phone's entry was replaced or removed")
 			delete(a.sessions, k)
 		}
 	}

@@ -455,6 +455,7 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		// 0.8.3: a phone signed in with a sign-in QR code ends with the code, as a browser does
 		if s != nil && s.DCert != "" && s.Priv == nil {
 			if _, err := a.verifyDelegation(s.DCert, s.User); err != nil {
+				a.noteSessionEnd(s, err.Error())
 				delete(a.sessions, s.Token)
 				a.sessionsChanged()
 				return nil, 401, err.Error()
@@ -462,6 +463,7 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		}
 		if s != nil && s.Kind == "app" {
 			if dv := decode[DeviceRec](a.recGet("device", s.Device)); a.devRevoked(s.Device, dv) {
+				a.noteSessionEnd(s, "this device has been removed from the cluster")
 				delete(a.sessions, s.Token)
 				a.sessionsChanged()
 				return nil, 401, "this device has been removed from the cluster"
@@ -472,6 +474,7 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		// 0.7.4: a session from a sign-in code ends when the code is revoked or expires
 		if s != nil && s.DCert != "" && s.Priv == nil {
 			if _, err := a.verifyDelegation(s.DCert, s.User); err != nil {
+				a.noteSessionEnd(s, err.Error())
 				delete(a.sessions, s.Token)
 				a.sessionsChanged()
 				return nil, 401, err.Error()
@@ -484,6 +487,7 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		// anywhere, as it does for the app's own calls; a browser session needs the setting
 		if s != nil && s.Kind == "app" {
 			if dv := decode[DeviceRec](a.recGet("device", s.Device)); a.devRevoked(s.Device, dv) {
+				a.noteSessionEnd(s, "this device has been removed from the cluster")
 				delete(a.sessions, s.Token)
 				a.sessionsChanged()
 				return nil, 401, "this device has been removed from the cluster"
@@ -492,8 +496,16 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 			return nil, 403, "the web interface is not enabled for internet access"
 		}
 	}
+	if s == nil {
+		a.noteUnknownSession(r, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ip)
+	}
 	if s == nil || time.Now().After(s.Exp) {
 		if s != nil {
+			why := "its time ran out"
+			if !s.Until.IsZero() && !time.Now().Before(s.Until) {
+				why = "the sign-in time set on the QR code ended"
+			}
+			a.noteSessionEnd(s, why)
 			delete(a.sessions, s.Token)
 			a.sessionsChanged()
 			if !s.Until.IsZero() && !time.Now().Before(s.Until) {
@@ -503,12 +515,14 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		return nil, 401, "sign in first"
 	}
 	if s.Epoch != a.node.Epoch {
+		a.noteSessionEnd(s, "the cluster was recovered with its recovery key; sign in again")
 		delete(a.sessions, s.Token)
 		a.sessionsChanged()
 		return nil, 401, "the cluster was recovered with its recovery key; sign in again"
 	}
 	u := a.userRec(s.User)
 	if u == nil || u.Status != "active" {
+		a.noteSessionEnd(s, "your account is disabled")
 		delete(a.sessions, s.Token)
 		a.sessionsChanged()
 		return nil, 401, "your account is disabled"
@@ -662,7 +676,7 @@ func (a *App) newSessionStay(u *UserRec, kind, dev string, key ed25519.PrivateKe
 		if v := r.Header.Get("X-AT-App"); len(v) <= 40 {
 			s.App = v
 		}
-		a.endPhoneSessionsLocked(s.User, dev, "")
+		a.endPhoneSessionsLocked(s.User, dev, "", "replaced by a newer sign-in from this phone on "+a.node.Name)
 		go a.endPeerPhoneSessions(s.User, dev)
 	}
 	a.sessions[s.Token] = s
@@ -956,6 +970,9 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 	s := a.newSessionStay(u, kind, devID, key, r, stay)
 	if kind == "app" {
 		a.signedInAgain(devID, u.Name, key)
+		if why := r.Header.Get("X-AT-Signout"); why != "" {
+			a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip, Dev: devID}, "session.signout", "phone had shown the sign-in screen: "+why[:min(len(why), 300)], true)
+		}
 	}
 	a.mu.Unlock()
 	if kind == pagesKind {
@@ -1013,6 +1030,7 @@ func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 		key = ed25519.NewKeyFromSeed(seed)
 		pk, err := a.verifyDelegation(in.Cert, u.Name)
 		if err != nil {
+			a.noteLoginRefused(in.User, devID, ip, err.Error())
 			fail(w, 401, err.Error()+"; sign in again")
 			return
 		}
@@ -1024,10 +1042,16 @@ func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		a.recordFailLocked(ip, 5, 5*time.Minute)
+		why := "the saved key no longer matches the account"
+		if !devOK {
+			why = "this phone is not paired here"
+		}
+		a.noteLoginRefused(in.User, devID, ip, why)
 		fail(w, 401, "sign in with your password again")
 		return
 	}
 	if u.Status != "active" {
+		a.noteLoginRefused(in.User, devID, ip, "the account is disabled")
 		fail(w, 403, "this account is disabled")
 		return
 	}
@@ -1036,6 +1060,7 @@ func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 	d := decode[DeviceRec](a.recGet("device", devID))
 	if d != nil && d.SignedOut > 0 {
 		if !deleg || a.delegIssued(in.Cert) <= d.SignedOut {
+			a.noteLoginRefused(in.User, devID, ip, "this phone was signed out from Where you are signed in")
 			fail(w, 401, "this phone was signed out; sign in again")
 			return
 		}
@@ -1051,6 +1076,7 @@ func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 			until = e
 		}
 		if until > 0 && !now.Before(time.Unix(until, 0)) {
+			a.noteLoginRefused(in.User, devID, ip, "the sign-in time set on the QR code ended")
 			fail(w, 401, "the sign-in time set on the QR code has ended; sign in again")
 			return
 		}
@@ -1069,9 +1095,15 @@ func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 func (a *App) hLogout(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	if ck, err := r.Cookie("at_session"); err == nil {
+		if s := a.sessions[ck.Value]; s != nil {
+			a.noteSessionEnd(s, "signed out from the browser itself")
+		}
 		delete(a.sessions, ck.Value)
 	}
 	if b := r.Header.Get("Authorization"); strings.HasPrefix(b, "Bearer ") {
+		if s := a.sessions[strings.TrimPrefix(b, "Bearer ")]; s != nil {
+			a.noteSessionEnd(s, "signed out from the app itself")
+		}
 		delete(a.sessions, strings.TrimPrefix(b, "Bearer "))
 	}
 	a.sessionsChanged()
@@ -1740,6 +1772,7 @@ func (a *App) hUserDelete(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	removed := false
 	for k, s := range a.sessions {
 		if s.User == id {
+			a.noteSessionEnd(s, "the account was deleted by "+c.Name)
 			delete(a.sessions, k)
 			removed = true
 		}
@@ -1764,6 +1797,7 @@ func (a *App) hDeviceRevoke(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		removed := false
 		for k, s := range a.sessions {
 			if sessID(k) == in.Session && (s.User == c.Name || c.U.can("devices.pair", a.node.NodeID)) {
+				a.noteSessionEnd(s, "ended from the device list by "+c.Name)
 				delete(a.sessions, k)
 				removed = true
 			}
@@ -1791,6 +1825,7 @@ func (a *App) hDeviceRevoke(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	removed := false
 	for k, s := range a.sessions {
 		if s.Device == in.ID {
+			a.noteSessionEnd(s, "the phone was removed by "+c.Name)
 			delete(a.sessions, k)
 			removed = true
 		}

@@ -47,8 +47,18 @@ object Diag {
         while (lines.size > 400) lines.removeFirst()
     }
 
+    /** Why the app showed the sign-in screen. Kept across restarts, and told to the cluster at the next password sign-in. */
+    fun signOut(why: String) {
+        log("signout", why)
+        val line = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " " + clean(why)
+        Store.putStr("signouts", (Store.str("signouts").lines().filter { it.isNotEmpty() } + line).takeLast(20).joinToString("\n"))
+        // header values are plain ASCII
+        Store.putStr("signout.unsent", line.map { if (it in ' '..'~') it else '?' }.joinToString(""))
+    }
+
     @Synchronized
-    fun section(): String = "\n=== What the app recorded ===\n" +
+    fun section(): String = "\n=== Sign-outs ===\n" + Store.str("signouts").ifEmpty { "(none recorded)" } +
+        "\n\n=== What the app recorded ===\n" +
         (if (lines.isEmpty()) "(no errors recorded)" else lines.joinToString("\n")) + "\n"
 
     fun report(ctx: Context, activity: String, extra: String = ""): String = buildString {

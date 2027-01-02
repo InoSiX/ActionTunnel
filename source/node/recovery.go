@@ -454,8 +454,7 @@ func (a *App) applyRecoveryLocked() {
 	a.saveNode()
 	go vpnDown() // vpnLoop starts it again in seconds, with the new key and the peers that remain
 	// every session ends: web, apps, MCP tokens, sign-in links
-	a.sessions = map[string]*Session{}
-	a.sessionsChanged() // sessions of an older epoch are not restored either (loadSessions)
+	a.endAllSessionsLocked("the cluster was recovered with its recovery key") // sessions of an older epoch are not restored either (loadSessions)
 	a.pairs = map[string]pairCode{}
 	wui.Lock()
 	wui.tickets, wui.sessions = map[string]wuiTicket{}, map[string]wuiTicket{}

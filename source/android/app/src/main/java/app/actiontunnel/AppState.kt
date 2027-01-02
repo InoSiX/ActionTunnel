@@ -190,6 +190,8 @@ object AppState {
             // 423 (0.8.5): the cluster is in Lockdown; every session ended, the phone stays paired
             if (e.code == 423) closeProxies()
             if ((e.code == 401 || e.code == 423) && !p.startsWith("/api/login")) {
+                Diag.signOut("$method ${p.substringBefore('?')} at ${c.addr} → ${e.code} ${e.message}" +
+                    if (c.signInFailure.isNotEmpty()) "; saved key sign-in failed: ${c.signInFailure}" else "")
                 closeProxies()
                 c.site.token = ""; Store.upsert(c.site)
                 screen = Screen.Login
@@ -206,7 +208,9 @@ object AppState {
         // agent (relay holder) when it answers, so the session survives PCs going to sleep
         c.connect(preferRelay = true)
         val r = c.call("POST", "/api/login", jobj("user" to user, "password" to pass, "totp" to totp, "kind" to "app"), null,
-            mapOf("X-AT-Device" to "${c.site.deviceId}:${c.site.deviceSecret}"))
+            mapOf("X-AT-Device" to "${c.site.deviceId}:${c.site.deviceSecret}") +
+                Store.str("signout.unsent").let { if (it.isEmpty()) emptyMap() else mapOf("X-AT-Signout" to it) })
+        Store.putStr("signout.unsent", "")
         c.site.token = r.s("token"); c.site.user = user; c.site.keySeed = r.s("keySeed"); c.site.keyCert = ""; c.site.keyUntil = 0
         Store.upsert(c.site)
         refresh()
@@ -239,6 +243,7 @@ object AppState {
 
     /** Signs out at once on the phone, even when no device answers; the session is ended on the device in the background. */
     suspend fun logout() {
+        Diag.signOut("you chose Sign out")
         closeProxies()
         val c = conn
         val token = c?.site?.token ?: ""

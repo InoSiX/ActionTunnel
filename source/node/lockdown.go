@@ -90,8 +90,7 @@ func (a *App) applyLockdownLocked() {
 		return
 	}
 	a.lockApplied = a.node.Epoch + 1
-	a.sessions = map[string]*Session{}
-	a.sessionsChanged()
+	a.endAllSessionsLocked("Lockdown")
 	a.pairs = map[string]pairCode{}
 	wui.Lock()
 	wui.tickets, wui.sessions = map[string]wuiTicket{}, map[string]wuiTicket{}

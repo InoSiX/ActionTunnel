@@ -373,6 +373,9 @@ class SiteConn(val site: SiteEntry, private val remember: Boolean = true) {
             val first = reply.use { r ->
                 val txt = r.body?.string() ?: ""
                 val o = try { if (txt.startsWith("{")) JSONObject(txt) else JSONObject() } catch (_: Exception) { JSONObject() }
+                if (r.code == 401 && !p.startsWith("/api/login")) {
+                    Diag.log("signin", "$method ${p.substringBefore('?')} at $addr → 401 ${o.optString("error")}; signing in again with the saved key")
+                }
                 if (r.code == 401 && !p.startsWith("/api/login") && deviceLogin()) null
                 else if (!r.isSuccessful) { Diag.log("request", "$method ${p.substringBefore('?')} → ${r.code} ${o.optString("error")}"); throw ApiError(r.code, o.s("error", "Request failed (${r.code})"), o) }
                 else o
@@ -418,20 +421,31 @@ class SiteConn(val site: SiteEntry, private val remember: Boolean = true) {
     /** A new sign-in from this phone's key, for a connection that was refused (voice). */
     suspend fun signInAgain(): Boolean = withContext(Dispatchers.IO) { deviceLogin() }
 
+    /** Why the last sign-in with the saved key did not work. */
+    var signInFailure = ""
+        private set
+
+    private fun signInFailed(why: String): Boolean {
+        signInFailure = why
+        Diag.log("signin", "saved key sign-in at $addr failed: $why")
+        return false
+    }
+
     private fun deviceLogin(): Boolean {
-        if (site.keySeed.isEmpty() || site.user.isEmpty()) return false
+        signInFailure = ""
+        if (site.keySeed.isEmpty() || site.user.isEmpty()) return signInFailed("no saved key")
         // 0.8.5: a QR sign-in whose login length has ended does not sign in again
-        if (site.keyUntil > 0 && System.currentTimeMillis() / 1000 >= site.keyUntil) { site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0; keep(); return false }
+        if (site.keyUntil > 0 && System.currentTimeMillis() / 1000 >= site.keyUntil) { site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0; keep(); return signInFailed("the QR sign-in time ended") }
         val body = jobj("user" to site.user, "seed" to site.keySeed, "cert" to site.keyCert, "until" to site.keyUntil).toString().toRequestBody(JSON)
         val req = Request.Builder().url("https://$addr/api/login/device").post(body).header("X-AT", "1")
             .header("X-AT-Device", "${site.deviceId}:${site.deviceSecret}").header("X-AT-App", BuildConfigVersion).build()
         return try {
             client.newCall(req).execute().use { r ->
                 val o = JSONObject(r.body?.string() ?: "{}")
-                if (!r.isSuccessful) { if (r.code == 401) { site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0; keep() }; return false }
+                if (!r.isSuccessful) { if (r.code == 401) { site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0; keep() }; return signInFailed("${r.code} ${o.optString("error")}") }
                 site.token = o.s("token"); keep(); true
             }
-        } catch (_: Exception) { false }
+        } catch (e: Exception) { signInFailed(e.message ?: e.javaClass.simpleName) }
     }
 
     fun rawGet(p: String, rangeFrom: Long = 0): Response {

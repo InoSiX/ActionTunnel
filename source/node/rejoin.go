@@ -493,8 +493,7 @@ func (a *App) applyRejoin(f formerSite, addr string, r *rejoinReply, id *newIden
 	a.addrs = map[string]string{in.From: addr}
 	a.online = map[string]time.Time{}
 	a.merge(in.Recs)
-	a.sessions = map[string]*Session{}
-	a.sessionsChanged()
+	a.endAllSessionsLocked("this device rejoined the cluster")
 	a.finishSetupLocked()
 	a.saveDB()
 	a.saveNode()
