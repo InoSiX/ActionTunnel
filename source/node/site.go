@@ -333,6 +333,9 @@ type SiteSettings struct {
 	// different numbers: "voice" (TCP, to 64738), "vpn" (UDP, to 47112), "turn" (UDP, remote
 	// screens). Absent or 0: the same number outside as inside.
 	OutPorts map[string]int `json:"outPorts,omitempty"`
+	// PlayExclude is Play Together's Exclude Audio List (playexclude.go): programs whose sound
+	// guests never hear. Absent: the built-in list; empty: nothing is left out.
+	PlayExclude *[]string `json:"playExclude,omitempty"`
 }
 
 // outPort: the outside port for a service, as forwarded on the router (0.7.6).

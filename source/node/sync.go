@@ -534,6 +534,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			sm["pushKeyShown"] = st.PushKey
 		}
 		sm["updateTokenInfo"] = tokenInfo(st.UpdateToken)
+		sm["playExclude"] = st.playExclude()
 		out["settings"] = sm
 	}
 	if c.U.can("devices.config", "*") || c.U.Master {
@@ -589,6 +590,16 @@ func (a *App) hSiteSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			if l, err := parseLoc(d); d != "" && (err != nil || (l.Kind == "n" && l.Folder == "")) {
 				fail(w, 400, "bad backup location")
 				return
+			}
+		case "playExclude": // null puts the built-in list back
+			var l *[]string
+			if json.Unmarshal(v, &l) != nil {
+				fail(w, 400, "bad list of programs")
+				return
+			}
+			if l != nil {
+				c := cleanPlayExclude(*l)
+				v, _ = json.Marshal(c)
 			}
 		case "laptopMaster":
 			if !c.U.Master {

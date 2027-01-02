@@ -218,6 +218,10 @@ type mumbleConn struct {
 	// phone app before 1.0 do not, and never get it)
 	shareAudio atomic.Bool
 	audioOut   func(b []byte)
+	// for the UDP/TCP mark: the server is on this device, and what it was last told
+	// (both the page's read loop's only)
+	local bool
+	via   string
 }
 
 // ownName is this person's name on the voice server.
@@ -532,6 +536,8 @@ func (m *mumbleConn) reader() error {
 					u["share"] = string(f.b)
 				case usCam:
 					u["cam"] = f.v != 0
+				case usVia:
+					u["via"] = string(f.b)
 				case usGuestBy:
 					u["guestBy"] = string(f.b)
 				}
@@ -638,6 +644,24 @@ func (m *mumbleConn) reader() error {
 			m.out(map[string]any{"t": "perm", "channel": ch, "perms": perms, "flush": flush})
 		}
 	}
+}
+
+// pageVia turns what a page says of its connection ("webrtc", "udp", "tcp") into how its
+// voice really travels. "udp" is only the page's link to this device: when the voice server
+// is on another one, the rest of the way is TCP. "" when the page says nothing.
+func pageVia(page string, local bool) string {
+	switch page {
+	case "webrtc":
+		return "udp"
+	case "udp":
+		if local {
+			return "udp"
+		}
+		return "tcp"
+	case "tcp":
+		return "tcp"
+	}
+	return ""
 }
 
 // voiceIn: an Opus frame from someone: [type/target][session][sequence][opus header][data]
@@ -877,6 +901,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 					mc = nil
 					continue
 				}
+				mc.local = local
 				// Voice frames go on their own prioritized queue (or UDP DataChannel when open),
 				// so large screen-share keyframes never block voice or stall m.reader().
 				voiceQ := make(chan []byte, 64)
@@ -1100,6 +1125,10 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 					mc.pageRTT.Store(int64(in.RTT))
 				}
 				if mc != nil {
+					if via := pageVia(in.Via, mc.local); via != mc.via && mc.ours.Load() {
+						mc.via = via
+						mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session.Load())).str(usVia, via))
+					}
 					if line := health.note(time.Now(), int64(in.RTT), mc.srvRTT.Load(), in.Late, in.Drop, in.Hold, in.Via); line != "" {
 						logf("voice: %q: %s", mc.ownName(), line)
 					}

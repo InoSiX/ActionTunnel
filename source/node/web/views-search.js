@@ -18,7 +18,7 @@ const GS_SET=[
  ["masters","Let laptops be the Cluster Master","laptop"],["connection","Device type","nas server desktop laptop"],
  ["connection","Open the port on the router automatically","upnp nat-pmp port forward"],["connection","Outside port on the router","external port forward"],
  ["cluster","Internet name (DDNS)","domain hostname ddns dynamic dns internet name of the cluster"],["cluster","Duck DNS token","duckdns dynamic dns"],["cluster","HTTPS certificate","ssl tls lets encrypt router ddns cert"],["connection","Own internet name","domain"],
- ["connection","Public IP lookup address","ip wan"],["cluster","VPN for the cluster's accounts","wireguard vpn"],["cluster","Voice chat (Mumble) served by the Cluster Master","mumble voice"],
+ ["connection","Public IP lookup address","ip wan"],["cluster","Exclude Audio List (Play Together)","discord voip call sound mute guests"],["cluster","VPN for the cluster's accounts","wireguard vpn"],["cluster","Voice chat (Mumble) served by the Cluster Master","mumble voice"],
  ["cluster","Allow the web interface from the internet","remote web https",1],["cluster","Outside ports","port forward"],["cluster","Blocked internet addresses","ip ban"],["connection","Accept connections on networks Windows calls Public too","public network firewall"],
  ["cluster","Front Door (Reverse Proxy)","front door reverse proxy 443 https certificate lets encrypt"],["connection","Reachability test","port check test"],["connection","Home network","lan router"],
  ["folders","Published folders","shared folders share"],
