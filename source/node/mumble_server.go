@@ -585,9 +585,18 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		sameUser := strings.EqualFold(o.user, user)
 		sameName := strings.EqualFold(o.name, disp)
 		sameDev := devId != "" && o.devId == devId && o.guest != "" && o.guest == s.guest
-		if (sameUser && sameName) || sameDev {
-			o.close()
+		if !(sameUser && sameName) && !sameDev {
+			continue
 		}
+		if devId == "" || o.devId == "" || o.devId == devId {
+			o.close()
+			continue
+		}
+		// another app or browser, which may well be connected still: it is told why, as one
+		// removed is, so it stays out instead of reconnecting and taking this one's place
+		// (the applet and a browser did that to each other without end)
+		o.queue(mUserRemove, pbuf{}.uint(1, uint64(o.id)).str(3, "you joined from another app or browser"))
+		go func(o *mumbleSess) { time.Sleep(300 * time.Millisecond); o.close() }(o)
 	}
 	s.id = ms.next
 	ms.next++
