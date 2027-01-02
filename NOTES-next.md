@@ -1,6 +1,12 @@
 # Next release
+- Voice: Opus now sends a backup copy of each piece of speech in the next one, so small losses over UDP should no longer sound robotic (phones still send none).
+- Voice: a UDP or TCP mark next to names. Guests see only their own; signed-in people see everyone's.
+- Voice: a call that fell back to TCP now tries UDP again by itself, without leaving and rejoining.
+- Watch Together guest links: Windows guests can open the room in the desktop applet, from the join screen or from "Open in Applet" at the top of the room.
 - Play Together: a guest who set the brightness away from 100% no longer sees the picture flicker.
 - Play Together: the guest's Diagnostics report now records the stream's timing (gaps between pictures, freezes, losses, route, and how often the PC's picture really changed), to pin down stutter.
 - Voice screen share: a viewer's Diagnostics report now shows what the sharer is really sending (H.264 or H.265 and why, size, frame rate, data rate, full pictures sent and asked for), to pin down picture breakup.
 - Voice: signing in from a browser while the applet (or another app) is still in voice no longer makes the two knock each other out over and over. The newer one stays and the older one says why it left.
 - Watch Together: a converted video whose download is cut on the way now carries on by itself (and says the connection is dropping), instead of re-encoding the picture and then giving up with "This file cannot be played".
+- Play Together: guests no longer hear Discord and other call programs on the sharing PC. The list (Settings, Cluster, Exclude Audio List) can be edited.
+- Play Together guest page: Brightness, full screen quality metrics and Smoother picture are now in a Picture section instead of under Game sound.

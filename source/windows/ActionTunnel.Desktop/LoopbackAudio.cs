@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -36,6 +38,10 @@ namespace ActionTunnel.Desktop
         public bool Strict;
         /// <summary>Nothing is captured: the track carries silence.</summary>
         public bool Silent;
+        /// <summary>Program names (no ".exe") never heard with the PC's sound: Play Together's Exclude Audio List.
+        /// Windows can leave out only one process tree, so while one of these has sound open, every other
+        /// program's sound is captured on its own and mixed here (<see cref="MixCapture"/>).</summary>
+        public string[] LeaveOut;
         /// <summary>Leave the default speakers as they are (no VB-CABLE switch): the user is at this PC.</summary>
         public bool KeepSpeakers;
         /// <summary>A game: Opus without its look-ahead (4 ms sooner), this thread ahead of ordinary ones, and the
@@ -129,11 +135,12 @@ namespace ActionTunnel.Desktop
                 try { onFrame(m); } catch { }
                 made++;
             }
-            var watch = LowDelay && !NoQuick && LeaveOutApp != 0 && OnlyProcess == 0 && !Silent ? new SpeakerWatch(LeaveOutApp) : null;
+            bool mayQuick = LowDelay && !NoQuick && LeaveOutApp != 0;
+            var watch = (mayQuick || LeaveOut?.Length > 0) && OnlyProcess == 0 && !Silent ? new SpeakerWatch(LeaveOutApp, LeaveOut, mayQuick) : null;
             float gain = 1;
             using (watch) while (!stopping)
             {
-                Capture cap = null; bool quick = false;
+                ICapture cap = null; bool quick = false, mixing = false;
                 try
                 {
                     // left out: everything the PC plays except that process tree (Windows 10 2004 or newer);
@@ -151,11 +158,14 @@ namespace ActionTunnel.Desktop
                         break;
                     }
                     if (OnlyProcess != 0) try { cap = new Capture(OnlyProcess, true); } catch { if (Strict) throw; }
-                    if (watch != null && watch.Quiet)
+                    if (cap == null && watch?.Targets != null)
+                        try { cap = new MixCapture(watch); mixing = true; }
+                        catch { watch.NoMix(); } // Windows cannot capture single programs: as without the list
+                    if (cap == null && watch != null && watch.Quiet)
                         try
                         {
-                            cap = new Capture(); quick = true; gain = watch.Gain;
-                            if (cap.SourceRate != Rate) { cap.Dispose(); cap = null; quick = false; watch.Never(); }
+                            var speakers = new Capture(); cap = speakers; quick = true; gain = watch.Gain;
+                            if (speakers.SourceRate != Rate) { cap.Dispose(); cap = null; quick = false; watch.Never(); }
                         }
                         catch { cap = null; quick = false; watch.Never(); }
                     if (cap == null && LeaveOutApp != 0) try { cap = new Capture(LeaveOutApp); } catch { if (Strict) throw; }
@@ -185,7 +195,8 @@ namespace ActionTunnel.Desktop
                             while (made < due && !stopping) Emit(true);
                         }
                         else if (made > due + 500 / FrameMs) made = due; // the PC's sound clock runs a little fast: let it
-                        if (watch != null && watch.Quiet != quick) break; // the app began to play, or has stopped
+                        if (watch != null && (watch.Targets != null) != mixing) break; // a listed program opened or closed its sound
+                        if (watch != null && !mixing && watch.Quiet != quick) break; // the app began to play, or has stopped
                         if (cap.DefaultChanged()) break; // other speakers or headphones were chosen: follow them
                         cap.Wait(10); // until Windows has more, not for a fixed time
                     }
@@ -208,24 +219,31 @@ namespace ActionTunnel.Desktop
         }
 
         /// <summary>
-        /// Whether the speakers' own sound can be taken as it is. Windows hands over "everything except one
-        /// program" about 35 ms later than what the speakers play (measured on Windows 10 22H2), so that way is
-        /// only needed while the program to leave out has sound open on these speakers. The speakers' sound
-        /// comes with the PC's volume in it, unless the hardware does the volume: <see cref="Gain"/> undoes that.
+        /// Watches who has sound open on this PC. <see cref="Quiet"/>: the speakers' own sound can be taken as it
+        /// is. Windows hands over "everything except one program" about 35 ms later than what the speakers play
+        /// (measured on Windows 10 22H2), so that way is only needed while the program to leave out has sound open
+        /// on these speakers. The speakers' sound comes with the PC's volume in it, unless the hardware does the
+        /// volume: <see cref="Gain"/> undoes that. <see cref="Targets"/>: while a program on the Exclude Audio List
+        /// has sound open, the processes whose sound is to be captured one by one; else null.
         /// </summary>
-        sealed class SpeakerWatch : IDisposable
+        internal sealed class SpeakerWatch : IDisposable
         {
             readonly int app;
+            readonly bool mayQuick;
+            readonly HashSet<string> listed;
             readonly ManualResetEvent end = new ManualResetEvent(false);
             readonly ManualResetEventSlim first = new ManualResetEventSlim();
-            volatile bool quiet, never; volatile float gain = 1;
+            volatile bool quiet, never, noMix; volatile float gain = 1; volatile int[] targets;
             public float Gain => gain;
             public bool Quiet => quiet && !never;
+            public int[] Targets => noMix ? null : targets;
             public void Never() => never = true;
+            public void NoMix() => noMix = true;
 
-            public SpeakerWatch(int app)
+            public SpeakerWatch(int app, string[] leaveOut, bool mayQuick)
             {
-                this.app = app;
+                this.app = app; this.mayQuick = mayQuick;
+                listed = new HashSet<string>(leaveOut ?? new string[0], StringComparer.OrdinalIgnoreCase);
                 var t = new Thread(Run) { IsBackground = true, Name = "rtc-sound-watch" };
                 t.SetApartmentState(ApartmentState.MTA); t.Start();
                 first.Wait(500);
@@ -238,18 +256,112 @@ namespace ActionTunnel.Desktop
                 bool any = false; var since = Stopwatch.StartNew();
                 do
                 {
-                    bool ok = false;
-                    try { ok = Look(); } catch { }
-                    if (!ok) { quiet = false; any = true; since.Restart(); }
-                    else if (!any || since.ElapsedMilliseconds > 3000) quiet = true; // not back and forth between two words
+                    if (listed.Count > 0 && !noMix)
+                        try { targets = FindTargets(); } catch { } // the last answer stays
+                    if (mayQuick)
+                    {
+                        bool ok = false;
+                        try { ok = Look(); } catch { }
+                        if (!ok) { quiet = false; any = true; since.Restart(); }
+                        else if (!any || since.ElapsedMilliseconds > 3000) quiet = true; // not back and forth between two words
+                    }
                     first.Set();
-                } while (!never && !end.WaitOne(100));
+                } while (!end.WaitOne(100));
                 quiet = false;
+            }
+
+            /// <summary>The processes with sound open on one output (state 1: only those now playing).</summary>
+            static bool Sessions(IMMDevice dev, List<int> pids, bool activeOnly)
+            {
+                object mo = null; IAudioSessionEnumerator all = null;
+                try
+                {
+                    var iid = typeof(IAudioSessionManager2).GUID;
+                    if (dev.Activate(ref iid, 23, IntPtr.Zero, out mo) != 0) return false;
+                    if (((IAudioSessionManager2)mo).GetSessionEnumerator(out all) != 0 || all.GetCount(out int n) != 0) return false;
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (all.GetSession(i, out var o) != 0) continue;
+                        try
+                        {
+                            var c = (IAudioSessionControl2)o;
+                            if (c.GetState(out int state) != 0 || state == 2 /* expired */ || (activeOnly && state != 1)) continue;
+                            c.GetProcessId(out uint pid);
+                            if (pid > 4) pids.Add((int)pid);
+                        }
+                        finally { Marshal.ReleaseComObject(o); }
+                    }
+                    return true;
+                }
+                finally { foreach (var x in new object[] { all, mo }) if (x != null) try { Marshal.ReleaseComObject(x); } catch { } }
+            }
+
+            /// <summary>Null while no listed program has sound open, on any output.</summary>
+            int[] FindTargets()
+            {
+                var pids = new List<int>();
+                IMMDeviceEnumerator en = null; IMMDeviceCollection devs = null;
+                try
+                {
+                    en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
+                    if (en.EnumAudioEndpoints(0 /* eRender */, 1 /* active */, out devs) != 0 || devs.GetCount(out int n) != 0) return null;
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (devs.Item(i, out var d) != 0) continue;
+                        try { Sessions(d, pids, false); }
+                        finally { Marshal.ReleaseComObject(d); }
+                    }
+                }
+                finally { foreach (var x in new object[] { devs, en }) if (x != null) try { Marshal.ReleaseComObject(x); } catch { } }
+
+                var names = new Dictionary<int, string>();
+                string Name(int pid)
+                {
+                    if (!names.TryGetValue(pid, out var s))
+                    {
+                        try { using (var p = Process.GetProcessById(pid)) s = p.ProcessName; } catch { s = ""; }
+                        names[pid] = s;
+                    }
+                    return s;
+                }
+                // the program a sound process belongs to: Discord's and Teams' sound plays in helper processes
+                int Root(int pid)
+                {
+                    for (int k = 0; k < 8; k++)
+                    {
+                        int up = Parent(pid);
+                        if (up <= 4 || Name(up) == "" || !(Name(up).Equals(Name(pid), StringComparison.OrdinalIgnoreCase) || Name(pid).Equals("msedgewebview2", StringComparison.OrdinalIgnoreCase))) break;
+                        pid = up;
+                    }
+                    return pid;
+                }
+
+                int me; using (var p = Process.GetCurrentProcess()) me = p.Id;
+                var muted = new List<int>(); var wanted = new List<int>(); bool found = false;
+                foreach (var pid in pids.Distinct())
+                {
+                    if (listed.Contains(Name(pid)) || listed.Contains(Name(Root(pid)))) { muted.Add(pid); found = true; }
+                    // Action Tunnel's own sound: the voice chat, and this process playing VB-CABLE's sound on
+                    else if (pid == me || (app != 0 && InTree(pid, app))) muted.Add(pid);
+                    else wanted.Add(pid);
+                }
+                if (!found) return null;
+                // a capture takes a process with its children: never one that would bring a left-out sound along
+                bool Brings(int root) => muted.Any(m => InTree(m, root));
+                var roots = new List<int>();
+                foreach (var pid in wanted)
+                {
+                    int r = Root(pid);
+                    if (Brings(r)) r = pid;
+                    if (!Brings(r) && !roots.Contains(r)) roots.Add(r);
+                }
+                // and no sound twice
+                return roots.Where(r => !roots.Any(o => o != r && InTree(r, o))).OrderBy(r => r).ToArray();
             }
 
             bool Look()
             {
-                IMMDeviceEnumerator en = null; IMMDevice dev = null; object vo = null, mo = null; IAudioSessionEnumerator all = null;
+                IMMDeviceEnumerator en = null; IMMDevice dev = null; object vo = null;
                 try
                 {
                     en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
@@ -262,24 +374,11 @@ namespace ActionTunnel.Desktop
                     if ((hw & 1) != 0) db = 0;
                     if (db < -50) return false;
                     gain = (float)Math.Pow(10, -db / 20);
-                    iid = typeof(IAudioSessionManager2).GUID;
-                    if (dev.Activate(ref iid, 23, IntPtr.Zero, out mo) != 0) return false;
-                    if (((IAudioSessionManager2)mo).GetSessionEnumerator(out all) != 0 || all.GetCount(out int n) != 0) return false;
-                    for (int i = 0; i < n; i++)
-                    {
-                        if (all.GetSession(i, out var o) != 0) continue;
-                        try
-                        {
-                            var c = (IAudioSessionControl2)o;
-                            if (c.GetState(out int state) != 0 || state != 1 /* active */) continue;
-                            c.GetProcessId(out uint pid);
-                            if (InTree((int)pid)) return false;
-                        }
-                        finally { Marshal.ReleaseComObject(o); }
-                    }
-                    return true;
+                    var pids = new List<int>();
+                    if (!Sessions(dev, pids, true)) return false;
+                    return !pids.Any(p => InTree(p, app));
                 }
-                finally { foreach (var x in new object[] { all, mo, vo, dev, en }) if (x != null) try { Marshal.ReleaseComObject(x); } catch { } }
+                finally { foreach (var x in new object[] { vo, dev, en }) if (x != null) try { Marshal.ReleaseComObject(x); } catch { } }
             }
 
             [StructLayout(LayoutKind.Sequential)]
@@ -288,27 +387,110 @@ namespace ActionTunnel.Desktop
             [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
             [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 
-            /// <summary>The process is the one to leave out, or was started by it or by one of its children.</summary>
-            bool InTree(int pid)
+            /// <summary>The process that started this one; 0 where it cannot be told.</summary>
+            static int Parent(int pid)
+            {
+                var h = OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid);
+                if (h == IntPtr.Zero) return 0;
+                try { return NtQueryInformationProcess(h, 0, out var b, Marshal.SizeOf<BasicInfo>(), out _) != 0 ? 0 : (int)b.parent; }
+                finally { CloseHandle(h); }
+            }
+
+            /// <summary>The process is <paramref name="root"/>, or was started by it or by one of its children.</summary>
+            static bool InTree(int pid, int root)
             {
                 for (int k = 0; k < 8 && pid > 4; k++)
                 {
-                    if (pid == app) return true;
-                    var h = OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid);
-                    if (h == IntPtr.Zero) return false;
-                    try
-                    {
-                        if (NtQueryInformationProcess(h, 0, out var b, Marshal.SizeOf<BasicInfo>(), out _) != 0) return false;
-                        pid = (int)b.parent;
-                    }
-                    finally { CloseHandle(h); }
+                    if (pid == root) return true;
+                    pid = Parent(pid);
                 }
                 return false;
             }
         }
 
+        /// <summary>Each of <see cref="SpeakerWatch.Targets"/> captured on its own (process loopback) and added together.</summary>
+        sealed class MixCapture : ICapture
+        {
+            sealed class Source
+            {
+                public Capture Cap;
+                public float[] Q = new float[Rate]; // half a second of stereo
+                public int Have;
+                public long At = -1000;
+            }
+            readonly SpeakerWatch watch;
+            readonly Dictionary<int, Source> sources = new Dictionary<int, Source>();
+            readonly Stopwatch clock = Stopwatch.StartNew();
+            readonly float[] mix = new float[Rate / 10 * 2];
+            int[] seen;
+
+            public MixCapture(SpeakerWatch watch)
+            {
+                this.watch = watch;
+                Follow();
+                if (seen?.Length > 0 && sources.Count == 0) throw new Exception("single programs cannot be captured");
+            }
+
+            void Follow()
+            {
+                var now = watch.Targets;
+                if (now == null || now == seen) return;
+                seen = now;
+                foreach (var gone in sources.Keys.Except(now).ToArray()) { sources[gone].Cap.Dispose(); sources.Remove(gone); }
+                // one that cannot be captured is not heard; never the whole PC's sound instead
+                foreach (var pid in now) if (!sources.ContainsKey(pid)) try { sources[pid] = new Source { Cap = new Capture(pid, true) }; } catch { }
+            }
+
+            public void Read(Action<float[], int> sink)
+            {
+                Follow();
+                long now = clock.ElapsedMilliseconds;
+                foreach (var s in sources.Values.ToArray())
+                    try
+                    {
+                        s.Cap.Read((buf, frames) =>
+                        {
+                            int need = Math.Min(frames * 2, s.Q.Length);
+                            if (s.Have + need > s.Q.Length) { int drop = Math.Min(s.Have, s.Have + need - s.Q.Length); Array.Copy(s.Q, drop, s.Q, 0, s.Have - drop); s.Have -= drop; }
+                            Array.Copy(buf, 0, s.Q, s.Have, need); s.Have += need; s.At = now;
+                        });
+                    }
+                    catch { s.Have = 0; } // its program closed: the watch drops it
+                while (true)
+                {
+                    // as much as every program now playing has, but one that lags 30 ms does not hold the others
+                    int all = int.MaxValue, most = 0;
+                    foreach (var s in sources.Values) { most = Math.Max(most, s.Have); if (now - s.At < 50) all = Math.Min(all, s.Have); }
+                    int n = all == int.MaxValue ? most : Math.Max(all, most - Rate * 2 * 3 / 100);
+                    n = Math.Min(n, mix.Length) & ~1;
+                    if (n <= 0) return;
+                    Array.Clear(mix, 0, n);
+                    foreach (var s in sources.Values)
+                    {
+                        int k = Math.Min(n, s.Have);
+                        for (int i = 0; i < k; i++) mix[i] += s.Q[i];
+                        Array.Copy(s.Q, k, s.Q, 0, s.Have - k); s.Have -= k;
+                    }
+                    for (int i = 0; i < n; i++) mix[i] = Math.Max(-1f, Math.Min(1f, mix[i]));
+                    sink(mix, n / 2);
+                }
+            }
+
+            public void Wait(int ms) => Thread.Sleep(3);
+            public bool DefaultChanged() => false;
+            public void Dispose() { foreach (var s in sources.Values) s.Cap.Dispose(); sources.Clear(); }
+        }
+
+        /// <summary>Where <see cref="RunLoop"/> takes the sound from.</summary>
+        interface ICapture : IDisposable
+        {
+            void Read(Action<float[], int> sink);
+            void Wait(int ms);
+            bool DefaultChanged();
+        }
+
         /// <summary>One opening of the default speakers (or the named output) in loopback, giving 48 kHz stereo floats.</summary>
-        internal sealed class Capture : IDisposable
+        internal sealed class Capture : ICapture
         {
             readonly IMMDeviceEnumerator en;
             readonly IMMDevice dev;

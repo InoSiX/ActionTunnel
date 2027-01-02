@@ -145,7 +145,7 @@ VK.cfgRead=d=>{const st=d.querySelector("#vkstay");if(st)VK.cfg.stay=st.checked;
 VK.pings=[];VK.pingLog=[];VK.pingQuick=[];
 VK.pingStart=send=>{VK.pingEnd();VK.jit={};VK.late=VK.dropped=0;VK.pings=[];let told=0,toldD=0;
  const go=()=>{const late=VK.late-told,drop=VK.dropped-toldD;told=VK.late;toldD=VK.dropped;
-  send({t:"ping",ts:performance.now(),rtt:Math.round(VK.rtt),late,drop,hold:VK.reserve(),via:VK.udpState()})};
+  send({t:"ping",ts:performance.now(),rtt:Math.round(VK.rtt),late,drop,hold:VK.reserve(),via:VK.udpState()});VK.udpRetry()};
  VK.pingT=setInterval(go,5000);VK.pingQuick=[300,1300,2300,3300].map(ms=>setTimeout(go,ms))};
 VK.pingEnd=()=>{clearInterval(VK.pingT);VK.pingQuick.forEach(clearTimeout)};
 VK.pingStop=()=>{VK.pingEnd();VK.pings=[];VK.rtt=VK.srv=0};
@@ -174,16 +174,20 @@ VK.appletIcon={
   open:`<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
   dl:`<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`
 };
-VK.appletBenefitsHTML=()=>`<ul class="at-ap-list"><li><span>✓</span><div><b>Its own window</b><br>Stays apart from your browser tabs</div></li><li><span>✓</span><div><b>No tab throttling</b><br>Steady audio in background</div></li><li><span>✓</span><div><b>Native controllers</b><br>Direct gamepad input for Play</div></li><li><span>✓</span><div><b>No install required</b><br>Single portable .exe file</div></li></ul>`;
-VK.appletHintHTML=(pageUrl)=>{if(!VK.canOfferApplet())return "";const l=VK.appletLinks(pageUrl);return `<div class="at-ap-card"><div class="at-ap-hd"><div class="at-ap-title">${VK.appletIcon.desk}<span>Better on Windows with the desktop applet</span></div><span class="at-ap-badge">Optional</span></div>${VK.appletBenefitsHTML()}<div class="at-ap-acts"><a class="btn sm soft" href="${VK.esc(l.open)}">${VK.appletIcon.open} Open in Applet</a><a class="btn sm" href="${VK.esc(l.dl)}" download="ActionTunnelApplet.exe">${VK.appletIcon.dl} Download .exe</a></div><p class="at-ap-note">Already downloaded? Click <b>Open in Applet</b> to launch straight in.</p></div>`};
-VK.appletSwitchDialog=(pageUrl,onLeave)=>{if(!VK.canOfferApplet())return;const l=VK.appletLinks(pageUrl);const bg=document.createElement("div");bg.className="dlg";
- bg.innerHTML=`<div><div class="row"><div class="row grow" style="gap:7px">${VK.appletIcon.desk}<h2 style="font-size:16px;margin:0">Switch to Desktop Applet?</h2></div><button type="button" class="btn sm" data-ap-close aria-label="Close">×</button></div><p class="small muted" style="margin:0">This will <b>leave your browser voice session</b> and open this exact room in <b>ActionTunnelApplet</b> so you don't appear twice.</p><div class="at-ap-box">${VK.appletBenefitsHTML()}</div><div style="display:flex;flex-direction:column;gap:8px"><button type="button" class="btn pri" data-ap-go style="width:100%">Leave Browser &amp; Open in Applet</button><div class="row" style="gap:8px"><a class="btn grow" href="${VK.esc(l.dl)}" download="ActionTunnelApplet.exe" style="text-decoration:none">${VK.appletIcon.dl} Download .exe</a><button type="button" class="btn grow" data-ap-close>Stay in Browser</button></div></div><p class="xs muted" style="margin:0;text-align:center">Don't have the applet yet? Download the portable <code>.exe</code> first, run it once, then click <b>Open in Applet</b>.</p></div>`;
+VK.appletBenefitsHTML=(noPad)=>`<ul class="at-ap-list"><li><span>✓</span><div><b>Its own window</b><br>Stays apart from your browser tabs</div></li><li><span>✓</span><div><b>No tab throttling</b><br>Steady audio in background</div></li><li><span>✓</span><div>${noPad?"<b>Full screen</b><br>F11 covers the whole monitor":"<b>Native controllers</b><br>Direct gamepad input for Play"}</div></li><li><span>✓</span><div><b>No install required</b><br>Single portable .exe file</div></li></ul>`;
+VK.appletHintHTML=(pageUrl,noPad)=>{if(!VK.canOfferApplet())return "";const l=VK.appletLinks(pageUrl);return `<div class="at-ap-card"><div class="at-ap-hd"><div class="at-ap-title">${VK.appletIcon.desk}<span>Better on Windows with the desktop applet</span></div><span class="at-ap-badge">Optional</span></div>${VK.appletBenefitsHTML(noPad)}<div class="at-ap-acts"><a class="btn sm soft" href="${VK.esc(l.open)}">${VK.appletIcon.open} Open in Applet</a><a class="btn sm" href="${VK.esc(l.dl)}" download="ActionTunnelApplet.exe">${VK.appletIcon.dl} Download .exe</a></div><p class="at-ap-note">Already downloaded? Click <b>Open in Applet</b> to launch straight in.</p></div>`};
+VK.appletSwitchDialog=(pageUrl,onLeave,watch)=>{if(!VK.canOfferApplet())return;const l=VK.appletLinks(pageUrl);const bg=document.createElement("div");bg.className="dlg";
+ bg.innerHTML=`<div><div class="row"><div class="row grow" style="gap:7px">${VK.appletIcon.desk}<h2 style="font-size:16px;margin:0">Switch to Desktop Applet?</h2></div><button type="button" class="btn sm" data-ap-close aria-label="Close">×</button></div><p class="small muted" style="margin:0">This will <b>${watch?"leave the room in this browser":"leave your browser voice session"}</b> and open this exact room in <b>ActionTunnelApplet</b> so you don't appear twice.</p><div class="at-ap-box">${VK.appletBenefitsHTML(watch)}</div><div style="display:flex;flex-direction:column;gap:8px"><button type="button" class="btn pri" data-ap-go style="width:100%">Leave Browser &amp; Open in Applet</button><div class="row" style="gap:8px"><a class="btn grow" href="${VK.esc(l.dl)}" download="ActionTunnelApplet.exe" style="text-decoration:none">${VK.appletIcon.dl} Download .exe</a><button type="button" class="btn grow" data-ap-close>Stay in Browser</button></div></div><p class="xs muted" style="margin:0;text-align:center">Don't have the applet yet? Download the portable <code>.exe</code> first, run it once, then click <b>Open in Applet</b>.</p></div>`;
  const close=()=>{removeEventListener("keydown",onKey);bg.remove()};
  const onKey=e=>{if(e.key==="Escape")close()};
  addEventListener("keydown",onKey);
  bg.onclick=e=>{if(e.target===bg||e.target.closest("[data-ap-close]"))close()};
  bg.querySelector("[data-ap-go]").onclick=()=>{close();if(onLeave)onLeave();location.href=l.open};
  document.body.appendChild(bg)};
+
+// How the microphone is encoded. Opus puts a rough copy of each 20 ms piece inside the next one
+// (in-band FEC), so a piece lost on the way can be rebuilt by the listener's WebRTC track.
+VK.micCodec={codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000,application:"voip",useinbandfec:true,packetlossperc:15}};
 
 // ---- WebRTC UDP voice transport (optional fast path with silent TCP/WS fallback) ----
 // Signaling rides on the existing WebSocket (works through zero-account tunnels too).
@@ -210,6 +214,16 @@ VK.udpStart=async(send,onFrame,sfu)=>{VK.udpStop();if(typeof RTCPeerConnection==
 VK.udpAnswer=async m=>{const u=VK.udp;if(!u.pc||!m||!m.sdp)return;try{await u.pc.setRemoteDescription({type:"answer",sdp:m.sdp})}catch(_){VK.udpStop()}};
 VK.udpSend=d=>{if(VK.sfuSend(d))return true;const u=VK.udp;if(u.open&&u.dc&&u.dc.readyState==="open"){try{u.dc.send(d);return true}catch(_){u.open=false}}return false};
 VK.udpState=()=>VK.sfu.open?"webrtc":VK.udp.open?"udp":"tcp";
+// A call that ended up on TCP stays choppy for as long as the line is bad, and nothing moved it
+// back but leaving and joining again. So UDP is tried again: after 15 s, then less and less
+// often, up to every 5 minutes. Voice keeps going over TCP meanwhile.
+VK.redo={at:0,wait:15000};
+VK.udpRetry=(now=Date.now())=>{const r=VK.redo,u=VK.sfu;
+ if(!u.send||VK.direct||VK.sfu.open){r.at=0;r.wait=15000;return false}
+ if(!r.at){r.at=now+r.wait;return false}
+ if(now<r.at)return false;
+ r.wait=Math.min(300000,r.wait*2);r.at=now+r.wait;
+ const send=u.send,o=u.o;VK.sfuStop();VK.sfuStart(send,o,true);return true};
 
 // ---- voice over WebRTC straight from the voice server (voice_sfu.go) ----
 // Each person heard arrives as an audio track of their own, so the browser's jitter buffer and
@@ -259,7 +273,8 @@ VK.latCls=ms=>ms<100?"good":ms<250?"warn":"crit";
 VK.latHTML=ms=>ms?`<span class="vklat ${VK.latCls(ms)}" title="Latency: ${ms} ms">${ms} ms</span>`:"";
 
 // ---- marks next to a name: push to talk, sharing the screen, latency ----
-VK.marks=u=>(u.ptt?`<span class="vkpill" title="Talks by push to talk">PTT</span>`:"")+(u.share?`<span class="vkpill vkscr" title="Sharing their ${u.cam?"webcam":"screen"}">${u.cam?"Webcam":"Screen"}</span>`:"")+VK.latHTML(+u.latency||0);
+VK.viaHTML=v=>v==="udp"?`<span class="vkpill" title="Voice goes over UDP (direct, the good way)">UDP</span>`:v==="tcp"?`<span class="vkpill vktcp" title="Voice goes over TCP: it can get choppy on a poor connection">TCP</span>`:"";
+VK.marks=u=>VK.viaHTML(u.via)+(u.ptt?`<span class="vkpill" title="Talks by push to talk">PTT</span>`:"")+(u.share?`<span class="vkpill vkscr" title="Sharing their ${u.cam?"webcam":"screen"}">${u.cam?"Webcam":"Screen"}</span>`:"")+VK.latHTML(+u.latency||0);
 
 // what a person shares, as words for their picture
 VK.what=u=>u&&u.cam?"webcam":"screen";
@@ -1128,6 +1143,7 @@ VK.diagWire=(root,getExtra)=>{
 (()=>{const st=document.createElement("style");st.textContent=`
 .vkpill{font-size:10px;font-weight:700;letter-spacing:.03em;padding:1px 5px;border-radius:6px;border:1px solid var(--line);color:var(--muted);flex:none}
 .vkpill.vkscr{color:var(--accent,#5b8cff);border-color:currentColor}
+.vkpill.vktcp{color:#e0a100;border-color:currentColor}
 .vklat{font-size:11px;flex:none;font-variant-numeric:tabular-nums}.vklat.good{color:#22c55e}.vklat.warn{color:#f59e0b}.vklat.crit{color:#ef4444}
 .vkmenu{position:fixed;z-index:200;min-width:230px;max-width:320px;padding:6px;background:var(--surface,var(--card,#171a21));color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.35);display:flex;flex-direction:column}
 .vkmenu .vkmt{font-weight:700;font-size:13px;padding:6px 10px 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

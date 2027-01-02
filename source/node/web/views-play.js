@@ -142,7 +142,7 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
   <p class="xs muted plclose" id="pltitlewrap">This window is the room: closing it ends the link and stops the sharing.</p>
   <section class="card pltop"><div class="pllinkrow"><div class="pllink" id="pllink"><span class="small muted"><span class="spin"></span> Opening the room…</span></div><div class="row" style="gap:5px;flex:none" id="plvtop"></div></div><p class="small warn hide" id="plwarn"></p><div id="plvoicebox"></div></section>
   <section class="card plshare"><div class="row between"><h3 class="small" style="margin:0">Shared with the room</h3><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div><div id="plsrc"></div>
-   <details class="plvidbox"><summary><b>Video &amp; sound</b><span class="plvidsum" id="plvidsum"></span></summary><div id="plvid"></div><label class="plsndrow"><span class="xs muted" style="flex:none">Sound</span><select id="plsnd" title="What the guests hear. Action Tunnel's voice chat is left out (Windows 10 2004 or newer)."></select></label></details></section>
+   <details class="plvidbox"><summary><b>Video &amp; sound</b><span class="plvidsum" id="plvidsum"></span></summary><div id="plvid"></div><label class="plsndrow"><span class="xs muted" style="flex:none">Sound</span><select id="plsnd" title="What the guests hear. Action Tunnel's voice chat is left out, and so are Discord and the other programs on the Exclude Audio List in Settings, Cluster (Windows 10 2004 or newer)."></select></label></details></section>
   <section class="card" id="plcard"><div class="plhead"><h3 class="small" title="Friends take the next open place with their first button press. Right-click a person to remove them.">Players</h3><div class="plun hide" data-slot="0" id="plun"></div><button class="btn sm" type="button" id="pledit" title="Move people between places">Edit</button></div><div id="plpeople"></div><div class="plstats hide" id="plstats"></div></section></div>`;
  const q=s=>V.querySelector(s),root=q("#plr");
  root.classList.toggle("small",playSmall());
@@ -160,18 +160,18 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
   const failed=MB.wantChan===ch&&!MB.me&&!MB.resume?MB.err:""; // could not join: say why, offer Join again
   const on=!failed&&MB.wantChan===ch&&MB.ws&&MB.ws.readyState<2,me=on&&MB.me?MB.users[MB.me]||{}:null,talking=MB.open?!!MB.vadOn||MB.held:MB.tx;
   // the others in the room's voice: live from our own connection, else as the sharing PC tells it
-  const there=me?Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)&&u.session!==MB.me).map(u=>({name:u.name,talk:mbTalking(u),ms:+u.latency||0})):(R.st.here||[]).map(u=>({name:u.name,ms:+u.ms||0}));
+  const there=me?Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)&&u.session!==MB.me).map(u=>({name:u.name,talk:mbTalking(u),ms:+u.latency||0,via:u.via})):(R.st.here||[]).map(u=>({name:u.name,ms:+u.ms||0}));
   const myMs=VK.myLat();
-  const k=JSON.stringify([R.anyway,R.st.window,failed,on,!!me,MB.open,MB.muted,talking,myMs,there.map(u=>[u.name,u.talk,u.ms]),(R.st.guests||[]).map(g=>[g.name,g.slot])]);if(k===R.vk&&top.firstChild)return; // a rebuilt button loses the click on it
+  const k=JSON.stringify([R.anyway,R.st.window,failed,on,!!me,MB.open,MB.muted,talking,myMs,me&&me.via,there.map(u=>[u.name,u.talk,u.ms,u.via]),(R.st.guests||[]).map(g=>[g.name,g.slot])]);if(k===R.vk&&top.firstChild)return; // a rebuilt button loses the click on it
   if(R.talk)return; R.vk=k; // never rebuilt under a held talk button
   const echo=!WV&&S.me&&node===S.me.node&&!R.st.window&&!R.anyway;
   // the four players' places: "You", then whoever has seat 2, 3 and 4; others in voice take the free ones
   const plain=n=>String(n).replace(/ \(guest\)$/,"").toLowerCase(),rest=there.slice();
   const take=n=>{const i=rest.findIndex(u=>plain(u.name)===plain(n));return i<0?null:rest.splice(i,1)[0]};
   const seats=[2,3,4].map(n=>{const g=(R.st.guests||[]).find(x=>x.slot===n);return{n,g,u:g&&take(g.name)}});
-  const roster=[me?{name:"You",talk:talking&&!MB.muted,ms:myMs,self:true}:{name:"You",out:on?"connecting…":"not in voice"},
+  const roster=[me?{name:"You",talk:talking&&!MB.muted,ms:myMs,via:me.via,self:true}:{name:"You",out:on?"connecting…":"not in voice"},
    ...seats.map(x=>x.u||(!x.g&&rest.shift())||{name:x.g?x.g.name:"Player "+x.n,out:x.g?"not in voice":"empty"}),...rest];
-  const pill=u=>`<div class="plvpill${u.out?" out":u.talk?" on":""}" title="${esc(u.name)}${u.out?" · "+u.out:u.ms?" · "+u.ms+" ms":""}"><span class="plvorb${u.talk?" on":""}"></span><span class="plvname">${esc(u.name)}</span><span class="plvlat ${u.self||!u.ms?"":VK.latCls(u.ms)}">${u.ms?u.ms+" ms":u.self?"host":""}</span></div>`;
+  const pill=u=>`<div class="plvpill${u.out?" out":u.talk?" on":""}" title="${esc(u.name)}${u.out?" · "+u.out:u.ms?" · "+u.ms+" ms":""}"><span class="plvorb${u.talk?" on":""}"></span><span class="plvname">${esc(u.name)}</span>${VK.viaHTML(u.via)}<span class="plvlat ${u.self||!u.ms?"":VK.latCls(u.ms)}">${u.ms?u.ms+" ms":u.self?"host":""}</span></div>`;
   const strip=gear=>`<div class="plvstrip"${on?"":' style="margin-top:6px"'}><div class="plvgrid">${roster.map(pill).join("")}</div>${gear}</div>`;
   if(!on){
     top.innerHTML=`<button class="btn sm pri" type="button" data-pv="join" title="Talk with the people in this room">${svg("mic",14)}Join voice</button><button class="btn sm ghost plvgear" type="button" data-pv="set" title="Voice settings" aria-label="Voice settings">${svg("settings",14)}</button>`;
