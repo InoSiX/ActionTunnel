@@ -431,7 +431,7 @@ function ask(why){const d=$("#app");
  if(ad)ad.onclick=()=>{try{navigator.clipboard&&navigator.clipboard.writeText(roomURL()).catch(()=>{})}catch(_){}};
  const nm=d.querySelector("#nm"),go=d.querySelector("#go");nm.focus();
  const join=async()=>{const name=nm.value.trim();if(!name){nm.focus();return}go.disabled=true;
-  try{const j=await API("join",{token:TOKEN,name,sid:ST.sid});ST.sid=j.sid;ST.name=j.name;ST.j=j;sessionStorage.setItem("at_play_sid",j.sid);localStorage.setItem("at_play_name",name);start()}
+  try{const j=await API("join",{token:TOKEN,name,sid:ST.sid});ST.sid=j.sid;ST.name=j.name;ST.j=j;if(window.ATD)ATD.version=j.appVersion;sessionStorage.setItem("at_play_sid",j.sid);localStorage.setItem("at_play_name",name);start()}
   catch(e){go.disabled=false;d.querySelector("#jerr").textContent=e.message}};
  go.onclick=join;nm.onkeydown=e=>{if(e.key==="Enter")join()}}
 
@@ -445,6 +445,8 @@ let BRI=100;try{const sv=+localStorage.getItem("at_play_bright");if(sv>=50&&sv<=
 // The screen canvas can show between two drawing steps (desynchronized), which flickered. So the
 // picture gets its brightness on a canvas nobody sees and reaches the screen in one step.
 let mix=null;
+// for the Diagnostics report: pictures drawn since the last count, the longest wait between two, and waits over 50 ms
+const DRAW={at:0,n:0,max:0,late:0},HIST=[];let VID=null;
 function lit(src,w,h){const m=mix||(mix=document.createElement("canvas"));
  if(m.width!==w||m.height!==h){m.width=w;m.height=h}
  const x=m.ctx||(m.ctx=m.getContext("2d",{alpha:false}));x.drawImage(src,0,0,w,h);
@@ -456,6 +458,7 @@ function paint(src,w,h){const c=$("#cv");if(!c||!w||!h)return;
  if(c.width!==w||c.height!==h){c.width=w;c.height=h;ST.res=w+" × "+h;const s=$("#stage");s.style.aspectRatio=w+" / "+h;s.style.setProperty("--ar",w/h)}
  const x=c.ctx||(c.ctx=c.getContext("2d",{alpha:false,desynchronized:true}));
  x.drawImage(BRI===100?src:lit(src,w,h),0,0,w,h);
+ const t=performance.now();if(DRAW.at){const g=t-DRAW.at;if(g>DRAW.max)DRAW.max=g;if(g>50)DRAW.late++}DRAW.at=t;DRAW.n++;
  if(!ST.drawn){ST.drawn=true;cover("")}}
 function stopView(){if(view)view();view=null;ST.drawn=false}
 function showTrack(track){stopView();let stop=false;
@@ -638,18 +641,31 @@ function soundStats(pc,s){let a=null,rtt=null,out=null;s.forEach(r=>{if(r.type==
   low||(n>0?"held "+ms((v.delay-w.delay)/n)+", wants "+ms((v.aim-w.aim)/n):"not held by the browser"),!low&&outN>0&&"speakers "+ms((v.outD-w.outD)/outN),"jitter "+ms(a.jitter||0),(v.lost-w.lost)+" lost",!low&&"filled in "+Math.max(0,Math.round((v.made-w.made-v.quiet+w.quiet)/48))+" ms",rtt!=null&&"round trip "+ms(rtt)].filter(Boolean).join(", ");
  if(ST.sid)API("report",{sid:ST.sid,why:"sound",stats}).catch(()=>{})}
 
+// The Diagnostics report's stream section: how evenly the pictures came and were drawn, one line every
+// 2 s for the last 3 minutes. A frame rate alone is an average and reads the same when they come in bursts.
+function timing(v,sec){const was=VID;VID=v;const d={...DRAW};DRAW.n=DRAW.max=DRAW.late=0;
+ if(document.hidden){DRAW.at=0;return} // a hidden tab is not drawn, which says nothing about the stream
+ if(!v||!was||was.id!==v.id)return;const n=k=>Math.max(0,(v[k]||0)-(was[k]||0)),pc=ST.perf||{};
+ HIST.push([new Date().toTimeString().slice(0,8),`received ${Math.round(n("framesDecoded")/sec)} fps, drawn ${Math.round(d.n/sec)} fps, longest wait ${Math.round(d.max)} ms (${d.late} over 50 ms), lost ${n("packetsLost")} packets, dropped ${n("framesDropped")} pictures, froze ${n("freezeCount")} times, held ${Math.round(ST.jb||0)} ms`
+  +(ST.rtt==null?"":`, ping ${Math.round(ST.rtt)} ms`)+(pc.new==null?"":`, PC: ${pc.new} new pictures/s of ${pc.sent} sent, longest wait ${pc.gap} ms`)]);
+ if(HIST.length>90)HIST.shift()}
+window.ATD&&ATD.state("Stream",()=>{if(!ST.sid)return null;const q=ST.q||{},v=VID||{},j=ST.j||{};return{
+ "PC":j.host,"Codec":q.codec,"Picture":q.res,"Route":ST.route,"Smoother picture":STEADY?"on":"off","Brightness":BRI+"%","Low-delay sound":LOW?"on":"off",
+ "Encoder on the PC":ST.perf&&ST.perf.path,"Since connecting":VID?`${v.framesDecoded||0} pictures, ${v.framesDropped||0} dropped, froze ${v.freezeCount||0} times for ${(v.totalFreezesDuration||0).toFixed(1)} s, ${v.packetsLost||0} packets lost, ${v.nackCount||0} resends and ${v.pliCount||0} full pictures asked for`:"",
+ ...Object.fromEntries(HIST)}});
+
 // a ping on the controller's own channel every second: the delay a button press takes to the PC and back
 setInterval(()=>{const b=new ArrayBuffer(9),d=new DataView(b);d.setUint8(0,84);d.setFloat64(1,performance.now(),true);send(b)},1000);
-setInterval(async()=>{const pc=ST.pc;if(!pc||!ST.up)return;let fps=0,via="",jb=0,jbd=0,jbn=0,bytes=0,codec="",lost=0,got=0;
+setInterval(async()=>{const pc=ST.pc;if(!pc||!ST.up)return;let fps=0,vid=null,via="",jb=0,jbd=0,jbn=0,bytes=0,codec="",lost=0,got=0;
  try{const s=await pc.getStats();soundStats(pc,s);s.forEach(r=>{if(r.type==="inbound-rtp"){bytes+=r.bytesReceived||0;
-   if(r.kind==="video"&&r.bytesReceived){fps=r.framesPerSecond||0;lost=r.packetsLost||0;got=r.packetsReceived||0;const c=s.get(r.codecId);if(c)codec=c.mimeType.split("/")[1];jbd=r.jitterBufferDelay||0;jbn=r.jitterBufferEmittedCount||0}}
-  if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the host's relay":"direct"}})}catch(_){}
+   if(r.kind==="video"&&r.bytesReceived){fps=r.framesPerSecond||0;lost=r.packetsLost||0;got=r.packetsReceived||0;const c=s.get(r.codecId);if(c)codec=c.mimeType.split("/")[1];jbd=r.jitterBufferDelay||0;jbn=r.jitterBufferEmittedCount||0;vid=r}}
+  if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the host's relay":"direct";const m=s.get(r.remoteCandidateId);ST.route=l&&m?`${via}, ${l.protocol}, ${l.candidateType} here and ${m.candidateType} at the PC`:via}})}catch(_){}
  const now=performance.now(),all=bytes+(ST.jpegBytes||0),was=ST.last;ST.last={now,all,lost,got,jbd,jbn,pc,jpegs:ST.jpegs||0};if(!was)return;
  const sec=(now-was.now)/1000,n=ST.last.jpegs-was.jpegs,dl=Math.max(0,lost-was.lost),dg=got-was.got;
  if(tap&&ST.codec==="h265"){codec="H265";const f=tap.frames;fps=(f-(tap.was||0))/sec;tap.was=f}
  if(!codec&&n){codec="JPEG";fps=n/sec}
  if(was.pc===pc&&jbn>was.jbn)jb=1000*(jbd-was.jbd)/(jbn-was.jbn);
- ST.fps=Math.round(fps);ST.jb=jb;ST.via=via;ST.q={codec:codec||"—",res:ST.res||"—",fps:ST.fps,mbps:Math.max(0,(all-was.all)*8/sec/1e6),loss:dl+dg>0?100*dl/(dl+dg):0};showLat();
+ ST.fps=Math.round(fps);ST.jb=jb;timing(vid,sec);ST.via=via;ST.q={codec:codec||"—",res:ST.res||"—",fps:ST.fps,mbps:Math.max(0,(all-was.all)*8/sec/1e6),loss:dl+dg>0?100*dl/(dl+dg):0};showLat();
  if(ST.sid)API("stats",{sid:ST.sid,stream:{...ST.q,held:jb}}).catch(()=>{}); // the room window shows it
  if(ST.q.loss>5)report("packets are being lost");
  ST.still=ST.video&&!ST.dark&&!document.hidden&&all===was.all?(ST.still||0)+1:0;if(ST.still===5)report("no new picture for 10 seconds")},2000);
