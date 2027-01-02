@@ -390,6 +390,12 @@ func (m *mumbleConn) reader() error {
 				v["t"] = "vsfu"
 				m.out(v)
 			}
+		case mShareSig: // a screen share sent as a track: the server's answer, and how it goes
+			var v map[string]any
+			if json.Unmarshal(b, &v) == nil && v != nil {
+				v["t"] = "vpub"
+				m.out(v)
+			}
 		case mPing: // 0.9.5: our own ping answered: the time it took
 			for _, f := range pbRead(b) {
 				if f.n == 1 && f.wt == 0 {
@@ -1190,6 +1196,11 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				if mc != nil && mc.ours.Load() && in.SDP != "" && len(in.SDP) <= 60000 {
 					js, _ := json.Marshal(map[string]any{"sdp": in.SDP})
 					mc.send(mVoiceSig, js)
+				}
+			case "vpub": // the shared screen as a WebRTC track to the server (none: stop)
+				if mc != nil && mc.ours.Load() && len(in.SDP) <= 60000 {
+					js, _ := json.Marshal(map[string]any{"sdp": in.SDP})
+					mc.send(mShareSig, js)
 				}
 			case "vvrtc": // WebRTC H.264 video track for one sharer's screen (per viewer/sharer pair)
 				if mc == nil || in.Session == 0 || in.SDP == "" {

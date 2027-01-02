@@ -10,3 +10,4 @@
 - Watch Together: a converted video whose download is cut on the way now carries on by itself (and says the connection is dropping), instead of re-encoding the picture and then giving up with "This file cannot be played".
 - Play Together: guests no longer hear Discord and other call programs on the sharing PC. The list (Settings, Cluster, Exclude Audio List) can be edited.
 - Play Together guest page: Brightness, full screen quality metrics and Smoother picture are now in a Picture section instead of under Game sound.
+- Voice screen share: a share from a browser or the applet now goes to the Cluster Master as a real WebRTC video stream, so its data rate follows the connection and lost packets are sent again. Where that cannot connect (and for webcams, H.265 and the Windows app's own capture) it is sent as before. Needs the new version on the Cluster Master.
