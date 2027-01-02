@@ -242,6 +242,7 @@ namespace ActionTunnel.Desktop
         bool main264; // the viewer's offer takes H.264 Main
         bool high264; // the viewer's offer takes H.264 High
         long window; // Play Together: one window is shared instead of a screen (0 = a screen)
+        string[] mute; // Play Together: the Exclude Audio List, program names never heard with the PC's sound
         long snd; // Play Together, the host's choice: 0 automatic, -1 the whole PC, -2 none, else a window's program
         bool padsOnly; // Play Together: the room's controller helper (no viewer)
         int pct = 100; // Play Together: picture data as a percent of the usual (the host's choice, or automatic)
@@ -294,6 +295,7 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("window", out var wv) && long.TryParse(wv?.ToString(), out var wh)) window = wh;
             if (window == 0 && I("mon2", -1) >= 0) { pairA = monitor; pairB = I("mon2", -1); monitor = -1; }
             if (o.TryGetValue("snd", out var snv) && long.TryParse(snv?.ToString(), out var sn)) snd = sn;
+            if (o.TryGetValue("mute", out var muv) && muv is System.Collections.IList mul) { mute = new string[mul.Count]; for (int i = 0; i < mul.Count; i++) mute[i] = mul[i]?.ToString() ?? ""; }
             pads.Rumble = (i, l, sm) => Task.Run(() => SendRumble(i, l, sm));
             if (o.TryGetValue("hold", out var hov) && hov is bool hob) held = hob;
             if (o.TryGetValue("toH264", out var thv) && thv is bool thb) canH264 = thb;
@@ -468,6 +470,7 @@ namespace ActionTunnel.Desktop
             // the host chose one program: nothing else may be heard, also when it cannot be captured
             if (play && snd > 0) { audio.OnlyProcess = PlaySources.SoundProcess(snd); audio.Strict = true; }
             if (play && (snd == -2 || (snd > 0 && audio.OnlyProcess == 0))) audio.Silent = true;
+            if (play) audio.LeaveOut = mute; // voice apps (Discord and others) stay private, unless the host chose one of them above
             // a remote screen: the quicker capture and smaller pieces, with the sound packed as before
             if (!play) { audio.FrameMs = 10; audio.LowDelay = audio.FullOpus = true; }
             audio.NoQuick = VirtualSpeaker.Installed; // not known whether its volume is in the sound taken from it

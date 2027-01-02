@@ -717,6 +717,11 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 // rtcStartCapture starts the helper that captures (or, for a Play Together room, only takes
 // controllers) for a session.
 func (a *App) rtcStartCapture(s *rtcSession, ov map[string]any, who, play string) {
+	if ov["play"] == true {
+		if exes := playExcludeExes(a.settings().playExclude()); len(exes) > 0 {
+			ov["mute"] = exes
+		}
+	}
 	opts, _ := json.Marshal(ov)
 	a.mu.Lock()
 	port := a.node.Port
