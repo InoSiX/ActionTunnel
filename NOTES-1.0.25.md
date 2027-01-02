@@ -1,4 +1,4 @@
-# Next release
+# 1.0.25
 - Voice guests are shown "Your way back in", with the address and a copy button, right after making their account. Invite guests also has "Copy address" next to each voice account.
 - Monitor: Fancy tiles now sit in their own slots instead of dropping down and covering other tiles.
 - Voice: Opus now sends a backup copy of each piece of speech in the next one, so small losses over UDP should no longer sound robotic (phones still send none).
@@ -16,3 +16,6 @@
 - Front door: web pages under a name now open from the internet (with their own sign-in) even when the web interface is not allowed from it. On by default; the checkbox is under Web pages under a name.
 - Play Together guest page: when frames keep dropping, a pill at the top left of the picture says why (host PC, network or this device).
 - Watch Together guest page: the picture is shown without any video controls, as in Play Together, so guests cannot pause or seek it.
+- Voice and Watch Together: a browser or applet screen share now goes to the Cluster Master as WebRTC video, which follows the connection and resends lost packets. The Diagnostics report shows the sharer's live figures.
+- Voice: signing in from a browser while the applet was still in voice no longer makes the two knock each other off without end.
+- Watch Together: a stream cut by the network is asked for again from the same spot instead of ending in "This file cannot be played".
