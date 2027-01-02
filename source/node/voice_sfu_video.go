@@ -109,7 +109,7 @@ func (ms *mumbleServer) sfuAskKey(s *mumbleSess) {
 	defer ms.mu.Unlock()
 	if time.Since(s.sfuKeyAt) >= 400*time.Millisecond {
 		s.sfuKeyAt = time.Now()
-		s.queue(mVideoKey, nil)
+		askSharerLocked(s)
 	}
 }
 
@@ -245,6 +245,8 @@ func (ms *mumbleServer) sfuVideoPruneLocked() {
 	for _, s := range ms.sess {
 		if s.share == "" || s.cam {
 			s.sfuVideo, s.sfuH265 = false, false
+			s.pub.close()
+			s.pub = nil
 		}
 		for id, w := range s.sfuViewers {
 			if o := ms.sess[id]; !s.sfuVideo || o == nil || o.ch != s.ch {
@@ -253,6 +255,13 @@ func (ms *mumbleServer) sfuVideoPruneLocked() {
 			}
 		}
 	}
+}
+
+// pubLive says whether this sharer's pictures come on a track.
+func (ms *mumbleServer) pubLive(s *mumbleSess) bool {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	return s.pub != nil && s.pub.live.Load()
 }
 
 // sfuTCPFrame: the sharer's frames come over the voice connection again.

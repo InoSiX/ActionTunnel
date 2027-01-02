@@ -60,6 +60,7 @@ const (
 	mVideoDirect = 211 // [sharer session 4][1 byte]: the viewer has that picture directly (1) or wants it here again (0)
 	mVideoSig    = 210 // direct WebRTC signaling between viewer and sharer: [target 4][json] in, [from 4][json] out
 	mVoiceSig    = 212 // voice over WebRTC with this server (voice_sfu.go): json both ways
+	mShareSig    = 213 // a screen share sent as a WebRTC track (voice_share_rtc.go): json both ways
 	// chat messages carry an id (field usTextID) so an administrator can delete one.
 	// mTextIDs: from a client, empty: "I know ids"; to a sender: {1: id, 2: ref} for their own line.
 	// mTextDelete: {1: id}, from an administrator and on to everyone who knows ids.
@@ -102,26 +103,26 @@ type mumbleSess struct {
 	ch         uint32
 	selfMute   bool
 	selfDeaf   bool
-	mute, deaf bool                 // set by a moderator (0.8.7)
-	mod        bool                 // the master or an account that manages users (0.8.7)
-	guest      string               // the guest link they came in by (0.8.7), else ""
-	devId      string               // browser/device fingerprint for single-connection dedup
-	c2         uint32               // a guest link's room: where they start
-	c2name     string               // 0.9.5: and its name (a temporary channel made again when it went)
-	guestBy    string               // 0.9.5: who made that link (may remove the guests it let in)
-	ptt        bool                 // 0.9.5: talks by push to talk
-	lat        uint32               // 0.9.5: latency they last reported (ms)
-	share      string               // 0.9.5: the codec of the screen they share, "" when not sharing
-	cam        bool                 // the picture shared is a webcam, not the screen
-	video      bool                 // 0.9.5: shows screen shares
-	hevc       bool                 // this session plays H.265 screen shares
-	toldHevc   bool                 // as a sharer: told that everyone watching does
-	toldMixed  bool                 // as a sharer: told that only some of them do
-	toldIdle   bool                 // as a sharer: told that nobody watches
-	textIDs    bool                 // knows chat message ids (can be told one was deleted)
-	vwait      map[uint32]bool      // sharers whose frames are skipped until their next keyframe
-	direct     map[uint32]bool      // sharers whose picture this session gets over WebRTC, not from here
-	sfu        *sfuPeer             // voice over WebRTC (voice_sfu.go)
+	mute, deaf bool            // set by a moderator (0.8.7)
+	mod        bool            // the master or an account that manages users (0.8.7)
+	guest      string          // the guest link they came in by (0.8.7), else ""
+	devId      string          // browser/device fingerprint for single-connection dedup
+	c2         uint32          // a guest link's room: where they start
+	c2name     string          // 0.9.5: and its name (a temporary channel made again when it went)
+	guestBy    string          // 0.9.5: who made that link (may remove the guests it let in)
+	ptt        bool            // 0.9.5: talks by push to talk
+	lat        uint32          // 0.9.5: latency they last reported (ms)
+	share      string          // 0.9.5: the codec of the screen they share, "" when not sharing
+	cam        bool            // the picture shared is a webcam, not the screen
+	video      bool            // 0.9.5: shows screen shares
+	hevc       bool            // this session plays H.265 screen shares
+	toldHevc   bool            // as a sharer: told that everyone watching does
+	toldMixed  bool            // as a sharer: told that only some of them do
+	toldIdle   bool            // as a sharer: told that nobody watches
+	textIDs    bool            // knows chat message ids (can be told one was deleted)
+	vwait      map[uint32]bool // sharers whose frames are skipped until their next keyframe
+	direct     map[uint32]bool // sharers whose picture this session gets over WebRTC, not from here
+	sfu        *sfuPeer        // voice over WebRTC (voice_sfu.go)
 	sfuAsked   time.Time
 	viaSaid    string // how their client says its voice travels (usVia), "" when it does not
 	via        string // what was last told of it
@@ -130,13 +131,15 @@ type mumbleSess struct {
 	sfuViewers        map[uint32]*sfuViewer // who gets it as a track, by session
 	sfuOffered        map[uint32]time.Time  // as a viewer: when each sharer was last asked
 	sfuKeyAt          time.Time
-	vkeyAt     map[uint32]time.Time // when a keyframe was last asked of a sharer for this viewer
-	vout       chan []byte          // screen-share frames: dropped, never queued, when full
-	aout       chan []byte          // screen-share sound (50 Hz): kept separate so it never evicts video
-	c          net.Conn
-	out        chan []byte
-	once       sync.Once
-	closed     chan struct{}
+	pub               *sharePub // its screen share as a WebRTC track (voice_share_rtc.go)
+	pubAsked          time.Time
+	vkeyAt            map[uint32]time.Time // when a keyframe was last asked of a sharer for this viewer
+	vout              chan []byte          // screen-share frames: dropped, never queued, when full
+	aout              chan []byte          // screen-share sound (50 Hz): kept separate so it never evicts video
+	c                 net.Conn
+	out               chan []byte
+	once              sync.Once
+	closed            chan struct{}
 }
 
 type mumbleServer struct {
@@ -284,7 +287,7 @@ func (ms *mumbleServer) askKeyLocked(viewer, sharer *mumbleSess) {
 		return
 	}
 	viewer.vkeyAt[sharer.id] = time.Now()
-	sharer.queue(mVideoKey, nil)
+	askSharerLocked(sharer)
 }
 
 func (ms *mumbleServer) userState(s *mumbleSess) []byte {
@@ -620,9 +623,18 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		sameUser := strings.EqualFold(o.user, user)
 		sameName := strings.EqualFold(o.name, disp)
 		sameDev := devId != "" && o.devId == devId && o.guest != "" && o.guest == s.guest
-		if (sameUser && sameName) || sameDev {
-			o.close()
+		if !(sameUser && sameName) && !sameDev {
+			continue
 		}
+		if devId == "" || o.devId == "" || o.devId == devId {
+			o.close()
+			continue
+		}
+		// another app or browser, which may well be connected still: it is told why, as one
+		// removed is, so it stays out instead of reconnecting and taking this one's place
+		// (the applet and a browser did that to each other without end)
+		o.queue(mUserRemove, pbuf{}.uint(1, uint64(o.id)).str(3, "you joined from another app or browser"))
+		go func(o *mumbleSess) { time.Sleep(300 * time.Millisecond); o.close() }(o)
 	}
 	s.id = ms.next
 	ms.next++
@@ -666,6 +678,8 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		ms.mu.Lock()
 		s.sfu.close() // also when they were removed
 		s.sfu = nil
+		s.pub.close()
+		s.pub = nil
 		for _, w := range s.sfuViewers {
 			w.close()
 		}
@@ -697,6 +711,9 @@ func (ms *mumbleServer) serve(c net.Conn) {
 			}
 			s.queue(mPing, pbuf{}.uint(1, ts))
 		case mVideo:
+			if ms.pubLive(s) { // the track carries it now: a last frame the old way is stale
+				continue
+			}
 			ms.sfuTCPFrame(s)
 			ms.videoIn(s, b)
 		case mShareAudio:
@@ -756,6 +773,8 @@ func (ms *mumbleServer) serve(c net.Conn) {
 				}
 				ms.mu.Unlock()
 			}
+		case mShareSig:
+			ms.sharePubSig(s, b)
 		case mVoiceSig:
 			if len(b) <= 65536 {
 				ms.sfuSig(s, b)
