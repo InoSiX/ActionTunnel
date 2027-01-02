@@ -77,6 +77,9 @@ const (
 	usTextID  = 101 // TextMessage: the line's id
 	usTextRef = 102 // TextMessage from a client: its own number for the line, sent back with the id
 	usCam     = 105 // after 1.0.5: what is shared is a webcam, not the screen
+	// how someone's voice travels, "udp" or "tcp". From a client: what it sees itself. From the
+	// server: sent to that person and to signed-in people only, never from a guest to another.
+	usVia = 106
 )
 
 // what everyone may do: traverse, enter, speak, whisper, text, make temporary channels
@@ -120,6 +123,8 @@ type mumbleSess struct {
 	direct     map[uint32]bool      // sharers whose picture this session gets over WebRTC, not from here
 	sfu        *sfuPeer             // voice over WebRTC (voice_sfu.go)
 	sfuAsked   time.Time
+	viaSaid    string // how their client says its voice travels (usVia), "" when it does not
+	via        string // what was last told of it
 	// a screen share that comes over WebRTC (voice_sfu_video.go)
 	sfuVideo, sfuH265 bool
 	sfuViewers        map[uint32]*sfuViewer // who gets it as a track, by session
@@ -289,6 +294,36 @@ func (ms *mumbleServer) userState(s *mumbleSess) []byte {
 		b = b.str(usGuestBy, s.guestBy)
 	}
 	return b
+}
+
+// viaOf: how a session's voice travels. An open WebRTC connection with this server settles
+// it; otherwise it is what their client says, and "" while neither is known.
+func viaOf(s *mumbleSess) string {
+	if s.sfu != nil && s.sfu.open.Load() {
+		return "udp"
+	}
+	return s.viaSaid
+}
+
+// viaState: a UserState carrying only how s's voice travels, for those who may know it.
+func viaState(s *mumbleSess) []byte {
+	return pbuf{}.uint(1, uint64(s.id)).str(usVia, s.via)
+}
+
+func viaVisible(to, of *mumbleSess) bool { return to == of || to.guest == "" }
+
+// viaChangedLocked tells of a change in how s's voice travels.
+func (ms *mumbleServer) viaChangedLocked(s *mumbleSess) {
+	v := viaOf(s)
+	if ms.sess[s.id] != s || v == s.via {
+		return
+	}
+	s.via = v
+	for _, o := range ms.sess {
+		if viaVisible(o, s) {
+			o.queue(mUserState, viaState(s))
+		}
+	}
 }
 
 func (s *mumbleSess) perms() uint64 {
@@ -614,6 +649,9 @@ func (ms *mumbleServer) serve(c net.Conn) {
 	for _, o := range ms.sess {
 		if o != s {
 			s.queue(mUserState, ms.userState(o))
+			if o.via != "" && viaVisible(s, o) {
+				s.queue(mUserState, viaState(o))
+			}
 		}
 	}
 	ms.broadcastLocked(mUserState, ms.userState(s), 0)
@@ -975,6 +1013,11 @@ func (ms *mumbleServer) userChange(s *mumbleSess, b []byte) {
 			s.ptt = f.v != 0
 		case usCam:
 			s.cam = f.v != 0
+		case usVia:
+			if v := string(f.b); v == "" || v == "udp" || v == "tcp" {
+				s.viaSaid = v
+				ms.viaChangedLocked(s)
+			}
 		case usShare:
 			if len(f.b) <= 40 {
 				if len(f.b) > 0 && ms.isWatchSessLocked(s) {

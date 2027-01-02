@@ -379,7 +379,7 @@ async function micOn(){if(G.enc)return true;if(!can){G.err="This browser cannot 
   G.stream=await VK.micGet(GC.mic,VK.keeps()&&!ROOMV);const btW=VK.btMicWarn(G.stream);if(btW||VK.micFell){G.err=VK.micFell||btW;draw()}
   await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");G.mic=await VK.micChain(c,VK.echoMic(G.stream),node);if(OWN)tell({t:"at-voice-mic",on:true});G.mic.node=node;
   G.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=G.last?1:0;if(!VK.udpSend(d)&&G.ws&&G.ws.readyState===1)G.ws.send(d);if(G.last){G.last=false;if(!G.open)G.sending=false}},error:e=>{G.err="Microphone: "+e.message;draw()}});
-  G.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000,application:"voip"}});
+  G.enc.configure(VK.micCodec);
   let t=0;node.port.onmessage=e=>{if(!G.sending||G.muted)return;const enc=last=>{G.last=last;const a=new AudioData({format:"f32-planar",sampleRate:48000,numberOfFrames:960,numberOfChannels:1,timestamp:(t+=20000),data:e.data});G.enc.encode(a);a.close()};
    if(G.open&&!G.held){let q=0;const x=e.data;for(let i=0;i<x.length;i++)q+=x[i]*x[i];const db=20*Math.log10(Math.sqrt(q/x.length)+1e-9);
     if(db>=(+GC.vad||-50)+(G.vadOn?0:VK.guard()))G.hang=20;else if(G.hang>0)G.hang--;const on=G.hang>0;if(on!==G.vadOn){G.vadOn=on;ctl();draw();if(!on){enc(true);return}}if(!on)return}

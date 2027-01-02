@@ -1,3 +1,6 @@
 # Next release
+- Voice: Opus now sends a backup copy of each piece of speech in the next one, so small losses over UDP should no longer sound robotic (phones still send none).
+- Voice: a UDP or TCP mark next to names. Guests see only their own; signed-in people see everyone's.
+- Voice: a call that fell back to TCP now tries UDP again by itself, without leaving and rejoining.
 - Play Together: a guest who set the brightness away from 100% no longer sees the picture flicker.
 - Play Together: the guest's Diagnostics report now records the stream's timing (gaps between pictures, freezes, losses, route, and how often the PC's picture really changed), to pin down stutter.
