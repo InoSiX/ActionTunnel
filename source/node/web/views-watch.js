@@ -481,7 +481,8 @@ async function wtOpenWith(loc,name,opts){
 function wtMse(vid,loc,fail,opt){opt=opt||{};
  const base="/api/fs/play?loc="+encodeURIComponent(loc);let gen=0,ctrl=null,url="",stopped=false,want=-1,stallT=0,maxEnd=0;
  const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
- const ctl={stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);vid.removeEventListener("waiting",onStall);if(url)URL.revokeObjectURL(url)}};
+ const cutNote=on=>{const box=vid.parentNode;if(!box)return;let n=box.querySelector(":scope>.cutnote");if(!on){if(n)n.remove();return}if(n)return;n=document.createElement("div");n.className="cutnote";n.setAttribute("role","status");n.textContent="The connection is dropping. Trying again…";n.style.cssText="position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:3;padding:6px 12px;border-radius:8px;background:rgba(0,0,0,.8);color:#fff;font-size:13px;white-space:nowrap;pointer-events:none";box.appendChild(n)};
+ const ctl={stop(){stopped=true;cutNote(false);gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);vid.removeEventListener("waiting",onStall);if(url)URL.revokeObjectURL(url)}};
  let sb=null,ms=null,vm="",am="",ac="";
  // WebKitGTK (the Linux/Pi app) clears "updating" before it fires the last job's updateend, so
  // an append can start in between and that late updateend then arrives while it runs: wait until
@@ -493,11 +494,17 @@ function wtMse(vid,loc,fail,opt){opt=opt||{};
  // ManagedMediaSource (iPhone) may throw buffered parts away when memory is short: a player stuck
  // waiting on a time it had and no longer has starts the stream again from there
  const onStall=()=>{if(stopped||!sb||maxEnd<vid.currentTime+1||has(vid.currentTime)||Date.now()-stallT<4000)return;stallT=Date.now();run(vid.currentTime)};
+ // a download cut on the way (not the file, not the decoder): ask again from where the picture is,
+ // once what has arrived is nearly played, for as long as it takes; the picture stays as it was
+ let cuts=0;
+ async function again(my,e){if(my!==gen||stopped)return;cuts++;console.warn("connection cut",e);cutNote(true);
+  await sleep(Math.min(8000,1000*cuts));while(my===gen&&!stopped&&vid.isConnected&&ahead()>5)await sleep(500);
+  if(my===gen&&!stopped&&vid.isConnected)run(vid.currentTime)}
  async function run(t){const my=++gen;want=t;maxEnd=0;if(ctrl)ctrl.abort();ctrl=new AbortController();const sig=ctrl.signal;
   await wait();if(my!==gen)return;
   if(ms.readyState==="open"){try{sb.abort()}catch(e){}}
   if(sb.buffered.length){try{sb.remove(0,Infinity)}catch(e){}await wait();if(my!==gen)return}
-  let resp;try{resp=await fetch(`${base}&v=${vm}&a=${am}${ac?"&ac="+encodeURIComponent(ac):""}&t=${Math.max(0,t).toFixed(3)}`,{credentials:"same-origin",signal:sig})}catch(e){if(my===gen&&!stopped)fail(e);return}
+  let resp;try{resp=await fetch(`${base}&v=${vm}&a=${am}${ac?"&ac="+encodeURIComponent(ac):""}&t=${Math.max(0,t).toFixed(3)}`,{credentials:"same-origin",signal:sig})}catch(e){if(e.name!=="AbortError")again(my,e);return}
   if(!resp.ok){let j={};try{j=await resp.json()}catch(e){}if(my===gen)fail(Object.assign(new Error(j.error||"Request failed ("+resp.status+")"),{data:j}));return}
   const rd=resp.body.getReader();
   try{
@@ -505,7 +512,8 @@ function wtMse(vid,loc,fail,opt){opt=opt||{};
     while(my===gen&&(ahead()>90||(ms.streaming===false&&ahead()>10))&&vid.isConnected)await sleep(400); // far enough ahead (or the iPhone asks for a pause): let ffmpeg wait
     if(!vid.isConnected)ctl.stop(); // the player was closed
     if(my!==gen){rd.cancel().catch(()=>{});return}
-    const {done,value}=await rd.read();if(done)break;
+    let got;try{got=await rd.read()}catch(e){if(e.name!=="AbortError")again(my,e);return}
+    const {done,value}=got;if(done)break;cuts=0;cutNote(false);
     for(;;){await wait();if(my!==gen){rd.cancel().catch(()=>{});return}
      try{sb.appendBuffer(value);break}catch(e){if(e.name!=="QuotaExceededError")throw e;
       const ct=vid.currentTime,b=sb.buffered;if(b.length&&ct-b.start(0)>15){sb.remove(0,ct-10);continue}await sleep(500)}}

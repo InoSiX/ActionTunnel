@@ -371,9 +371,18 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			voiceAccMu.Lock()
 			accs := a.voiceAccountsLocked()
 			voiceAccMu.Unlock()
+			// accounts made before the tunnel mark was kept: ask their link
+			viaTun := map[string]bool{}
+			for _, g := range l {
+				if g.Tunnel {
+					viaTun[g.ID] = true
+				}
+			}
 			outAcc := []map[string]any{}
 			for _, acc := range accs {
-				outAcc = append(outAcc, acc.publicView())
+				v := acc.publicView()
+				v["back"], v["backTemp"] = a.voiceBack(acc.Tunnel || viaTun[acc.LinkID])
+				outAcc = append(outAcc, v)
 			}
 			resp["accounts"] = outAcc
 		}

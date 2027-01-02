@@ -1,0 +1,21 @@
+# 1.0.25
+- Voice guests are shown "Your way back in", with the address and a copy button, right after making their account. Invite guests also has "Copy address" next to each voice account.
+- Monitor: Fancy tiles now sit in their own slots instead of dropping down and covering other tiles.
+- Voice: Opus now sends a backup copy of each piece of speech in the next one, so small losses over UDP should no longer sound robotic (phones still send none).
+- Voice: a UDP or TCP mark next to names. Guests see only their own; signed-in people see everyone's.
+- Voice: a call that fell back to TCP now tries UDP again by itself, without leaving and rejoining.
+- Watch Together guest links: Windows guests can open the room in the desktop applet, from the join screen or from "Open in Applet" at the top of the room.
+- Play Together: a guest who set the brightness away from 100% no longer sees the picture flicker.
+- Play Together: the guest's Diagnostics report now records the stream's timing (gaps between pictures, freezes, losses, route, and how often the PC's picture really changed), to pin down stutter.
+- Voice screen share: a viewer's Diagnostics report now shows what the sharer is really sending (H.264 or H.265 and why, size, frame rate, data rate, full pictures sent and asked for), to pin down picture breakup.
+- Voice: signing in from a browser while the applet (or another app) is still in voice no longer makes the two knock each other out over and over. The newer one stays and the older one says why it left.
+- Watch Together: a converted video whose download is cut on the way now carries on by itself (and says the connection is dropping), instead of re-encoding the picture and then giving up with "This file cannot be played".
+- Play Together: guests no longer hear Discord and other call programs on the sharing PC. The list (Settings, Cluster, Exclude Audio List) can be edited.
+- Play Together guest page: Brightness, full screen quality metrics and Smoother picture are now in a Picture section instead of under Game sound.
+- Voice screen share: a share from a browser or the applet now goes to the Cluster Master as a real WebRTC video stream, so its data rate follows the connection and lost packets are sent again. Where that cannot connect (and for webcams, H.265 and the Windows app's own capture) it is sent as before. Needs the new version on the Cluster Master.
+- Front door: web pages under a name now open from the internet (with their own sign-in) even when the web interface is not allowed from it. On by default; the checkbox is under Web pages under a name.
+- Play Together guest page: when frames keep dropping, a pill at the top left of the picture says why (host PC, network or this device).
+- Watch Together guest page: the picture is shown without any video controls, as in Play Together, so guests cannot pause or seek it.
+- Voice and Watch Together: a browser or applet screen share now goes to the Cluster Master as WebRTC video, which follows the connection and resends lost packets. The Diagnostics report shows the sharer's live figures.
+- Voice: signing in from a browser while the applet was still in voice no longer makes the two knock each other off without end.
+- Watch Together: a stream cut by the network is asked for again from the same spot instead of ending in "This file cannot be played".
