@@ -513,6 +513,9 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		a.sessionsChanged()
 		return nil, 401, "your account is disabled"
 	}
+	if s.Kind == pagesKind {
+		return nil, 403, "this sign-in is for web pages under a name only"
+	}
 	if s.Kind == portableKind && !portableAllowed(r) {
 		return nil, 403, "this sign-in is for remote screens only"
 	}
@@ -641,6 +644,8 @@ func (a *App) newSessionStay(u *UserRec, kind, dev string, key ed25519.PrivateKe
 		} else if life > 14*24*time.Hour {
 			life = 14 * 24 * time.Hour
 		}
+	} else if kind == pagesKind {
+		stay, life = false, min(life, 14*24*time.Hour)
 	} else if kind == portableKind {
 		stay, life = false, min(life, portableLife)
 	} else {
@@ -861,6 +866,13 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	// the pages' own sign-in (fdsignin.go) is the only way to a pages session
+	pages := r.Context().Value(pagesLoginKey{}) != nil
+	if pages {
+		in.Kind = pagesKind
+	} else if in.Kind == pagesKind {
+		in.Kind = ""
+	}
 	ip := clientIP(r)
 	devHdr := r.Header.Get("X-AT-Device")
 	a.mu.Lock()
@@ -883,7 +895,7 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 		a.mu.Unlock()
 		return
 	}
-	if !privateIP(ip) && !devOK && !st.WebInternet {
+	if !privateIP(ip) && !devOK && !st.WebInternet && !pages {
 		a.mu.Unlock()
 		fail(w, 403, "sign-in from the internet needs a paired device")
 		return
@@ -938,13 +950,17 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 		kind = "app"
 	case portableKind:
 		kind, stay = portableKind, false
+	case pagesKind:
+		kind, stay = pagesKind, false
 	}
 	s := a.newSessionStay(u, kind, devID, key, r, stay)
 	if kind == "app" {
 		a.signedInAgain(devID, u.Name, key)
 	}
 	a.mu.Unlock()
-	if kind != "app" {
+	if kind == pagesKind {
+		http.SetCookie(w, &http.Cookie{Name: pagesCookie, Value: s.Token, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	} else if kind != "app" {
 		setCookie(w, s)
 	}
 	go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip, Dev: devID}, "login", kind, true)
@@ -952,6 +968,9 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 		a.helper.add(HelperCmd{Type: "toast", Text: u.Name + " signed in from " + ip})
 	}
 	out := map[string]any{"ok": true, "token": s.Token, "expires": s.Exp.Unix()}
+	if kind == pagesKind {
+		delete(out, "token") // the cookie is all the pages need
+	}
 	if kind == portableKind {
 		out["portable"] = true // the tool refuses an answer without it (an older version)
 	}

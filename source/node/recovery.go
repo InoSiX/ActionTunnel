@@ -1016,7 +1016,13 @@ func (a *App) runRecoveryLocked(in *recoverReq, rk ed25519.PrivateKey, nextPub s
 			case "signinqr": // sign-in QR codes may be on a stolen device
 				data, del, change = json.RawMessage("{}"), true, true
 			case "settings":
-				if s := decode[SiteSettings](rr); s != nil {
+				if rr.ID == "frontdoor" { // its own shape: never rewrite it as the site's settings
+					if c := decode[FrontDoorCfg](rr); c != nil && in.InternetOff && !c.PagesHomeOnly {
+						c.PagesHomeOnly = true
+						b, _ := json.Marshal(c)
+						data, change = b, true
+					}
+				} else if s := decode[SiteSettings](rr); s != nil {
 					if in.InternetOff && s.WebInternet {
 						s.WebInternet, change = false, true
 					}

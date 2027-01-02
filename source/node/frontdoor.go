@@ -60,6 +60,9 @@ type FrontDoorCfg struct {
 	KeyPEM    string   `json:"fdKeyPem,omitempty"`
 	Paths     []FDPath `json:"fdPaths,omitempty"`
 	NoHandoff bool     `json:"fdNoHandoff,omitempty"` // the Secondary does not take over when the Primary is down
+	// PagesHomeOnly: the pages under a name follow "Allow the web interface from the
+	// internet". Off (the default), they open from the internet by themselves (fdsignin.go).
+	PagesHomeOnly bool `json:"fdPagesHomeOnly,omitempty"`
 }
 
 // FDPath: a web page on the home network under a name of the front door.
@@ -599,6 +602,10 @@ func (a *App) frontDoor(h http.Handler) http.Handler {
 			a.fdWake(w, r) // the offline page's Wake button (offlinepage.go)
 			return
 		}
+		if r.URL.Path == fdLoginPath && r.Method == http.MethodPost {
+			a.fdLogin(w, r) // fdsignin.go
+			return
+		}
 		seg, rest := fdSplit(r.URL.Path)
 		cfg := a.frontDoorCfg()
 		if p := cfg.path(seg); p != nil {
@@ -733,8 +740,13 @@ func fdRefererSeg(r *http.Request) string {
 
 // fdSignedIn: the browser's Action Tunnel session, for web pages under a name.
 func (a *App) fdSignedIn(r *http.Request, p *FDPath) (string, int, string) {
-	ck, err := r.Cookie("at_session")
-	if err != nil || ck.Value == "" {
+	var tokens []string
+	for _, name := range []string{"at_session", pagesCookie} {
+		if ck, err := r.Cookie(name); err == nil && ck.Value != "" {
+			tokens = append(tokens, ck.Value)
+		}
+	}
+	if len(tokens) == 0 {
 		return "", 401, "sign in first"
 	}
 	ip := clientIP(r)
@@ -743,8 +755,14 @@ func (a *App) fdSignedIn(r *http.Request, p *FDPath) (string, int, string) {
 	if a.lockedLocked() != nil {
 		return "", 423, lockMsg
 	}
-	s := a.sessions[ck.Value]
-	if s == nil || time.Now().After(s.Exp) || s.Epoch != a.node.Epoch {
+	var s *Session
+	for _, tok := range tokens {
+		if x := a.sessions[tok]; x != nil && !time.Now().After(x.Exp) && x.Epoch == a.node.Epoch {
+			s = x
+			break
+		}
+	}
+	if s == nil {
 		return "", 401, "sign in first"
 	}
 	if s.Kind == portableKind {
@@ -759,7 +777,7 @@ func (a *App) fdSignedIn(r *http.Request, p *FDPath) (string, int, string) {
 		if dv := decode[DeviceRec](a.recGet("device", s.Device)); a.devRevoked(s.Device, dv) {
 			return "", 401, "this device has been removed from the cluster"
 		}
-	} else if !privateIP(ip) && !a.settings().WebInternet {
+	} else if !privateIP(ip) && !a.settings().WebInternet && !a.fdPagesOnlyLocked(r) {
 		return "", 403, "the web interface is not enabled for internet access (Settings › Cluster › Connection › Allow the web interface from the internet)"
 	}
 	u := a.userRec(s.User)
@@ -794,6 +812,15 @@ func (a *App) fdProxy(w http.ResponseWriter, r *http.Request, p *FDPath, strip b
 				w.Header().Set("Cache-Control", "no-store")
 				w.WriteHeader(http.StatusOK)
 				io.WriteString(w, fdBounce)
+				return
+			}
+			if a.fdPagesOnly(r) {
+				// the web interface's sign-in is closed to this visitor: the page's own
+				title := p.Title
+				if title == "" {
+					title = p.Name
+				}
+				fdSignInPage(w, title)
 				return
 			}
 			// back to the same address (and its query) after signing in, not just the page's start
