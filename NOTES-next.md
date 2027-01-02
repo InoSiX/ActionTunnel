@@ -1,4 +1,5 @@
 # Next release
+- Voice guests are shown "Your way back in", with the address and a copy button, right after making their account. Invite guests also has "Copy address" next to each voice account.
 - Monitor: Fancy tiles now sit in their own slots instead of dropping down and covering other tiles.
 - Voice: Opus now sends a backup copy of each piece of speech in the next one, so small losses over UDP should no longer sound robotic (phones still send none).
 - Voice: a UDP or TCP mark next to names. Guests see only their own; signed-in people see everyone's.

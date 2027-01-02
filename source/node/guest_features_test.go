@@ -139,6 +139,10 @@ func TestUnlimitedGuestAccountsChatAndVoice(t *testing.T) {
 	if code != 200 || !strings.HasPrefix(vc["ticket"].(string), "atga:") {
 		t.Fatalf("voice claim: %d %v", code, vc)
 	}
+	// the way back is the plain guest address: never one that carries the spent link
+	if b, _ := vc["back"].(string); strings.Contains(b, "#") || (b != "" && !strings.HasSuffix(b, "/guest") && !strings.HasSuffix(b, "/voice")) {
+		t.Fatalf("voice claim way back: %q", b)
+	}
 	// Ticket validates
 	if acc, ok := a.voiceAccountTicketOK(vc["ticket"].(string)); !ok || acc.Username != "bobvoice" {
 		t.Fatalf("voice ticket failed: %v %v", acc, ok)
