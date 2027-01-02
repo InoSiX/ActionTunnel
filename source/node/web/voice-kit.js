@@ -253,7 +253,7 @@ VK.sfuSend=d=>{const u=VK.sfu;if(!u.open||!u.dc||u.dc.readyState!=="open")return
  const p=new Uint8Array(d.length+2),n=u.seq=(u.seq+1)&0xffff;p[0]=d[0];p[1]=n>>8;p[2]=n&255;p.set(d.subarray(1),3);
  try{u.dc.send(p);return true}catch(_){u.open=false;return false}};
 
-VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.pong(d);return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vrtc"){VK.udpAnswer(m);return true}if(m.t==="vsfu"){VK.sfuMsg(m);return true}if(m.t==="vvrtc"||m.t==="vsig"){VK.vrtcAnswer(m);return true}if(m.t==="vsig_end"){VK.vrtcRedo(m.session);return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc,!!m.mixed);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
+VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.pong(d);return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vrtc"){VK.udpAnswer(m);return true}if(m.t==="vsfu"){VK.sfuMsg(m);return true}if(m.t==="vvrtc"||m.t==="vsig"){VK.vrtcAnswer(m);return true}if(m.t==="vsig_end"){VK.vrtcRedo(m.session);return true}if(m.t==="vstats"){VK.statsIn(m.session,m.s);return true}if(m.t==="vcodec"){VK.shareHevc(!!m.hevc,!!m.mixed);VK.shareIdle(!!m.idle);return true}if(m.t==="vkey"){if(VK.share){VK.share.asked=(VK.share.asked||0)+1;VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
 VK.myLat=()=>VK.rtt||VK.srv?Math.round(VK.rtt+VK.srv):0;
 VK.latCls=ms=>ms<100?"good":ms<250?"warn":"crit";
 VK.latHTML=ms=>ms?`<span class="vklat ${VK.latCls(ms)}" title="Latency: ${ms} ms">${ms} ms</span>`:"";
@@ -301,7 +301,7 @@ VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeSh
     if(raw.length+2>1000000){VK.noteErr("share-native-big",`key=${key} bytes=${raw.length}`);askKey();return}
     if(key)S2[gate]=false;
     const d=new Uint8Array(raw.length+2);d[0]=0x10;d[1]=flags;for(let i=0;i<raw.length;i++)d[i+2]=raw.charCodeAt(i);
-    S2.ws.send(d);if(!second)S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}};
+    S2.ws.send(d);if(key&&!second)S2.kf=(S2.kf||0)+1;if(!second)S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}};
   S2.onNativeMsg=onMsg;VK.share=S2;VK.shareMark();
   window.chrome.webview.addEventListener("message",onMsg);
   try{window.chrome.webview.postMessage("vshare:start:"+VK.nativeArgs(S2))}catch(e){VK.shareStop();reject(e)}})};
@@ -392,14 +392,14 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
   const enc=S2.enc=new VideoEncoder({output:ch=>{if(S2.stopped||S2.enc!==enc)return;const key=ch.type==="key",d=new Uint8Array(ch.byteLength+2);ch.copyTo(d.subarray(2));
     if(isHevc&&key&&!VK.hevcSendable(d)){S2.noHevc=true;S2.enc=null;try{enc.close()}catch(_){}S2.key=true;return} // back to H.264
     d[0]=0x10;d[1]=(key?1:0)|(isHevc?2:0)|(!isHevc&&S2.twinOk?4:0);
-    if(d.length>1000000){VK.noteErr("share-big",`key=${key} bytes=${d.length} ${S2.w}x${S2.h}`);S2.key=true;S2.waitKey=true;if(key&&S2.scale>0.5){S2.scale=Math.max(0.5,S2.scale*0.75);const old=S2.enc;S2.enc=null;try{old&&old.close()}catch(_){}}return} // too large for one message: downscale & gate P-frames until a clean keyframe
+    if(d.length>1000000){S2.big=(S2.big||0)+1;VK.noteErr("share-big",`key=${key} bytes=${d.length} ${S2.w}x${S2.h}`);S2.key=true;S2.waitKey=true;if(key&&S2.scale>0.5){S2.scale=Math.max(0.5,S2.scale*0.75);const old=S2.enc;S2.enc=null;try{old&&old.close()}catch(_){}}return} // too large for one message: downscale & gate P-frames until a clean keyframe
     if(S2.waitKey&&!key)return;
     if(key)S2.waitKey=false;
-    if(S2.ws&&S2.ws.readyState===1){S2.ws.send(d);S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}},
+    if(S2.ws&&S2.ws.readyState===1){S2.ws.send(d);if(key)S2.kf=(S2.kf||0)+1;S2.nf=(S2.nf||0)+1;S2.nb=(S2.nb||0)+d.length;S2.lastSent=performance.now()}},
    error:e=>{console.warn("encoder",e);VK.noteErr("share-enc",(e&&e.message)||e);if(S2.stopped)return;if(isHevc){S2.noHevc=true;S2.enc=null;S2.key=true;return}const now=performance.now();
     if(now-S2.encErrAt>5000){S2.encErrAt=now;try{S2.enc&&S2.enc.close()}catch(_){}S2.enc=null;S2.key=true;return} // recover once from transient iOS tab-switch encoder reset
     VK.shareStop()}});
-  S2.enc.configure(cfg);S2.w=w;S2.h=h;S2.key=true;S2.isHevc=isHevc;if(isHevc&&S2.codec)return;if(cfg.codec!==S2.codec){S2.codec=cfg.codec;send({t:"share",name:cfg.codec,cam})}};
+  S2.enc.configure(cfg);S2.sets=(S2.sets||0)+1;S2.br=cfg.bitrate;S2.w=w;S2.h=h;S2.key=true;S2.isHevc=isHevc;if(isHevc&&S2.codec)return;if(cfg.codec!==S2.codec){S2.codec=cfg.codec;send({t:"share",name:cfg.codec,cam})}};
  // the second stream (H.265 beside H.264), when the one-codec choice is off and only some can
  // play H.265: its pictures and the first stream's are marked as two of a pair (flag 4)
  const setup2=async(w,h)=>{VK.twinClose(S2);const cfg=await pick(w,h,true);if(!cfg){S2.noHevc=true;return}if(S2.stopped||!S2.wantTwin)return;
@@ -800,16 +800,23 @@ VK.viewStat=(v,codec,sent,secs,behind)=>{const fps=(v.nf||0)/secs,bytes=(v.nb||0
  const w=v.rtcLive&&v.vid&&v.vid.videoWidth?v.vid.videoWidth:v.cv.width,h=v.rtcLive&&v.vid&&v.vid.videoHeight?v.vid.videoHeight:v.cv.height;
  const lim=behind?"held back by this device's drawing":o&&o.lim&&VK.limText[o.lim]?VK.limText[o.lim]:o&&o.fps&&fps<o.fps*.75?"held back on the way to this device":"";
  return VK.statLine({rtc:!!v.rtcLive,codec:v.hevc?"hvc1":codec,w,h,fps,bytes,sent:o&&o.fps,want:o&&o.want,lim})};
+// why a share is or is not H.265, for Diagnostics
+VK.hevcState=S2=>S2.isHevc?"in use":S2.noHevc?"this device cannot encode it":VK.cfg.shareCodec==="h264"?"H.264 chosen":!S2.hevcOk?"not everyone watching plays it":"asked, encoder gave H.264";
+// the sharer's own figures as one line (full pictures sent and asked for, encoder starts)
+VK.sharerLine=o=>!o?"no figures from the sharer":[VK.codecName(o.codec),o.w+"x"+o.h,(o.fps||0)+"/"+(o.want||0)+" fps",VK.rate(o.bytes||0),o.br?"target "+Math.round(o.br/1000)+" kbit/s":"",o.app?"app capture":"browser encoder","full pictures "+(o.kf||0)+" sent, "+(o.ka||0)+" asked for","encoder starts "+(o.es||0),o.big?"too big "+o.big:"",o.lim?"limit "+o.lim:"",o.hv?"H.265: "+o.hv:""].filter(Boolean).join(", ");
+// what was last seen of each shared screen, kept after it ends for Diagnostics
+VK.seen={};
+VK.seenNote=(s,v,line)=>{const x=VK.sent[s];VK.seen[s]={at:new Date().toISOString(),line:`here: ${line}; sharer: ${VK.sharerLine(x&&x.o)}`}};
 // the sharer's side: count, show it under the preview, tell the viewers
 VK.shareStat=secs=>{const S2=VK.share;if(!S2||S2.cam||!S2.codec)return;
  const fps=(S2.nf||0)/secs,bytes=(S2.nb||0)/secs,want=Math.max(S2.native?S2.want:VK.shareQ().fps,Math.round(fps));
  const lim=S2.skNet?"net":S2.skEnc>2?"enc":fps<want*.8?"still":"";S2.nf=S2.nb=S2.skNet=S2.skEnc=0;
- const o={codec:S2.isHevc?"hvc1":S2.codec,w:S2.w||0,h:S2.h||0,fps:Math.round(fps*10)/10,want,bytes:Math.round(bytes),lim};
+ const o={codec:S2.isHevc?"hvc1":S2.codec,w:S2.w||0,h:S2.h||0,fps:Math.round(fps*10)/10,want,bytes:Math.round(bytes),lim,br:S2.br||0,kf:S2.kf||0,ka:S2.asked||0,es:S2.sets||0,big:S2.big||0,hv:VK.hevcState(S2),app:S2.native?1:0};
  if(S2.ws&&S2.ws.readyState===1)S2.send({t:"vstats",s:o});
  VK.statShow(VK.prev,VK.statLine({codec:o.codec,w:o.w,h:o.h,fps:null,sent:o.fps,want,bytes,lim:VK.limText[lim]}))};
 VK.statAt=Date.now();
 setInterval(()=>{const secs=(Date.now()-VK.statAt)/1000;VK.statAt=Date.now();if(!(secs>0))return;VK.shareStat(secs);
- for(const s of Object.keys(VK.views||{})){const v=VK.views[s];if(v.cam||!v.got)continue;VK.statShow(v.el,VK.viewStat(v,v.codec,VK.sent[s],secs,v.dec&&v.dec.decodeQueueSize>5))}},2000);
+ for(const s of Object.keys(VK.views||{})){const v=VK.views[s];if(v.cam||!v.got)continue;const line=VK.viewStat(v,v.codec,VK.sent[s],secs,v.dec&&v.dec.decodeQueueSize>5);VK.statShow(v.el,line);VK.seenNote(s,v,line)}},2000);
 
 // the bars over a shared screen hide after 3 quiet seconds, as the video player's do; moving or
 // tapping brings them back. They stay while the pointer rests on them or one of them has the keys.
@@ -1043,7 +1050,7 @@ VK.diagText=async extra=>{
 
  if(typeof VideoEncoder!=="undefined"&&VideoEncoder.isConfigSupported){
   sec("Screen Share Video Encoders");
-  for(const c of [{codec:"avc1.42E032",avc:{format:"annexb"}},{codec:"vp8"},{codec:"vp09.00.10.08"}]){
+  for(const c of [{codec:"avc1.42E032",avc:{format:"annexb"}},{codec:"vp8"},{codec:"vp09.00.10.08"},{codec:"hev1.1.6.L120.B0",hevc:{format:"annexb"}}]){
    try{const r=await VideoEncoder.isConfigSupported(Object.assign({width:1280,height:720,bitrate:1500000,framerate:15,latencyMode:"realtime"},c));kv(`VideoEncoder ${c.codec}`,r.supported)}catch(e){kv(`VideoEncoder ${c.codec}`,"error: "+e.message)}
   }
  }
@@ -1060,11 +1067,13 @@ VK.diagText=async extra=>{
  kv("Voice audio late / dropped / held in reserve",VK.late+" / "+VK.dropped+" / "+VK.reserve()+" ms");
  if(VK.pingLog.length){sec("Recent pings (UTC)");VK.pingLog.forEach(l=>lines.push(l))}
  if(extra.voice){for(const [k,v] of Object.entries(extra.voice))kv(k,typeof v==="object"?JSON.stringify(v):v)}
- if(VK.share){kv("Sharing screen",`${VK.share.codec||"active"} (${VK.share.mode||"unknown"}, scale=${VK.share.scale||1})`);kv("Sharing sound status",VK.share.sound||"none");try{const at=VK.share.atrack||VK.share.stream.getAudioTracks()[0],vs=VK.share.track.getSettings();kv("Sharing sound packets sent",String(VK.share.sndSent||0));kv("Sharing surface",vs.displaySurface||"?");if(at){const as=at.getSettings();kv("Sharing sound track",`restrictOwnAudio=${as.restrictOwnAudio}, asked=${(at.getConstraints()||{}).restrictOwnAudio}, rate=${as.sampleRate||"?"}, ch=${as.channelCount||"?"}, state=${at.readyState}`)}else kv("Sharing sound track","none")}catch(e){}}
+ if(VK.share){kv("Sharing screen",`${VK.share.isHevc?"H.265":VK.share.codec||"active"} (${VK.share.mode||"unknown"}, scale=${VK.share.scale||1}), H.265: ${VK.hevcState(VK.share)}, full pictures ${VK.share.kf||0} sent / ${VK.share.asked||0} asked for`);kv("Sharing sound status",VK.share.sound||"none");try{const at=VK.share.atrack||VK.share.stream.getAudioTracks()[0],vs=VK.share.track.getSettings();kv("Sharing sound packets sent",String(VK.share.sndSent||0));kv("Sharing surface",vs.displaySurface||"?");if(at){const as=at.getSettings();kv("Sharing sound track",`restrictOwnAudio=${as.restrictOwnAudio}, asked=${(at.getConstraints()||{}).restrictOwnAudio}, rate=${as.sampleRate||"?"}, ch=${as.channelCount||"?"}, state=${at.readyState}`)}else kv("Sharing sound track","none")}catch(e){}}
  const viewKeys=Object.keys(VK.views||{});
  if(viewKeys.length){
-  kv("Viewing shared screens",viewKeys.map(s=>{const v=VK.views[s];return `${s}: ${v.codec} (vol=${Math.round((VK.snd[s]?VK.svol(VK.snd[s].name):1)*100)}%, off=${!!VK.sndOff[s]}, sound packets=${(VK.snd[s]&&VK.snd[s].got)||0}, sound ctx=${VK.sctx?VK.sctx.state:"none"})`}).join("; "));
+  kv("Viewing shared screens",viewKeys.map(s=>{const v=VK.views[s];return `${s}: ${v.hevc?"H.265":v.codec} (vol=${Math.round((VK.snd[s]?VK.svol(VK.snd[s].name):1)*100)}%, off=${!!VK.sndOff[s]}, sound packets=${(VK.snd[s]&&VK.snd[s].got)||0}, sound ctx=${VK.sctx?VK.sctx.state:"none"})`}).join("; "));
  }
+
+ for(const [s,x] of Object.entries(VK.seen))kv(`Shared screen ${s}, last figures ${x.at}`,x.line);
 
  if(extra.watch){
   sec("Watch Together State");
