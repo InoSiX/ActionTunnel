@@ -20,7 +20,10 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .row{display:flex;align-items:center;gap:8px}.grow{flex:1;min-width:0}.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .g{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:12px;align-items:start}
 .stage{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}
-.stage video{width:100%;height:100%;object-fit:contain;background:#000}
+/* the picture is drawn on a canvas, so the browser has no video to put its own controls on; the video only feeds it */
+.stage video{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none}
+.stage canvas{width:100%;height:100%;object-fit:contain}
+.stage.fill{position:fixed;inset:0;z-index:900;aspect-ratio:auto;border-radius:0}.unfill{display:none;position:absolute;right:10px;top:calc(10px + env(safe-area-inset-top));z-index:2}.stage.fill .unfill{display:inline-flex}
 .cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;background:rgba(0,0,0,.72);color:#fff;gap:10px}
 .art{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#ccd;gap:8px;pointer-events:none}
 .bar{padding:8px 2px;flex-wrap:wrap;gap:6px}.bar input[type=range]{flex:0 1 110px;min-width:48px;accent-color:var(--accent);cursor:pointer}
@@ -55,11 +58,22 @@ const isAudio=n=>/\.(mp3|flac|wav|aac|ogg|opus|m4a)$/i.test(n||"");
 const MSC=window.MediaSource||window.ManagedMediaSource||null;
 // iPhones keep a video's volume at 100% (only the phone's buttons change it): the slider is hidden there
 const VOL_OK=(()=>{try{const a=document.createElement("audio");a.volume=0.5;return Math.abs(a.volume-0.5)<0.01}catch(_){return true}})();
-// full screen: the stage where the browser can, else the video's own player (iPhone)
-function fullToggle(stage,v){const fe=document.fullscreenElement||document.webkitFullscreenElement;
+// full screen: the stage where the browser can, else (iPhone) the picture over the whole page
+function fullToggle(stage){const fe=document.fullscreenElement||document.webkitFullscreenElement;
  if(fe){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
- const f=stage.requestFullscreen||stage.webkitRequestFullscreen;if(f){try{const p=f.call(stage);if(p&&p.catch)p.catch(()=>{if(v.webkitEnterFullscreen)v.webkitEnterFullscreen()})}catch(_){}return}
- if(v.webkitEnterFullscreen)try{v.webkitEnterFullscreen()}catch(_){}}
+ const f=stage.requestFullscreen||stage.webkitRequestFullscreen,fill=()=>stage.classList.toggle("fill");
+ if(!f){fill();return}
+ try{const p=f.call(stage);if(p&&p.catch)p.catch(fill)}catch(_){fill()}}
+// each new picture of the hidden video goes onto the canvas; no source (nothing chosen) leaves it black
+function paint(v,c){const x=c.getContext("2d",{alpha:false});
+ const draw=()=>{const w=v.videoWidth,h=v.videoHeight;
+  if(!v.getAttribute("src")){x.clearRect(0,0,c.width,c.height);return}
+  if(v.readyState<2||!w||!h)return;
+  if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+  x.drawImage(v,0,0,w,h)};
+ for(const e of ["loadeddata","seeked","emptied"])v.addEventListener(e,draw);
+ const each=v.requestVideoFrameCallback?f=>v.requestVideoFrameCallback(f):f=>requestAnimationFrame(f);
+ const loop=()=>{if(!v.isConnected)return;draw();each(loop)};each(loop)}
 // guests never play, pause or seek: the browser's own buttons for that (picture-in-picture above,
 // the right-click menu, media keys and the media popup or lock screen) are switched off
 function lockPlayback(stage){stage.addEventListener("contextmenu",e=>e.preventDefault());
@@ -111,7 +125,7 @@ function draw(){const el=$("#app");
   $("#jf").onsubmit=e=>{e.preventDefault();W.name=$("#nm").value.trim();if(!W.name)return;try{localStorage.setItem("at_guest_name",W.name)}catch(_){}join()};return}
  if($("#room"))return head();
  el.innerHTML=`<div id="room"><div class="row" style="margin-bottom:10px"><div class="grow"><h1 class="ell" id="ttl"></h1><div class="xs muted" id="sub"></div></div><button class="btn sm" id="bye">Leave</button></div>
- <div class="g"><div><div class="stage" id="stage"><video playsinline preload="auto" disablepictureinpicture="true" disableremoteplayback></video><div class="cover" id="cover"><p class="small"><span class="spin"></span></p></div></div>
+ <div class="g"><div><div class="stage" id="stage"><video playsinline preload="auto" disablepictureinpicture="true" disableremoteplayback aria-hidden="true" tabindex="-1"></video><canvas id="cv"></canvas><button class="btn sm unfill" id="unfill" type="button">Exit full screen</button><div class="cover" id="cover"><p class="small"><span class="spin"></span></p></div></div>
   <div class="row bar"><span class="small muted" id="pos">0:00</span><span class="xs muted" id="wtcodec" style="padding:2px 7px;border-radius:999px;border:1px solid var(--line);background:var(--raised);white-space:nowrap;cursor:help" hidden></span><span class="grow"></span><button class="btn sm" id="mute">Mute</button>${VOL_OK?`<input type="range" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv" style="min-width:34px;text-align:right">100%</span>`:""}<button class="btn sm" id="full">Full screen</button></div></div>
  <div class="side"><div class="card voice" id="voice"></div>
   <div class="card ppl"><div class="small" style="font-weight:600;margin-bottom:4px">In the room</div><div id="ppl"></div></div>
@@ -122,9 +136,11 @@ function draw(){const el=$("#app");
  try{const s=JSON.parse(localStorage.getItem("at_vol"));if(s){if(VOL_OK&&vol&&s.v>=0&&s.v<=100){v.volume=s.v/100;vol.value=s.v;volv.textContent=s.v+"%"}v.muted=!!s.m;if(v.muted)$("#mute").textContent="Unmute"}}catch(_){}
  if(vol)vol.oninput=()=>{const val=+vol.value;v.volume=Math.max(0,Math.min(1,val/100));v.muted=val===0;volv.textContent=val+"%";$("#mute").textContent=v.muted?"Unmute":"Mute";volKeep()};
  $("#mute").onclick=()=>{v.muted=!v.muted;$("#mute").textContent=v.muted?"Unmute":"Mute";if(!v.muted&&v.volume===0&&vol){v.volume=1;vol.value=100;volv.textContent="100%"}volKeep()};
- $("#full").onclick=()=>fullToggle($("#stage"),v);
+ $("#full").onclick=()=>fullToggle($("#stage"));
+ $("#unfill").onclick=()=>$("#stage").classList.remove("fill");
+ paint(v,$("#cv"));
  lockPlayback($("#stage"));
- // a pause that gets through anyway (Firefox's Shift+right-click, an iPhone's own player) is undone at once
+ // a pause that gets through anyway (a headset button the browser does not hand to the page, for one) is undone at once
  v.addEventListener("pause",()=>{if(!v.ended&&W.room&&W.room.playing)follow(false)})
  v.addEventListener("timeupdate",()=>{if(W.ended)return;$("#pos").textContent=fmt(v.currentTime)+(v.duration?" / "+fmt(v.duration):"")});
  v.addEventListener("loadedmetadata",()=>{if(!W.mse)codecShow(null,W.room&&W.room.name);follow(true)});
