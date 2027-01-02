@@ -121,7 +121,7 @@ func TestFrontDoorPaths(t *testing.T) {
 	if w := call(h, "POST", "/api/frontdoor", tokRoot, `{"fdOn":true,"fdPaths":[{"name":"voice","target":"http://1.2.3.4"}]}`); w.Code != 400 {
 		t.Fatalf("reserved name: %d %s", w.Code, w.Body)
 	}
-	body := `{"fdOn":true,"fdName":"myhome.asuscomm.com","fdCert":"self","fdPaths":[{"name":"dsm","target":"` + back.URL + `"},{"name":"vault","target":"` + back.URL + `","who":"master"}]}`
+	body := `{"fdOn":true,"fdName":"myhome.asuscomm.com","fdCert":"self","fdPagesHomeOnly":true,"fdPaths":[{"name":"dsm","target":"` + back.URL + `"},{"name":"vault","target":"` + back.URL + `","who":"master"}]}`
 	if w := call(h, "POST", "/api/frontdoor", tokRoot, body); w.Code != 200 {
 		t.Fatalf("save: %d %s", w.Code, w.Body)
 	}

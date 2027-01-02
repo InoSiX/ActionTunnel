@@ -387,6 +387,8 @@ func (a *App) hasSession(r *http.Request) bool {
 		tok = strings.TrimPrefix(b, "Bearer ")
 	} else if ck, err := r.Cookie("at_session"); err == nil {
 		tok = ck.Value
+	} else if ck, err := r.Cookie(pagesCookie); err == nil {
+		tok = ck.Value
 	}
 	if tok == "" {
 		return false

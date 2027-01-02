@@ -471,7 +471,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	sess := []map[string]any{}
 	for k, s := range a.sessions {
-		if (s.Kind == "web" || s.Kind == portableKind) && (s.User == c.Name || c.U.can("devices.pair", a.node.NodeID)) {
+		if (s.Kind == "web" || s.Kind == portableKind || s.Kind == pagesKind) && (s.User == c.Name || c.U.can("devices.pair", a.node.NodeID)) {
 			sess = append(sess, map[string]any{"id": sessID(k), "user": s.User, "ip": s.IP, "agent": s.Agent, "created": s.Created.Unix(), "expires": s.Exp.Unix(), "current": c.Sess == s})
 		}
 	}
