@@ -160,18 +160,18 @@ function drawVoice(){const el=q("#plvoicebox"),top=q("#plvtop"),ch=R.st&&R.st.vo
   const failed=MB.wantChan===ch&&!MB.me&&!MB.resume?MB.err:""; // could not join: say why, offer Join again
   const on=!failed&&MB.wantChan===ch&&MB.ws&&MB.ws.readyState<2,me=on&&MB.me?MB.users[MB.me]||{}:null,talking=MB.open?!!MB.vadOn||MB.held:MB.tx;
   // the others in the room's voice: live from our own connection, else as the sharing PC tells it
-  const there=me?Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)&&u.session!==MB.me).map(u=>({name:u.name,talk:mbTalking(u),ms:+u.latency||0})):(R.st.here||[]).map(u=>({name:u.name,ms:+u.ms||0}));
+  const there=me?Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)&&u.session!==MB.me).map(u=>({name:u.name,talk:mbTalking(u),ms:+u.latency||0,via:u.via})):(R.st.here||[]).map(u=>({name:u.name,ms:+u.ms||0}));
   const myMs=VK.myLat();
-  const k=JSON.stringify([R.anyway,R.st.window,failed,on,!!me,MB.open,MB.muted,talking,myMs,there.map(u=>[u.name,u.talk,u.ms]),(R.st.guests||[]).map(g=>[g.name,g.slot])]);if(k===R.vk&&top.firstChild)return; // a rebuilt button loses the click on it
+  const k=JSON.stringify([R.anyway,R.st.window,failed,on,!!me,MB.open,MB.muted,talking,myMs,me&&me.via,there.map(u=>[u.name,u.talk,u.ms,u.via]),(R.st.guests||[]).map(g=>[g.name,g.slot])]);if(k===R.vk&&top.firstChild)return; // a rebuilt button loses the click on it
   if(R.talk)return; R.vk=k; // never rebuilt under a held talk button
   const echo=!WV&&S.me&&node===S.me.node&&!R.st.window&&!R.anyway;
   // the four players' places: "You", then whoever has seat 2, 3 and 4; others in voice take the free ones
   const plain=n=>String(n).replace(/ \(guest\)$/,"").toLowerCase(),rest=there.slice();
   const take=n=>{const i=rest.findIndex(u=>plain(u.name)===plain(n));return i<0?null:rest.splice(i,1)[0]};
   const seats=[2,3,4].map(n=>{const g=(R.st.guests||[]).find(x=>x.slot===n);return{n,g,u:g&&take(g.name)}});
-  const roster=[me?{name:"You",talk:talking&&!MB.muted,ms:myMs,self:true}:{name:"You",out:on?"connecting…":"not in voice"},
+  const roster=[me?{name:"You",talk:talking&&!MB.muted,ms:myMs,via:me.via,self:true}:{name:"You",out:on?"connecting…":"not in voice"},
    ...seats.map(x=>x.u||(!x.g&&rest.shift())||{name:x.g?x.g.name:"Player "+x.n,out:x.g?"not in voice":"empty"}),...rest];
-  const pill=u=>`<div class="plvpill${u.out?" out":u.talk?" on":""}" title="${esc(u.name)}${u.out?" · "+u.out:u.ms?" · "+u.ms+" ms":""}"><span class="plvorb${u.talk?" on":""}"></span><span class="plvname">${esc(u.name)}</span><span class="plvlat ${u.self||!u.ms?"":VK.latCls(u.ms)}">${u.ms?u.ms+" ms":u.self?"host":""}</span></div>`;
+  const pill=u=>`<div class="plvpill${u.out?" out":u.talk?" on":""}" title="${esc(u.name)}${u.out?" · "+u.out:u.ms?" · "+u.ms+" ms":""}"><span class="plvorb${u.talk?" on":""}"></span><span class="plvname">${esc(u.name)}</span>${VK.viaHTML(u.via)}<span class="plvlat ${u.self||!u.ms?"":VK.latCls(u.ms)}">${u.ms?u.ms+" ms":u.self?"host":""}</span></div>`;
   const strip=gear=>`<div class="plvstrip"${on?"":' style="margin-top:6px"'}><div class="plvgrid">${roster.map(pill).join("")}</div>${gear}</div>`;
   if(!on){
     top.innerHTML=`<button class="btn sm pri" type="button" data-pv="join" title="Talk with the people in this room">${svg("mic",14)}Join voice</button><button class="btn sm ghost plvgear" type="button" data-pv="set" title="Voice settings" aria-label="Voice settings">${svg("settings",14)}</button>`;

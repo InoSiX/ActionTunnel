@@ -30,6 +30,8 @@ import java.nio.ByteBuffer
  */
 internal object VoiceSfu {
     private const val SLOTS = 12
+    private const val REDO_FIRST = 15_000L
+    private const val REDO_MAX = 300_000L
     private val main = Handler(Looper.getMainLooper())
     /** One factory per kind of audio (call or media): its player's attributes are fixed. */
     private val factories = HashMap<Boolean, PeerConnectionFactory>()
@@ -41,6 +43,9 @@ internal object VoiceSfu {
     private const val PIECE = 16_000
     private const val SCREEN_BACKLOG = 1_500_000L
     @Volatile private var open = false
+    val isOpen get() = open
+    private var redoAt = 0L
+    private var redoWait = REDO_FIRST
     private var gen = 0
     private var seq = 0
     private var tries = 0
@@ -58,8 +63,24 @@ internal object VoiceSfu {
         PeerConnectionFactory.builder().setAudioDeviceModule(adm).createPeerConnectionFactory().also { factories[call] = it }
     }
 
-    fun start() { main.post { tries = 0; open() } }
+    fun start() { main.post { tries = 0; redoAt = 0L; redoWait = REDO_FIRST; open() } }
     fun stop() { main.post { close() } }
+    /**
+     * A call that ended up on TCP stays choppy while the line is bad, so WebRTC is tried again:
+     * after 15 s, then less and less often, up to every 5 minutes (like the web's `VK.udpRetry`).
+     */
+    fun retry(now: Long) {
+        main.post {
+            if (open) { redoAt = 0L; redoWait = REDO_FIRST; return@post }
+            if (redoAt == 0L) { redoAt = now + redoWait; return@post }
+            if (now < redoAt) return@post
+            redoWait = minOf(REDO_MAX, redoWait * 2)
+            redoAt = now + redoWait
+            tries = 0
+            open()
+        }
+    }
+
     /** Call or media audio was changed: the connection is made again with the new player. */
     fun restart() { main.post { if (pc != null) { tries = 0; open() } } }
 

@@ -489,7 +489,7 @@ object NativeVoice {
             val now = System.currentTimeMillis()
             talkUntil.forEach { (s, u) -> talking[s] = u }; talkUntil.clear()
             // keeps routers from closing a quiet line; 0.9.5: and times the trip (latency)
-            if (connected && now - pingAt > 5_000) { pingAt = now; send(jobj("t" to "ping", "ts" to now.toDouble(), "rtt" to rtt)) }
+            if (connected && now - pingAt > 5_000) { pingAt = now; send(jobj("t" to "ping", "ts" to now.toDouble(), "rtt" to rtt, "via" to if (VoiceSfu.isOpen) "webrtc" else "tcp")); VoiceSfu.retry(now) }
             talking.keys.filter { (talking[it] ?: 0L) < now }.forEach { talking.remove(it) }
             if (!stay) continue
             goBack(now)

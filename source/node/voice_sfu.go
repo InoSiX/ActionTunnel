@@ -220,6 +220,9 @@ func (ms *mumbleServer) sfuOpen(s *mumbleSess, offer string) (*sfuPeer, string, 
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			p.close()
 		}
+		ms.mu.Lock()
+		ms.viaChangedLocked(s)
+		ms.mu.Unlock()
 	})
 	ans, err := pc.CreateAnswer(nil)
 	if err != nil {

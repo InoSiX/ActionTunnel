@@ -28,6 +28,7 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .stage video{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
 .stage:fullscreen{border-radius:0;width:100%;height:100%;aspect-ratio:auto!important}.stage.idle{cursor:none}
 .cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;background:rgba(0,0,0,.72);color:#fff;gap:10px}
+.droppill{position:absolute;left:8px;top:8px;z-index:4;font-size:12px;line-height:1.5;background:rgba(0,0,0,.7);color:#fff;border-radius:999px;padding:3px 10px;display:flex;align-items:center;gap:6px;pointer-events:none;white-space:nowrap}.droppill[hidden]{display:none}.droppill::before{content:"";width:7px;height:7px;border-radius:50%;background:#f5a623}
 .hud{position:absolute;z-index:4;font-size:12px;line-height:1.5;background:rgba(0,0,0,.6);color:#fff;border-radius:8px;padding:5px 9px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:move;touch-action:none;user-select:none;-webkit-user-select:none}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin-top:6px}.kv span:nth-child(odd){color:var(--muted)}
 .hd{padding:6px 10px;border-bottom:1px solid var(--line);font-weight:600;font-size:13px}
@@ -278,7 +279,7 @@ function rumble(slot,large,small){for(const s of slots.values())if(s.slot===slot
 const VOL_OK=(()=>{try{const a=document.createElement("audio");a.volume=0.5;return Math.abs(a.volume-0.5)<0.01}catch(_){return true}})();
 function shell(){document.body.classList.add("in-room");$("#app").innerHTML=`<div class="top"><div class="grow"><h1 class="ell">Play Together</h1><div class="xs muted ell" id="sub">Joining…</div></div>${canOfferApplet()?`<button class="btn sm soft" id="toapp" type="button" title="Leave this browser tab and open in ActionTunnelApplet">${appletIcon.open} Open in Applet</button>`:""}<button class="btn sm" id="bmute" type="button">Mute</button><button class="btn sm" id="bfs" type="button">Full screen</button><button class="btn sm" id="bleave" type="button">Leave</button></div>
  <div class="g"><div class="spec" id="spec"></div><div class="vw" id="vw"><div class="stage" id="stage"><canvas id="cv"></canvas><audio id="aud" autoplay></audio>
- <div class="hud" id="hud" title="Drag to move" hidden></div><div class="cover" id="cover"><span class="spin"></span><span>Connecting…</span></div>
+ <div class="droppill" id="droppill" role="status" hidden></div><div class="hud" id="hud" title="Drag to move" hidden></div><div class="cover" id="cover"><span class="spin"></span><span>Connecting…</span></div>
  <div class="ov" id="ov"><div class="dock" id="dock" role="toolbar" aria-label="Full screen controls"><div class="faces" id="ovfaces"></div>
  <button class="btn sm" id="ovtalk" type="button" data-voice hidden></button><button class="btn sm" id="ovmute" type="button" data-voice hidden>Mute mic</button>
  <button class="btn sm" id="fsmute" type="button">Mute game</button><div class="ovinfo" id="ovinfo"></div>
@@ -642,11 +643,31 @@ function soundStats(pc,s){let a=null,rtt=null,out=null;s.forEach(r=>{if(r.type==
   low||(n>0?"held "+ms((v.delay-w.delay)/n)+", wants "+ms((v.aim-w.aim)/n):"not held by the browser"),!low&&outN>0&&"speakers "+ms((v.outD-w.outD)/outN),"jitter "+ms(a.jitter||0),(v.lost-w.lost)+" lost",!low&&"filled in "+Math.max(0,Math.round((v.made-w.made-v.quiet+w.quiet)/48))+" ms",rtt!=null&&"round trip "+ms(rtt)].filter(Boolean).join(", ");
  if(ST.sid)API("report",{sid:ST.sid,why:"sound",stats}).catch(()=>{})}
 
+// A pill at the top left of the picture says why frames are being lost, but only when it keeps happening
+// (2 of the last 5 looks, 10 s) or is heavy. Three clean looks in a row take it away.
+const DROP={hits:[],clean:0,seen:0,pc:null};
+// one look of about 2 s. got and drawn: pictures a second here; sent and want: the PC's; steady: the PC
+// sends at an even rate (Smooth), so a long wait here is not just a still screen
+function dropWhy(x){if(x.steady&&x.sent<x.want*.8)return["Host PC can't send fast enough",x.sent<x.want*.5];
+ const stuck=x.froze>0||(x.steady&&x.late>=4);
+ if(x.lost>0&&(stuck||x.dropped>2||x.lostPct>5))return["Network is losing data",x.lostPct>10||x.frozeFor>.5];
+ if(x.got>10&&(x.drawn<x.got*.8||x.dropped>x.got*x.sec*.1))return["This device can't keep up",x.drawn<x.got*.5];
+ return stuck?["Network is stalling",x.frozeFor>.5]:null}
+function dropPill(x){const el=$("#droppill");if(!el)return;
+ if(DROP.pc!==ST.pc){Object.assign(DROP,{hits:[],clean:0,seen:0,pc:ST.pc});el.hidden=true}
+ if(++DROP.seen<3)return; // a stream that is just starting is uneven
+ const why=x&&dropWhy(x);DROP.hits.push(!!why);if(DROP.hits.length>5)DROP.hits.shift();
+ if(why){DROP.clean=0;if(why[1]||!el.hidden||DROP.hits.filter(Boolean).length>1){el.textContent=why[0];el.hidden=false}}
+ else if(++DROP.clean>=3)el.hidden=true}
+
 // The Diagnostics report's stream section: how evenly the pictures came and were drawn, one line every
 // 2 s for the last 3 minutes. A frame rate alone is an average and reads the same when they come in bursts.
 function timing(v,sec){const was=VID;VID=v;const d={...DRAW};DRAW.n=DRAW.max=DRAW.late=0;
- if(document.hidden){DRAW.at=0;return} // a hidden tab is not drawn, which says nothing about the stream
- if(!v||!was||was.id!==v.id)return;const n=k=>Math.max(0,(v[k]||0)-(was[k]||0)),pc=ST.perf||{};
+ if(document.hidden){DRAW.at=0;dropPill(null);return} // a hidden tab is not drawn, which says nothing about the stream
+ if(!v||!was||was.id!==v.id){dropPill(null);return}const n=k=>Math.max(0,(v[k]||0)-(was[k]||0)),pc=ST.perf||{};
+ const lost=n("packetsLost"),got=n("packetsReceived");
+ dropPill(ST.dark?null:{sec,got:ST.codec==="h265"&&tap?ST.fps:n("framesDecoded")/sec,drawn:d.n/sec,dropped:n("framesDropped"),lost,lostPct:lost+got?100*lost/(lost+got):0,
+  froze:n("freezeCount"),frozeFor:n("totalFreezesDuration"),late:d.late,sent:pc.sent,want:pc.want,steady:/Smooth/.test(pc.path||"")&&pc.sent!=null});
  HIST.push([new Date().toTimeString().slice(0,8),`received ${Math.round(n("framesDecoded")/sec)} fps, drawn ${Math.round(d.n/sec)} fps, longest wait ${Math.round(d.max)} ms (${d.late} over 50 ms), lost ${n("packetsLost")} packets, dropped ${n("framesDropped")} pictures, froze ${n("freezeCount")} times, held ${Math.round(ST.jb||0)} ms`
   +(ST.rtt==null?"":`, ping ${Math.round(ST.rtt)} ms`)+(pc.new==null?"":`, PC: ${pc.new} new pictures/s of ${pc.sent} sent, longest wait ${pc.gap} ms`)]);
  if(HIST.length>90)HIST.shift()}
