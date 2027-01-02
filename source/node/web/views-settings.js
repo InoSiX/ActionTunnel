@@ -208,6 +208,8 @@ async function setClusterConn(el){const st=S.site.settings||{},holder=(S.site.no
  <section class="card"><h3>Home network adapters of the Cluster Masters</h3>${[S.site.relay,S.site.secondary].filter((x,i,l)=>x&&l.indexOf(x)===i).map(id=>{const x=nodeById(id)||{},ns=x.nets||[];
   return `<p class="small"><b>${esc(x.name||id)}</b>${id===S.site.relay?' <span class="pill acc xs">Cluster Master</span>':' <span class="pill xs">Secondary</span>'} · ${ns.map(y=>esc(y.name+" "+y.ip)).join(", ")||"no addresses known"}${ns.length>1?` · <a href="#/settings/connection" data-act="setDev" data-arg="${esc(id)}">Dual NIC (Split Functions)</a>`:""}</p>`}).join("")||'<p class="small muted">No Cluster Master yet.</p>'}</section>
  <section class="card" id="sroutes"><h3>Other home networks (static routes)</h3><p class="empty">Loading…</p></section>
+ ${catHead("Play Together","What guests hear when a PC of the cluster is shared with them.","play")}
+ ${playExcludeCard(st.playExclude||[])}
  ${catHead("Over Internet","How people and apps reach the cluster away from home: its internet name and the HTTPS certificate that proves it, the ports the router passes on, the front door, and signing in to the web interface from the internet.","globe")}
  <section class="card"><h3>Internet name (DDNS)</h3><p class="small muted">Your home's internet address changes now and then. An internet name (dynamic DNS, or DDNS, like <span class="mono">myhome.asuscomm.com</span>) always points to the current one, so phones and PCs away from home can still find the cluster. You get the name from your router (ASUS calls it DDNS) or from a free service. If the router keeps it up to date, leave "My router or another service"; otherwise pick the service, and the Cluster Master keeps the name pointed home.</p><form class="col" id="fclnet">
  <div class="row end">${fieldHTML({key:"siteDdns",label:"Internet name of the cluster",value:st.ddns||holder.ownDdns||"",placeholder:(ddnsProv(st.ddnsProvider)||{}).eg||"myhome.asuscomm.com"})}<div class="row end" id="siteddns" style="display:contents">${ddnsBoxes(SITE_DDNS_K,{prov:st.ddnsProvider,user:st.ddnsUser,tok:st.ddnsToken,key:st.ddnsKey,url:st.ddnsUrl},true)}</div></div>
@@ -220,7 +222,18 @@ async function setClusterConn(el){const st=S.site.settings||{},holder=(S.site.no
  <section class="card" id="fdoor"><h3>Front Door (Reverse Proxy)</h3><p class="empty">Loading…</p></section>
  ${um?`<section class="card" id="ipbans"><h3>Blocked internet addresses</h3><p class="empty">Loading…</p></section><section class="card" id="floodg"><h3>Flood protection</h3><p class="empty">Loading…</p></section>`:""}`;
  ddnsWire($("#fclnet"),$("#siteddns"),SITE_DDNS_K,{prov:st.ddnsProvider,user:st.ddnsUser,tok:st.ddnsToken,key:st.ddnsKey,url:st.ddnsUrl},true);
+ playExcludeWire(st.playExclude||[],save);
  ccertLoad();fdoorLoad();sroutesLoad();if($("#ipbans"))ipbansLoad();if($("#floodg"))floodgLoad()}
+
+// ---------- Play Together's Exclude Audio List ----------
+const playExcludeCard=list=>`<section class="card" id="plexcl"><h3>Exclude Audio List</h3><p class="small muted">Guests never hear these programs, so calls on the sharing PC stay private. It does not cover a call held in a web browser, and choosing one program under Sound in the room overrides the list. A change applies the next time a room is opened.</p>
+ <div class="col" style="gap:4px">${list.map((n,i)=>`<div class="row nowrap trow" style="gap:8px"><span class="grow small">${esc(n)}</span><button type="button" class="btn sm ghost" data-rm="${i}" aria-label="Remove ${esc(n)}" title="Remove">${svg("x",14)}</button></div>`).join("")||'<p class="small muted">Nothing is left out.</p>'}</div>
+ <form class="row nowrap" style="gap:8px;margin-top:10px"><input class="grow" name="n" maxlength="64" placeholder="Program name, e.g. Discord.exe" aria-label="Program to leave out" autocomplete="off"><button class="btn" type="submit">Add</button></form>
+ <button type="button" class="btn sm ghost" data-defaults style="align-self:flex-start;margin-top:8px">Restore the built-in list</button></section>`;
+function playExcludeWire(list,save){const el=$("#plexcl");if(!el)return;const set=v=>save({playExclude:v}).catch(e=>toast(e.message,6000));
+ el.querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>set(list.filter((x,i)=>i!==+b.dataset.rm)));
+ el.querySelector("[data-defaults]").onclick=()=>set(null);
+ el.querySelector("form").onsubmit=e=>{e.preventDefault();const n=e.target.n.value.trim();if(n)set([...list,n])}}
 
 // ---------- 0.9.3: Settings › Cluster › Cluster Masters ----------
 async function setClusterMasters(el){const st=S.site.settings||{};
