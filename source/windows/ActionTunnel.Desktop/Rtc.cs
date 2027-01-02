@@ -169,6 +169,7 @@ namespace ActionTunnel.Desktop
             await Note(new Dictionary<string, object> { { "allCap", new Dictionary<string, object> { { "want", want }, { "got", got }, { "codec", codec }, { "max", allMax }, { "why", why } } } });
         } DateTime zcRetry = DateTime.MinValue;
         double zcNextMs;
+        int zcNew; double zcNewAt, zcNewGap; // new (not repeated) pictures since the last timing note
         // Bounded background send queue so slow frame sends never stall ZeroCopy capture at 60 fps.
         readonly object zcSendLock = new object();
         readonly Queue<(byte[] data, bool isKey)> zcSendQ = new Queue<(byte[] data, bool isKey)>();
@@ -1133,6 +1134,13 @@ namespace ActionTunnel.Desktop
                 force = true;
                 return true;
             }
+            if (got > 0 && z.Fresh)
+            {
+                // how often the picture really changed: "sent" counts repeats too
+                double at = clock.Elapsed.TotalMilliseconds;
+                if (zcNewAt > 0) zcNewGap = Math.Max(zcNewGap, at - zcNewAt);
+                zcNewAt = at; zcNew++;
+            }
             if (got > 0) { force = false; zcTail = z.Fresh ? 4 : Math.Max(0, zcTail - 1); }
             if (!z.HasFrame)
             {
@@ -1199,9 +1207,10 @@ namespace ActionTunnel.Desktop
                 await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> {
                     { "via", "d3d11-mft" }, { "path", (hevc ? "H.265 " : "") + (zcSmooth ? "zero-copy D3D11 · Smooth" : "zero-copy D3D11 · Eco") }, { "size", z.W + "x" + z.H },
                     { "cap", Math.Round(z.CapMs, 1) }, { "enc", Math.Round(z.EncMs, 1) },
-                    { "sent", Math.Round(sentFrames / secs, 1) }, { "want", effFps }, { "codec", vcodec }, { "why", "" }
+                    { "sent", Math.Round(sentFrames / secs, 1) }, { "want", effFps }, { "codec", vcodec }, { "why", "" },
+                    { "new", Math.Round(zcNew / secs, 1) }, { "gap", Math.Round(zcNewGap) }
                 } } });
-                sentFrames = 0;
+                sentFrames = 0; zcNew = 0; zcNewGap = 0;
             }
             return true;
         }

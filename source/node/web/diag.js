@@ -48,7 +48,7 @@ window.ATD=(()=>{
   const extra={activity:activity||document.title};
   if(typeof VK!=="undefined"&&VK.diagText)try{return await VK.diagText(extra)}catch(e){add("diagnostics",why(e))}
   return ["Diagnostics Report","Generated (ISO): "+new Date().toISOString(),"Generated (local): "+new Date(),"Activity: "+extra.activity,"Page Path: "+location.pathname,
-   "App Version: "+((window.S&&S.status&&S.status.version)||"unknown"),"User-Agent: "+navigator.userAgent,"Secure Context: "+window.isSecureContext,"Online: "+navigator.onLine,
+   "App Version: "+((window.S&&S.status&&S.status.version)||window.ATD.version||"unknown"),"User-Agent: "+navigator.userAgent,"Secure Context: "+window.isSecureContext,"Online: "+navigator.onLine,
    `Viewport: ${innerWidth}x${innerHeight} @ ${devicePixelRatio||1}x`].join("\n")+"\n"+section()}
  async function copy(txt){try{await navigator.clipboard.writeText(txt);return true}catch(_){
    // plain http at home has no clipboard API
