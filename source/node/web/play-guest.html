@@ -442,12 +442,20 @@ let view=null; // stops the picture that is being drawn
 // Brightness is part of drawing the picture, only on this screen. No CSS filter: that makes the
 // browser run an extra full-size pass over every frame, which a weak PC cannot keep up with.
 let BRI=100;try{const sv=+localStorage.getItem("at_play_bright");if(sv>=50&&sv<=150)BRI=Math.round(sv)}catch(_){}
-function paint(src,w,h){const c=$("#cv");if(!c||!w||!h)return;
- if(c.width!==w||c.height!==h){c.width=w;c.height=h;ST.res=w+" × "+h;const s=$("#stage");s.style.aspectRatio=w+" / "+h;s.style.setProperty("--ar",w/h)}
- const x=c.ctx||(c.ctx=c.getContext("2d",{alpha:false,desynchronized:true}));x.drawImage(src,0,0,w,h);
+// The screen canvas can show between two drawing steps (desynchronized), which flickered. So the
+// picture gets its brightness on a canvas nobody sees and reaches the screen in one step.
+let mix=null;
+function lit(src,w,h){const m=mix||(mix=document.createElement("canvas"));
+ if(m.width!==w||m.height!==h){m.width=w;m.height=h}
+ const x=m.ctx||(m.ctx=m.getContext("2d",{alpha:false}));x.drawImage(src,0,0,w,h);
  // darker: black blended over it. Brighter: the same picture added on top. Both give exactly picture × BRI%.
  if(BRI<100){x.globalAlpha=1-BRI/100;x.fillRect(0,0,w,h);x.globalAlpha=1}
- else if(BRI>100){x.globalAlpha=BRI/100-1;x.globalCompositeOperation="lighter";x.drawImage(src,0,0,w,h);x.globalCompositeOperation="source-over";x.globalAlpha=1}
+ else{x.globalAlpha=BRI/100-1;x.globalCompositeOperation="lighter";x.drawImage(src,0,0,w,h);x.globalCompositeOperation="source-over";x.globalAlpha=1}
+ return m}
+function paint(src,w,h){const c=$("#cv");if(!c||!w||!h)return;
+ if(c.width!==w||c.height!==h){c.width=w;c.height=h;ST.res=w+" × "+h;const s=$("#stage");s.style.aspectRatio=w+" / "+h;s.style.setProperty("--ar",w/h)}
+ const x=c.ctx||(c.ctx=c.getContext("2d",{alpha:false,desynchronized:true}));
+ x.drawImage(BRI===100?src:lit(src,w,h),0,0,w,h);
  if(!ST.drawn){ST.drawn=true;cover("")}}
 function stopView(){if(view)view();view=null;ST.drawn=false}
 function showTrack(track){stopView();let stop=false;
